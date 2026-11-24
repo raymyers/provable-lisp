@@ -58,6 +58,7 @@ export function decode(prover, x, fields = new Map(), want = null) {
     case 'NATP': case 'INTEGERP': case 'BOOLEANP': return 'true';
   }
   const n = prover.names.get(h);
+  if (n?.size) return ['size', d(a.at(-1))];
   if (n?.fn) {
     const def = prog.defs.get(n.fn);
     const vargs = a.slice(n.caps ?? 0);

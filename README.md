@@ -29,8 +29,13 @@ prover, and `--verdict` re-checks the resulting MM0 session with mm0-c:
   fresh constant of sort `fun`, so no axioms are added);
 * proof steps become prover hints (`:induct`, `:use`, `:in-theory`,
   `:cases`, `:do-not-induct`) or separate lemmas (`have`);
-* `(size x)` is `acl2-count` of the encoding, so every field is smaller
-  than the value that contains it.
+* `(size x)` is a function per type, `z-<type>`, counting constructors as
+  the evaluator does; a type variable's size is uninterpreted. A type
+  nested through itself (`Sexp` with a `(List Sexp)` field) still uses
+  `acl2-count` of the encoding, which is also a measure but counts
+  differently;
+* generic properties have their interface laws as MM0 hypotheses
+  (`A. a A. b holds law`), see `docs/adr/0001-canon-proof-core.md`.
 
 `test/spec/` has a feature test for each part of the Canon guide, run by
 `node test/spec.mjs` against the `canon` command (`src/canon.js`, a stub

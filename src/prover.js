@@ -1308,7 +1308,7 @@ export class Session {
         const bp = this.boolProof(e);
         if (!bp) continue;
         this.trace?.add(rule.name);
-        this.noteRewrite(rule.name);
+        if (!rule.builtin) this.noteRewrite(rule.name);
         return { to: this.T, pf: this.use('hd_bool', [bp, env.conv(this.c.app('im', G, this.c.app('holds', e)), p)]) };
       }
       const to = this.c.inst(rule.rhs, subst);
@@ -1316,7 +1316,7 @@ export class Session {
       // rewrites to a smaller term
       if (rule.perm && termCmp(to, e) >= 0) continue;
       this.trace?.add(rule.name);
-      this.noteRewrite(rule.name);
+      if (!rule.builtin) this.noteRewrite(rule.name);
       return { to, pf: env.conv(this.c.app('im', G, this.c.app('eq', e, to)), this.use('holds_EQUAL', [p])) };
     }
     // 4. open non-recursive definitions

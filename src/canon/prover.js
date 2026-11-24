@@ -69,6 +69,7 @@ export class Prover {
     this.reports = [];
     this.fnDone = new Map();     // specialization key -> {name, ok, waitsOn}
     this.predDone = new Map();   // type key -> recognizer name
+    this.sizeDone = new Map();   // type key -> size function name (null: always 0)
     this.indDone = new Map();
     this.names = new Map();      // ACL2 name (uppercase) -> Canon form for decoding
     this.thmOf = new Map();      // prop name -> ACL2 theorem name (proven)
@@ -205,6 +206,69 @@ export class Prover {
       const gen = this.recognizer(erased);
       try { this.run(['defthm', `${name}-sub`, ['implies', [name, 'x'], [gen, 'x']]]); } catch (e) { if (!(e instanceof ProverError)) throw e; }
     }
+    return name;
+  }
+
+  /**
+   * The built-in size at type t: the number of constructors (numbers, Bools
+   * and strings count 0), as an ACL2 function z-<type key>; null when it is
+   * always 0. A type variable's values have an unknown size, (nfix (s-size x)).
+   * Types nested through t, as (List Sexp) in Sexp, use ACL2-COUNT for now.
+   */
+  sizeFn(t) {
+    t = prune(t);
+    if (t.k !== 'con') {
+      if (!this.sizeDone.has('_')) {
+        this.session.defstub('S-SIZE', ['X']);
+        this.run(['defun', 'z-_', ['x'], ['nfix', ['s-size', 'x']]]);
+        this.nameOf('z-_', { size: true });
+        this.sizeDone.set('_', 'z-_');
+      }
+      return 'z-_';
+    }
+    if (['Nat', 'Int', 'Bool', 'String', 'Unit', 'IO'].includes(t.name)) return null;
+    const key = this.typeKey(t);
+    if (this.sizeDone.has(key)) return this.sizeDone.get(key);
+    const D = this.prog.types.get(t.name);
+    if (!D || D.opaque) return null;
+    // the group: t and the field types that mention t
+    const fieldTypes = (u) => {
+      const Du = this.prog.types.get(u.name);
+      const m = new Map(Du.params.map((q, k) => [q, u.args[k]]));
+      return Du.ctors.flatMap((c) => c.fields.map((fl) => prune(subst(fl.type, m))));
+    };
+    const mentions = (u) => u.k === 'con' && (this.typeKey(u) === key || u.args.some(mentions));
+    const group = [t];
+    for (const f of fieldTypes(t)) if (f.k === 'con' && this.typeKey(f) !== key && mentions(f) && !group.some((g) => this.typeKey(g) === this.typeKey(f))) group.push(f);
+    // a type nested through itself (Sexp with (List Sexp)) would need one size
+    // function with a selector for the group, which the prover cannot yet
+    // type in reasonable time: its size is ACL2-COUNT (still a measure)
+    if (group.length > 1) {
+      for (const g of group) this.sizeDone.set(this.typeKey(g), 'acl2-count');
+      return 'acl2-count';
+    }
+    const name = `z-${mangle(key)}`;
+    this.sizeDone.set(key, name);
+    const m = new Map(D.params.map((q, k) => [q, t.args[k]]));
+    const ctorSize = (c) => {
+      const parts = c.fields.map((fl, k) => {
+        const ft = prune(subst(fl.type, m)), y = this.field(c.name, k, 'x');
+        if (ft.k === 'con' && this.typeKey(ft) === key) return [name, y];
+        const f = this.sizeFn(ft);
+        return f ? [f, y] : null;
+      }).filter(Boolean);
+      return parts.length ? ['+', 1, ...parts] : 1;
+    };
+    let body;
+    if (this.shape(t.name) === 'nilcons') body = ['if', ['consp', 'x'], ctorSize(D.ctors.find((c) => c.fields.length)), 1];
+    else {
+      let pairs = 1;
+      for (const c of [...D.ctors].reverse()) if (c.fields.length) pairs = ['if', ['equal', ['car', 'x'], Q(this.tag(c.name))], ctorSize(c), pairs];
+      body = ['if', ['consp', 'x'], pairs, 1];
+    }
+    this.run(['defun', name, ['x'], body]);
+    this.nameOf(name, { size: true });
+    this.natType({ name }, ['x']);
     return name;
   }
 
@@ -437,7 +501,7 @@ export class Prover {
       case '>': return ['>', a[0], a[1]];
       case '>=': return ['>=', a[0], a[1]];
       case '??': return ['if', ['consp', a[0]], ['car', a[0]], a[1]];
-      case 'size': return ['acl2-count', a[0]];
+      case 'size': { const f = this.sizeFn(e.args[0].ty); return f ? [f, a[0]] : '0'; }
       case '/': case '%': {
         if (!nat) throw new CanonError('logic', 'E016', `${e.op} on Int is not in the logic yet`);
         return [this.natDiv(e.op), a[0], a[1]];
