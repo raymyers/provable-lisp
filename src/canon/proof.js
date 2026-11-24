@@ -18,6 +18,8 @@ import { Tester, TESTS } from './testing.js';
 import { freeTermVars } from './ask.js';
 import { mangle, Blocked, Scope } from './prover.js';
 import { walk } from './elaborate.js';
+import { readAll } from '../sexp.js';
+import { acl2Text } from './prover.js';
 
 export class ProofPlan {
   constructor(prover, prop, st, steps) {
@@ -29,6 +31,8 @@ export class ProofPlan {
     this.uses = new Set();
     this.lemmaCount = 0;
     this.assume = [];
+    // the interface laws of the property's interface parameters: hypotheses of its theorems
+    this.laws = prover.lawsFor(prop, st.tenv);
   }
 
   /** Canon types of the property's value parameters. */
@@ -119,7 +123,18 @@ export class ProofPlan {
       if (!P.thmOf.has(h)) P.ensure(h);
       const info = P.thmOf.get(h);
       if (!info) throw new CanonError(this.prop.name, 'E020', `(use ${h}): ${h} is not a proven property`);
-      hints.enable.push(info.thm);
+      // in a replay at impls, the rule's instance at the same bindings (its
+      // interface parameters of the same name and interface)
+      const q = this.prog.props.get(h);
+      const tq = new Map();
+      for (const x of q?.params ?? []) {
+        const b = x.type.k === 'iface' ? this.st.tenv.get(x.name) : null;
+        const mine = this.prop.params.find((y) => y.name === x.name && y.type.k === 'iface' && y.type.name === x.type.name);
+        if (b && mine && b.k === 'impl') tq.set(x.name, b);
+      }
+      const thm = tq.size ? P.instanceTheorem(q, tq) : info.thm;
+      if (!thm) throw new Blocked([h]);
+      hints.enable.push(thm);
       this.uses.add(h);
       return;
     }
@@ -180,14 +195,11 @@ export class ProofPlan {
       hints.use.push([':instance', thm, ...q.params.map((x, k) => [`v-${mangle(x.name)}`, this.canonTerm(args[k], ctx.binds).acl2])]);
       return;
     }
-    // generic: the instance, translated with this property's stubs, is assumed
-    const scopeVals = new Map();
-    p.params.forEach((x, k) => scopeVals.set(x.name, this.canonTerm(args[k], ctx.binds).acl2));
-    const sc = new Scope(P, [], scopeVals);
-    const tenv = new Map([['$self', binding]]);
-    const t = P.term(p.body, sc, { tenv, self: null });
-    // an interface fact holds everywhere in a generic proof: assume it in every goal of the plan
-    if (!this.assume.some((x) => JSON.stringify(x) === JSON.stringify(t))) this.assume.push(t);
+    // generic: an instance of the law, which is a hypothesis of the theorem
+    const k = this.laws.findIndex((l) => l.param === ip.name && l.short === short);
+    if (k < 0) throw new CanonError(this.prop.name, 'E020', `${ip.name}.${short} is not a law of ${ip.type.name}`);
+    if (args.length !== p.params.length) throw new CanonError(this.prop.name, 'E020', `(use (${ip.name}.${short} ...)): ${short} has ${p.params.length} parameters`);
+    hints.use.push([':law', k, ...args.map((a) => this.canonTerm(a, ctx.binds).acl2)]);
   }
 
   ih(args, hints, ctx) {
@@ -349,6 +361,8 @@ export class ProofPlan {
     const ev = ['defthm', thm, goal, ...(lemma ? [':rule-classes', 'nil'] : []), ...(h.length ? [':hints', [[{ str: 'Goal' }, ...h]]] : [])];
     P.session.lastFailure = null;
     P.session.trace = new Set();
+    P.session.laws = this.laws.length ? this.laws.map((l) => ({ vars: l.vars.map((v) => v.toUpperCase()), body: readAll(acl2Text(l.body))[0] })) : null;
+    P.session.lawKey = this.laws.length ? JSON.stringify(this.laws.map((l) => [l.vars, l.body])) : null;
     try {
       P.run(ev);
     } catch (e) {
@@ -357,6 +371,8 @@ export class ProofPlan {
     } finally {
       this.traced = P.session.trace;
       P.session.trace = null;
+      P.session.laws = null;
+      P.session.lawKey = null;
     }
     // a rule given as a hint that the proof never used
     if (!lemma) for (const t of hints.enable) {
@@ -468,6 +484,54 @@ export class ProofPlan {
 
   /** Generalize the blocked non-variable arguments of the goal, and keep the result if testing does not refute it. */
   candidateLemma(goal, hyps, blocked) {
+    return this.ihLemma(goal) ?? this.blockedLemma(goal, hyps, blocked);
+  }
+
+  /** A candidate passes 2000 tests: the candidate, else null. */
+  testedCandidate(cand) {
+    try {
+      const vars = freeTermVars(this.prog, cand);
+      for (const q of this.prop.params) if (vars.has(q.name)) vars.set(q.name, q.type);
+      const body = this.prog.term(cand, vars, this.prop.name);
+      const params = [...vars].map(([name, type]) => ({ name, type }));
+      return new Tester(this.prog).test(params, body).ok ? cand : null;
+    } catch { return null; }
+  }
+
+  /**
+   * The induction hypothesis's call, generalized: when the goal contains a call
+   * c that the property at a smaller argument w also contains (as (isort O t)
+   * in (sorted O (insert O h (isort O t)))), the lemma (implies P' goal') with c
+   * replaced by a fresh variable in the property P[v := w] and the goal.
+   */
+  ihLemma(goal) {
+    const body = this.prop.src[3];
+    const vals = this.prop.params.filter((q) => q.type.k !== 'fn' && q.type.k !== 'iface').map((q) => q.name);
+    const atoms = new Set();
+    const subs = [];
+    const scan = (x) => { if (Array.isArray(x)) { subs.push(x); x.slice(1).forEach(scan); } else if (typeof x === 'string') atoms.add(x); };
+    scan(goal);
+    const inGoal = new Set(subs.map(show));
+    let fresh = 'ys';
+    while (atoms.has(fresh) || vals.includes(fresh)) fresh += '1';
+    const sub = (x, a, b) => (x === a ? b : Array.isArray(x) ? x.map((y) => sub(y, a, b)) : x);
+    const rep = (x, c) => (show(x) === show(c) ? fresh : Array.isArray(x) ? x.map((y) => rep(y, c)) : x);
+    for (const v of vals) for (const w of atoms) {
+      if (vals.includes(w) || this.prog.ctors.has(w) || this.prog.defs.has(w)) continue;
+      const P = sub(body, v, w);
+      const calls = [];
+      const walkP = (x) => { if (Array.isArray(x)) { if (x !== P && inGoal.has(show(x)) && x.some((y) => y === w)) calls.push(x); x.slice(1).forEach(walkP); } };
+      walkP(P);
+      for (const c of calls) {
+        const cand = ['implies', rep(P, c), rep(goal, c)];
+        if (show(cand[1]) === show(cand[2])) continue;
+        if (this.testedCandidate(cand)) return cand;
+      }
+    }
+    return null;
+  }
+
+  blockedLemma(goal, hyps, blocked) {
     const gens = blocked.filter((b) => Array.isArray(b.waitsOn) && b.because[0] !== 'variable').map((b) => b.waitsOn);
     const terms = gens.length ? gens : blocked.map((b) => b.waitsOn).filter((w) => Array.isArray(w));
     if (!terms.length) return null;

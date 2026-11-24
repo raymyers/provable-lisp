@@ -156,7 +156,25 @@ export class Session {
 
   // -------------------------------------------------------------------------
   // helpers for building proofs in the current declaration context `this.c`
-  use(name, hyps = [], sub = {}, target = null) { return this.env.use(this.c, this.L.thm?.[name] ?? name, hyps, sub, target); }
+  use(name, hyps = [], sub = {}, target = null) {
+    // a theorem stated under interface laws gets the current theorem's (the same laws)
+    const lk = this.thmLaw?.get(name);
+    if (lk && !hyps.length) {
+      const law = this.c.law;
+      if (!law || law.key !== lk) fail(`internal: ${name} needs the interface laws it was proved under`);
+      hyps = law.hyps;
+      sub = { ...law.sub, ...sub };
+    }
+    return this.env.use(this.c, this.L.thm?.[name] ?? name, hyps, sub, target);
+  }
+  /** Bind a law theorem's binders (which no rule pattern mentions) to the current theorem's. */
+  lawBinders(thm, subst) {
+    const law = this.c.law;
+    if (!law || !this.thmLaw?.has(thm.name)) return;
+    thm.varNames.forEach((n, i) => { if (subst[i] === undefined && law.sub[n]) subst[i] = law.sub[n]; });
+  }
+  /** A rule usable here: stated without interface laws, or under the current ones. */
+  ruleOk(r) { const lk = this.thmLaw?.get(r.thm); return !lk || lk === this.c.law?.key; }
   mp(name, ...args) { return this.env.useMP(this.c, this.L.thm?.[name] ?? name, args); }
   /** The constants true and false of the logic, as expressions. */
   get T() { return this.c.app(this.L.T); }
@@ -663,7 +681,12 @@ export class Session {
     // (an assumed equation between a variable and a term: also the hypotheses that
     // mention the variable, which the goal's terms no longer do)
     const eqVar = this.tname(f) === 'holds' && this.tname(atom) === 'EQUAL' ? atom.args.find((y, k) => y.k !== 'a' && !occursIn(y, atom.args[1 - k])) : null;
-    const hasIf = (x) => (eqVar && occursIn(eqVar, x)) || (x.k === 'a' && ((x.t === ifId && x.args[0] === atom) || x.args.some(hasIf)));
+    const hasIf0 = (x) => (eqVar && occursIn(eqVar, x)) || (x.k === 'a' && ((x.t === ifId && x.args[0] === atom) || x.args.some(hasIf0)));
+    // or the fact is about the atom's arguments (or terms they are CAR/CDR of), so
+    // that a call in it may open now: (consp (cdr x)) for a fact about (cdr x)
+    // (one CAR/CDR step from a compound term of the fact)
+    const about = (a, x) => occursIn(a, x) || this.isConst(a) || ((this.tname(a) === 'CAR' || this.tname(a) === 'CDR') && a.args[0].k === 'a' && occursIn(a.args[0], x));
+    const hasIf = (x) => hasIf0(x) || (this.L.resimpAbout !== false && atom.args.length > 0 && atom.args.every((a) => about(a, x)) && atom.args.some((a) => a.k === 'a'));
     this._resimp = true;
     try {
       for (const fct of [...cx.facts]) {
@@ -677,7 +700,7 @@ export class Session {
         const npf = this.use('mpbid', [this.use('holdseqd', [rs.pf]), fct.pf]);
         cx = cx.withFact(nc, npf); // (not itself re-simplified later: the original is)
         cx = this.saturate(cx, cx.facts.at(-1));
-        if (this.tname(rs.to) === 'EQUAL' && !occursIn(rs.to.args[0], rs.to.args[1])) { const eqp = this.use('holds_EQUAL', [npf]); cx = cx.withFact(eqp.concl.args[1], eqp); }
+        if (hasIf0(fct.concl) && this.tname(rs.to) === 'EQUAL' && !occursIn(rs.to.args[0], rs.to.args[1])) { const eqp = this.use('holds_EQUAL', [npf]); cx = cx.withFact(eqp.concl.args[1], eqp); }
       }
     } finally { this._resimp = false; }
     return cx;
@@ -1066,6 +1089,7 @@ export class Session {
       const subst = [];
       if (!matchE(rule.lhs, t, subst)) continue;
       const thm = env.thms[env.thmId(rule.thm)];
+      this.lawBinders(thm, subst);
       if (subst.length < thm.args.length || subst.includes(undefined)) continue;
       let p = this.a1i(this.use(rule.thm, [], {}, this.c.inst(thm.concl, subst)), cx.G), ok = true;
       for (const h of rule.hyps) {
@@ -1084,7 +1108,9 @@ export class Session {
     const n = 'IFF_IF_CONGRUENCE';
     if (!this.env.hasThm(n)) {
       const saved = this.c;
-      try { this.proveLemma('IFF-IF-CONGRUENCE', ['IMPLIES', ['IFF', 'P', 'Q'], ['EQUAL', ['IF', 'P', 'B', 'C'], ['IF', 'Q', 'B', 'C']]], [], { local: true, rule: false, depth: 1 }); } finally { this.c = saved; }
+      const laws = this.laws;
+      this.laws = null; // a law-free lemma
+      try { this.proveLemma('IFF-IF-CONGRUENCE', ['IMPLIES', ['IFF', 'P', 'Q'], ['EQUAL', ['IF', 'P', 'B', 'C'], ['IF', 'Q', 'B', 'C']]], [], { local: true, rule: false, depth: 1 }); } finally { this.c = saved; this.laws = laws; }
     }
     return n;
   }
@@ -1109,7 +1135,8 @@ export class Session {
   rulesFor(t) {
     const n = this.rules.length, last = this.rules[n - 1];
     if (!this._ruleIdx || this._ruleIdx.n !== n || this._ruleIdx.last !== last) this._ruleIdx = { n, last, get: Session.byHead(this.rules, (r) => r.lhs) };
-    return this._ruleIdx.get(t);
+    const rs = this._ruleIdx.get(t);
+    return this.thmLaw?.size ? rs.filter((r) => this.ruleOk(r)) : rs;
   }
   fnOfMM0(name) {
     if (!this._fnIdx || this._fnIdx.fns !== this.fns || this._fnIdx.size !== this.fns.size) {
@@ -1243,6 +1270,7 @@ export class Session {
       const subst = [];
       if (!matchE(rule.lhs, e, subst)) continue;
       const thm = env.thms[env.thmId(rule.thm)];
+      this.lawBinders(thm, subst);
       if (subst.length < thm.args.length || subst.includes(undefined)) continue;
       const inst = this.use(rule.thm, [], {}, this.c.inst(thm.concl, subst));
       let p = this.a1i(inst, G), ok = true;
@@ -1258,6 +1286,7 @@ export class Session {
       if (!rule.rhs) {
         const bp = this.boolProof(e);
         if (!bp) continue;
+        this.trace?.add(rule.name);
         return { to: this.T, pf: this.use('hd_bool', [bp, env.conv(this.c.app('im', G, this.c.app('holds', e)), p)]) };
       }
       const to = this.c.inst(rule.rhs, subst);
@@ -1681,6 +1710,10 @@ export class Session {
     if (this.env.hasThm(thmName)) fail(`${name} already exists`);
     termS = this.macroexpandAll(termS);
     const fv = this.freeVars(termS);
+    // variables that only the :use hints mention are variables of the theorem too
+    for (const h of hints) if (Array.isArray(h) && h[0] === 'USE' && Array.isArray(h[1])) {
+      for (const sp of h[1]) if (Array.isArray(sp) && sp[0] === ':LAW') for (const t of sp.slice(2)) for (const v of this.freeVars(this.macroexpandAll(t))) if (!fv.includes(v)) fv.push(v);
+    }
     const core = this.expand(termS, new Set(fv));
     if (depth === 0 && !local) { this.unfired = { by: new Map(), n: 0 }; this.lastFailure = null; }
     try {
@@ -1694,8 +1727,21 @@ export class Session {
 
   /** Prove `holds term` (a core form over the variables `fv`) as theorem `thmName`. */
   proveCore(name, thmName, core, fv, hints, { local = false, depth = 0, rule = true } = {}) {
-    const c = (this.c = new Ctx(this.env, fv.map((v) => ({ name: mm0Name(v), sort: this.obj }))));
+    const laws = this.laws ?? [];
+    const lawVars = laws.flatMap((l) => l.vars);
+    const c = (this.c = new Ctx(this.env, [...fv.map((v) => ({ name: mm0Name(v), sort: this.obj })), ...lawVars.map((v) => ({ name: mm0Name(v), sort: this.obj, bound: true }))]));
     const vm = new Map(fv.map((v, i) => [v, c.vars[i]]));
+    if (laws.length) {
+      // each law, A. a .. (holds body), is a hypothesis of the theorem
+      const lm = new Map([...vm, ...lawVars.map((v, i) => [v, c.vars[fv.length + i]])]);
+      for (const l of laws) {
+        const t = this.trans(this.expand(this.macroexpandAll(l.body), new Set([...fv, ...l.vars])), lm);
+        const concl = l.vars.reduceRight((acc, v) => c.app('al', lm.get(v), acc), c.app('holds', t));
+        c.hyps.push({ k: 'hyp', i: c.hyps.length, concl });
+      }
+      c.law = { key: this.lawKey, hyps: c.hyps, sub: Object.fromEntries(lawVars.map((v) => [mm0Name(v), lm.get(v)])), vars: lawVars.map((v) => lm.get(v)) };
+      (this.thmLaw ??= new Map()).set(thmName, this.lawKey);
+    }
     const p = this.trans(core, vm);
     const goal = c.app('holds', p);
     const steps = [];
@@ -1726,38 +1772,25 @@ export class Session {
   }
 
   proveCore1(name, thmName, c, goal, p, vm, fv, insts, steps, hints, { local, depth, rule }) {
-    // the instances go inside the goal's own hypotheses, so that their
-    // conditions are decided knowing those: (IMPLIES h (IMPLIES inst c))
-    const hs = [];
-    let C = p;
-    while (insts.length && this.tname(C) === 'IMPLIES') { hs.push(C.args[0]); C = C.args[1]; }
-    const inner = insts.reduceRight((acc, ip) => c.app('IMPLIES', ip.concl.args[0], acc), C);
-    const p1 = hs.reduceRight((acc, h) => c.app('IMPLIES', h, acc), inner);
-    // 1. try simplification alone
-    let pf = this.proveBySimp(new Context(this, c.app('tru')), p1, steps);
+    // 1. try simplification alone (with the :use instances as hypotheses)
+    const T = c.app('tru');
+    let pf = this.withInsts(T, p, insts.map((b) => b()), (q) => this.proveBySimp(new Context(this, T), q, steps));
     if (pf) pf = this.use('trud', [pf]);
     else {
-      // 2. induction
+      // 2. induction: the instances are hypotheses of each case's goal, not of
+      // the induction predicate (they are instantiated at the case's variables)
       const hint = hints.find((h) => Array.isArray(h) && h[0] === 'INDUCT');
       if (hints.some((h) => Array.isArray(h) && h[0] === 'DO-NOT-INDUCT')) fail(`simplification did not finish the proof, and induction is not allowed (:do-not-induct). ${this.checkpoints([{ hyps: [], goal: this.lastStuck }])}`);
-      pf = this.induct(p1, vm, hint, steps, depth);
+      const saved = this.instsAll;
+      this.instsAll = insts;
+      try { pf = this.induct(p, vm, hint, steps, depth); } finally { this.instsAll = saved; }
     }
-    if (insts.length) {
-      const T = c.app('tru');
-      const rebuild = (G, q, k) => {
-        if (k === hs.length) { for (const ip of insts) q = this.use('IMPLIES_mp', [q, this.a1i(ip, G)]); return q; }
-        const hh = c.app('holds', hs[k]);
-        const q2 = this.use('IMPLIES_mp', [this.use('anwl', [q], { b: hh }), this.use('anr', [], { a: G, b: hh })]);
-        return this.impIntro(G, hs[k], rebuild(c.app('an', G, hh), q2, k + 1));
-      };
-      pf = this.use('trud', [rebuild(T, this.a1i(pf, T), 0)]);
-      steps.unshift(`using ${insts.length === 1 ? 'an instance' : `${insts.length} instances`} of earlier theorems`);
-    }
+    if (insts.length) steps.unshift(`using ${insts.length === 1 ? 'an instance' : `${insts.length} instances`} of earlier theorems`);
     if (pf.concl !== goal) fail('internal: proved the wrong statement');
     this.env.addThm(thmName, c, pf, { local });
     if (!local) (this.thmOf ??= new Map()).set(name, { thm: thmName, fv: fv.map(mm0Name) });
     // (<= 0 (f v1 .. vn)) over distinct variables: a fact for linear arithmetic
-    if (!local) {
+    if (!local && !c.law) {
       const th = this.env.thms[this.env.thmId(thmName)];
       const t = th.concl.args[0];
       const tn = (x) => ('t' in x ? this.env.terms[x.t].name : null);
@@ -1914,6 +1947,22 @@ export class Session {
       let specs = h[1];
       if (!Array.isArray(specs) || specs[0] === ':INSTANCE' || specs[0] === 'INSTANCE') specs = [specs];
       for (const sp of specs) {
+        if (Array.isArray(sp) && sp[0] === ':LAW') {
+          const law = this.c.law, k = Number(sp[1]?.num ?? sp[1]);
+          const hyp = law?.hyps[k];
+          if (!hyp) fail(`:use: no interface law ${k}`);
+          const ts = sp.slice(2).map((t) => this.trans(this.expand(this.macroexpandAll(t), new Set(fv)), vm));
+          out.push((m = (x) => x) => {
+            let cur = hyp;
+            for (const tt of ts) {
+              if (this.tname(cur.concl) !== 'al') fail(':use: too many arguments for an interface law');
+              const [x, body] = cur.concl.args;
+              cur = this.use('ax_mp', [this.use('eale', [this.substEq(x, m(tt), body).pf]), cur]);
+            }
+            return cur;
+          });
+          continue;
+        }
         const inst = Array.isArray(sp) && (sp[0] === ':INSTANCE' || sp[0] === 'INSTANCE');
         const name = inst ? sp[1] : sp;
         const th = typeof name === 'string' && this.thmOf?.get(name);
@@ -1929,10 +1978,34 @@ export class Session {
           if (!g) fail(`:use: give a value for ${v.toLowerCase()} in the instance of ${name.toLowerCase()}`);
           subst[v] = vm.get(g);
         }
-        out.push(this.use(th.thm, [], subst));
+        out.push((m = (x) => x) => this.use(th.thm, [], Object.fromEntries(Object.entries(subst).map(([k, v]) => [k, m(v)]))));
       }
     }
     return out;
+  }
+
+  /**
+   * `G -> holds goal` by proving the goal with the instances `insts` (closed
+   * proofs of `holds i`) as hypotheses, placed inside the goal's own leading
+   * hypotheses (so that their conditions are decided knowing those):
+   * prove(IMPLIES h1 .. (IMPLIES i1 .. c)) gives it; or null.
+   */
+  withInsts(G, goal, insts, prove) {
+    if (!insts.length) return prove(goal);
+    const c = this.c, hs = [];
+    let C = goal;
+    while (this.tname(C) === 'IMPLIES') { hs.push(C.args[0]); C = C.args[1]; }
+    const inner = insts.reduceRight((acc, ip) => c.app('IMPLIES', ip.concl.args[0], acc), C);
+    const q = hs.reduceRight((acc, h) => c.app('IMPLIES', h, acc), inner);
+    const pq = prove(q);
+    if (!pq) return null;
+    const rebuild = (G1, r, k) => {
+      if (k === hs.length) { for (const ip of insts) r = this.use('IMPLIES_mp', [r, this.a1i(ip, G1)]); return r; }
+      const hh = c.app('holds', hs[k]);
+      const r2 = this.use('IMPLIES_mp', [this.use('anwl', [r], { b: hh }), this.use('anr', [], { a: G1, b: hh })]);
+      return this.impIntro(G1, hs[k], rebuild(c.app('an', G1, hh), r2, k + 1));
+    };
+    return rebuild(G, pq, 0);
   }
 
   /** Prove `G -> holds p` by cases on an undecided hypothesis conjunct of an induction hypothesis; or null. */
@@ -2131,7 +2204,7 @@ export class Session {
     if (this.isT(to)) return r ? this.use('holds_eqT', [r.pf]) : this.a1i(this.use('holds_TRUE'), cx.G);
     const f = this.knownHolds(cx, to) ?? this.L.refute?.(this, cx, to);
     if (f) return r ? this.use('mpbird', [this.use('holdseqd', [r.pf]), f]) : f;
-    if (process.env.CANON_DEBUG) console.error("[leaf]", this.nq(to), "||", cx.facts.map((x) => this.nq(x.concl)).join(" ; ").slice(0, 600));
+    if (process.env.CANON_DEBUG) console.error("[leaf]", this.nq(to), "||", cx.facts.map((x) => this.nq(x.concl)).join(" ; ").slice(0, +(process.env.LEAFN ?? 600)));
     this.lastStuck = to;
     return null;
   }
@@ -2214,6 +2287,12 @@ export class Session {
       : c.app('holds', c.app(LG.lt, c.app(LG.count, t), c.app(LG.count, X)));
     const IH = c.app('al', Y, c.app('im', L(Y), F(Y)));
     const cx0 = new Context(this, IH, [{ concl: IH, pf: this.use('id', [], { a: IH }) }]);
+    // the :use instances, at the case's variables; each leaf goal gets them as hypotheses
+    const atX = (t) => gens.reduce((q, g) => this.substEq(g.u, g.S, q).to, this.substEq(v, X, t).to);
+    const builders = this.instsAll ?? [];
+    this.instsAll = null; // (not for subgoals)
+    let instsX = null;
+    const W = (cx, prove) => this.withInsts(cx.G, pX, (instsX ??= builders.map((b) => b(atX))), prove);
     if (this.caseTermsAll) this.caseTermsCur = this.caseTermsAll.map((t) => gens.reduce((q, g) => this.substEq(g.u, g.S, q).to, this.substEq(v, X, t).to));
     // the formals of fn, instantiated by the call (with v := X)
     const fm = new Map(fn.nqFormals.map((f, i) => [f, gens.find((g) => g.i === i)?.S ?? this.substEq(v, X, callE.args[i]).to]));
@@ -2225,7 +2304,7 @@ export class Session {
       const live = fn.calls.map((cl, j) => [cl, j]).filter(([cl]) => cl.govs.every((g) => !path.has(key(g.test)) || path.get(key(g.test)) === g.pol));
       const next = live.flatMap(([cl]) => cl.govs).find((g) => !path.has(key(g.test)));
       if (!next) {
-        if (!live.length) return this.proveCase(cx, pX, steps, depth) ?? stuckHere();
+        if (!live.length) return W(cx, (g) => this.proveCase(cx, g, steps, depth)) ?? stuckHere();
         // add induction hypotheses for each recursive call of this case
         let cx2 = cx;
         const ihList = [];
@@ -2293,25 +2372,25 @@ export class Session {
         const stage = (what, ok) => { if (PROF) console.error('[leaf]', what, ok ? 'ok' : 'fail', Date.now() - t0, 'ms'); };
         if (PROF) { prof = { simp1: 0, assume: 0, by: {}, as: {} }; console.error('[leaf] case', [...path].map(([k, v]) => (v ? '' : '!') + k.slice(0, 60)).join(' ')); }
         let pf = null;
-        const asHyps = () => {
+        const asHyps = () => W(cx, (goalX) => {
           // as ACL2 does: the induction hypotheses as hypotheses of the goal,
           // (IMPLIES ih1 (IMPLIES ih2 .. p)), simplified together with it
           const st0 = this.lastStuck;
-          const q = ihList.reduceRight((acc, ih) => c.app('IMPLIES', ih.concl.args[1].args[0], acc), pX);
+          const q = ihList.reduceRight((acc, ih) => c.app('IMPLIES', ih.concl.args[1].args[0], acc), goalX);
           const qp = this.proveBySimp(cx, q, steps);
           if (!qp) this.lastStuck = st0;
           stage('ihAsHyps', qp);
           return qp ? ihList.reduce((p, ih) => this.use('IMPLIES_mp', [p, ih]), qp) : null;
-        };
+        });
         const first = this.L.ihAsHyps && ihList.length && IHFIRST;
         if (first) pf = asHyps();
         if (!pf) {
-          pf = this.proveBySimp(cx2, pX, steps);
+          pf = W(cx2, (g) => this.proveBySimp(cx2, g, steps));
           stage('simp', pf);
           if (PROF && !pf) console.error('[stuck]', this.nq(this.lastStuck), '\n[facts]', cx2.facts.map((x) => this.nq(x.concl)).filter((x) => x.length < 600).join('\n   '));
         }
         if (!pf && !first && this.L.ihAsHyps && ihList.length) pf = asHyps();
-        if (!pf) { pf = this.proveCase(cx2, pX, steps, depth); stage('proveCase', pf); }
+        if (!pf) { pf = W(cx2, (g) => this.proveCase(cx2, g, steps, depth)); stage('proveCase', pf); }
         if (PROF) {
           const top = (o, n) => Object.entries(o).sort((x, y) => y[1] - x[1]).slice(0, n);
           console.error('[prof] simp1', prof.simp1, 'assume', prof.assume, top(prof.by, 15).map(([k, v]) => k + ':' + v).join(' '));

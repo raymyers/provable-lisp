@@ -504,6 +504,31 @@ export class Prover {
     return { formals: vals.map((q) => `v-${mangle(q.name)}`), hyps, body, tenv, scope, cx };
   }
 
+  /**
+   * The laws of a property's interface parameters that are generic (stubs):
+   * [{param, short, vars, body}], each meaning A. vars (holds body). They are
+   * the hypotheses of the property's theorem (ACL2: the constraints of an
+   * encapsulate).
+   */
+  lawsFor(p, tenv) {
+    const out = [];
+    for (const q of p.params) {
+      const b = q.type.k === 'iface' ? tenv.get(q.name) : null;
+      if (!b || b.k !== 'stub') continue;
+      const I = this.prog.ifaces.get(q.type.name);
+      for (const law of I.props) {
+        const vals = law.params.filter((x) => x.type.k !== 'fn' && x.type.k !== 'iface');
+        const vars = vals.map((x) => `l-${mangle(q.name)}-${mangle(law.short)}-${mangle(x.name)}`);
+        const sc = new Scope(this, [], new Map(vals.map((x, k) => [x.name, vars[k]])));
+        let body = this.term(law.body, sc, { tenv: new Map([['$self', b]]), self: null, deps: new Set() });
+        const hyps = vals.map((x, k) => this.typeHyp(x.type, vars[k])).filter(Boolean);
+        if (hyps.length) body = ['implies', hyps.length === 1 ? hyps[0] : ['and', ...hyps], body];
+        out.push({ param: q.name, short: law.short, vars, body });
+      }
+    }
+    return out;
+  }
+
   /** A function parameter in a generic property is an uninterpreted function. */
   freeFn(q) {
     const key = `free:${q.name}:${showType(q.type)}`;

@@ -2,7 +2,6 @@
 
 ;;;; case isort-spec-proven
 ;; feature: worked example
-;; todo
 ;; $ canon check PROOF.canon
 ;; expect: (proven isort-sorted :uses (sorted-insert))
 ;; expect: (proven isort-count :uses (count-insert))
@@ -60,7 +59,6 @@
 
 ;;;; case isort-at-natorder
 ;; feature: worked example
-;; todo
 ;; "Nothing mentions a concrete ordering, so (isort NatOrder xs) gets both
 ;; properties for free."
 ;; $ canon check NAT.canon
