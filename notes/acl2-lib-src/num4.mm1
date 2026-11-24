@@ -1,0 +1,76 @@
+
+----------------------------------------------------------------------
+-- Comparing numerals; distinct characters, strings and symbols
+----------------------------------------------------------------------
+
+theorem LT_self: $ LT a a = NIL $ = '(eqtr (EQUAL_i LT_PLUS) (eqtr (LTeq PLUS_MINUSe eqid) LT_0_0e));
+theorem PLUS_cancel1:
+  $ BINARY_PLUS (BINARY_PLUS 1 a) (UNARY_MINUS (BINARY_PLUS 1 b)) = BINARY_PLUS a (UNARY_MINUS b) $ =
+'(eqtr (BINARY_PLUSeq PLUS_comme neg_sum) @ eqtr PLUS_assoce @ BINARY_PLUSeq eqid @
+  eqtr (eqcomi PLUS_assoce) @ eqtr (BINARY_PLUSeq PLUS_MINUSe eqid) PLUS_0_neg);
+--| `(< (+ 1 a) (+ 1 b))` is `(< a b)`.
+theorem LT_succ_cancel: $ LT (BINARY_PLUS 1 a) (BINARY_PLUS 1 b) = LT a b $ =
+'(eqtr (EQUAL_i LT_PLUS) @ eqtr (LTeq PLUS_cancel1 eqid) (eqcomi @ EQUAL_i LT_PLUS));
+theorem LT_one_succ: $ LT 1 (BINARY_PLUS 1 b) = LT 0 b $ = '(eqtr (LTeq (eqcomi ONE_PLUS_0) eqid) LT_succ_cancel);
+theorem LT_succ_one: $ LT (BINARY_PLUS 1 a) 1 = LT a 0 $ = '(eqtr (LTeq eqid (eqcomi ONE_PLUS_0)) LT_succ_cancel);
+theorem ne_of_lt (h: $ LT a b = T $): $ a != b $ =
+'(mt (eqtrd (LTeqd eqidd (eqcomd id)) (a1i LT_self)) (mpbir (neeq1 h) T_ne_NIL));
+
+--| Axiom 52 as an equation, for a natural number below 256.
+theorem CHAR_CODE_CODE_CHARe (h1: $ INTEGERP a = T $) (h2: $ LT a 0 = NIL $)
+  (h3: $ LT a (B0 (B0 (B0 (B0 (B0 (B0 (B0 (B0 1)))))))) = T $): $ CHAR_CODE (CODE_CHAR a) = a $ =
+'(trud @ holds_EQUAL @ IMPLIES_mp (a1i CHAR_CODE_CODE_CHAR)
+  (AND_i (holds_eqT @ a1i h1) (AND_i (NOT_holds @ a1i h2) (holds_eqT @ a1i h3))));
+theorem code_char_ne
+  (h1: $ INTEGERP a = T $) (h2: $ LT a 0 = NIL $) (h3: $ LT a (B0 (B0 (B0 (B0 (B0 (B0 (B0 (B0 1)))))))) = T $)
+  (h4: $ INTEGERP b = T $) (h5: $ LT b 0 = NIL $) (h6: $ LT b (B0 (B0 (B0 (B0 (B0 (B0 (B0 (B0 1)))))))) = T $)
+  (h: $ a != b $): $ CODE_CHAR a != CODE_CHAR b $ =
+'(mt (eqtr3d (a1i @ CHAR_CODE_CODE_CHARe h1 h2 h3) (eqtrd (CHAR_CODEeqd id) (a1i @ CHAR_CODE_CODE_CHARe h4 h5 h6))) h);
+
+--| Strings with different characters are different (Axiom 54).
+theorem str_ne (h1: $ holds (CHARACTER_LISTP a) $) (h2: $ holds (CHARACTER_LISTP b) $) (h: $ a != b $):
+  $ STR a != STR b $ =
+'(mt (eqtr3d (a1i @ trud @ holds_EQUAL @ IMPLIES_mp (a1i COERCE_STRING_LIST) (a1i h1))
+  (eqtrd (COERCEeqd id eqidd) (a1i @ trud @ holds_EQUAL @ IMPLIES_mp (a1i COERCE_STRING_LIST) (a1i h2)))) h);
+
+--| Symbols with different names are different (Axiom 63).
+theorem sym_ne (h1: $ holds (STRINGP a) $) (h2: $ holds (STRINGP b) $)
+  (h3: $ holds (SYMBOLP w) $) (h4: $ holds (SYMBOLP v) $) (h: $ a != b $):
+  $ INTERN_IN_PACKAGE_OF_SYMBOL a w != INTERN_IN_PACKAGE_OF_SYMBOL b v $ =
+'(mt (eqtr3d (a1i @ trud @ holds_EQUAL @ IMPLIES_mp (a1i SYMBOL_NAME_INTERN) (AND_i (a1i h1) (a1i h3)))
+  (eqtrd (SYMBOL_NAMEeqd id) (a1i @ trud @ holds_EQUAL @ IMPLIES_mp (a1i SYMBOL_NAME_INTERN) (AND_i (a1i h2) (a1i h4))))) h);
+
+theorem SYMBOLP_W_ACL2: $ holds (SYMBOLP W_ACL2) $ =
+'(trud @ holds_eq (a1i @ SYMBOLPeq @ EQUAL_i W_ACL2_intern) (a1i SYMBOLP_INTERN));
+theorem SYMBOLP_W_KEYWORD: $ holds (SYMBOLP W_KEYWORD) $ =
+'(trud @ holds_eq (a1i @ SYMBOLPeq @ EQUAL_i W_KEYWORD_intern) (a1i SYMBOLP_INTERN));
+theorem SYMBOLP_W_LISP: $ holds (SYMBOLP W_LISP) $ =
+'(trud @ holds_eq (a1i @ SYMBOLPeq @ EQUAL_i W_LISP_intern) (a1i SYMBOLP_INTERN));
+--| `NIL` as an interned symbol (Axiom 59), and `T` (by definition).
+theorem NIL_INTERNe: $ NIL = INTERN_IN_PACKAGE_OF_SYMBOL s_NIL W_LISP $ = '(EQUAL_i NIL_intern);
+theorem T_INTERNe: $ T = INTERN_IN_PACKAGE_OF_SYMBOL s_T W_LISP $ = 'eqid;
+theorem ne_of_eq_ne (h1: $ a = c $) (h2: $ c != b $): $ a != b $ = '(mpbir (neeq1 h1) h2);
+theorem code_char_ne2 (h1: $ CHAR_CODE (CODE_CHAR a) = a $) (h2: $ CHAR_CODE (CODE_CHAR b) = b $) (h: $ a != b $):
+  $ CODE_CHAR a != CODE_CHAR b $ =
+'(mt (eqtr3d (a1i h1) (eqtrd (CHAR_CODEeqd id) (a1i h2))) h);
+
+--| `(and a b)` (that is, `(if a b nil)`) gives both `a` and `b`.
+theorem IF_and_l (h: $ G -> holds (IF a b NIL) $): $ G -> holds a $ =
+'(casesd (exp anr) (exp @ sylc absurd (anwl h) (IF_nhd anr)));
+theorem IF_and_r (h: $ G -> holds (IF a b NIL) $): $ G -> holds b $ = '(mpbid (holdseqd @ IF_hd @ IF_and_l h) h);
+
+--| A value of a type that does not contain NIL is not NIL.
+theorem CONSP_nonnil (h: $ G -> CONSP a = T $): $ G -> holds a $ =
+'(mtd (mpbird (neeq1d h) (a1i T_ne_NIL)) (exp @ eqtrd (CONSPeqd anr) (a1i CONSP_NIL)));
+theorem STRINGP_nonnil (h: $ G -> STRINGP a = T $): $ G -> holds a $ =
+'(mtd (mpbird (neeq1d h) (a1i T_ne_NIL)) (exp @ eqtrd (STRINGPeqd anr) (a1i (SYMBOLP_STRINGPe SYMBOLP_NILe))));
+theorem CHARACTERP_nonnil (h: $ G -> CHARACTERP a = T $): $ G -> holds a $ =
+'(mtd (mpbird (neeq1d h) (a1i T_ne_NIL)) (exp @ eqtrd (CHARACTERPeqd anr) (a1i (SYMBOLP_CHARACTERPe SYMBOLP_NILe))));
+theorem ACL2_NUMBERP_nonnil (h: $ G -> ACL2_NUMBERP a = T $): $ G -> holds a $ =
+'(mtd (mpbird (neeq1d h) (a1i T_ne_NIL)) (exp @ eqtrd (ACL2_NUMBERPeqd anr) (a1i (SYMBOLP_ACL2_NUMBERPe SYMBOLP_NILe))));
+theorem INTEGERP_nonnil (h: $ G -> INTEGERP a = T $): $ G -> holds a $ =
+'(mtd (mpbird (neeq1d h) (a1i T_ne_NIL)) (exp @ eqtrd (INTEGERPeqd anr) (a1i (SYMBOLP_INTEGERPe SYMBOLP_NILe))));
+theorem RATIONALP_nonnil (h: $ G -> RATIONALP a = T $): $ G -> holds a $ =
+'(mtd (mpbird (neeq1d h) (a1i T_ne_NIL)) (exp @ eqtrd (RATIONALPeqd anr) (a1i (SYMBOLP_RATIONALPe SYMBOLP_NILe))));
+theorem COMPLEX_RATIONALP_nonnil (h: $ G -> COMPLEX_RATIONALP a = T $): $ G -> holds a $ =
+'(mtd (mpbird (neeq1d h) (a1i T_ne_NIL)) (exp @ eqtrd (COMPLEX_RATIONALPeqd anr) (a1i (SYMBOLP_COMPLEX_RATIONALPe SYMBOLP_NILe))));

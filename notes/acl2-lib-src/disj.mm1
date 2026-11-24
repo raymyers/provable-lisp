@@ -1,0 +1,53 @@
+-- Disjointness of the types (Axiom 14), as equations: R1_R2e from `R1 a = T`, and in context form R1_R2d
+theorem CONSP_SYMBOLPe (h: $ CONSP a = T $): $ SYMBOLP a = NIL $ = '(trud @ NOT_e @ IMPLIES_mp (a1i CONSP_SYMBOLP) (holds_eqT @ a1i h));
+theorem CONSP_SYMBOLPd (h: $ G -> CONSP a = T $): $ G -> SYMBOLP a = NIL $ = '(NOT_e @ IMPLIES_mp (a1i CONSP_SYMBOLP) (holds_eqT h));
+theorem CONSP_STRINGPe (h: $ CONSP a = T $): $ STRINGP a = NIL $ = '(trud @ NOT_e @ IMPLIES_mp (a1i CONSP_STRINGP) (holds_eqT @ a1i h));
+theorem CONSP_STRINGPd (h: $ G -> CONSP a = T $): $ G -> STRINGP a = NIL $ = '(NOT_e @ IMPLIES_mp (a1i CONSP_STRINGP) (holds_eqT h));
+theorem CONSP_CHARACTERPe (h: $ CONSP a = T $): $ CHARACTERP a = NIL $ = '(trud @ NOT_e @ IMPLIES_mp (a1i CONSP_CHARACTERP) (holds_eqT @ a1i h));
+theorem CONSP_CHARACTERPd (h: $ G -> CONSP a = T $): $ G -> CHARACTERP a = NIL $ = '(NOT_e @ IMPLIES_mp (a1i CONSP_CHARACTERP) (holds_eqT h));
+theorem CONSP_ACL2_NUMBERPe (h: $ CONSP a = T $): $ ACL2_NUMBERP a = NIL $ = '(trud @ NOT_e @ IMPLIES_mp (a1i CONSP_ACL2_NUMBERP) (holds_eqT @ a1i h));
+theorem CONSP_ACL2_NUMBERPd (h: $ G -> CONSP a = T $): $ G -> ACL2_NUMBERP a = NIL $ = '(NOT_e @ IMPLIES_mp (a1i CONSP_ACL2_NUMBERP) (holds_eqT h));
+theorem SYMBOLP_CONSPe (h: $ SYMBOLP a = T $): $ CONSP a = NIL $ = '(trud @ NOT_e @ IMPLIES_mp (a1i SYMBOLP_CONSP) (holds_eqT @ a1i h));
+theorem SYMBOLP_CONSPd (h: $ G -> SYMBOLP a = T $): $ G -> CONSP a = NIL $ = '(NOT_e @ IMPLIES_mp (a1i SYMBOLP_CONSP) (holds_eqT h));
+theorem SYMBOLP_STRINGPe (h: $ SYMBOLP a = T $): $ STRINGP a = NIL $ = '(trud @ NOT_e @ IMPLIES_mp (a1i SYMBOLP_STRINGP) (holds_eqT @ a1i h));
+theorem SYMBOLP_STRINGPd (h: $ G -> SYMBOLP a = T $): $ G -> STRINGP a = NIL $ = '(NOT_e @ IMPLIES_mp (a1i SYMBOLP_STRINGP) (holds_eqT h));
+theorem SYMBOLP_CHARACTERPe (h: $ SYMBOLP a = T $): $ CHARACTERP a = NIL $ = '(trud @ NOT_e @ IMPLIES_mp (a1i SYMBOLP_CHARACTERP) (holds_eqT @ a1i h));
+theorem SYMBOLP_CHARACTERPd (h: $ G -> SYMBOLP a = T $): $ G -> CHARACTERP a = NIL $ = '(NOT_e @ IMPLIES_mp (a1i SYMBOLP_CHARACTERP) (holds_eqT h));
+theorem SYMBOLP_ACL2_NUMBERPe (h: $ SYMBOLP a = T $): $ ACL2_NUMBERP a = NIL $ = '(trud @ NOT_e @ IMPLIES_mp (a1i SYMBOLP_ACL2_NUMBERP) (holds_eqT @ a1i h));
+theorem SYMBOLP_ACL2_NUMBERPd (h: $ G -> SYMBOLP a = T $): $ G -> ACL2_NUMBERP a = NIL $ = '(NOT_e @ IMPLIES_mp (a1i SYMBOLP_ACL2_NUMBERP) (holds_eqT h));
+theorem STRINGP_CONSPe (h: $ STRINGP a = T $): $ CONSP a = NIL $ = '(trud @ NOT_e @ IMPLIES_mp (a1i STRINGP_CONSP) (holds_eqT @ a1i h));
+theorem STRINGP_CONSPd (h: $ G -> STRINGP a = T $): $ G -> CONSP a = NIL $ = '(NOT_e @ IMPLIES_mp (a1i STRINGP_CONSP) (holds_eqT h));
+theorem STRINGP_SYMBOLPe (h: $ STRINGP a = T $): $ SYMBOLP a = NIL $ = '(trud @ NOT_e @ IMPLIES_mp (a1i STRINGP_SYMBOLP) (holds_eqT @ a1i h));
+theorem STRINGP_SYMBOLPd (h: $ G -> STRINGP a = T $): $ G -> SYMBOLP a = NIL $ = '(NOT_e @ IMPLIES_mp (a1i STRINGP_SYMBOLP) (holds_eqT h));
+theorem STRINGP_CHARACTERPe (h: $ STRINGP a = T $): $ CHARACTERP a = NIL $ = '(trud @ NOT_e @ IMPLIES_mp (a1i STRINGP_CHARACTERP) (holds_eqT @ a1i h));
+theorem STRINGP_CHARACTERPd (h: $ G -> STRINGP a = T $): $ G -> CHARACTERP a = NIL $ = '(NOT_e @ IMPLIES_mp (a1i STRINGP_CHARACTERP) (holds_eqT h));
+theorem STRINGP_ACL2_NUMBERPe (h: $ STRINGP a = T $): $ ACL2_NUMBERP a = NIL $ = '(trud @ NOT_e @ IMPLIES_mp (a1i STRINGP_ACL2_NUMBERP) (holds_eqT @ a1i h));
+theorem STRINGP_ACL2_NUMBERPd (h: $ G -> STRINGP a = T $): $ G -> ACL2_NUMBERP a = NIL $ = '(NOT_e @ IMPLIES_mp (a1i STRINGP_ACL2_NUMBERP) (holds_eqT h));
+theorem CHARACTERP_CONSPe (h: $ CHARACTERP a = T $): $ CONSP a = NIL $ = '(trud @ NOT_e @ IMPLIES_mp (a1i CHARACTERP_CONSP) (holds_eqT @ a1i h));
+theorem CHARACTERP_CONSPd (h: $ G -> CHARACTERP a = T $): $ G -> CONSP a = NIL $ = '(NOT_e @ IMPLIES_mp (a1i CHARACTERP_CONSP) (holds_eqT h));
+theorem CHARACTERP_SYMBOLPe (h: $ CHARACTERP a = T $): $ SYMBOLP a = NIL $ = '(trud @ NOT_e @ IMPLIES_mp (a1i CHARACTERP_SYMBOLP) (holds_eqT @ a1i h));
+theorem CHARACTERP_SYMBOLPd (h: $ G -> CHARACTERP a = T $): $ G -> SYMBOLP a = NIL $ = '(NOT_e @ IMPLIES_mp (a1i CHARACTERP_SYMBOLP) (holds_eqT h));
+theorem CHARACTERP_STRINGPe (h: $ CHARACTERP a = T $): $ STRINGP a = NIL $ = '(trud @ NOT_e @ IMPLIES_mp (a1i CHARACTERP_STRINGP) (holds_eqT @ a1i h));
+theorem CHARACTERP_STRINGPd (h: $ G -> CHARACTERP a = T $): $ G -> STRINGP a = NIL $ = '(NOT_e @ IMPLIES_mp (a1i CHARACTERP_STRINGP) (holds_eqT h));
+theorem CHARACTERP_ACL2_NUMBERPe (h: $ CHARACTERP a = T $): $ ACL2_NUMBERP a = NIL $ = '(trud @ NOT_e @ IMPLIES_mp (a1i CHARACTERP_ACL2_NUMBERP) (holds_eqT @ a1i h));
+theorem CHARACTERP_ACL2_NUMBERPd (h: $ G -> CHARACTERP a = T $): $ G -> ACL2_NUMBERP a = NIL $ = '(NOT_e @ IMPLIES_mp (a1i CHARACTERP_ACL2_NUMBERP) (holds_eqT h));
+theorem ACL2_NUMBERP_CONSPe (h: $ ACL2_NUMBERP a = T $): $ CONSP a = NIL $ = '(trud @ NOT_e @ IMPLIES_mp (a1i ACL2_NUMBERP_CONSP) (holds_eqT @ a1i h));
+theorem ACL2_NUMBERP_CONSPd (h: $ G -> ACL2_NUMBERP a = T $): $ G -> CONSP a = NIL $ = '(NOT_e @ IMPLIES_mp (a1i ACL2_NUMBERP_CONSP) (holds_eqT h));
+theorem ACL2_NUMBERP_SYMBOLPe (h: $ ACL2_NUMBERP a = T $): $ SYMBOLP a = NIL $ = '(trud @ NOT_e @ IMPLIES_mp (a1i ACL2_NUMBERP_SYMBOLP) (holds_eqT @ a1i h));
+theorem ACL2_NUMBERP_SYMBOLPd (h: $ G -> ACL2_NUMBERP a = T $): $ G -> SYMBOLP a = NIL $ = '(NOT_e @ IMPLIES_mp (a1i ACL2_NUMBERP_SYMBOLP) (holds_eqT h));
+theorem ACL2_NUMBERP_STRINGPe (h: $ ACL2_NUMBERP a = T $): $ STRINGP a = NIL $ = '(trud @ NOT_e @ IMPLIES_mp (a1i ACL2_NUMBERP_STRINGP) (holds_eqT @ a1i h));
+theorem ACL2_NUMBERP_STRINGPd (h: $ G -> ACL2_NUMBERP a = T $): $ G -> STRINGP a = NIL $ = '(NOT_e @ IMPLIES_mp (a1i ACL2_NUMBERP_STRINGP) (holds_eqT h));
+theorem ACL2_NUMBERP_CHARACTERPe (h: $ ACL2_NUMBERP a = T $): $ CHARACTERP a = NIL $ = '(trud @ NOT_e @ IMPLIES_mp (a1i ACL2_NUMBERP_CHARACTERP) (holds_eqT @ a1i h));
+theorem ACL2_NUMBERP_CHARACTERPd (h: $ G -> ACL2_NUMBERP a = T $): $ G -> CHARACTERP a = NIL $ = '(NOT_e @ IMPLIES_mp (a1i ACL2_NUMBERP_CHARACTERP) (holds_eqT h));
+
+-- Terms with different types are distinct
+theorem ne_CONSP (h1: $ CONSP a = T $) (h2: $ CONSP b = NIL $): $ a != b $ =
+'(mt (eqtr3d (a1i h1) (eqtrd (CONSPeqd id) (a1i h2))) T_ne_NIL);
+theorem ne_SYMBOLP (h1: $ SYMBOLP a = T $) (h2: $ SYMBOLP b = NIL $): $ a != b $ =
+'(mt (eqtr3d (a1i h1) (eqtrd (SYMBOLPeqd id) (a1i h2))) T_ne_NIL);
+theorem ne_STRINGP (h1: $ STRINGP a = T $) (h2: $ STRINGP b = NIL $): $ a != b $ =
+'(mt (eqtr3d (a1i h1) (eqtrd (STRINGPeqd id) (a1i h2))) T_ne_NIL);
+theorem ne_CHARACTERP (h1: $ CHARACTERP a = T $) (h2: $ CHARACTERP b = NIL $): $ a != b $ =
+'(mt (eqtr3d (a1i h1) (eqtrd (CHARACTERPeqd id) (a1i h2))) T_ne_NIL);
+theorem ne_ACL2_NUMBERP (h1: $ ACL2_NUMBERP a = T $) (h2: $ ACL2_NUMBERP b = NIL $): $ a != b $ =
+'(mt (eqtr3d (a1i h1) (eqtrd (ACL2_NUMBERPeqd id) (a1i h2))) T_ne_NIL);

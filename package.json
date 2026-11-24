@@ -1,0 +1,9 @@
+{
+  "name": "cannon-lisp",
+  "private": true,
+  "type": "module",
+  "description": "A Boyer-Moore-style prover whose every event is checked by MM0. No dependencies; the type field makes Node treat src/*.js as ES modules.",
+  "scripts": {
+    "test": "node test/transcript.mjs && node test/lessons.mjs"
+  }
+}

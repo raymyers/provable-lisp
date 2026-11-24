@@ -1,0 +1,82 @@
+
+----------------------------------------------------------------------
+-- Transitivity of < and ACL2-COUNT of nested CAR/CDR
+----------------------------------------------------------------------
+
+--| `(< a b)` is `(< 0 (- b a))` for a number `a`.
+theorem LT_diff (ha: $ G -> holds (ACL2_NUMBERP a) $):
+  $ G -> LT a b = LT 0 (BINARY_PLUS b (UNARY_MINUS a)) $ =
+'(eqtrd (a1i @ EQUAL_i LT_PLUS) @ eqcomd @ eqtrd (a1i LT_neg) @
+  LTeqd (eqtrd (a1i neg_sum) @ eqtrd (BINARY_PLUSeqd eqidd (neg_negd ha)) (a1i PLUS_comme)) eqidd);
+
+theorem sub_chain: $ BINARY_PLUS (BINARY_PLUS c (UNARY_MINUS b)) (BINARY_PLUS b (UNARY_MINUS a)) =
+  BINARY_PLUS c (UNARY_MINUS a) $ =
+'(eqtr PLUS_assoce @ BINARY_PLUSeq eqid @ eqtr (eqcomi PLUS_assoce) @
+  eqtr (BINARY_PLUSeq (eqtr PLUS_comme PLUS_MINUSe) eqid) PLUS_0_neg);
+
+theorem LT_trans (ha: $ G -> holds (ACL2_NUMBERP a) $) (hb: $ G -> holds (ACL2_NUMBERP b) $)
+  (h1: $ G -> holds (LT a b) $) (h2: $ G -> holds (LT b c) $): $ G -> holds (LT a c) $ =
+'(holds_eq (LT_diff ha) @ holds_eq (a1i @ LTeq eqid @ eqcomi sub_chain) @
+  IMPLIES_mp (a1i LT_0_PLUS) @ AND_i (holds_eq (eqcomd @ LT_diff hb) h2) (holds_eq (eqcomd @ LT_diff ha) h1));
+
+--| If `0 <= b < c` then `0 < c`.
+theorem lt0_of_le (hb: $ G -> holds (ACL2_NUMBERP b) $) (h1: $ G -> holds (NOT (LT b 0)) $)
+  (h2: $ G -> holds (LT b c) $): $ G -> holds (LT 0 c) $ =
+'(casesd
+  (exp @ LT_trans (rat_num @ int_rat @ a1i INTEGERP_0) (anwl hb) anr (anwl h2))
+  (exp @ casesd
+    (exp @ holds_eq (LTeqd (eqcomd @ holds_EQUAL anr) eqidd) (anwl @ anwl h2))
+    (exp @ sylc absurd
+      (holds_eq (eqtrd (LTeqd (eqcomd @ neg_negd @ anwl @ anwl hb) eqidd) (a1i @ eqcomi LT_neg))
+        (IF_nmp (IF_nmp (anwl @ anwl @ IMPLIES_mp (a1i LT_trichotomy) hb) anlr) anr))
+      (anwl @ anwl @ NOT_e h1))));
+
+theorem ACL2_COUNT_NIL: $ ACL2_COUNT NIL = 0 $ =
+'(eqtr ACL2_COUNT_def @ eqtr (IF_f CONSP_NIL) @ eqtr (IF_f (SYMBOLP_RATIONALPe SYMBOLP_NILe)) @
+  eqtr (IF_f (SYMBOLP_COMPLEX_RATIONALPe SYMBOLP_NILe)) (IF_f (SYMBOLP_STRINGPe SYMBOLP_NILe)));
+
+--| CAR and CDR do not increase ACL2-COUNT: `(< (acl2-count a) c)` gives `(< (acl2-count (car a)) c)`.
+theorem lt_CAR_trans (h: $ G -> holds (LT (ACL2_COUNT a) c) $): $ G -> holds (LT (ACL2_COUNT (CAR a)) c) $ =
+'(casesd
+  (exp @ LT_trans (holds_eqT @ a1i ACL2_NUMBERP_ACL2_COUNTe) (holds_eqT @ a1i ACL2_NUMBERP_ACL2_COUNTe) (lt_CAR anr) (anwl h))
+  (exp @ holds_eq (LTeqd (eqtrd (ACL2_COUNTeqd (CAR_nconsd (nhd_F anr))) (a1i ACL2_COUNT_NIL)) eqidd)
+    (lt0_of_le (holds_eqT @ a1i ACL2_NUMBERP_ACL2_COUNTe) (a1i ACL2_COUNT_nonneg) (anwl h))));
+theorem lt_CDR_trans (h: $ G -> holds (LT (ACL2_COUNT a) c) $): $ G -> holds (LT (ACL2_COUNT (CDR a)) c) $ =
+'(casesd
+  (exp @ LT_trans (holds_eqT @ a1i ACL2_NUMBERP_ACL2_COUNTe) (holds_eqT @ a1i ACL2_NUMBERP_ACL2_COUNTe) (lt_CDR anr) (anwl h))
+  (exp @ holds_eq (LTeqd (eqtrd (ACL2_COUNTeqd (CDR_nconsd (nhd_F anr))) (a1i ACL2_COUNT_NIL)) eqidd)
+    (lt0_of_le (holds_eqT @ a1i ACL2_NUMBERP_ACL2_COUNTe) (a1i ACL2_COUNT_nonneg) (anwl h))));
+
+----------------------------------------------------------------------
+-- (< a s) for a sum s with a as a summand
+----------------------------------------------------------------------
+
+theorem pos_nonneg (hn: $ G -> holds (ACL2_NUMBERP p) $) (h: $ G -> holds (LT 0 p) $):
+  $ G -> holds (NOT (LT p 0)) $ =
+'(holds_eq (IFeqd (eqtrd (LTeqd (eqcomd @ neg_negd hn) eqidd) (a1i @ eqcomi LT_neg)) eqidd eqidd)
+  (IF_nmp (a1i LT_asym) (NOT_of_hd h)));
+
+theorem pos_plus (hc: $ G -> holds (ACL2_NUMBERP c) $) (h1: $ G -> holds (NOT (LT c 0)) $)
+  (hp: $ G -> holds (ACL2_NUMBERP p) $) (h2: $ G -> holds (LT 0 p) $):
+  $ G -> holds (LT 0 (BINARY_PLUS c p)) $ =
+'(casesd
+  (exp @ IMPLIES_mp (a1i LT_0_PLUS) (AND_i anr (anwl h2)))
+  (exp @ casesd
+    (exp @ holds_eq (LTeqd eqidd @ eqtrd (BINARY_PLUSeqd (holds_EQUAL anr) eqidd) @
+      eqtrd (a1i PLUS_0e) (FIX_num @ anwl @ anwl hp)) (anwl @ anwl h2))
+    (exp @ sylc absurd
+      (holds_eq (eqtrd (LTeqd (eqcomd @ neg_negd @ anwl @ anwl hc) eqidd) (a1i @ eqcomi LT_neg))
+        (IF_nmp (IF_nmp (anwl @ anwl @ IMPLIES_mp (a1i LT_trichotomy) hc) anlr) anr))
+      (anwl @ anwl @ NOT_e h1))));
+
+--| `(< a (+ a r))` and `(< a (+ r a))` when `(< 0 r)`.
+theorem lt_plus_self (h: $ G -> holds (LT 0 r) $): $ G -> holds (LT a (BINARY_PLUS a r)) $ =
+'(holds_eq (a1i @ eqtr (LTeq eqid PLUS_comme) LT_shift) h);
+theorem lt_plus_self2 (h: $ G -> holds (LT 0 r) $): $ G -> holds (LT a (BINARY_PLUS r a)) $ =
+'(holds_eq (a1i LT_shift) h);
+
+--| `(< a s)` and `0 <= c` give `(< a (+ c s))`.
+theorem lt_plus_mono (ha: $ G -> holds (ACL2_NUMBERP a) $) (hc: $ G -> holds (ACL2_NUMBERP c) $)
+  (h1: $ G -> holds (NOT (LT c 0)) $) (h2: $ G -> holds (LT a s) $): $ G -> holds (LT a (BINARY_PLUS c s)) $ =
+'(holds_eq (eqtrd (LT_diff ha) (a1i @ LTeq eqid PLUS_assoce))
+  (pos_plus hc h1 (a1i ACL2_NUMBERP_PLUS) (holds_eq (eqcomd @ LT_diff ha) h2)));

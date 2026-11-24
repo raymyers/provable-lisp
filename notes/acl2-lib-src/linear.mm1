@@ -1,0 +1,107 @@
+----------------------------------------------------------------------
+-- Linear arithmetic: normalisation of sums and Farkas combinations
+----------------------------------------------------------------------
+
+theorem neg_0: $ UNARY_MINUS 0 = 0 $ = '(eqtr (eqcomi PLUS_0_neg) PLUS_MINUSe);
+
+--| `(- (- a))` is `(fix a)`, for any `a`.
+theorem neg_neg_fix: $ UNARY_MINUS (UNARY_MINUS a) = FIX a $ =
+'(cases (eqtrd (neg_negd id) (eqcomd @ FIX_num id))
+  (eqtrd (UNARY_MINUSeqd @ eqtrd (a1i @ EQUAL_i MINUS_completion) (IF_nhd id))
+    (eqtrd (a1i neg_0) (eqcomd @ IF_nhd id))));
+
+--| `(+ (fix a) b)` is `(+ a b)`, for any `a`.
+theorem PLUS_FIXl: $ BINARY_PLUS (FIX a) b = BINARY_PLUS a b $ =
+'(cases (BINARY_PLUSeqd (FIX_num id) eqidd)
+  (eqtrd (BINARY_PLUSeqd (IF_nhd id) eqidd) @ eqtrd (a1i PLUS_0e) @
+    eqcomd @ eqtrd (a1i @ EQUAL_i PLUS_completion) (IF_nhd id)));
+
+theorem LT_FIXl: $ LT (FIX a) b = LT a b $ =
+'(eqtr (EQUAL_i LT_PLUS) @ eqtr (LTeq PLUS_FIXl eqid) (eqcomi @ EQUAL_i LT_PLUS));
+
+--| `(< 0 (- a))` is `(< a 0)`, for any `a`.
+theorem lin_negpos: $ LT 0 (UNARY_MINUS a) = LT a 0 $ = '(eqtr LT_neg @ eqtr (LTeq neg_neg_fix eqid) LT_FIXl);
+
+theorem PLUS_swap: $ BINARY_PLUS a (BINARY_PLUS b c) = BINARY_PLUS b (BINARY_PLUS a c) $ =
+'(eqtr (eqcomi PLUS_assoce) @ eqtr (BINARY_PLUSeq PLUS_comme eqid) PLUS_assoce);
+
+--| Cancelling `a` against `(- a)`, before the rest `n` of a normal form (a number).
+theorem lin_cancel (h: $ holds (ACL2_NUMBERP n) $):
+  $ BINARY_PLUS a (BINARY_PLUS (UNARY_MINUS a) n) = n $ =
+'(eqtr (eqcomi PLUS_assoce) @ eqtr (BINARY_PLUSeq PLUS_MINUSe eqid) @ eqtr PLUS_0e (trud @ FIX_num @ a1i h));
+theorem lin_cancel2 (h: $ holds (ACL2_NUMBERP n) $):
+  $ BINARY_PLUS (UNARY_MINUS a) (BINARY_PLUS a n) = n $ =
+'(eqtr (eqcomi PLUS_assoce) @ eqtr (BINARY_PLUSeq (eqtr PLUS_comme PLUS_MINUSe) eqid) @ eqtr PLUS_0e (trud @ FIX_num @ a1i h));
+theorem lin_zero (h: $ holds (ACL2_NUMBERP n) $): $ BINARY_PLUS 0 n = n $ = '(eqtr PLUS_0e (trud @ FIX_num @ a1i h));
+theorem num_0: $ holds (ACL2_NUMBERP 0) $ = '(trud @ rat_num @ int_rat @ a1i INTEGERP_0);
+
+--| `(< x y)` is `(< n 0)` for `n` the normal form of `(+ (+ x (- y)) 0)`.
+theorem lin_ltn (h: $ BINARY_PLUS (BINARY_PLUS x (UNARY_MINUS y)) 0 = n $): $ LT n 0 = LT x y $ =
+'(eqtr (LTeq (eqcomi h) eqid) @ eqtr (LTeq PLUS_0re eqid) @ eqtr LT_FIXl (eqcomi @ EQUAL_i LT_PLUS));
+theorem lin_s (h1: $ BINARY_PLUS (BINARY_PLUS x (UNARY_MINUS y)) 0 = n $) (h2: $ G -> holds (LT x y) $):
+  $ G -> holds (LT n 0) $ = '(holds_eq (a1i @ lin_ltn h1) h2);
+theorem lin_w (h1: $ BINARY_PLUS (BINARY_PLUS x (UNARY_MINUS y)) 0 = n $) (h2: $ G -> holds (NOT (LT x y)) $):
+  $ G -> holds (NOT (LT n 0)) $ = '(holds_eq (a1i @ IFeq (lin_ltn h1) eqid eqid) h2);
+theorem lin_eq (h1: $ BINARY_PLUS (BINARY_PLUS x (UNARY_MINUS y)) 0 = n $) (h2: $ G -> x = y $):
+  $ G -> holds (NOT (LT n 0)) $ = '(NOT_holds @ eqtrd (a1i @ lin_ltn h1) @ eqtrd (LTeqd h2 eqidd) (a1i LT_self));
+theorem lin_one: $ G -> holds (LT (BINARY_PLUS (UNARY_MINUS 1) 0) 0) $ =
+'(holds_eq (a1i @ eqtr (LTeq PLUS_0re eqid) @ eqtr LT_FIXl @ eqcomi LT_neg) (a1i LT_0_1));
+
+--| Adding two negative numbers; a negative and a non-positive one.
+theorem lin_ss (h1: $ G -> holds (LT a 0) $) (h2: $ G -> holds (LT b 0) $): $ G -> holds (LT (BINARY_PLUS a b) 0) $ =
+'(holds_eq (a1i @ eqtr (eqcomi lin_negpos) (LTeq eqid neg_sum))
+  (IMPLIES_mp (a1i LT_0_PLUS) (AND_i (holds_eq (a1i lin_negpos) h1) (holds_eq (a1i lin_negpos) h2))));
+theorem lin_sw (hb: $ G -> holds (ACL2_NUMBERP b) $) (h1: $ G -> holds (LT a 0) $) (h2: $ G -> holds (NOT (LT 0 b)) $):
+  $ G -> holds (LT (BINARY_PLUS a b) 0) $ =
+'(casesd
+  (exp @ sylc absurd (anwl @ NOT_hd h2) anr)
+  (exp @ casesd
+    (exp @ holds_eq (eqtrd (LTeqd (eqtrd (BINARY_PLUSeqd eqidd (holds_EQUAL anr)) (a1i PLUS_0re)) eqidd) (a1i LT_FIXl))
+      (anwl @ anwl h1))
+    (exp @ lin_ss (anwl @ anwl h1) @ holds_eq (a1i @ eqcomi lin_negpos)
+      (IF_nmp (IF_nmp (anwl @ anwl @ IMPLIES_mp (a1i LT_trichotomy) hb) anlr) anr))));
+--| `(< a 0)` and `(<= 0 b)` give `(< (+ a (- b)) 0)`.
+theorem lin_sn (h1: $ G -> holds (LT a 0) $) (h2: $ G -> holds (NOT (LT b 0)) $):
+  $ G -> holds (LT (BINARY_PLUS a (UNARY_MINUS b)) 0) $ =
+'(lin_sw (a1i ACL2_NUMBERP_MINUS) h1 (holds_eq (a1i @ IFeq lin_negpos eqid eqid) h2));
+
+--| A combination that normalises to 0 is a contradiction.
+theorem lin_close (h1: $ BINARY_PLUS a 0 = 0 $) (h2: $ G -> holds (LT a 0) $): $ G -> holds (LT 0 0) $ =
+'(holds_eq (a1i @ eqtr (LTeq (eqcomi h1) eqid) @ eqtr (LTeq PLUS_0re eqid) LT_FIXl) h2);
+theorem lin_contra (h: $ G /\ ~holds p -> holds (LT 0 0) $): $ G -> holds p $ =
+'(casesd (a1i id) (exp @ sylc absurd (NOT_hd @ a1i LT_irrefl_0) h));
+theorem nhd_NOT (h: $ G -> ~holds a $): $ G -> holds (NOT a) $ = '(holds_eqT (IF_nhd h));
+
+----------------------------------------------------------------------
+-- Equalities of sums and products
+----------------------------------------------------------------------
+
+theorem STAR_comme: $ BINARY_STAR a b = BINARY_STAR b a $ = '(EQUAL_i STAR_comm);
+theorem STAR_assoce: $ BINARY_STAR (BINARY_STAR a b) c = BINARY_STAR a (BINARY_STAR b c) $ = '(EQUAL_i STAR_assoc);
+theorem STAR_swap: $ BINARY_STAR a (BINARY_STAR b c) = BINARY_STAR b (BINARY_STAR a c) $ =
+'(eqtr (eqcomi STAR_assoce) @ eqtr (BINARY_STAReq STAR_comme eqid) STAR_assoce);
+--| Two numbers with the same normal form are equal.
+theorem lin_eqv (h1: $ BINARY_PLUS x 0 = n $) (h2: $ BINARY_PLUS y 0 = n $)
+  (hx: $ G -> holds (ACL2_NUMBERP x) $) (hy: $ G -> holds (ACL2_NUMBERP y) $): $ G -> x = y $ =
+'(eqtrd (eqcomd @ FIX_num hx) @ eqtrd (a1i @ eqtr (eqcomi PLUS_0re) @ eqtr h1 (eqcomi h2)) @
+  eqtrd (a1i PLUS_0re) (FIX_num hy));
+
+--| Type implications, backwards: a non-number is not rational, and so on.
+theorem nint_of_nrat (h: $ G -> ~holds (RATIONALP a) $): $ G -> ~holds (INTEGERP a) $ = '(syl (con3 @ int_rat id) h);
+theorem nrat_of_nnum (h: $ G -> ~holds (ACL2_NUMBERP a) $): $ G -> ~holds (RATIONALP a) $ = '(syl (con3 @ rat_num id) h);
+theorem ncrp_of_nnum (h: $ G -> ~holds (ACL2_NUMBERP a) $): $ G -> ~holds (COMPLEX_RATIONALP a) $ = '(syl (con3 @ crp_num id) h);
+
+theorem EQUAL_symm: $ EQUAL a b = EQUAL b a $ =
+'(cases (eqtrd (syl EQUAL_t id) (eqcomd @ syl EQUAL_t eqcom))
+  (eqtrd (syl EQUAL_f id) (eqcomd @ syl EQUAL_f @ con3 eqcom)));
+
+--| `(< a b)` gives `(equal a b) = nil`.
+theorem lin_neq (h: $ G -> holds (LT a b) $): $ G -> EQUAL a b = NIL $ =
+'(syl EQUAL_f @ syl (con2 @ syl notnot1 @ eqtrd (LTeqd id eqidd) (a1i LT_self)) h);
+
+--| Facts `~holds (IF a b c)` with a true branch: they decide the test.
+theorem nhd_eq (h1: $ G -> a = b $) (h2: $ G -> ~holds a $): $ G -> ~holds b $ = '(mpbid (noteqd @ holdseqd h1) h2);
+theorem IF_nh_c (hc: $ holds c $) (h: $ G -> ~holds (IF a b c) $): $ G -> holds a $ =
+'(casesd (exp anr) (exp @ sylc absurd (anwl h) (holds_eq (IF_nhd anr) (a1i hc))));
+theorem IF_nh_b (hb: $ holds b $) (h: $ G -> ~holds (IF a b c) $): $ G -> ~holds a $ =
+'(casesd (exp @ sylc absurd (anwl h) (holds_eq (IF_hd anr) (a1i hb))) (exp anr));

@@ -1,0 +1,180 @@
+
+----------------------------------------------------------------------
+-- Arithmetic: enough of the field axioms to show that ACL2-COUNT
+-- decreases on CAR and CDR.
+----------------------------------------------------------------------
+
+theorem PLUS_comme: $ BINARY_PLUS a b = BINARY_PLUS b a $ = '(EQUAL_i PLUS_comm);
+theorem PLUS_assoce: $ BINARY_PLUS (BINARY_PLUS a b) c = BINARY_PLUS a (BINARY_PLUS b c) $ =
+'(EQUAL_i PLUS_assoc);
+theorem PLUS_0e: $ BINARY_PLUS 0 a = FIX a $ = '(EQUAL_i PLUS_0);
+theorem PLUS_MINUSe: $ BINARY_PLUS a (UNARY_MINUS a) = 0 $ = '(EQUAL_i PLUS_MINUS);
+theorem FIX_num (h: $ G -> holds (ACL2_NUMBERP a) $): $ G -> FIX a = a $ = '(IF_hd h);
+theorem PLUS_0_neg: $ BINARY_PLUS 0 (UNARY_MINUS a) = UNARY_MINUS a $ =
+'(eqtr PLUS_0e @ trud @ FIX_num @ a1i ACL2_NUMBERP_MINUS);
+
+--| Inverses are unique: if `x + y = 0` (and `y` is a number) then `-x = y`.
+theorem inv_uniq (hy: $ G -> holds (ACL2_NUMBERP y) $) (h: $ G -> BINARY_PLUS x y = 0 $):
+  $ G -> UNARY_MINUS x = y $ =
+'(eqtrd (a1i @ eqcomi PLUS_0_neg) @ eqtrd (a1i PLUS_comme) @
+  eqtrd (BINARY_PLUSeqd eqidd (eqcomd h)) @ eqtrd (a1i @ eqcomi PLUS_assoce) @
+  eqtrd (a1i @ BINARY_PLUSeq PLUS_comme eqid) @ eqtrd (a1i @ BINARY_PLUSeq PLUS_MINUSe eqid) @
+  eqtrd (a1i PLUS_0e) (FIX_num hy));
+
+theorem neg_sum: $ UNARY_MINUS (BINARY_PLUS p d) = BINARY_PLUS (UNARY_MINUS p) (UNARY_MINUS d) $ =
+'(trud @ inv_uniq (a1i ACL2_NUMBERP_PLUS) @ a1i @
+  eqtr PLUS_assoce @ eqtr (BINARY_PLUSeq eqid @
+    eqtr (BINARY_PLUSeq eqid PLUS_comme) @ eqtr (eqcomi PLUS_assoce) @
+    eqtr (BINARY_PLUSeq PLUS_MINUSe eqid) PLUS_0_neg) PLUS_MINUSe);
+
+theorem sub_self: $ BINARY_PLUS d (UNARY_MINUS (BINARY_PLUS p d)) = UNARY_MINUS p $ =
+'(eqtr (BINARY_PLUSeq eqid neg_sum) @ eqtr (BINARY_PLUSeq eqid PLUS_comme) @
+  eqtr (eqcomi PLUS_assoce) @ eqtr (BINARY_PLUSeq PLUS_MINUSe eqid) PLUS_0_neg);
+
+theorem neg_negd (h: $ G -> holds (ACL2_NUMBERP a) $): $ G -> UNARY_MINUS (UNARY_MINUS a) = a $ =
+'(inv_uniq h @ a1i @ eqtr PLUS_comme PLUS_MINUSe);
+
+--| `(< 0 p)` is `(< (- p) 0)`.
+theorem LT_neg: $ LT 0 p = LT (UNARY_MINUS p) 0 $ = '(eqtr (EQUAL_i LT_PLUS) (LTeq PLUS_0_neg eqid));
+--| `(< d (+ p d))` is `(< 0 p)`.
+theorem LT_shift: $ LT d (BINARY_PLUS p d) = LT 0 p $ =
+'(eqtr (EQUAL_i LT_PLUS) @ eqtr (LTeq sub_self eqid) (eqcomi LT_neg));
+
+theorem ONE_PLUS_0: $ BINARY_PLUS 1 0 = 1 $ =
+'(eqtr PLUS_comme @ eqtr PLUS_0e @ trud @ FIX_num @ rat_num @ int_rat @ a1i INTEGERP_1);
+
+--| A natural number plus one is positive.
+theorem pos_succ (h1: $ G -> holds (INTEGERP a) $) (h2: $ G -> holds (NOT (LT a 0)) $):
+  $ G -> holds (LT 0 (BINARY_PLUS 1 a)) $ =
+'(casesd
+  (exp @ IMPLIES_mp (a1i LT_0_PLUS) (AND_i (a1i LT_0_1) anr))
+  (exp @ casesd
+    (exp @ holds_eq (LTeqd eqidd @ eqtrd (BINARY_PLUSeqd eqidd (holds_EQUAL anr)) (a1i ONE_PLUS_0)) (a1i LT_0_1))
+    (exp @ sylc absurd
+      (holds_eq (eqtrd (LTeqd (eqcomd @ neg_negd @ anwl @ anwl @ rat_num @ int_rat h1) eqidd) (a1i @ eqcomi LT_neg))
+        (IF_nmp (IF_nmp (anwl @ anwl @ IMPLIES_mp (a1i LT_trichotomy) (rat_num @ int_rat h1)) anlr) anr))
+      (anwl @ anwl @ NOT_e h2))));
+
+----------------------------------------------------------------------
+-- ACL2-COUNT as a measure
+----------------------------------------------------------------------
+
+theorem cnt_rat: $ holds (RATIONALP (ACL2_COUNT a)) $ = '(trud @ int_rat @ a1i INTEGERP_ACL2_COUNT);
+theorem CONSP_ACL2_COUNT: $ CONSP (ACL2_COUNT a) = NIL $ = '(trud @ num_ncons @ rat_num @ a1i cnt_rat);
+theorem RATIONALP_ACL2_COUNTe: $ RATIONALP (ACL2_COUNT a) = T $ = '(trud @ hd_bool RATIONALP_bool @ a1i cnt_rat);
+theorem INTEGERP_ACL2_COUNTe: $ INTEGERP (ACL2_COUNT a) = T $ =
+'(trud @ hd_bool INTEGERP_bool @ a1i INTEGERP_ACL2_COUNT);
+theorem ACL2_NUMBERP_ACL2_COUNTe: $ ACL2_NUMBERP (ACL2_COUNT a) = T $ =
+'(trud @ hd_bool ACL2_NUMBERP_bool @ rat_num @ a1i cnt_rat);
+
+--| Every `ACL2-COUNT` is an ordinal.
+theorem E0_ORDINALP_ACL2_COUNTe: $ E0_ORDINALP (ACL2_COUNT a) = T $ =
+'(eqtr E0_ORDINALP_def @ eqtr (IF_f CONSP_ACL2_COUNT) @ eqtr (IF_t INTEGERP_ACL2_COUNT) @
+  IF_f @ trud @ NOT_e @ a1i ACL2_COUNT_nonneg);
+theorem ORDINALP_COUNT: $ holds (E0_ORDINALP (ACL2_COUNT a)) $ = '(trud @ holds_eqT @ a1i E0_ORDINALP_ACL2_COUNTe);
+
+--| `E0-ORD-<` on numbers is `<`.
+theorem E0_ORD_LT_nc (h1: $ G -> CONSP a = NIL $) (h2: $ G -> CONSP b = NIL $)
+  (h3: $ G -> holds (RATIONALP a) $) (h4: $ G -> holds (RATIONALP b) $):
+  $ G -> E0_ORD_LT a b = LT a b $ =
+'(eqtrd (a1i E0_ORD_LT_def) @ eqtrd (syl IF_f h1) @ eqtrd (syl IF_f h2) @ LTeqd (IF_hd h3) (IF_hd h4));
+theorem E0_ORD_LT_COUNT: $ E0_ORD_LT (ACL2_COUNT a) (ACL2_COUNT b) = LT (ACL2_COUNT a) (ACL2_COUNT b) $ =
+'(trud @ E0_ORD_LT_nc (a1i CONSP_ACL2_COUNT) (a1i CONSP_ACL2_COUNT) (a1i cnt_rat) (a1i cnt_rat));
+
+--| `ACL2-COUNT` decreases on `CAR` and `CDR` of a cons.
+theorem lt_CDR (h: $ G -> holds (CONSP a) $): $ G -> holds (LT (ACL2_COUNT (CDR a)) (ACL2_COUNT a)) $ =
+'(holds_eq
+  (eqtrd (LTeqd eqidd @ eqtrd (eqtrd (a1i ACL2_COUNT_def) (IF_hd h)) (a1i @ eqcomi PLUS_assoce)) (a1i LT_shift))
+  (a1i @ trud @ pos_succ (a1i INTEGERP_ACL2_COUNT) (a1i ACL2_COUNT_nonneg)));
+theorem lt_CAR (h: $ G -> holds (CONSP a) $): $ G -> holds (LT (ACL2_COUNT (CAR a)) (ACL2_COUNT a)) $ =
+'(holds_eq
+  (eqtrd (LTeqd eqidd @ eqtrd (eqtrd (a1i ACL2_COUNT_def) (IF_hd h))
+    (a1i @ eqtr (BINARY_PLUSeq eqid PLUS_comme) (eqcomi PLUS_assoce))) (a1i LT_shift))
+  (a1i @ trud @ pos_succ (a1i INTEGERP_ACL2_COUNT) (a1i ACL2_COUNT_nonneg)));
+
+theorem ord_lt_count (h1: $ G -> m @ t = ACL2_COUNT a $) (h2: $ G -> m @ x = ACL2_COUNT b $)
+  (h3: $ G -> holds (LT (ACL2_COUNT a) (ACL2_COUNT b)) $): $ G -> holds (E0_ORD_LT (m @ t) (m @ x)) $ =
+'(mpbird (holdseqd @ eqtrd (E0_ORD_LTeqd h1 h2) (a1i E0_ORD_LT_COUNT)) h3);
+
+----------------------------------------------------------------------
+-- Recursion and induction
+----------------------------------------------------------------------
+
+--| One recursive call in a DEFUN body: instantiate the recursion hypothesis of
+--| `wfrec_eq` at the argument `t` of the call.
+theorem rec_inst {y: obj} (g R m: fun) (x t: obj):
+  $ A. y (g @ y = IF (E0_ORD_LT (m @ y) (m @ x)) (R @ y) NIL) ->
+    g @ t = IF (E0_ORD_LT (m @ t) (m @ x)) (R @ t) NIL $ =
+'(eale @ eqeqd (appeq2d id) @ IFeqd (E0_ORD_LTeqd (appeq2d id) eqidd) (appeq2d id) eqidd);
+
+--| Instantiate the equation of a recursive function at a term.
+theorem inst_fn {x: obj} (R: fun) (c: obj x) (t d: obj)
+  (h: $ R @ x = c $) (e: $ x = t -> c = d $): $ R @ t = d $ =
+'(eale (eqeqd (appeq2d id) e) (ax_gen h));
+
+theorem ealei (a: obj) (b: wff x) (c: wff) (h: $ A. x b $) (e: $ x = a -> (b <-> c) $): $ c $ =
+'(eale e h);
+
+--| Transfinite induction on ordinals, with the substitution given by an equality.
+theorem ord_ind2 {x y: obj} (px: wff x) (py: wff y) (hy: $ x = y -> (px <-> py) $)
+  (h: $ holds (E0_ORDINALP x) -> A. y (holds (E0_ORDINALP y) -> holds (E0_ORD_LT y x) -> py) -> px $):
+  $ holds (E0_ORDINALP x) -> px $ =
+'(ord_ind @ syl5bi (aleqi @ imeq2i @ imeq2i @ sbe hy) h);
+
+theorem count_ind_lem {x y z w: obj} (px: wff x) (py: wff y)
+  (hy: $ x = y -> (px <-> py) $)
+  (h: $ A. y (holds (LT (ACL2_COUNT y) (ACL2_COUNT x)) -> py) -> px $):
+  $ holds (E0_ORDINALP z) -> A. x (ACL2_COUNT x = z -> px) $ =
+'(!! ord_ind2 z w (aleqd @ imeq1d @ eqeq2d id) @ a1i @
+  ialdh (nfal @ nfim nfv @ nfim nfv nfal1) @ exp @ syl h @ iald @ exp @
+  syl (mpi eqid @ eale @ imeqd (eqeq1d @ ACL2_COUNTeqd id) hy) @
+  mpd (mpbird (holdseqd @ eqtrd (E0_ORD_LTeqd eqidd @ eqcomd anlr) (a1i E0_ORD_LT_COUNT)) anr) @
+  mpd (a1i ORDINALP_COUNT) @
+  rsyl anll @ eale @ imeqd (holdseqd @ E0_ORDINALPeqd id) @
+    imeqd (holdseqd @ E0_ORD_LTeqd id eqidd) @ aleqd @ imeq1d @ eqeq2d id);
+
+--| Induction on `ACL2-COUNT`: to prove `p(x)`, one may assume `p(y)` for every
+--| `y` with `(< (ACL2-COUNT y) (ACL2-COUNT x))`.
+theorem count_ind {x y: obj} (a: obj) (px: wff x) (py: wff y) (pa: wff)
+  (ha: $ x = a -> (px <-> pa) $)
+  (hy: $ x = y -> (px <-> py) $)
+  (h: $ A. y (holds (LT (ACL2_COUNT y) (ACL2_COUNT x)) -> py) -> px $):
+  $ pa $ =
+'(ax_mp (eale (imeqd (eqeq1d @ ACL2_COUNTeqd id) ha)
+  (ax_mp (!! eale z (imeqd (holdseqd @ E0_ORDINALPeqd id) @ aleqd @ imeq1d @ eqeq2d id)
+    (ax_gen @ !! count_ind_lem x y z w hy h)) ORDINALP_COUNT)) eqid);
+
+theorem meas_ind_lem {x y z w: obj} (m: fun) (px: wff x) (py: wff y)
+  (hm: $ holds (E0_ORDINALP (m @ x)) $)
+  (hy: $ x = y -> (px <-> py) $)
+  (h: $ A. y (holds (E0_ORD_LT (m @ y) (m @ x)) -> py) -> px $):
+  $ holds (E0_ORDINALP z) -> A. x (m @ x = z -> px) $ =
+'(!! ord_ind2 z w (aleqd @ imeq1d @ eqeq2d id) @ a1i @
+  ialdh (nfal @ nfim nfv @ nfim nfv nfal1) @ exp @ syl h @ iald @ exp @
+  syl (mpi eqid @ eale @ imeqd (eqeq1d @ appeq2d id) hy) @
+  mpd (mpbird (holdseqd @ E0_ORD_LTeqd eqidd @ eqcomd anlr) anr) @
+  mpd (a1i @ eale (holdseqd @ E0_ORDINALPeqd @ appeq2d id) (ax_gen hm)) @
+  rsyl anll @ eale @ imeqd (holdseqd @ E0_ORDINALPeqd id) @
+    imeqd (holdseqd @ E0_ORD_LTeqd id eqidd) @ aleqd @ imeq1d @ eqeq2d id);
+
+--| Induction on an arbitrary ordinal measure `m`.
+theorem meas_ind {x y: obj} (m: fun) (a: obj) (px: wff x) (py: wff y) (pa: wff)
+  (hm: $ holds (E0_ORDINALP (m @ x)) $)
+  (ha: $ x = a -> (px <-> pa) $)
+  (hy: $ x = y -> (px <-> py) $)
+  (h: $ A. y (holds (E0_ORD_LT (m @ y) (m @ x)) -> py) -> px $):
+  $ pa $ =
+'(ax_mp (eale (imeqd (eqeq1d @ appeq2d id) ha)
+  (ax_mp (!! eale z (imeqd (holdseqd @ E0_ORDINALPeqd id) @ aleqd @ imeq1d @ eqeq2d id)
+    (ax_gen @ !! meas_ind_lem x y z w hm hy h))
+    (eale (holdseqd @ E0_ORDINALPeqd @ appeq2d id) (ax_gen hm)))) eqid);
+
+----------------------------------------------------------------------
+-- Rewrite rules for the simplifier
+----------------------------------------------------------------------
+
+theorem PLUS_0re: $ BINARY_PLUS a 0 = FIX a $ = '(eqtr PLUS_comme PLUS_0e);
+--| `LEN` always returns a number (both branches of its definition do).
+theorem ACL2_NUMBERP_LENe: $ ACL2_NUMBERP (LEN a) = T $ =
+'(cases (eqtrd (ACL2_NUMBERPeqd @ eqtrd (a1i LEN_def) (IF_hd id)) (a1i ACL2_NUMBERP_PLUSe))
+        (eqtrd (ACL2_NUMBERPeqd @ eqtrd (a1i LEN_def) (IF_nhd id)) (a1i ACL2_NUMBERP_0e)));

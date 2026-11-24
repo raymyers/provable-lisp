@@ -1,0 +1,38 @@
+
+----------------------------------------------------------------------
+-- Basic lemmas
+----------------------------------------------------------------------
+
+theorem holds_T: $ holds T $ = 'T_ne_NIL;
+theorem holds_eqT (h: $ G -> a = T $): $ G -> holds a $ = '(mpbiri T_ne_NIL (neeq1d h));
+theorem holds_eq (h1: $ G -> a = b $) (h2: $ G -> holds b $): $ G -> holds a $ =
+'(mpbird (neeq1d h1) h2);
+theorem IF_hd (h: $ G -> holds a $): $ G -> IF a b c = b $ = '(syl IF_t h);
+theorem IF_nhd (h: $ G -> ~holds a $): $ G -> IF a b c = c $ = '(syl IF_f (syl dne h));
+
+--| `(EQUAL X Y)` holds exactly when `X = Y`.
+theorem holds_EQUAL: $ holds (EQUAL a b) <-> a = b $ = '(ibii (con1 EQUAL_f) (holds_eqT EQUAL_t));
+theorem EQUAL_e (h: $ G -> holds (EQUAL a b) $): $ G -> a = b $ = '(sylib holds_EQUAL h);
+theorem EQUAL_i (h: $ holds (EQUAL a b) $): $ a = b $ = '(mpbi holds_EQUAL h);
+
+--| Modus ponens for `IMPLIES`.
+theorem IMPLIES_mp (h1: $ G -> holds (IMPLIES p q) $) (h2: $ G -> holds p $): $ G -> holds q $ =
+'(casesd (a1i id) (exp @ sylc absurd (anwl h1) (eqtrd (IF_hd (anwl h2)) (IF_nhd anr))));
+
+--| `(NOT A)` holds exactly when `A` is `NIL`.
+theorem NOT_e (h: $ G -> holds (NOT a) $): $ G -> a = NIL $ =
+'(casesd (exp @ sylc absurd (anwl h) (IF_hd anr)) (exp @ syl dne anr));
+theorem NOT_i (h: $ G -> a = NIL $): $ G -> holds (NOT a) $ = '(holds_eqT (syl IF_f h));
+
+--| `NIL` is a symbol: `'NIL` is `(INTERN-IN-PACKAGE-OF-SYMBOL "NIL" 'LISP::WITNESS)` (Axiom 59).
+theorem SYMBOLP_NIL: $ holds (SYMBOLP NIL) $ =
+'(trud @ holds_eq (SYMBOLPeqd @ a1i @ EQUAL_i NIL_intern) (a1i SYMBOLP_INTERN));
+--| `NIL` is not a cons.
+theorem CONSP_NIL: $ CONSP NIL = NIL $ =
+'(trud @ NOT_e @ IMPLIES_mp (a1i SYMBOLP_CONSP) (a1i SYMBOLP_NIL));
+--| `(CAR NIL) = NIL`, by the completion axiom for `CAR` (Axiom 76).
+theorem CAR_NIL: $ holds (EQUAL (CAR NIL) NIL) $ =
+'(trud @ holds_eqT @ syl EQUAL_t @ eqtrd (a1i @ EQUAL_i CAR_completion) (syl IF_f @ a1i CONSP_NIL));
+--| `(CDR NIL) = NIL`.
+theorem CDR_NIL: $ holds (EQUAL (CDR NIL) NIL) $ =
+'(trud @ holds_eqT @ syl EQUAL_t @ eqtrd (a1i @ EQUAL_i CDR_completion) (syl IF_f @ a1i CONSP_NIL));

@@ -1,0 +1,34 @@
+
+theorem NOT_of_hd (h: $ G -> holds a $): $ G -> ~holds (NOT a) $ = '(syl notnot1 (IF_hd h));
+theorem LT_0_0e: $ LT 0 0 = NIL $ = '(trud @ NOT_e @ a1i LT_irrefl_0);
+theorem LT_0_ONEe: $ LT 0 1 = T $ = '(trud @ hd_bool LT_bool @ a1i LT_0_1);
+theorem rat_of_int (h: $ INTEGERP a = T $): $ RATIONALP a = T $ =
+'(trud @ hd_bool RATIONALP_bool @ int_rat @ holds_eqT @ a1i h);
+theorem crp_of_rat (h: $ RATIONALP a = T $): $ COMPLEX_RATIONALP a = NIL $ =
+'(trud @ NOT_e @ IMPLIES_mp (a1i RATIONALP_COMPLEX_RATIONALP) (holds_eqT @ a1i h));
+
+-- natural numerals: '(n+1) is (+ 1 'n)
+theorem INTEGERP_succe (h: $ INTEGERP a = T $): $ INTEGERP (BINARY_PLUS 1 a) = T $ =
+'(trud @ hd_bool INTEGERP_bool @ holds_eq (a1i @ INTEGERPeq PLUS_comme) @
+  IMPLIES_mp (a1i INTEGERP_PLUS_1) (holds_eqT @ a1i h));
+theorem LT_0_succ (h1: $ INTEGERP a = T $) (h2: $ LT a 0 = NIL $): $ LT 0 (BINARY_PLUS 1 a) = T $ =
+'(trud @ hd_bool LT_bool @ pos_succ (holds_eqT @ a1i h1) (NOT_holds @ a1i h2));
+theorem nat_succ (h1: $ INTEGERP a = T $) (h2: $ LT a 0 = NIL $): $ LT (BINARY_PLUS 1 a) 0 = NIL $ =
+'(eqtr (eqtr (LTeq (eqcomi @ trud @ neg_negd @ a1i ACL2_NUMBERP_PLUS) eqid) (eqcomi LT_neg))
+  (trud @ NOT_e @ IF_nmp (a1i LT_asym) (NOT_of_hd @ holds_eqT @ a1i @ LT_0_succ h1 h2)));
+theorem LT_ONE_0: $ LT 1 0 = NIL $ = '(eqtr (LTeq (eqcomi ONE_PLUS_0) eqid) (nat_succ INTEGERP_0e LT_0_0e));
+theorem ZERO_ne_succ (h1: $ INTEGERP a = T $) (h2: $ LT a 0 = NIL $): $ 0 != BINARY_PLUS 1 a $ =
+'(mt (eqtrd (LTeqd eqidd (eqcomd id)) (a1i LT_0_0e)) (mpbir (neeq1 @ LT_0_succ h1 h2) T_ne_NIL));
+
+-- negative numerals: '-n is (- 'n)
+theorem INTEGERP_m1e: $ INTEGERP (UNARY_MINUS 1) = T $ =
+'(trud @ hd_bool INTEGERP_bool @ holds_eq (a1i @ INTEGERPeq @ eqcomi PLUS_0_neg) @
+  IMPLIES_mp (a1i INTEGERP_PLUS_m1) (a1i INTEGERP_0));
+theorem INTEGERP_neg_succe (h: $ INTEGERP (UNARY_MINUS a) = T $): $ INTEGERP (UNARY_MINUS (BINARY_PLUS 1 a)) = T $ =
+'(trud @ hd_bool INTEGERP_bool @ holds_eq (a1i @ INTEGERPeq @ eqtr neg_sum PLUS_comme) @
+  IMPLIES_mp (a1i INTEGERP_PLUS_m1) (holds_eqT @ a1i h));
+theorem LT_neg_0e (h: $ LT 0 a = T $): $ LT (UNARY_MINUS a) 0 = T $ = '(eqtr (eqcomi LT_neg) h);
+theorem LT_0_nege (h: $ LT 0 a = T $): $ LT 0 (UNARY_MINUS a) = NIL $ =
+'(trud @ NOT_e @ IF_nmp (a1i LT_asym) (NOT_of_hd @ holds_eqT @ a1i h));
+theorem ZERO_ne_neg (h: $ LT 0 a = T $): $ 0 != UNARY_MINUS a $ =
+'(mt (eqtrd (LTeqd (eqcomd id) eqidd) (a1i LT_0_0e)) (mpbir (neeq1 @ LT_neg_0e h) T_ne_NIL));

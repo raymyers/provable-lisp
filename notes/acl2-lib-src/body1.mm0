@@ -1,0 +1,160 @@
+
+----------------------------------------------------------------------
+-- The ACL2 logic
+--
+-- This follows M. Kaufmann and J S. Moore, "A Precise Description of the
+-- ACL2 Logic" (1998), https://www.cs.utexas.edu/~moore/publications/km97a.pdf
+-- Axiom numbers below refer to that document.
+--
+-- An ACL2 formula `p` (a term of sort `obj`) is a theorem when
+-- `holds p`, that is, `p != NIL` (section 9.1). Free variables of an ACL2
+-- theorem become (implicitly universally quantified) variables of the MM0
+-- theorem. Conjunctive axioms are split into one MM0 axiom per conjunct.
+--
+-- Abbreviations (section 6, 7) are not part of the formal language; where
+-- the axioms use them we write their expansion, using MM0 definitions
+-- (`AND`, `OR`, numerals, character and string constants) whose bodies are
+-- exactly (or provably equal to) the paper's expansion.
+----------------------------------------------------------------------
+
+----------------------------------------------------------------------
+-- Primitive formal constants (Table 2).
+----------------------------------------------------------------------
+
+--| `'0`
+term ZERO: obj; prefix ZERO: $0$ prec max;
+--| `'1`
+term ONE: obj; prefix ONE: $1$ prec max;
+--| `'NIL`: false, and the empty list.
+term NIL: obj;
+--| `'STRING`, the symbol `LISP::STRING`, used as an argument of `COERCE`.
+term Q_STRING: obj;
+--| `'ACL2::WITNESS`, the witness symbol of the package `"ACL2"`.
+term W_ACL2: obj;
+--| `'LISP::WITNESS`
+term W_LISP: obj;
+--| `'KEYWORD::WITNESS`
+term W_KEYWORD: obj;
+--| `'ACL2-OUTPUT-CHANNEL::WITNESS`
+term W_ACL2_OUTPUT_CHANNEL: obj;
+--| `'ACL2-INPUT-CHANNEL::WITNESS`
+term W_ACL2_INPUT_CHANNEL: obj;
+--| `'ACL2-PC::WITNESS`
+term W_ACL2_PC: obj;
+--| `'ACL2-USER::WITNESS`
+term W_ACL2_USER: obj;
+
+--| `holds a` means that the ACL2 formula `a` is true, i.e. not `NIL`
+--| (the abbreviation of section 9.1: a term used as a formula `t` means
+--| `t != NIL`). An ACL2 theorem `p` is the MM0 statement `$ holds p $`.
+def holds (a: obj): wff = $ a != NIL $;
+
+----------------------------------------------------------------------
+-- Primitive function symbols (Table 3), with the equality axioms for
+-- functions (section 5): every function symbol respects equality.
+----------------------------------------------------------------------
+
+--| `(EQUAL X Y)`
+term EQUAL (a b: obj): obj;
+axiom EQUALeq (a b c d: obj): $ a = b -> c = d -> EQUAL a c = EQUAL b d $;
+--| `(IF X Y Z)`
+term IF (a b c: obj): obj;
+axiom IFeq (a b c d e f: obj): $ a = b -> c = d -> e = f -> IF a c e = IF b d f $;
+
+--| `(BINARY-+ X Y)`, written `(+ X Y)`.
+term BINARY_PLUS (a b: obj): obj;
+axiom BINARY_PLUSeq (a b c d: obj): $ a = b -> c = d -> BINARY_PLUS a c = BINARY_PLUS b d $;
+--| `(BINARY-* X Y)`, written `(* X Y)`.
+term BINARY_STAR (a b: obj): obj;
+axiom BINARY_STAReq (a b c d: obj): $ a = b -> c = d -> BINARY_STAR a c = BINARY_STAR b d $;
+--| `(UNARY-- X)`, written `(- X)`.
+term UNARY_MINUS (a: obj): obj;
+axiom UNARY_MINUSeq (a b: obj): $ a = b -> UNARY_MINUS a = UNARY_MINUS b $;
+--| `(UNARY-/ X)`, written `(/ X)`.
+term UNARY_SLASH (a: obj): obj;
+axiom UNARY_SLASHeq (a b: obj): $ a = b -> UNARY_SLASH a = UNARY_SLASH b $;
+--| `(< X Y)`
+term LT (a b: obj): obj;
+axiom LTeq (a b c d: obj): $ a = b -> c = d -> LT a c = LT b d $;
+--| `(CAR X)`
+term CAR (a: obj): obj;
+axiom CAReq (a b: obj): $ a = b -> CAR a = CAR b $;
+--| `(CDR X)`
+term CDR (a: obj): obj;
+axiom CDReq (a b: obj): $ a = b -> CDR a = CDR b $;
+--| `(CHAR-CODE X)`
+term CHAR_CODE (a: obj): obj;
+axiom CHAR_CODEeq (a b: obj): $ a = b -> CHAR_CODE a = CHAR_CODE b $;
+--| `(CHARACTERP X)`
+term CHARACTERP (a: obj): obj;
+axiom CHARACTERPeq (a b: obj): $ a = b -> CHARACTERP a = CHARACTERP b $;
+--| `(CODE-CHAR X)`
+term CODE_CHAR (a: obj): obj;
+axiom CODE_CHAReq (a b: obj): $ a = b -> CODE_CHAR a = CODE_CHAR b $;
+--| `(COMPLEX X Y)`
+term COMPLEX (a b: obj): obj;
+axiom COMPLEXeq (a b c d: obj): $ a = b -> c = d -> COMPLEX a c = COMPLEX b d $;
+--| `(COMPLEX-RATIONALP X)`
+term COMPLEX_RATIONALP (a: obj): obj;
+axiom COMPLEX_RATIONALPeq (a b: obj): $ a = b -> COMPLEX_RATIONALP a = COMPLEX_RATIONALP b $;
+--| `(COERCE X Y)`
+term COERCE (a b: obj): obj;
+axiom COERCEeq (a b c d: obj): $ a = b -> c = d -> COERCE a c = COERCE b d $;
+--| `(CONS X Y)`
+term CONS (a b: obj): obj;
+axiom CONSeq (a b c d: obj): $ a = b -> c = d -> CONS a c = CONS b d $;
+--| `(CONSP X)`
+term CONSP (a: obj): obj;
+axiom CONSPeq (a b: obj): $ a = b -> CONSP a = CONSP b $;
+--| `(DENOMINATOR X)`
+term DENOMINATOR (a: obj): obj;
+axiom DENOMINATOReq (a b: obj): $ a = b -> DENOMINATOR a = DENOMINATOR b $;
+--| `(IMAGPART X)`
+term IMAGPART (a: obj): obj;
+axiom IMAGPARTeq (a b: obj): $ a = b -> IMAGPART a = IMAGPART b $;
+--| `(INTEGERP X)`
+term INTEGERP (a: obj): obj;
+axiom INTEGERPeq (a b: obj): $ a = b -> INTEGERP a = INTEGERP b $;
+--| `(INTERN-IN-PACKAGE-OF-SYMBOL X Y)`
+term INTERN_IN_PACKAGE_OF_SYMBOL (a b: obj): obj;
+axiom INTERN_IN_PACKAGE_OF_SYMBOLeq (a b c d: obj):
+  $ a = b -> c = d -> INTERN_IN_PACKAGE_OF_SYMBOL a c = INTERN_IN_PACKAGE_OF_SYMBOL b d $;
+--| `(NUMERATOR X)`
+term NUMERATOR (a: obj): obj;
+axiom NUMERATOReq (a b: obj): $ a = b -> NUMERATOR a = NUMERATOR b $;
+--| `(RATIONALP X)`
+term RATIONALP (a: obj): obj;
+axiom RATIONALPeq (a b: obj): $ a = b -> RATIONALP a = RATIONALP b $;
+--| `(REALPART X)`
+term REALPART (a: obj): obj;
+axiom REALPARTeq (a b: obj): $ a = b -> REALPART a = REALPART b $;
+--| `(STRINGP X)`
+term STRINGP (a: obj): obj;
+axiom STRINGPeq (a b: obj): $ a = b -> STRINGP a = STRINGP b $;
+--| `(SYMBOL-NAME X)`
+term SYMBOL_NAME (a: obj): obj;
+axiom SYMBOL_NAMEeq (a b: obj): $ a = b -> SYMBOL_NAME a = SYMBOL_NAME b $;
+--| `(SYMBOL-PACKAGE-NAME X)`
+term SYMBOL_PACKAGE_NAME (a: obj): obj;
+axiom SYMBOL_PACKAGE_NAMEeq (a b: obj): $ a = b -> SYMBOL_PACKAGE_NAME a = SYMBOL_PACKAGE_NAME b $;
+--| `(SYMBOLP X)`
+term SYMBOLP (a: obj): obj;
+axiom SYMBOLPeq (a b: obj): $ a = b -> SYMBOLP a = SYMBOLP b $;
+
+----------------------------------------------------------------------
+-- Abbreviations used in the axioms (sections 6 and 7).
+----------------------------------------------------------------------
+
+--| `(AND P Q)` abbreviates `(IF P Q 'NIL)`; `(AND P Q R)` is `(AND P (AND Q R))`.
+def AND (a b: obj): obj = $ IF a b NIL $;
+--| `(OR P Q)` abbreviates `(IF P P Q)`; `(OR P Q R)` is `(OR P (OR Q R))`.
+def OR (a b: obj): obj = $ IF a a b $;
+
+--| Binary numerals: `B0 n` is `2n`, `B1 n` is `2n+1`. The paper writes
+--| `'n` as `(+ '1 'm)` with `n = m + 1`; `B0`/`B1` numerals are provably
+--| equal to those terms, and are used here only to keep constants short.
+def B0 (a: obj): obj = $ BINARY_PLUS a a $;
+def B1 (a: obj): obj = $ BINARY_PLUS 1 (BINARY_PLUS a a) $;
+
+--| `'STR l` abbreviates `(COERCE l 'STRING)`: the string with characters `l`.
+def STR (a: obj): obj = $ COERCE a Q_STRING $;

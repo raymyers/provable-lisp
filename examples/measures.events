@@ -1,0 +1,13 @@
+; defun with an explicit measure (declare (xargs :measure ...)). The measure conjectures
+; (the measure is a number, and each recursive call decreases it under its
+; governing tests) are proved by the prover and checked by mm0-c.
+
+(defun append (x y)
+  (if (consp x) (cons (car x) (append (cdr x) y)) y))
+
+(defun rev1 (x a)
+  (declare (xargs :measure (acl2-count x)))
+  (if (consp x) (rev1 (cdr x) (cons (car x) a)) a))
+
+(defthm rev1-nlistp
+  (implies (not (consp x)) (equal (rev1 x a) a)))

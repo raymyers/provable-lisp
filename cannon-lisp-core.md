@@ -1,0 +1,332 @@
+# Canon v2: Lisp Core Guide
+
+Canon is a typed Lisp for writing programs, the spec they must meet, and proofs that they meet it. Its logic is Boyer and Moore's (NQTHM, ACL2): total first-order functions over datatypes, with induction. Each property in a spec is an ordinary Bool term, so every property can be run and tested.
+
+**Status:** design draft, nothing implemented. This tab is v2. Compared with v1 (the next tab), the syntax is s-expressions, the proof language is four steps, and the details live in the tool's own feedback rather than in this guide.
+
+Everything the tool prints is an s-expression in the same language you write: goals, counterexamples, suggested lemmas, certificates. Copy a stuck term straight into a lemma. When this guide is silent, ask the tool (see Feedback).
+
+## Hello, World!
+
+```lisp
+(defun main () (IO Unit)
+  (print "Hello, world!"))
+```
+
+| Command | What it does |
+| --- | --- |
+| `canon run FILE` | Runs `main`. |
+| `canon check PROOF.canon` | The gate: ends with SPEC-PROVEN or SPEC-OPEN. |
+| `canon ask FILE 'QUERY'` | Asks the checker a question (see Feedback). |
+| `canon audit SPEC.canon` | Checks how strong the spec is (see Checking the Spec). |
+| `canon explain CODE` | A short page with an example for any error code. |
+| `canon guide TOPIC` | Subguides: `io`, `arrays`, `par`, `ints`, `base`. |
+
+## Terms and Definitions
+
+```lisp
+(deftype (Tree A)
+  leaf
+  (node (left (Tree A)) (val A) (right (Tree A))))
+
+(defun nodes ((t (Tree A))) Nat
+  (match t
+    (leaf 0)
+    ((node l _ r) (+ 1 (nodes l) (nodes r)))))
+
+(defun map ((f (-> A B)) (xs (List A))) (List B)
+  (match xs
+    (nil nil)
+    ((cons h t) (cons (f h) (map f t)))))
+
+(defun shift ((k Nat) (xs (List Nat))) (List Nat)
+  (map (fn (x) (+ x k)) xs))
+```
+
+- **Definitions** are `(defun name ((param Type) ...) ReturnType body)`. Parameters and return types are annotated; `let` bindings and type arguments are inferred. Single capital letters (`A`, `T`) are type variables.
+- **Forms:** `(match e (pattern body) ...)` must be exhaustive, and patterns nest, with `_` as a wildcard. Also `(if c a b)`, `(let ((x e) ...) body)`, and `(list 1 2 3)`. The Bool values are `true` and `false`.
+- **Every type must be inhabited.** A `deftype` needs at least one constructor buildable without already having a value of the type, so `(deftype Void (loop (v Void)))` is rejected.
+- **Every type gets a built-in `(size x)`**, which counts constructors, including through nested types such as `(deftype Sexp (atom (n Nat)) (seq (items (List Sexp))))`. Base proves that a field, or a member of a list field, is smaller than its parent, so `size` works as a measure anywhere.
+- **All values are first-order data,** so `=` is structural equality at every type, and anything can be printed or generated for tests.
+- **Function parameters are templates.** A parameter of type `(-> A B)` takes a def name or a `(fn ...)` lambda at compile time, and the lambda may capture variables. Each distinct argument compiles to its own first-order function, so no function value ever exists at runtime or in the logic. In a recursive call, a template argument must be the parameter itself, or a term that does not mention the def's template parameters. Otherwise compilation would create a new function at every level.
+- **Partial operations return `Maybe`** (`none` or `(some x)`); `(?? m d)` unwraps with a default. The only defaults in the language are arithmetic conventions: `Nat` subtraction truncates at 0, `(/ x 0)` is 0, and `(% x 0)` is `x`.
+- **Definitions come before use,** and there is no mutual recursion. For two functions that call each other, write one def with an argument that selects which part runs, and a `size` measure.
+
+**Termination.** Recursion must terminate. The checker accepts calls where some ordering of the arguments, compared lexicographically, gets structurally smaller, and it tries the orderings itself. Otherwise add a `Nat` measure:
+
+```lisp
+(defun range ((lo Nat) (hi Nat)) (List Nat)
+  :measure (- hi lo)
+  (if (>= lo hi) nil (cons lo (range (+ lo 1) hi))))
+```
+
+Each call creates an obligation that the measure decreases. **A def is admitted only once all its obligations are proven,** and they are proven without the def's own equation. An obligation that mentions the def itself, as nested recursion like `(f (f n))` would, is rejected. The checker tries `auto` first. One that fails becomes an open obligation (`range.measure.1`) for `PROOF.canon`.
+
+An unadmitted def still runs, so you can test it, but proofs cannot use its equation. A property whose proof needs it is reported `blocked`, never `proven`. Without this rule, `(defun bad ((n Nat)) Nat :measure n (+ 1 (bad n)))` would give the equation `(= (bad n) (+ 1 (bad n)))`, from which anything follows. Defs returning `IO` are outside the logic and may loop freely.
+
+## Interfaces
+
+An interface is a set of functions plus the properties they must satisfy. An impl supplies the functions.
+
+```lisp
+(definterface (Order T)
+  (le ((a T) (b T)) Bool)
+  (defprop total ((a T) (b T)) (or (le a b) (le b a)))
+  (defprop trans ((a T) (b T) (c T))
+    (implies (and (le a b) (le b c)) (le a c))))
+
+(defimpl NatOrder (Order Nat)
+  (le ((a Nat) (b Nat)) Bool (<= a b)))
+```
+
+A parameter of interface type is a template, like a function parameter: `(defun sort ((O (Order T)) (xs (List T))) ...)` calls `(O.le x y)`, and callers pass `NatOrder`.
+
+A property about `sort` is proven once, generically. In that proof `O.le` is an unknown function, and the interface's properties are its only hypotheses. Each use at a concrete impl is then checked by replaying the proof with the impl substituted, the same way templates compile. Each impl's properties are obligations of their own (`NatOrder.trans`). The checker tries `auto` on them, and any that fail become open obligations.
+
+**An interface needs a witness.** If an interface's properties contradict each other, every generic property over it is vacuously true. So each interface that a spec property quantifies over must have at least one `defimpl` with all its obligations proven. Until then, the gate reports those properties as `vacuous-risk`. Base's `Order` has `NatOrder`.
+
+## Properties
+
+A property is a named Bool term that must be `true` for every value of its parameters. The spec is the set of properties in `SPEC.canon`; lemmas in `PROOF.canon` are properties too.
+
+```lisp
+(defprop len-append ((xs (List A)) (ys (List A)))
+  (= (len (append xs ys)) (+ (len xs) (len ys))))
+
+(defprop len-map ((f (-> A B)) (xs (List A)))
+  (= (len (map f xs)) (len xs))
+  :simp)
+```
+
+Hypotheses are written with `(implies hyp concl)`. A property used as a rewrite rule works like this: a conclusion `(= l r)` rewrites `l` to `r`, any other conclusion `P` rewrites `P` to `true`, and each hypothesis becomes a condition that must simplify to `true` first.
+
+`:simp` makes `auto` use the property in every proof in its own file. Other files opt in with `(use name)`, and Base's `:simp` rules apply everywhere. Keeping rules local means a new rule cannot silently break proofs elsewhere.
+
+There is no `exists`. State existence by writing the function that finds the witness and saying what it returns:
+
+```lisp
+(defprop index-of-found ((x Nat) (xs (List Nat)) (i Nat))
+  (implies (= (index-of x xs) (some i))
+           (= (nth xs i) (some x))))
+```
+
+A "for all" inside a hypothesis becomes a predicate such as `(all (fn (x) (> x 0)) xs)` from Base, or your own recursive one.
+
+## Proofs
+
+A proof is `(defproof name step ...)`. The steps run in order, and **whatever goal remains at the end is closed by `auto`**. Most proofs are one line:
+
+```lisp
+(defproof len-append (induct))
+```
+
+| Step | Meaning |
+| --- | --- |
+| `(use h ...)` | Adds hints for the rest of this scope. A property with all its arguments, like `(O.total x h)`, is added as a hypothesis. A bare property name is added as a rewrite rule. |
+| `(induct)` | Induction, closing every case with `auto`. With no argument it follows the first recursive call in the conclusion whose shrinking arguments are variables. `(induct xs)` picks a variable; `(induct (f a b))` follows a call. |
+| `(cases e)` | Splits on a datatype value (one case per constructor) or a Bool. |
+| `(case pattern :if guard step ...)` | Inside `induct` or `cases`: extra steps for one case, which is written as it appears in the function followed. Cases you don't list are closed by `auto`. |
+| `(have term step ...)` | Proves `term` with the steps (default `auto`), then adds it as a hypothesis. |
+| `(auto h ...)` | Closes the goal now, with extra hints. |
+| `?` | Prints the goal and hypotheses, and leaves the goal open. |
+| `todo` | Leaves the goal open. |
+
+Inside an induction, `ih` is the property itself, citable at smaller arguments. Its parameters are the property's, in order. Under `(induct x)`, any argument whose `x` position is a strict subterm of `x` is allowed, so a tree proof can use both `(use (ih l))` and `(use (ih r))`. Under `(induct (f ...))`, any arguments where `f`'s measure is smaller are allowed, and `auto` checks that. `auto` uses `ih` at the recursive calls' arguments by itself; cite it elsewhere when the other parameters must change, as in `(use (ih t (+ acc h)))` for an accumulator.
+
+**What `auto` does**, deterministically:
+
+1. It rewrites with definitions, `:simp` properties, hints and hypotheses. A recursive def unfolds only when its `match` picks a single branch without testing a variable. So `(len (cons h t))` opens, but `(len t)` does not, and neither does `(sorted O (cons h (insert O x t)))`, whose pattern would have to test the unknown tail.
+2. It applies built-in facts: Bool and `if` simplification, constructors injective and distinct, and arithmetic normalized. A rule that only permutes its arguments, such as commutativity, fires only when the result is smaller in a fixed term order. After 10,000 rewrites `auto` stops and reports `:looped` with the rules that cycled.
+3. It splits on each remaining `if` and `match`, and finishes each case with linear arithmetic over `Nat` and `Int`. `Nat` subtraction becomes `(if (>= a b) (- a b) 0)` over `Int` first, so obligations like `:measure (- hi lo)` go through.
+
+It never invents a lemma, never generalizes, and treats `(* x y)` as an opaque term unless one side is a constant. When it gets stuck, the report says why (next section). Every run leaves a certificate that the kernel replays, so automation is never trusted.
+
+**Why structured.** The agent chooses inductions, case splits and generalizations; `auto` stays simple, so its behaviour is easy to predict. A bare `(defproof name)` means "automation decides". Today that is `auto`. If automation later gains automatic induction or generalization, existing proofs keep working.
+
+## Feedback
+
+The checker explains itself, so this guide doesn't have to. Read its output closely: it usually contains the next step.
+
+### Stuck reports
+
+When `auto` cannot close a goal, it prints:
+
+```lisp
+(stuck sorted-insert :code E021
+  :case ((cons h t) :if (not (O.le x h)))
+  :hyps ((sorted O (cons h t))
+         (implies (sorted O t) (sorted O (insert O x t)))
+         (not (O.le x h)))
+  :goal (sorted O (cons h (insert O x t)))
+  :blocked ((sorted O (cons h (insert O x t)))
+            :waits-on (insert O x t) :because (variable t))
+  :near-misses ()
+  :counterexample (none :tested 2000)
+  :suggest ((cases t)))
+```
+
+- **`:blocked`** names each call that could not unfold, and why.
+- **`:near-misses`** lists rules whose left side matched a term but whose condition failed, with the condition that failed. This is the usual sign that a hypothesis or lemma is missing.
+- **`:counterexample`** is a search on the stuck goal with its hypotheses. Finding one means this route fails, though the property may still be true. Typically the induction hypothesis is too weak and a more general lemma is needed.
+- **`:suggest`** lists fixes the checker has tested but not proven, best first. They are case splits on blocking variables, near-miss conditions to prove, and candidate lemmas. A candidate lemma comes from generalizing the stuck term and is kept only if it survives 2,000 test cases, for example `(lemma (= (len (rev x)) (len x)) :tested 2000)`. Proving a suggestion is still your job.
+
+### Queries
+
+`canon ask FILE 'QUERY'` lets you probe before writing a proof:
+
+| Query | Answer |
+| --- | --- |
+| `(eval term)` | The value. |
+| `(simp term)` | The normal form, plus the rules used. |
+| `(test prop-or-term)` | Pass, or a shrunk counterexample. |
+| `(plan prop)` | The induction `(induct)` would choose, and the goals of each case. |
+| `(rules f)` | Every definition and property that rewrites calls of `f`. |
+
+### Codes and the gate
+
+Every error and warning has a stable code, and `canon explain E021` prints a short page with a minimal example and the usual fixes. On success, the gate also warns about hints that were never used and proofs slower than 1 second.
+
+## Checking the Spec
+
+A proof is only as good as the spec it proves. `canon audit SPEC.canon` tells whoever writes the spec where it is weak. It runs five checks:
+
+| Check | Flags |
+| --- | --- |
+| Vacuity | A property whose hypotheses were never true in testing, or whose interface has no witness impl, so it says nothing. |
+| Independence | A property that still passes when the code's functions are replaced by random ones, so it doesn't constrain the code. |
+| Mutation | A small change to the code that still meets the whole spec. Mutations include a flipped comparison, a branch returning a different value, a dropped recursive call, an off-by-one constant and swapped arguments. |
+| Coverage | A def reachable from `main` that no property mentions, directly or through another def. |
+| Unverified IO | Every `IO` def, since none of them are verified, and each place a `do` block computes a pure value and never uses it. Keep `IO` thin: put the logic in a pure function the spec covers, such as `(step state input)`. |
+
+Suppose `SPEC.canon` stated only `isort-sorted`. The audit would print:
+
+```lisp
+(survivor isort :code A003
+  :mutant (replace-branch (cons h t) nil)
+  :differs-on ((xs (list 0)) :original (list 0) :mutant nil)
+  :passes (isort-sorted))
+```
+
+That is, a sort that always returns the empty list meets the spec, and `isort-count` is missing. Agents should run the audit too. They may not edit `SPEC.canon`, so they report survivors to the human with a proposed property.
+
+Testing an interface parameter uses every `defimpl` in scope, plus small lawful models: all relations on 2 or 3 elements that satisfy the interface's properties. Random functions would almost never satisfy properties like `total` and `trans`, so testing with them would skip nearly every case.
+
+## Project and Gate
+
+| File | Written by | Holds |
+| --- | --- | --- |
+| `SPEC.canon` | the human | The public types and interfaces, a `(declare name ((param Type) ...) ReturnType)` for each function the agent must write, the predicates the spec needs, and the properties. It imports nothing the agent writes, so it type-checks before any code exists. The agent never edits it. |
+| code files | the agent | Import `SPEC.canon` and define each declared function with exactly the declared signature, plus any private types and helpers. They may not redefine a type from `SPEC.canon`. |
+| `PROOF.canon` | the agent | Imports the spec and the code. A `defproof` for each property, plus any lemmas, each a `defprop` with its own `defproof`. |
+
+`canon check PROOF.canon` tests every open property, checks every proof, and prints the status of each item, with what each proof used:
+
+```lisp
+(gate PROOF.canon
+  (proven isort-sorted :uses (sorted-insert))
+  (proven isort-count :uses (count-insert))
+  (open range.measure.1 :code E030)
+  (blocked range-len :waits-on (range.measure.1))
+  (false rev-append :counterexample ((xs (list 0)) (ys (list 1))))
+  SPEC-OPEN)
+```
+
+The items are the spec's properties, the lemmas, termination obligations and impl obligations. The statuses are `proven`, `open`, `false`, `blocked` (the proof is done but relies on a def that is not yet admitted) and `vacuous-risk` (its interface has no proven witness). SPEC-PROVEN requires every item to be `proven`. A property with no `defproof`, or a proof containing `?` or `todo`, is open. Circular citations are rejected and the cycle is printed. There are no axioms outside Base, and `IO` defs and foreign code cannot appear in properties.
+
+`--verdict` checks everything again with a separate small kernel. The elaborator does all the work that needs types or templates, so the kernel sees only concrete first-order terms:
+
+- **Types become hypotheses.** The kernel is untyped, like ACL2's. Each parameter's type becomes a predicate hypothesis, such as `(list-of-nat xs)`.
+- **Interface functions and function parameters are uninterpreted symbols** in generic proofs, with the interface's properties as hypotheses. That is ordinary first-order logic, so no functional-instantiation rule is needed.
+- **Uses at concrete impls and lambdas are replayed** by the elaborator with the instance substituted. `PROOF.cert` contains only concrete replays.
+- **Integer arithmetic is the expensive part.** Each `arith` step's certificate is a tree of case splits (x ≤ k or x ≥ k+1), with integer rounding cuts and, at each leaf, a nonnegative linear combination of hypotheses that sums to a contradiction.
+
+The kernel's rules are equality, instantiation, definition equations, constructor facts, induction, Bool reasoning, and the three arithmetic steps just named. The design target is about 1,500 lines, a third of it bignum and linear arithmetic, with a machine-checked soundness proof as Milawa had. `-o PROOF.cert` writes the expanded proof, in the same s-expression syntax.
+
+## Worked Example: Generic Insertion Sort
+
+`SPEC.canon` is the human's. It declares the one function the agent must write, so it type-checks before any code exists. `Order` and its witness `NatOrder` come from Base.
+
+```lisp
+(declare isort ((O (Order T)) (xs (List T))) (List T))
+
+(defun sorted ((O (Order T)) (xs (List T))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
+    (_ true)))
+
+(defun count ((x T) (xs (List T))) Nat
+  (match xs
+    (nil 0)
+    ((cons h t) (+ (if (= h x) 1 0) (count x t)))))
+
+(defprop isort-sorted ((O (Order T)) (xs (List T)))
+  (sorted O (isort O xs)))
+
+(defprop isort-count ((O (Order T)) (x T) (xs (List T)))
+  (= (count x (isort O xs)) (count x xs)))
+```
+
+`sort.canon` is the agent's code. `insert` is a private helper, so the spec says nothing about it:
+
+```lisp
+(import "SPEC.canon")
+
+(defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
+  (match xs
+    (nil (list x))
+    ((cons h t) (if (O.le x h) (cons x xs) (cons h (insert O x t))))))
+
+(defun isort ((O (Order T)) (xs (List T))) (List T)
+  (match xs
+    (nil nil)
+    ((cons h t) (insert O h (isort O t)))))
+```
+
+`PROOF.canon` is the agent's:
+
+```lisp
+(import "SPEC.canon")
+(import "sort.canon")
+
+(defprop count-insert ((O (Order T)) (x T) (y T) (xs (List T)))
+  (= (count x (insert O y xs)) (count x (cons y xs))))
+(defproof count-insert (induct))
+
+(defprop sorted-insert ((O (Order T)) (x T) (xs (List T)))
+  (implies (sorted O xs) (sorted O (insert O x xs))))
+(defproof sorted-insert
+  (induct (insert O x xs)
+    (case (cons h t) :if (not (O.le x h))
+      (have (O.le h x) (use (O.total x h)))
+      (cases t))))
+
+(defproof isort-sorted (use sorted-insert) (induct))
+(defproof isort-count (use count-insert) (induct))
+```
+
+How the agent got there:
+
+1. `(induct)` on `isort-sorted` got stuck on `(sorted O (insert O h (isort O t)))`. `:suggest` offered the generalized lemma `sorted-insert`, which survived testing.
+2. `(induct)` on `sorted-insert` got stuck in the case shown under Feedback, and `:suggest` offered `(cases t)`. Both cases of `t` then still needed `(O.le h x)`, which `:suggest` listed as a fact to prove from `O.total`.
+3. `isort-count` went the same way through `count-insert`, which `(induct)` proves outright.
+
+Nothing mentions a concrete ordering, so `(isort NatOrder xs)` gets both properties for free.
+
+## Workflow
+
+1. Write the code. Run `canon check PROOF.canon`, which tests the spec before proving it, until nothing is `false`. If a property is false and the code looks right, report the counterexample.
+2. Run `canon audit SPEC.canon` and report any survivors.
+3. Give each open property `(defproof name (induct))`, or `(defproof name)` if nothing in it recurses.
+4. When a proof is stuck, read the report: `:suggest` first, then `:near-misses`, then `:blocked`. Test any lemma with `(test ...)` before proving it.
+5. Orient lemmas toward simpler terms, with the complicated side on the left. Prefer several small lemmas that `(induct)` proves outright to one long proof.
+6. Finish when the gate prints SPEC-PROVEN, then run `--verdict`.
+
+More in subguides, via `canon guide TOPIC`:
+
+| Topic | Covers |
+| --- | --- |
+| `io` | `IO` actions and `do` blocks, files, sockets, processes, concurrency; `extern` (foreign code, which must return `IO`). |
+| `arrays` | Single-owner arrays with in-place writes, and the properties relating them to lists. |
+| `par` | Parallel calls `(par a b)`, which the logic sees as a pair, and balancing work. |
+| `ints` | `U8`, `U32` and `U64` with wraparound, and conversions. |
+| `base` | The standard library's signatures and properties. |

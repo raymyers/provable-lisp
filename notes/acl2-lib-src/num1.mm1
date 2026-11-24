@@ -1,0 +1,18 @@
+
+----------------------------------------------------------------------
+-- Numeric recognizers on non-numbers, and facts about integer numerals
+----------------------------------------------------------------------
+
+theorem crp_num (h: $ G -> holds (COMPLEX_RATIONALP a) $): $ G -> holds (ACL2_NUMBERP a) $ = '(holds_eq (IF_hd h) h);
+theorem CONSP_RATIONALPe (h: $ CONSP a = T $): $ RATIONALP a = NIL $ = '(dne @ mt (rat_num id) (notnot1 (CONSP_ACL2_NUMBERPe h)));
+theorem CONSP_INTEGERPe (h: $ CONSP a = T $): $ INTEGERP a = NIL $ = '(dne @ mt (rat_num @ int_rat id) (notnot1 (CONSP_ACL2_NUMBERPe h)));
+theorem CONSP_COMPLEX_RATIONALPe (h: $ CONSP a = T $): $ COMPLEX_RATIONALP a = NIL $ = '(dne @ mt (crp_num id) (notnot1 (CONSP_ACL2_NUMBERPe h)));
+theorem SYMBOLP_RATIONALPe (h: $ SYMBOLP a = T $): $ RATIONALP a = NIL $ = '(dne @ mt (rat_num id) (notnot1 (SYMBOLP_ACL2_NUMBERPe h)));
+theorem SYMBOLP_INTEGERPe (h: $ SYMBOLP a = T $): $ INTEGERP a = NIL $ = '(dne @ mt (rat_num @ int_rat id) (notnot1 (SYMBOLP_ACL2_NUMBERPe h)));
+theorem SYMBOLP_COMPLEX_RATIONALPe (h: $ SYMBOLP a = T $): $ COMPLEX_RATIONALP a = NIL $ = '(dne @ mt (crp_num id) (notnot1 (SYMBOLP_ACL2_NUMBERPe h)));
+theorem STRINGP_RATIONALPe (h: $ STRINGP a = T $): $ RATIONALP a = NIL $ = '(dne @ mt (rat_num id) (notnot1 (STRINGP_ACL2_NUMBERPe h)));
+theorem STRINGP_INTEGERPe (h: $ STRINGP a = T $): $ INTEGERP a = NIL $ = '(dne @ mt (rat_num @ int_rat id) (notnot1 (STRINGP_ACL2_NUMBERPe h)));
+theorem STRINGP_COMPLEX_RATIONALPe (h: $ STRINGP a = T $): $ COMPLEX_RATIONALP a = NIL $ = '(dne @ mt (crp_num id) (notnot1 (STRINGP_ACL2_NUMBERPe h)));
+theorem CHARACTERP_RATIONALPe (h: $ CHARACTERP a = T $): $ RATIONALP a = NIL $ = '(dne @ mt (rat_num id) (notnot1 (CHARACTERP_ACL2_NUMBERPe h)));
+theorem CHARACTERP_INTEGERPe (h: $ CHARACTERP a = T $): $ INTEGERP a = NIL $ = '(dne @ mt (rat_num @ int_rat id) (notnot1 (CHARACTERP_ACL2_NUMBERPe h)));
+theorem CHARACTERP_COMPLEX_RATIONALPe (h: $ CHARACTERP a = T $): $ COMPLEX_RATIONALP a = NIL $ = '(dne @ mt (crp_num id) (notnot1 (CHARACTERP_ACL2_NUMBERPe h)));

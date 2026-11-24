@@ -1,0 +1,36 @@
+; Lists in the ACL2 logic: nil is false and the empty list, (car nil) = nil.
+
+(defthm car-nil (equal (car nil) nil))
+
+(defun app (x y)
+  "Concatenate two lists."
+  (if (consp x) (cons (car x) (app (cdr x) y)) y))
+
+(defthm app-ground (equal (app '(1 2) '(3)) '(1 2 3)))
+
+(defthm app-assoc
+  (equal (app (app x y) z) (app x (app y z))))
+
+(defun true-listp* (x)
+  "Is x a list ending in nil?"
+  (if (consp x) (true-listp* (cdr x)) (equal x nil)))
+
+(defthm true-listp-app (equal (true-listp* (app x y)) (true-listp* y)))
+
+(defthm app-nil (implies (true-listp* x) (equal (app x nil) x)))
+
+(defun rev (x)
+  (if (endp x) nil (app (rev (cdr x)) (list (car x)))))
+
+(defthm true-listp-rev (true-listp* (rev x)))
+
+(defthm rev-app (equal (rev (app x y)) (app (rev y) (rev x))))
+
+(defthm rev-rev (implies (true-listp* x) (equal (rev (rev x)) x)))
+
+(defun mem (e x)
+  (cond ((endp x) nil)
+        ((equal e (car x)) t)
+        (t (mem e (cdr x)))))
+
+(defthm mem-app (iff (mem e (app x y)) (or (mem e x) (mem e y))))

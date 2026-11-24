@@ -1,0 +1,164 @@
+
+----------------------------------------------------------------------
+-- Function lemmas
+----------------------------------------------------------------------
+
+theorem lam_betai {x: obj} (a: obj x) (b c: obj) (h: $ x = b -> a = c $):
+  $ (\ x, a) @ b = c $ = '(lam_beta (ax_gen h));
+theorem feqid (f: fun): $ f == f $ = '(!! ax_gen x eqid);
+theorem alfimi {g: fun} (a b: wff g) (h: $ a -> b $): $ AF. g a -> AF. g b $ = '(alf_4 (alf_gen h));
+theorem alf2imi {g: fun} (a b c: wff g) (h: $ a -> b -> c $):
+  $ AF. g a -> AF. g b -> AF. g c $ = '(syl alf_4 (alfimi h));
+theorem exfim {g: fun} (a b: wff g): $ AF. g (a -> b) -> EF. g a -> EF. g b $ =
+'(syl con3 @ alf2imi con3);
+theorem exfe {g: fun} (a: wff): $ EF. g a -> a $ = '(con1 alf_5);
+
+--| The usable form of well-founded recursion (see `nqthm.mm1`): to show
+--| `R @ x = c(x)` for `R == wfrec g x m b`, show `b(g, x) = c(x)` assuming
+--| that `g` agrees with `R` on arguments of smaller measure. The proof of
+--| the hypothesis is the termination argument of the definitional principle.
+theorem wfrec_eq {g: fun} {x y z: obj} (R m: fun) (b: obj g x) (c: obj x)
+  (hR: $ R == wfrec g x m b $)
+  (h1: $ holds (E0_ORDINALP (m @ x)) $)
+  (h2: $ A. y (g @ y = IF (E0_ORD_LT (m @ y) (m @ x)) (R @ y) NIL) -> b = c $):
+  $ R @ x = c $ =
+'(exfe @ exfim
+  (alf_gen @ eqtrd
+    (a1i {(!! ealie y (bi1d @ eqeqd (appeq2d id) (appeq2d id)) hR) : $ R @ x = wfrec g x m b @ x $})
+    (eqtrd (syl (wfrec_ax h1) (!! al2imi y (bi1d @ eqeq2d @ IFeqd eqidd id eqidd) hR)) h2))
+  @ exfim
+  (alf_gen {(!! alimi y @ mpi
+      (lam_betai @ IFeqd (E0_ORD_LTeqd (appeq2d id) eqidd) (appeq2d id) eqidd)
+      eqtr) :
+    $ g == (\ z, IF (E0_ORD_LT (m @ z) (m @ x)) (R @ z) NIL) -> _ $})
+  alf_6);
+
+----------------------------------------------------------------------
+-- Basic lemmas about IF, holds, EQUAL
+----------------------------------------------------------------------
+
+theorem holds_T: $ holds T $ = 'T_ne_NIL;
+theorem holds_eqT (h: $ G -> a = T $): $ G -> holds a $ = '(mpbiri T_ne_NIL (neeq1d h));
+theorem holds_eq (h1: $ G -> a = b $) (h2: $ G -> holds b $): $ G -> holds a $ =
+'(mpbird (neeq1d h1) h2);
+theorem IF_hd (h: $ G -> holds a $): $ G -> IF a b c = b $ = '(syl IF_t h);
+theorem IF_nhd (h: $ G -> ~holds a $): $ G -> IF a b c = c $ = '(syl IF_f (syl dne h));
+--| Contextual congruence for `IF`: the branches may use the test.
+theorem IF_cong (h1: $ G /\ holds a -> b1 = b2 $) (h2: $ G /\ ~holds a -> c1 = c2 $):
+  $ G -> IF a b1 c1 = IF a b2 c2 $ =
+'(casesd
+  (exp @ eqtr4d (eqtrd (IF_hd anr) h1) (IF_hd anr))
+  (exp @ eqtr4d (eqtrd (IF_nhd anr) h2) (IF_nhd anr)));
+
+--| `(EQUAL X Y)` holds exactly when `X = Y`.
+theorem holds_EQUAL_iff: $ holds (EQUAL a b) <-> a = b $ = '(ibii (con1 EQUAL_f) (holds_eqT EQUAL_t));
+theorem holds_EQUAL (h: $ G -> holds (EQUAL a b) $): $ G -> a = b $ = '(sylib holds_EQUAL_iff h);
+theorem EQUAL_i (h: $ holds (EQUAL a b) $): $ a = b $ = '(mpbi holds_EQUAL_iff h);
+theorem eq_holds (h: $ G -> a = b $): $ G -> holds (EQUAL a b) $ = '(holds_eqT @ syl EQUAL_t h);
+theorem nhd_EQUAL (h: $ G -> ~holds (EQUAL a b) $): $ G -> a != b $ = '(syl (con3 @ eq_holds id) h);
+
+theorem bool_holds (h: $ a = T \/ a = NIL $): $ holds a <-> a = T $ =
+'(ibii (con1 h) (mpbiri T_ne_NIL neeq1));
+theorem hd_bool (h1: $ a = T \/ a = NIL $) (h: $ G -> holds a $): $ G -> a = T $ =
+'(syl (bi1 @ bool_holds h1) h);
+theorem nhd_F (h: $ G -> ~holds a $): $ G -> a = NIL $ = '(syl dne h);
+
+--| Modus ponens for `IMPLIES`.
+theorem IMPLIES_mp (h1: $ G -> holds (IMPLIES a b) $) (h2: $ G -> holds a $): $ G -> holds b $ =
+'(casesd (exp anr) (exp @ sylc absurd (anwl h1) (eqtrd (IF_hd (anwl h2)) (IF_nhd anr))));
+theorem IF_mp (h1: $ G -> holds (IF a b c) $) (h2: $ G -> holds a $): $ G -> holds b $ =
+'(mpbid (holdseqd @ IF_hd h2) h1);
+theorem IF_nmp (h1: $ G -> holds (IF a b c) $) (h2: $ G -> ~holds a $): $ G -> holds c $ =
+'(mpbid (holdseqd @ IF_nhd h2) h1);
+
+--| `(NOT A)` holds exactly when `A` is `NIL`.
+theorem NOT_e (h: $ G -> holds (NOT a) $): $ G -> a = NIL $ =
+'(casesd (exp @ sylc absurd (anwl h) (IF_hd anr)) (exp @ syl dne anr));
+theorem NOT_holds (h: $ G -> a = NIL $): $ G -> holds (NOT a) $ = '(holds_eqT (syl IF_f h));
+theorem NOT_nhd (h: $ G -> ~holds (NOT a) $): $ G -> holds a $ = '(syl (con1 @ holds_eqT @ IF_nhd id) h);
+theorem NOT_hd (h: $ G -> holds (NOT a) $): $ G -> ~holds a $ = '(syl (con2 @ syl notnot1 @ IF_hd id) h);
+theorem AND_i (h1: $ G -> holds a $) (h2: $ G -> holds b $): $ G -> holds (AND a b) $ =
+'(holds_eq (IF_hd h1) h2);
+theorem OR_holds (h: $ G -> holds (OR p q) $): $ G -> holds p \/ holds q $ =
+'(casesd (exp @ orld anr) @ exp @ orrd @ IF_nmp (anwl h) anr);
+
+theorem EQUAL_id: $ EQUAL a a = T $ = '(EQUAL_t eqid);
+theorem IF_T: $ IF T b c = b $ = '(IF_t T_ne_NIL);
+theorem IF_NIL: $ IF NIL b c = c $ = '(IF_f eqid);
+theorem IF_same: $ IF a b b = b $ = '(trud @ casesd (exp @ IF_hd anr) (exp @ IF_nhd anr));
+theorem NIL_ne_T: $ NIL != T $ = '(necom T_ne_NIL);
+
+----------------------------------------------------------------------
+-- Booleans
+----------------------------------------------------------------------
+
+theorem booleanp_bool (h: $ holds (BOOLEANP a) $): $ a = T \/ a = NIL $ =
+'(holds_EQUAL @ holds_eq (eqcomd @ syl IF_f @ syl EQUAL_f id) (a1i h));
+theorem bool_T: $ T = T \/ T = NIL $ = '(orl eqid);
+theorem bool_NIL: $ NIL = T \/ NIL = NIL $ = '(orr eqid);
+theorem bool_EQUAL: $ EQUAL a b = T \/ EQUAL a b = NIL $ = '(cases (syl orl EQUAL_t) (syl orr EQUAL_f));
+theorem bool_IF (h1: $ b = T \/ b = NIL $) (h2: $ c = T \/ c = NIL $):
+  $ IF a b c = T \/ IF a b c = NIL $ =
+'(cases (mpbiri h1 @ oreqd (eqeq1d @ IF_hd id) (eqeq1d @ IF_hd id))
+        (mpbiri h2 @ oreqd (eqeq1d @ IF_nhd id) (eqeq1d @ IF_nhd id)));
+theorem IF_TF (h: $ a = T \/ a = NIL $): $ IF a T NIL = a $ =
+'(cases (eqtr4d (IF_hd id) (hd_bool h id)) (eqtr4d (IF_nhd id) (nhd_F id)));
+theorem EQUAL_T (h: $ a = T \/ a = NIL $): $ EQUAL a T = a $ =
+'(cases (eqtr4d (syl EQUAL_t (hd_bool h id)) (hd_bool h id))
+        (eqtr4d (syl EQUAL_f @ mpbiri NIL_ne_T (neeq1d @ nhd_F id)) (nhd_F id)));
+theorem EQUAL_F (h: $ a = T \/ a = NIL $): $ EQUAL a NIL = NOT a $ =
+'(cases (eqtr4d (syl EQUAL_f id) (IF_hd id)) (eqtr4d (syl EQUAL_t @ nhd_F id) (IF_nhd id)));
+--| Type lemmas for boolean functions are stated as `(OR (EQUAL f T) (EQUAL f NIL))`.
+theorem holds_bool (h: $ G -> holds (OR (EQUAL a T) (EQUAL a NIL)) $): $ G -> a = T \/ a = NIL $ =
+'(syl (orim (holds_EQUAL id) (holds_EQUAL id)) (OR_holds h));
+
+theorem CONSP_bool: $ CONSP a = T \/ CONSP a = NIL $ = '(booleanp_bool BOOLEANP_CONSP);
+theorem SYMBOLP_bool: $ SYMBOLP a = T \/ SYMBOLP a = NIL $ = '(booleanp_bool BOOLEANP_SYMBOLP);
+theorem STRINGP_bool: $ STRINGP a = T \/ STRINGP a = NIL $ = '(booleanp_bool BOOLEANP_STRINGP);
+theorem CHARACTERP_bool: $ CHARACTERP a = T \/ CHARACTERP a = NIL $ = '(booleanp_bool BOOLEANP_CHARACTERP);
+theorem INTEGERP_bool: $ INTEGERP a = T \/ INTEGERP a = NIL $ = '(booleanp_bool BOOLEANP_INTEGERP);
+theorem RATIONALP_bool: $ RATIONALP a = T \/ RATIONALP a = NIL $ = '(booleanp_bool BOOLEANP_RATIONALP);
+theorem COMPLEX_RATIONALP_bool: $ COMPLEX_RATIONALP a = T \/ COMPLEX_RATIONALP a = NIL $ =
+'(booleanp_bool BOOLEANP_COMPLEX_RATIONALP);
+theorem LT_bool: $ LT a b = T \/ LT a b = NIL $ = '(booleanp_bool BOOLEANP_LT);
+theorem ACL2_NUMBERP_bool: $ ACL2_NUMBERP a = T \/ ACL2_NUMBERP a = NIL $ =
+'(bool_IF COMPLEX_RATIONALP_bool RATIONALP_bool);
+
+----------------------------------------------------------------------
+-- Types
+----------------------------------------------------------------------
+
+theorem int_rat (h: $ G -> holds (INTEGERP a) $): $ G -> holds (RATIONALP a) $ =
+'(IMPLIES_mp (a1i INTEGERP_RATIONALP) h);
+theorem rat_num (h: $ G -> holds (RATIONALP a) $): $ G -> holds (ACL2_NUMBERP a) $ =
+'(casesd (exp @ holds_eq (IF_hd anr) anr) (exp @ holds_eq (IF_nhd anr) (anwl h)));
+theorem num_ncons (h: $ G -> holds (ACL2_NUMBERP a) $): $ G -> CONSP a = NIL $ =
+'(NOT_e @ IMPLIES_mp (a1i ACL2_NUMBERP_CONSP) h);
+
+-- Types of constructor terms, as equations (rewrite rules for the simplifier)
+theorem CONSP_CONSe: $ CONSP (CONS a b) = T $ = '(trud @ hd_bool CONSP_bool @ a1i CONSP_CONS);
+theorem CAR_CONSe: $ CAR (CONS a b) = a $ = '(EQUAL_i CAR_CONS);
+theorem CDR_CONSe: $ CDR (CONS a b) = b $ = '(EQUAL_i CDR_CONS);
+theorem CONS_CAR_CDRe (h: $ CONSP a = T $): $ CONS (CAR a) (CDR a) = a $ =
+'(trud @ holds_EQUAL @ IMPLIES_mp (a1i CONS_CAR_CDR) (holds_eqT @ a1i h));
+theorem SYMBOLP_INTERNe: $ SYMBOLP (INTERN_IN_PACKAGE_OF_SYMBOL a b) = T $ =
+'(trud @ hd_bool SYMBOLP_bool @ a1i SYMBOLP_INTERN);
+theorem SYMBOLP_Te: $ SYMBOLP T = T $ = 'SYMBOLP_INTERNe;
+--| `NIL` is a symbol: `'NIL` is `(INTERN-IN-PACKAGE-OF-SYMBOL "NIL" 'LISP::WITNESS)` (Axiom 59).
+theorem SYMBOLP_NILe: $ SYMBOLP NIL = T $ = '(eqtr (SYMBOLPeq @ EQUAL_i NIL_intern) SYMBOLP_INTERNe);
+theorem STRINGP_STRe: $ STRINGP (STR a) = T $ = '(trud @ hd_bool STRINGP_bool @ a1i STRINGP_COERCE);
+theorem CHARACTERP_CODE_CHARe: $ CHARACTERP (CODE_CHAR a) = T $ =
+'(trud @ hd_bool CHARACTERP_bool @ a1i CHARACTERP_CODE_CHAR);
+theorem ACL2_NUMBERP_PLUSe: $ ACL2_NUMBERP (BINARY_PLUS a b) = T $ =
+'(trud @ hd_bool ACL2_NUMBERP_bool @ a1i ACL2_NUMBERP_PLUS);
+theorem ACL2_NUMBERP_STARe: $ ACL2_NUMBERP (BINARY_STAR a b) = T $ =
+'(trud @ hd_bool ACL2_NUMBERP_bool @ a1i ACL2_NUMBERP_STAR);
+theorem ACL2_NUMBERP_MINUSe: $ ACL2_NUMBERP (UNARY_MINUS a) = T $ =
+'(trud @ hd_bool ACL2_NUMBERP_bool @ a1i ACL2_NUMBERP_MINUS);
+theorem ACL2_NUMBERP_0e: $ ACL2_NUMBERP 0 = T $ =
+'(trud @ hd_bool ACL2_NUMBERP_bool @ rat_num @ int_rat @ a1i INTEGERP_0);
+theorem ACL2_NUMBERP_1e: $ ACL2_NUMBERP 1 = T $ =
+'(trud @ hd_bool ACL2_NUMBERP_bool @ rat_num @ int_rat @ a1i INTEGERP_1);
+theorem INTEGERP_0e: $ INTEGERP 0 = T $ = '(trud @ hd_bool INTEGERP_bool @ a1i INTEGERP_0);
+theorem INTEGERP_1e: $ INTEGERP 1 = T $ = '(trud @ hd_bool INTEGERP_bool @ a1i INTEGERP_1);
+

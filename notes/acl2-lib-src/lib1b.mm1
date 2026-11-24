@@ -1,0 +1,19 @@
+--| `NIL` is not a cons, so `(CAR NIL) = NIL` by the completion axiom for `CAR` (Axiom 76).
+theorem CONSP_NIL: $ CONSP NIL = NIL $ = '(SYMBOLP_CONSPe SYMBOLP_NILe);
+theorem CAR_NIL: $ CAR NIL = NIL $ = '(eqtr (EQUAL_i CAR_completion) (IF_f CONSP_NIL));
+theorem CDR_NIL: $ CDR NIL = NIL $ = '(eqtr (EQUAL_i CDR_completion) (IF_f CONSP_NIL));
+theorem CAR_nconsd (h: $ G -> CONSP a = NIL $): $ G -> CAR a = NIL $ =
+'(eqtrd (a1i @ EQUAL_i CAR_completion) (syl IF_f h));
+theorem CDR_nconsd (h: $ G -> CONSP a = NIL $): $ G -> CDR a = NIL $ =
+'(eqtrd (a1i @ EQUAL_i CDR_completion) (syl IF_f h));
+
+theorem CONS_ne1 (h: $ a != c $): $ CONS a b != CONS c d $ =
+'(mt (eqtr3d (a1i CAR_CONSe) (eqtrd (CAReqd id) (a1i CAR_CONSe))) h);
+theorem CONS_ne2 (h: $ b != d $): $ CONS a b != CONS c d $ =
+'(mt (eqtr3d (a1i CDR_CONSe) (eqtrd (CDReqd id) (a1i CDR_CONSe))) h);
+theorem ZERO_ne_ONE: $ 0 != 1 $ =
+'(mt (eqtrd (LTeqd eqidd (eqcomd id)) (a1i @ trud @ NOT_e @ a1i LT_irrefl_0)) LT_0_1);
+
+--| Axiom 46 as an implication on the type equation.
+theorem CONS_CAR_CDRi: $ CONSP a = T -> CONS (CAR a) (CDR a) = a $ =
+'(holds_EQUAL @ IMPLIES_mp (a1i CONS_CAR_CDR) (holds_eqT id));

@@ -1,0 +1,31 @@
+; Numbers and measures in the ACL2 logic.
+
+(defthm two-plus-two (equal (+ 2 2) 4))
+
+(defthm len-ground (equal (len '(a b c)) 3))
+
+(defun app (x y)
+  (if (consp x) (cons (car x) (app (cdr x) y)) y))
+
+(defthm len-app (equal (len (app x y)) (+ (len x) (len y))))
+
+; an explicit measure
+(defun copy-list* (x)
+  (declare (xargs :measure (acl2-count x)))
+  (if (atom x) nil (cons (car x) (copy-list* (cdr x)))))
+
+(defthm len-copy-list (equal (len (copy-list* x)) (len x)))
+
+; a function on trees: recursion on both car and cdr
+(defun swap-tree (x)
+  (if (atom x) x (cons (swap-tree (cdr x)) (swap-tree (car x)))))
+
+(defthm swap-swap (equal (swap-tree (swap-tree x)) x))
+
+(defun count-leaves (x)
+  (if (atom x) 1 (+ (count-leaves (car x)) (count-leaves (cdr x)))))
+
+; keywords, symbols and strings are constants
+(defthm car-quoted (equal (car '(:a b "c")) :a))
+
+(defthm cadr-quoted (equal (cadr '(:a b "c")) 'b))

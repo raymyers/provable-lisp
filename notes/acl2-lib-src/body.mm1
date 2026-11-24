@@ -1,0 +1,804 @@
+
+
+----------------------------------------------------------------------
+-- The ACL2 logic
+--
+-- This follows M. Kaufmann and J S. Moore, "A Precise Description of the
+-- ACL2 Logic" (1998), https://www.cs.utexas.edu/~moore/publications/km97a.pdf
+-- Axiom numbers below refer to that document.
+--
+-- An ACL2 formula `p` (a term of sort `obj`) is a theorem when
+-- `holds p`, that is, `p != NIL` (section 9.1). Free variables of an ACL2
+-- theorem become (implicitly universally quantified) variables of the MM0
+-- theorem. Conjunctive axioms are split into one MM0 axiom per conjunct.
+--
+-- Abbreviations (section 6, 7) are not part of the formal language; where
+-- the axioms use them we write their expansion, using MM0 definitions
+-- (`AND`, `OR`, numerals, character and string constants) whose bodies are
+-- exactly (or provably equal to) the paper's expansion.
+----------------------------------------------------------------------
+
+----------------------------------------------------------------------
+-- Primitive formal constants (Table 2).
+----------------------------------------------------------------------
+
+--| `'0`
+term ZERO: obj; prefix ZERO: $0$ prec max;
+--| `'1`
+term ONE: obj; prefix ONE: $1$ prec max;
+--| `'NIL`: false, and the empty list.
+term NIL: obj;
+--| `'STRING`, the symbol `LISP::STRING`, used as an argument of `COERCE`.
+term Q_STRING: obj;
+--| `'ACL2::WITNESS`, the witness symbol of the package `"ACL2"`.
+term W_ACL2: obj;
+--| `'LISP::WITNESS`
+term W_LISP: obj;
+--| `'KEYWORD::WITNESS`
+term W_KEYWORD: obj;
+--| `'ACL2-OUTPUT-CHANNEL::WITNESS`
+term W_ACL2_OUTPUT_CHANNEL: obj;
+--| `'ACL2-INPUT-CHANNEL::WITNESS`
+term W_ACL2_INPUT_CHANNEL: obj;
+--| `'ACL2-PC::WITNESS`
+term W_ACL2_PC: obj;
+--| `'ACL2-USER::WITNESS`
+term W_ACL2_USER: obj;
+
+--| `holds a` means that the ACL2 formula `a` is true, i.e. not `NIL`
+--| (the abbreviation of section 9.1: a term used as a formula `t` means
+--| `t != NIL`). An ACL2 theorem `p` is the MM0 statement `$ holds p $`.
+@_ def holds (a: obj): wff = $ a != NIL $;
+
+----------------------------------------------------------------------
+-- Primitive function symbols (Table 3), with the equality axioms for
+-- functions (section 5): every function symbol respects equality.
+----------------------------------------------------------------------
+
+--| `(EQUAL X Y)`
+term EQUAL (a b: obj): obj;
+--| `(IF X Y Z)`
+term IF (a b c: obj): obj;
+
+--| `(BINARY-+ X Y)`, written `(+ X Y)`.
+term BINARY_PLUS (a b: obj): obj;
+axiom BINARY_PLUSeq (a b c d: obj): $ a = b -> c = d -> BINARY_PLUS a c = BINARY_PLUS b d $;
+@(register-eqd 'BINARY_PLUS) theorem BINARY_PLUSeqd (h1: $ G -> a = b $) (h2: $ G -> c = d $):
+  $ G -> BINARY_PLUS a c = BINARY_PLUS b d $ = '(sylc BINARY_PLUSeq h1 h2);
+do (add-eqN-thms 'BINARY_PLUS);
+--| `(BINARY-* X Y)`, written `(* X Y)`.
+term BINARY_STAR (a b: obj): obj;
+axiom BINARY_STAReq (a b c d: obj): $ a = b -> c = d -> BINARY_STAR a c = BINARY_STAR b d $;
+@(register-eqd 'BINARY_STAR) theorem BINARY_STAReqd (h1: $ G -> a = b $) (h2: $ G -> c = d $):
+  $ G -> BINARY_STAR a c = BINARY_STAR b d $ = '(sylc BINARY_STAReq h1 h2);
+do (add-eqN-thms 'BINARY_STAR);
+--| `(UNARY-- X)`, written `(- X)`.
+term UNARY_MINUS (a: obj): obj;
+axiom UNARY_MINUSeq (a b: obj): $ a = b -> UNARY_MINUS a = UNARY_MINUS b $;
+@(register-eqd 'UNARY_MINUS) theorem UNARY_MINUSeqd (h: $ G -> a = b $): $ G -> UNARY_MINUS a = UNARY_MINUS b $ = '(syl UNARY_MINUSeq h);
+--| `(UNARY-/ X)`, written `(/ X)`.
+term UNARY_SLASH (a: obj): obj;
+axiom UNARY_SLASHeq (a b: obj): $ a = b -> UNARY_SLASH a = UNARY_SLASH b $;
+@(register-eqd 'UNARY_SLASH) theorem UNARY_SLASHeqd (h: $ G -> a = b $): $ G -> UNARY_SLASH a = UNARY_SLASH b $ = '(syl UNARY_SLASHeq h);
+--| `(< X Y)`
+term LT (a b: obj): obj;
+axiom LTeq (a b c d: obj): $ a = b -> c = d -> LT a c = LT b d $;
+@(register-eqd 'LT) theorem LTeqd (h1: $ G -> a = b $) (h2: $ G -> c = d $):
+  $ G -> LT a c = LT b d $ = '(sylc LTeq h1 h2);
+do (add-eqN-thms 'LT);
+--| `(CAR X)`
+term CAR (a: obj): obj;
+axiom CAReq (a b: obj): $ a = b -> CAR a = CAR b $;
+@(register-eqd 'CAR) theorem CAReqd (h: $ G -> a = b $): $ G -> CAR a = CAR b $ = '(syl CAReq h);
+--| `(CDR X)`
+term CDR (a: obj): obj;
+axiom CDReq (a b: obj): $ a = b -> CDR a = CDR b $;
+@(register-eqd 'CDR) theorem CDReqd (h: $ G -> a = b $): $ G -> CDR a = CDR b $ = '(syl CDReq h);
+--| `(CHAR-CODE X)`
+term CHAR_CODE (a: obj): obj;
+axiom CHAR_CODEeq (a b: obj): $ a = b -> CHAR_CODE a = CHAR_CODE b $;
+@(register-eqd 'CHAR_CODE) theorem CHAR_CODEeqd (h: $ G -> a = b $): $ G -> CHAR_CODE a = CHAR_CODE b $ = '(syl CHAR_CODEeq h);
+--| `(CHARACTERP X)`
+term CHARACTERP (a: obj): obj;
+axiom CHARACTERPeq (a b: obj): $ a = b -> CHARACTERP a = CHARACTERP b $;
+@(register-eqd 'CHARACTERP) theorem CHARACTERPeqd (h: $ G -> a = b $): $ G -> CHARACTERP a = CHARACTERP b $ = '(syl CHARACTERPeq h);
+--| `(CODE-CHAR X)`
+term CODE_CHAR (a: obj): obj;
+axiom CODE_CHAReq (a b: obj): $ a = b -> CODE_CHAR a = CODE_CHAR b $;
+@(register-eqd 'CODE_CHAR) theorem CODE_CHAReqd (h: $ G -> a = b $): $ G -> CODE_CHAR a = CODE_CHAR b $ = '(syl CODE_CHAReq h);
+--| `(COMPLEX X Y)`
+term COMPLEX (a b: obj): obj;
+axiom COMPLEXeq (a b c d: obj): $ a = b -> c = d -> COMPLEX a c = COMPLEX b d $;
+@(register-eqd 'COMPLEX) theorem COMPLEXeqd (h1: $ G -> a = b $) (h2: $ G -> c = d $):
+  $ G -> COMPLEX a c = COMPLEX b d $ = '(sylc COMPLEXeq h1 h2);
+do (add-eqN-thms 'COMPLEX);
+--| `(COMPLEX-RATIONALP X)`
+term COMPLEX_RATIONALP (a: obj): obj;
+axiom COMPLEX_RATIONALPeq (a b: obj): $ a = b -> COMPLEX_RATIONALP a = COMPLEX_RATIONALP b $;
+@(register-eqd 'COMPLEX_RATIONALP) theorem COMPLEX_RATIONALPeqd (h: $ G -> a = b $): $ G -> COMPLEX_RATIONALP a = COMPLEX_RATIONALP b $ = '(syl COMPLEX_RATIONALPeq h);
+--| `(COERCE X Y)`
+term COERCE (a b: obj): obj;
+axiom COERCEeq (a b c d: obj): $ a = b -> c = d -> COERCE a c = COERCE b d $;
+@(register-eqd 'COERCE) theorem COERCEeqd (h1: $ G -> a = b $) (h2: $ G -> c = d $):
+  $ G -> COERCE a c = COERCE b d $ = '(sylc COERCEeq h1 h2);
+do (add-eqN-thms 'COERCE);
+--| `(CONS X Y)`
+term CONS (a b: obj): obj;
+axiom CONSeq (a b c d: obj): $ a = b -> c = d -> CONS a c = CONS b d $;
+@(register-eqd 'CONS) theorem CONSeqd (h1: $ G -> a = b $) (h2: $ G -> c = d $):
+  $ G -> CONS a c = CONS b d $ = '(sylc CONSeq h1 h2);
+do (add-eqN-thms 'CONS);
+--| `(CONSP X)`
+term CONSP (a: obj): obj;
+axiom CONSPeq (a b: obj): $ a = b -> CONSP a = CONSP b $;
+@(register-eqd 'CONSP) theorem CONSPeqd (h: $ G -> a = b $): $ G -> CONSP a = CONSP b $ = '(syl CONSPeq h);
+--| `(DENOMINATOR X)`
+term DENOMINATOR (a: obj): obj;
+axiom DENOMINATOReq (a b: obj): $ a = b -> DENOMINATOR a = DENOMINATOR b $;
+@(register-eqd 'DENOMINATOR) theorem DENOMINATOReqd (h: $ G -> a = b $): $ G -> DENOMINATOR a = DENOMINATOR b $ = '(syl DENOMINATOReq h);
+--| `(IMAGPART X)`
+term IMAGPART (a: obj): obj;
+axiom IMAGPARTeq (a b: obj): $ a = b -> IMAGPART a = IMAGPART b $;
+@(register-eqd 'IMAGPART) theorem IMAGPARTeqd (h: $ G -> a = b $): $ G -> IMAGPART a = IMAGPART b $ = '(syl IMAGPARTeq h);
+--| `(INTEGERP X)`
+term INTEGERP (a: obj): obj;
+axiom INTEGERPeq (a b: obj): $ a = b -> INTEGERP a = INTEGERP b $;
+@(register-eqd 'INTEGERP) theorem INTEGERPeqd (h: $ G -> a = b $): $ G -> INTEGERP a = INTEGERP b $ = '(syl INTEGERPeq h);
+--| `(INTERN-IN-PACKAGE-OF-SYMBOL X Y)`
+term INTERN_IN_PACKAGE_OF_SYMBOL (a b: obj): obj;
+axiom INTERN_IN_PACKAGE_OF_SYMBOLeq (a b c d: obj): $ a = b -> c = d -> INTERN_IN_PACKAGE_OF_SYMBOL a c = INTERN_IN_PACKAGE_OF_SYMBOL b d $;
+@(register-eqd 'INTERN_IN_PACKAGE_OF_SYMBOL) theorem INTERN_IN_PACKAGE_OF_SYMBOLeqd (h1: $ G -> a = b $) (h2: $ G -> c = d $):
+  $ G -> INTERN_IN_PACKAGE_OF_SYMBOL a c = INTERN_IN_PACKAGE_OF_SYMBOL b d $ = '(sylc INTERN_IN_PACKAGE_OF_SYMBOLeq h1 h2);
+do (add-eqN-thms 'INTERN_IN_PACKAGE_OF_SYMBOL);
+--| `(NUMERATOR X)`
+term NUMERATOR (a: obj): obj;
+axiom NUMERATOReq (a b: obj): $ a = b -> NUMERATOR a = NUMERATOR b $;
+@(register-eqd 'NUMERATOR) theorem NUMERATOReqd (h: $ G -> a = b $): $ G -> NUMERATOR a = NUMERATOR b $ = '(syl NUMERATOReq h);
+--| `(RATIONALP X)`
+term RATIONALP (a: obj): obj;
+axiom RATIONALPeq (a b: obj): $ a = b -> RATIONALP a = RATIONALP b $;
+@(register-eqd 'RATIONALP) theorem RATIONALPeqd (h: $ G -> a = b $): $ G -> RATIONALP a = RATIONALP b $ = '(syl RATIONALPeq h);
+--| `(REALPART X)`
+term REALPART (a: obj): obj;
+axiom REALPARTeq (a b: obj): $ a = b -> REALPART a = REALPART b $;
+@(register-eqd 'REALPART) theorem REALPARTeqd (h: $ G -> a = b $): $ G -> REALPART a = REALPART b $ = '(syl REALPARTeq h);
+--| `(STRINGP X)`
+term STRINGP (a: obj): obj;
+axiom STRINGPeq (a b: obj): $ a = b -> STRINGP a = STRINGP b $;
+@(register-eqd 'STRINGP) theorem STRINGPeqd (h: $ G -> a = b $): $ G -> STRINGP a = STRINGP b $ = '(syl STRINGPeq h);
+--| `(SYMBOL-NAME X)`
+term SYMBOL_NAME (a: obj): obj;
+axiom SYMBOL_NAMEeq (a b: obj): $ a = b -> SYMBOL_NAME a = SYMBOL_NAME b $;
+@(register-eqd 'SYMBOL_NAME) theorem SYMBOL_NAMEeqd (h: $ G -> a = b $): $ G -> SYMBOL_NAME a = SYMBOL_NAME b $ = '(syl SYMBOL_NAMEeq h);
+--| `(SYMBOL-PACKAGE-NAME X)`
+term SYMBOL_PACKAGE_NAME (a: obj): obj;
+axiom SYMBOL_PACKAGE_NAMEeq (a b: obj): $ a = b -> SYMBOL_PACKAGE_NAME a = SYMBOL_PACKAGE_NAME b $;
+@(register-eqd 'SYMBOL_PACKAGE_NAME) theorem SYMBOL_PACKAGE_NAMEeqd (h: $ G -> a = b $): $ G -> SYMBOL_PACKAGE_NAME a = SYMBOL_PACKAGE_NAME b $ = '(syl SYMBOL_PACKAGE_NAMEeq h);
+--| `(SYMBOLP X)`
+term SYMBOLP (a: obj): obj;
+axiom SYMBOLPeq (a b: obj): $ a = b -> SYMBOLP a = SYMBOLP b $;
+@(register-eqd 'SYMBOLP) theorem SYMBOLPeqd (h: $ G -> a = b $): $ G -> SYMBOLP a = SYMBOLP b $ = '(syl SYMBOLPeq h);
+
+--| Binary numerals: `B0 n` is `2n`, `B1 n` is `2n+1`. The paper writes
+--| `'n` as `(+ '1 'm)` with `n = m + 1`; `B0`/`B1` numerals are provably
+--| equal to those terms, and are used here only to keep constants short.
+@_ def B0 (a: obj): obj = $ BINARY_PLUS a a $;
+@_ def B1 (a: obj): obj = $ BINARY_PLUS 1 (BINARY_PLUS a a) $;
+
+--| `'STR l` abbreviates `(COERCE l 'STRING)`: the string with characters `l`.
+@_ def STR (a: obj): obj = $ COERCE a Q_STRING $;
+
+----------------------------------------------------------------------
+-- Numerals, characters and strings used in the axioms (section 7).
+-- `'#\c` abbreviates `(CODE-CHAR 'code)`; `'"s"` abbreviates
+-- `(COERCE (LIST '#\c1 .. '#\cn) 'STRING)`.
+----------------------------------------------------------------------
+
+--| The character `#\-` (code 45).
+def c_dash: obj = $ CODE_CHAR (B1 (B0 (B1 (B1 (B0 1))))) $;
+--| The character `#\2` (code 50).
+def c_2: obj = $ CODE_CHAR (B0 (B1 (B0 (B0 (B1 1))))) $;
+--| The character `#\A` (code 65).
+def c_A: obj = $ CODE_CHAR (B1 (B0 (B0 (B0 (B0 (B0 1)))))) $;
+--| The character `#\C` (code 67).
+def c_C: obj = $ CODE_CHAR (B1 (B1 (B0 (B0 (B0 (B0 1)))))) $;
+--| The character `#\D` (code 68).
+def c_D: obj = $ CODE_CHAR (B0 (B0 (B1 (B0 (B0 (B0 1)))))) $;
+--| The character `#\E` (code 69).
+def c_E: obj = $ CODE_CHAR (B1 (B0 (B1 (B0 (B0 (B0 1)))))) $;
+--| The character `#\G` (code 71).
+def c_G: obj = $ CODE_CHAR (B1 (B1 (B1 (B0 (B0 (B0 1)))))) $;
+--| The character `#\H` (code 72).
+def c_H: obj = $ CODE_CHAR (B0 (B0 (B0 (B1 (B0 (B0 1)))))) $;
+--| The character `#\I` (code 73).
+def c_I: obj = $ CODE_CHAR (B1 (B0 (B0 (B1 (B0 (B0 1)))))) $;
+--| The character `#\K` (code 75).
+def c_K: obj = $ CODE_CHAR (B1 (B1 (B0 (B1 (B0 (B0 1)))))) $;
+--| The character `#\L` (code 76).
+def c_L: obj = $ CODE_CHAR (B0 (B0 (B1 (B1 (B0 (B0 1)))))) $;
+--| The character `#\N` (code 78).
+def c_N: obj = $ CODE_CHAR (B0 (B1 (B1 (B1 (B0 (B0 1)))))) $;
+--| The character `#\O` (code 79).
+def c_O: obj = $ CODE_CHAR (B1 (B1 (B1 (B1 (B0 (B0 1)))))) $;
+--| The character `#\P` (code 80).
+def c_P: obj = $ CODE_CHAR (B0 (B0 (B0 (B0 (B1 (B0 1)))))) $;
+--| The character `#\R` (code 82).
+def c_R: obj = $ CODE_CHAR (B0 (B1 (B0 (B0 (B1 (B0 1)))))) $;
+--| The character `#\S` (code 83).
+def c_S: obj = $ CODE_CHAR (B1 (B1 (B0 (B0 (B1 (B0 1)))))) $;
+--| The character `#\T` (code 84).
+def c_T: obj = $ CODE_CHAR (B0 (B0 (B1 (B0 (B1 (B0 1)))))) $;
+--| The character `#\U` (code 85).
+def c_U: obj = $ CODE_CHAR (B1 (B0 (B1 (B0 (B1 (B0 1)))))) $;
+--| The character `#\W` (code 87).
+def c_W: obj = $ CODE_CHAR (B1 (B1 (B1 (B0 (B1 (B0 1)))))) $;
+--| The character `#\Y` (code 89).
+def c_Y: obj = $ CODE_CHAR (B1 (B0 (B0 (B1 (B1 (B0 1)))))) $;
+
+--| The string `"WITNESS"`.
+def s_WITNESS: obj = $ STR (CONS c_W (CONS c_I (CONS c_T (CONS c_N (CONS c_E (CONS c_S (CONS c_S NIL))))))) $;
+--| The string `"KEYWORD"`.
+def s_KEYWORD: obj = $ STR (CONS c_K (CONS c_E (CONS c_Y (CONS c_W (CONS c_O (CONS c_R (CONS c_D NIL))))))) $;
+--| The string `"LISP"`.
+def s_LISP: obj = $ STR (CONS c_L (CONS c_I (CONS c_S (CONS c_P NIL)))) $;
+--| The string `"ACL2"`.
+def s_ACL2: obj = $ STR (CONS c_A (CONS c_C (CONS c_L (CONS c_2 NIL)))) $;
+--| The string `"ACL2-OUTPUT-CHANNEL"`.
+def s_ACL2_OUTPUT_CHANNEL: obj = $ STR (CONS c_A (CONS c_C (CONS c_L (CONS c_2 (CONS c_dash (CONS c_O (CONS c_U (CONS c_T (CONS c_P (CONS c_U (CONS c_T (CONS c_dash (CONS c_C (CONS c_H (CONS c_A (CONS c_N (CONS c_N (CONS c_E (CONS c_L NIL))))))))))))))))))) $;
+--| The string `"ACL2-INPUT-CHANNEL"`.
+def s_ACL2_INPUT_CHANNEL: obj = $ STR (CONS c_A (CONS c_C (CONS c_L (CONS c_2 (CONS c_dash (CONS c_I (CONS c_N (CONS c_P (CONS c_U (CONS c_T (CONS c_dash (CONS c_C (CONS c_H (CONS c_A (CONS c_N (CONS c_N (CONS c_E (CONS c_L NIL)))))))))))))))))) $;
+--| The string `"ACL2-PC"`.
+def s_ACL2_PC: obj = $ STR (CONS c_A (CONS c_C (CONS c_L (CONS c_2 (CONS c_dash (CONS c_P (CONS c_C NIL))))))) $;
+--| The string `"ACL2-USER"`.
+def s_ACL2_USER: obj = $ STR (CONS c_A (CONS c_C (CONS c_L (CONS c_2 (CONS c_dash (CONS c_U (CONS c_S (CONS c_E (CONS c_R NIL))))))))) $;
+--| The string `"NIL"`.
+def s_NIL: obj = $ STR (CONS c_N (CONS c_I (CONS c_L NIL))) $;
+--| The string `"STRING"`.
+def s_STRING: obj = $ STR (CONS c_S (CONS c_T (CONS c_R (CONS c_I (CONS c_N (CONS c_G NIL)))))) $;
+--| The string `"T"`.
+def s_T: obj = $ STR (CONS c_T NIL) $;
+--| The string `"LIST"`.
+def s_LIST: obj = $ STR (CONS c_L (CONS c_I (CONS c_S (CONS c_T NIL)))) $;
+
+--| The string `""`.
+def s_empty: obj = $ STR NIL $;
+
+--| `'T`, i.e. `LISP::T`: `(INTERN-IN-PACKAGE-OF-SYMBOL "T" 'LISP::WITNESS)`.
+def T: obj = $ INTERN_IN_PACKAGE_OF_SYMBOL s_T W_LISP $;
+--| `'LIST`, i.e. `LISP::LIST`, used as an argument of `COERCE`.
+def Q_LIST: obj = $ INTERN_IN_PACKAGE_OF_SYMBOL s_LIST W_LISP $;
+
+--| `*COMMON-LISP-SYMBOLS-FROM-MAIN-LISP-PACKAGE*` (Appendix B), the list of
+--| symbols imported into the `"ACL2"` package. Appendix B is not
+--| transcribed: this constant is left uninterpreted, so this theory is a
+--| weakening of the paper's (anything provable here is provable there),
+--| but facts that depend on which symbols are in the list (Axioms 67 and
+--| 68 for particular names) are not available.
+term CL_SYMBOLS: obj;
+
+----------------------------------------------------------------------
+-- 9.1 Basics
+----------------------------------------------------------------------
+
+--| Axiom 1.
+axiom T_ne_NIL: $ T != NIL $;
+--| Axiom 2.
+axiom EQUAL_t (a b: obj): $ a = b -> EQUAL a b = T $;
+--| Axiom 3.
+axiom EQUAL_f (a b: obj): $ a != b -> EQUAL a b = NIL $;
+@(register-eqd 'EQUAL) theorem EQUALeqd (h1: $ G -> a = b $) (h2: $ G -> c = d $):
+  $ G -> EQUAL a c = EQUAL b d $ =
+'(casesd
+  (exp @ eqtr4d (syl EQUAL_t anr) (syl EQUAL_t @ mpbid (anwl @ eqeqd h1 h2) anr))
+  (exp @ eqtr4d (syl EQUAL_f anr) (syl EQUAL_f @ mpbid (anwl @ noteqd @ eqeqd h1 h2) anr)));
+do { (add-eqN-thms 'EQUAL) (add-eq-thm 'EQUAL) };
+--| Axiom 4.
+axiom IF_f (a b c: obj): $ a = NIL -> IF a b c = c $;
+--| Axiom 5.
+axiom IF_t (a b c: obj): $ a != NIL -> IF a b c = b $;
+@(register-eqd 'IF) theorem IFeqd (h1: $ G -> a = b $) (h2: $ G -> c = d $) (h3: $ G -> e = f $):
+  $ G -> IF a c e = IF b d f $ =
+'(casesd
+  (exp @ eqtrd (syl IF_f anr) @ eqtr4d (anwl h3) (syl IF_f @ mpbid (anwl @ eqeq1d h1) anr))
+  (exp @ eqtrd (syl IF_t anr) @ eqtr4d (anwl h2) (syl IF_t @ mpbid (anwl @ noteqd @ eqeq1d h1) anr)));
+do { (add-eqN-thms 'IF) (add-eq-thm 'IF) };
+
+--| `(AND P Q)` abbreviates `(IF P Q 'NIL)`; `(AND P Q R)` is `(AND P (AND Q R))`.
+@_ def AND (a b: obj): obj = $ IF a b NIL $;
+--| `(OR P Q)` abbreviates `(IF P P Q)`; `(OR P Q R)` is `(OR P (OR Q R))`.
+@_ def OR (a b: obj): obj = $ IF a a b $;
+
+--| Axiom 6. `(NOT P)`
+@_ def NOT (a: obj): obj = $ IF a NIL T $;
+--| Axiom 7. `(IMPLIES P Q)`
+@_ def IMPLIES (a b: obj): obj = $ IF a (IF b T NIL) T $;
+--| Axiom 8. `(IFF P Q)`
+@_ def IFF (a b: obj): obj = $ AND (IMPLIES a b) (IMPLIES b a) $;
+
+----------------------------------------------------------------------
+-- 9.2 Boolean valued functions
+----------------------------------------------------------------------
+
+--| Axiom 9. `(BOOLEANP X)`
+@_ def BOOLEANP (a: obj): obj = $ IF (EQUAL a T) T (EQUAL a NIL) $;
+--| Axiom 10.
+axiom BOOLEANP_COMPLEX_RATIONALP (a: obj): $ holds (BOOLEANP (COMPLEX_RATIONALP a)) $;
+axiom BOOLEANP_RATIONALP (a: obj): $ holds (BOOLEANP (RATIONALP a)) $;
+axiom BOOLEANP_INTEGERP (a: obj): $ holds (BOOLEANP (INTEGERP a)) $;
+axiom BOOLEANP_EQUAL (a b: obj): $ holds (BOOLEANP (EQUAL a b)) $;
+axiom BOOLEANP_CONSP (a: obj): $ holds (BOOLEANP (CONSP a)) $;
+axiom BOOLEANP_SYMBOLP (a: obj): $ holds (BOOLEANP (SYMBOLP a)) $;
+axiom BOOLEANP_STRINGP (a: obj): $ holds (BOOLEANP (STRINGP a)) $;
+axiom BOOLEANP_CHARACTERP (a: obj): $ holds (BOOLEANP (CHARACTERP a)) $;
+axiom BOOLEANP_LT (a b: obj): $ holds (BOOLEANP (LT a b)) $;
+
+----------------------------------------------------------------------
+-- 9.3 Disjointness
+----------------------------------------------------------------------
+
+--| Axiom 11. `(ACL2-NUMBERP X)`
+@_ def ACL2_NUMBERP (a: obj): obj = $ OR (COMPLEX_RATIONALP a) (RATIONALP a) $;
+--| Axiom 12.
+axiom COMPLEX_RATIONALP_RATIONALP (a: obj):
+  $ holds (IMPLIES (COMPLEX_RATIONALP a) (NOT (RATIONALP a))) $;
+axiom RATIONALP_COMPLEX_RATIONALP (a: obj):
+  $ holds (IMPLIES (RATIONALP a) (NOT (COMPLEX_RATIONALP a))) $;
+--| Axiom 13.
+axiom INTEGERP_RATIONALP (a: obj): $ holds (IMPLIES (INTEGERP a) (RATIONALP a)) $;
+--| Axiom 14.
+axiom ACL2_NUMBERP_CHARACTERP (a: obj): $ holds (IMPLIES (ACL2_NUMBERP a) (NOT (CHARACTERP a))) $;
+axiom ACL2_NUMBERP_CONSP (a: obj): $ holds (IMPLIES (ACL2_NUMBERP a) (NOT (CONSP a))) $;
+axiom ACL2_NUMBERP_STRINGP (a: obj): $ holds (IMPLIES (ACL2_NUMBERP a) (NOT (STRINGP a))) $;
+axiom ACL2_NUMBERP_SYMBOLP (a: obj): $ holds (IMPLIES (ACL2_NUMBERP a) (NOT (SYMBOLP a))) $;
+axiom CHARACTERP_ACL2_NUMBERP (a: obj): $ holds (IMPLIES (CHARACTERP a) (NOT (ACL2_NUMBERP a))) $;
+axiom CHARACTERP_CONSP (a: obj): $ holds (IMPLIES (CHARACTERP a) (NOT (CONSP a))) $;
+axiom CHARACTERP_STRINGP (a: obj): $ holds (IMPLIES (CHARACTERP a) (NOT (STRINGP a))) $;
+axiom CHARACTERP_SYMBOLP (a: obj): $ holds (IMPLIES (CHARACTERP a) (NOT (SYMBOLP a))) $;
+axiom CONSP_ACL2_NUMBERP (a: obj): $ holds (IMPLIES (CONSP a) (NOT (ACL2_NUMBERP a))) $;
+axiom CONSP_CHARACTERP (a: obj): $ holds (IMPLIES (CONSP a) (NOT (CHARACTERP a))) $;
+axiom CONSP_STRINGP (a: obj): $ holds (IMPLIES (CONSP a) (NOT (STRINGP a))) $;
+axiom CONSP_SYMBOLP (a: obj): $ holds (IMPLIES (CONSP a) (NOT (SYMBOLP a))) $;
+axiom STRINGP_ACL2_NUMBERP (a: obj): $ holds (IMPLIES (STRINGP a) (NOT (ACL2_NUMBERP a))) $;
+axiom STRINGP_CHARACTERP (a: obj): $ holds (IMPLIES (STRINGP a) (NOT (CHARACTERP a))) $;
+axiom STRINGP_CONSP (a: obj): $ holds (IMPLIES (STRINGP a) (NOT (CONSP a))) $;
+axiom STRINGP_SYMBOLP (a: obj): $ holds (IMPLIES (STRINGP a) (NOT (SYMBOLP a))) $;
+axiom SYMBOLP_ACL2_NUMBERP (a: obj): $ holds (IMPLIES (SYMBOLP a) (NOT (ACL2_NUMBERP a))) $;
+axiom SYMBOLP_CHARACTERP (a: obj): $ holds (IMPLIES (SYMBOLP a) (NOT (CHARACTERP a))) $;
+axiom SYMBOLP_CONSP (a: obj): $ holds (IMPLIES (SYMBOLP a) (NOT (CONSP a))) $;
+axiom SYMBOLP_STRINGP (a: obj): $ holds (IMPLIES (SYMBOLP a) (NOT (STRINGP a))) $;
+
+----------------------------------------------------------------------
+-- 9.4 Arithmetic
+----------------------------------------------------------------------
+
+--| Axiom 15.
+axiom ACL2_NUMBERP_PLUS (a b: obj): $ holds (ACL2_NUMBERP (BINARY_PLUS a b)) $;
+axiom ACL2_NUMBERP_STAR (a b: obj): $ holds (ACL2_NUMBERP (BINARY_STAR a b)) $;
+axiom ACL2_NUMBERP_MINUS (a: obj): $ holds (ACL2_NUMBERP (UNARY_MINUS a)) $;
+axiom ACL2_NUMBERP_SLASH (a: obj): $ holds (ACL2_NUMBERP (UNARY_SLASH a)) $;
+--| Axiom 16.
+axiom PLUS_assoc (a b c: obj):
+  $ holds (EQUAL (BINARY_PLUS (BINARY_PLUS a b) c) (BINARY_PLUS a (BINARY_PLUS b c))) $;
+--| Axiom 17.
+axiom PLUS_comm (a b: obj): $ holds (EQUAL (BINARY_PLUS a b) (BINARY_PLUS b a)) $;
+--| Axiom 18. `(FIX X)`
+@_ def FIX (a: obj): obj = $ IF (ACL2_NUMBERP a) a 0 $;
+--| Axiom 19.
+axiom PLUS_0 (a: obj): $ holds (EQUAL (BINARY_PLUS 0 a) (FIX a)) $;
+--| Axiom 20.
+axiom PLUS_MINUS (a: obj): $ holds (EQUAL (BINARY_PLUS a (UNARY_MINUS a)) 0) $;
+--| Axiom 21.
+axiom STAR_assoc (a b c: obj):
+  $ holds (EQUAL (BINARY_STAR (BINARY_STAR a b) c) (BINARY_STAR a (BINARY_STAR b c))) $;
+--| Axiom 22.
+axiom STAR_comm (a b: obj): $ holds (EQUAL (BINARY_STAR a b) (BINARY_STAR b a)) $;
+--| Axiom 23.
+axiom STAR_1 (a: obj): $ holds (EQUAL (BINARY_STAR 1 a) (FIX a)) $;
+--| Axiom 24.
+axiom STAR_SLASH (a: obj):
+  $ holds (IMPLIES (AND (ACL2_NUMBERP a) (NOT (EQUAL a 0)))
+            (EQUAL (BINARY_STAR a (UNARY_SLASH a)) 1)) $;
+--| Axiom 25.
+axiom STAR_PLUS (a b c: obj):
+  $ holds (EQUAL (BINARY_STAR a (BINARY_PLUS b c))
+            (BINARY_PLUS (BINARY_STAR a b) (BINARY_STAR a c))) $;
+--| Axiom 26.
+axiom LT_PLUS (a b: obj): $ holds (EQUAL (LT a b) (LT (BINARY_PLUS a (UNARY_MINUS b)) 0)) $;
+--| Axiom 27.
+axiom LT_irrefl_0: $ holds (NOT (LT 0 0)) $;
+--| Axiom 28.
+axiom LT_trichotomy (a: obj):
+  $ holds (IMPLIES (ACL2_NUMBERP a)
+            (OR (LT 0 a) (OR (EQUAL a 0) (LT 0 (UNARY_MINUS a))))) $;
+axiom LT_asym (a: obj): $ holds (OR (NOT (LT 0 a)) (NOT (LT 0 (UNARY_MINUS a)))) $;
+--| Axiom 29.
+axiom LT_0_PLUS (a b: obj):
+  $ holds (IMPLIES (AND (LT 0 a) (LT 0 b)) (LT 0 (BINARY_PLUS a b))) $;
+axiom LT_0_STAR (a b: obj):
+  $ holds (IMPLIES (AND (RATIONALP a) (AND (RATIONALP b) (AND (LT 0 a) (LT 0 b))))
+            (LT 0 (BINARY_STAR a b))) $;
+--| Axiom 30.
+axiom INTEGERP_DENOMINATOR (a: obj): $ holds (IMPLIES (RATIONALP a) (INTEGERP (DENOMINATOR a))) $;
+axiom INTEGERP_NUMERATOR (a: obj): $ holds (IMPLIES (RATIONALP a) (INTEGERP (NUMERATOR a))) $;
+axiom LT_0_DENOMINATOR (a: obj): $ holds (IMPLIES (RATIONALP a) (LT 0 (DENOMINATOR a))) $;
+--| Axiom 31.
+axiom NUMERATOR_DENOMINATOR (a: obj):
+  $ holds (IMPLIES (RATIONALP a)
+            (EQUAL (BINARY_STAR (NUMERATOR a) (UNARY_SLASH (DENOMINATOR a))) a)) $;
+--| Axiom 32.
+axiom RATIONALP_REALPART (a: obj): $ holds (RATIONALP (REALPART a)) $;
+axiom RATIONALP_IMAGPART (a: obj): $ holds (RATIONALP (IMAGPART a)) $;
+--| Axiom 33. (`#C(0 1)` abbreviates `(COMPLEX '0 '1)`.)
+axiom COMPLEX_def (a b: obj):
+  $ holds (IMPLIES (AND (RATIONALP a) (RATIONALP b))
+            (EQUAL (COMPLEX a b) (BINARY_PLUS a (BINARY_STAR (COMPLEX 0 1) b)))) $;
+--| Axiom 34.
+axiom I_squared: $ holds (EQUAL (BINARY_STAR (COMPLEX 0 1) (COMPLEX 0 1)) (UNARY_MINUS 1)) $;
+--| Axiom 35.
+axiom IMAGPART_ne_0 (a: obj):
+  $ holds (IMPLIES (COMPLEX_RATIONALP a) (NOT (EQUAL 0 (IMAGPART a)))) $;
+--| Axiom 36.
+axiom COMPLEX_REALPART_IMAGPART (a: obj):
+  $ holds (IMPLIES (ACL2_NUMBERP a) (EQUAL (COMPLEX (REALPART a) (IMAGPART a)) a)) $;
+--| Axiom 37.
+axiom REALPART_COMPLEX (a b: obj):
+  $ holds (IMPLIES (AND (RATIONALP a) (RATIONALP b)) (EQUAL (REALPART (COMPLEX a b)) a)) $;
+--| Axiom 38.
+axiom IMAGPART_COMPLEX (a b: obj):
+  $ holds (IMPLIES (AND (RATIONALP a) (RATIONALP b)) (EQUAL (IMAGPART (COMPLEX a b)) b)) $;
+--| Axiom 39. (`(<= X Y)` abbreviates `(NOT (< Y X))`.)
+axiom square_nonneg (a: obj):
+  $ holds (IMPLIES (RATIONALP a) (NOT (LT (BINARY_STAR a a) 0))) $;
+--| Axiom 40.
+axiom INTEGERP_0: $ holds (INTEGERP 0) $;
+--| Axiom 41.
+axiom INTEGERP_1: $ holds (INTEGERP 1) $;
+--| Axiom 42.
+axiom LT_0_1: $ holds (LT 0 1) $;
+--| Axiom 43.
+axiom INTEGERP_PLUS_1 (a: obj): $ holds (IMPLIES (INTEGERP a) (INTEGERP (BINARY_PLUS a 1))) $;
+axiom INTEGERP_PLUS_m1 (a: obj):
+  $ holds (IMPLIES (INTEGERP a) (INTEGERP (BINARY_PLUS a (UNARY_MINUS 1)))) $;
+--| Not in the paper, which lists only the axioms above about the integers:
+--| ACL2 builds these into its type reasoning and linear arithmetic. The
+--| integers are closed under `+`, `*` and unary `-`, and no integer lies
+--| strictly between 0 and 1. All hold in the intended model.
+axiom INTEGERP_PLUS (a b: obj):
+  $ holds (IMPLIES (AND (INTEGERP a) (INTEGERP b)) (INTEGERP (BINARY_PLUS a b))) $;
+axiom INTEGERP_STAR (a b: obj):
+  $ holds (IMPLIES (AND (INTEGERP a) (INTEGERP b)) (INTEGERP (BINARY_STAR a b))) $;
+axiom INTEGERP_MINUS (a: obj): $ holds (IMPLIES (INTEGERP a) (INTEGERP (UNARY_MINUS a))) $;
+axiom INTEGERP_discrete (a: obj):
+  $ holds (IMPLIES (AND (INTEGERP a) (LT 0 a)) (NOT (LT a 1))) $;
+--| Axiom 44.
+axiom lowest_terms (n x r q: obj):
+  $ holds (IMPLIES (AND (INTEGERP n) (AND (RATIONALP x) (AND (INTEGERP r) (AND (INTEGERP q)
+              (AND (LT 0 n) (AND (EQUAL (NUMERATOR x) (BINARY_STAR n r))
+                (EQUAL (DENOMINATOR x) (BINARY_STAR n q))))))))
+            (EQUAL n 1)) $;
+
+----------------------------------------------------------------------
+-- 9.5 Lists
+----------------------------------------------------------------------
+
+--| Axiom 45.
+axiom CONSP_CONS (a b: obj): $ holds (CONSP (CONS a b)) $;
+--| Axiom 46.
+axiom CONS_CAR_CDR (a: obj): $ holds (IMPLIES (CONSP a) (EQUAL (CONS (CAR a) (CDR a)) a)) $;
+--| Axiom 47.
+axiom CAR_CONS (a b: obj): $ holds (EQUAL (CAR (CONS a b)) a) $;
+--| Axiom 48.
+axiom CDR_CONS (a b: obj): $ holds (EQUAL (CDR (CONS a b)) b) $;
+
+----------------------------------------------------------------------
+-- 9.6 Characters and strings
+----------------------------------------------------------------------
+
+--| Axiom 49.
+axiom INTEGERP_CHAR_CODE (a: obj): $ holds (INTEGERP (CHAR_CODE a)) $;
+axiom CHAR_CODE_nonneg (a: obj): $ holds (NOT (LT (CHAR_CODE a) 0)) $;
+axiom CHAR_CODE_lt_256 (a: obj): $ holds (LT (CHAR_CODE a) (B0 (B0 (B0 (B0 (B0 (B0 (B0 (B0 1))))))))) $;
+--| Axiom 50.
+axiom CHARACTERP_CODE_CHAR (a: obj): $ holds (CHARACTERP (CODE_CHAR a)) $;
+--| Axiom 51.
+axiom CODE_CHAR_CHAR_CODE (a: obj):
+  $ holds (IMPLIES (CHARACTERP a) (EQUAL (CODE_CHAR (CHAR_CODE a)) a)) $;
+--| Axiom 52.
+axiom CHAR_CODE_CODE_CHAR (a: obj):
+  $ holds (IMPLIES (AND (INTEGERP a) (AND (NOT (LT a 0)) (LT a (B0 (B0 (B0 (B0 (B0 (B0 (B0 (B0 1)))))))))))
+            (EQUAL (CHAR_CODE (CODE_CHAR a)) a)) $;
+--| Axiom 53. `(CHARACTER-LISTP L)`
+term CHARACTER_LISTP (a: obj): obj;
+axiom CHARACTER_LISTPeq (a b: obj): $ a = b -> CHARACTER_LISTP a = CHARACTER_LISTP b $;
+@(register-eqd 'CHARACTER_LISTP) theorem CHARACTER_LISTPeqd (h: $ G -> a = b $): $ G -> CHARACTER_LISTP a = CHARACTER_LISTP b $ = '(syl CHARACTER_LISTPeq h);
+axiom CHARACTER_LISTP_def (a: obj): $ CHARACTER_LISTP a =
+  IF (CONSP a) (AND (CHARACTERP (CAR a)) (CHARACTER_LISTP (CDR a))) (EQUAL a NIL) $;
+--| Axiom 54.
+axiom COERCE_STRING_LIST (a: obj):
+  $ holds (IMPLIES (CHARACTER_LISTP a) (EQUAL (COERCE (COERCE a Q_STRING) Q_LIST) a)) $;
+--| Axiom 55.
+axiom COERCE_LIST_STRING (a: obj):
+  $ holds (IMPLIES (STRINGP a) (EQUAL (COERCE (COERCE a Q_LIST) Q_STRING) a)) $;
+--| Axiom 56.
+axiom STRINGP_COERCE (a: obj): $ holds (STRINGP (COERCE a Q_STRING)) $;
+--| Axiom 57.
+axiom CHARACTER_LISTP_COERCE (a: obj): $ holds (CHARACTER_LISTP (COERCE a Q_LIST)) $;
+
+----------------------------------------------------------------------
+-- 9.7 Symbols
+----------------------------------------------------------------------
+
+--| Axiom 58.
+axiom W_KEYWORD_intern: $ holds (EQUAL W_KEYWORD (INTERN_IN_PACKAGE_OF_SYMBOL s_WITNESS W_KEYWORD)) $;
+axiom W_KEYWORD_package: $ holds (EQUAL (SYMBOL_PACKAGE_NAME W_KEYWORD) s_KEYWORD) $;
+axiom W_LISP_intern: $ holds (EQUAL W_LISP (INTERN_IN_PACKAGE_OF_SYMBOL s_WITNESS W_LISP)) $;
+axiom W_LISP_package: $ holds (EQUAL (SYMBOL_PACKAGE_NAME W_LISP) s_LISP) $;
+axiom W_ACL2_intern: $ holds (EQUAL W_ACL2 (INTERN_IN_PACKAGE_OF_SYMBOL s_WITNESS W_ACL2)) $;
+axiom W_ACL2_package: $ holds (EQUAL (SYMBOL_PACKAGE_NAME W_ACL2) s_ACL2) $;
+axiom W_ACL2_OUTPUT_CHANNEL_intern:
+  $ holds (EQUAL W_ACL2_OUTPUT_CHANNEL (INTERN_IN_PACKAGE_OF_SYMBOL s_WITNESS W_ACL2_OUTPUT_CHANNEL)) $;
+axiom W_ACL2_OUTPUT_CHANNEL_package:
+  $ holds (EQUAL (SYMBOL_PACKAGE_NAME W_ACL2_OUTPUT_CHANNEL) s_ACL2_OUTPUT_CHANNEL) $;
+axiom W_ACL2_INPUT_CHANNEL_intern:
+  $ holds (EQUAL W_ACL2_INPUT_CHANNEL (INTERN_IN_PACKAGE_OF_SYMBOL s_WITNESS W_ACL2_INPUT_CHANNEL)) $;
+axiom W_ACL2_INPUT_CHANNEL_package:
+  $ holds (EQUAL (SYMBOL_PACKAGE_NAME W_ACL2_INPUT_CHANNEL) s_ACL2_INPUT_CHANNEL) $;
+axiom W_ACL2_PC_intern: $ holds (EQUAL W_ACL2_PC (INTERN_IN_PACKAGE_OF_SYMBOL s_WITNESS W_ACL2_PC)) $;
+axiom W_ACL2_PC_package: $ holds (EQUAL (SYMBOL_PACKAGE_NAME W_ACL2_PC) s_ACL2_PC) $;
+axiom W_ACL2_USER_intern: $ holds (EQUAL W_ACL2_USER (INTERN_IN_PACKAGE_OF_SYMBOL s_WITNESS W_ACL2_USER)) $;
+axiom W_ACL2_USER_package: $ holds (EQUAL (SYMBOL_PACKAGE_NAME W_ACL2_USER) s_ACL2_USER) $;
+--| Axiom 59.
+axiom NIL_intern: $ holds (EQUAL NIL (INTERN_IN_PACKAGE_OF_SYMBOL s_NIL W_LISP)) $;
+axiom Q_STRING_intern: $ holds (EQUAL Q_STRING (INTERN_IN_PACKAGE_OF_SYMBOL s_STRING W_LISP)) $;
+--| Axiom 60.
+axiom STRINGP_SYMBOL_NAME (a: obj): $ holds (STRINGP (SYMBOL_NAME a)) $;
+axiom STRINGP_SYMBOL_PACKAGE_NAME (a: obj): $ holds (STRINGP (SYMBOL_PACKAGE_NAME a)) $;
+--| Axiom 61.
+axiom SYMBOLP_INTERN (a b: obj): $ holds (SYMBOLP (INTERN_IN_PACKAGE_OF_SYMBOL a b)) $;
+--| Axiom 62.
+axiom INTERN_SYMBOL_NAME (a b: obj):
+  $ holds (IMPLIES (AND (SYMBOLP a) (EQUAL (SYMBOL_PACKAGE_NAME a) (SYMBOL_PACKAGE_NAME b)))
+            (EQUAL (INTERN_IN_PACKAGE_OF_SYMBOL (SYMBOL_NAME a) b) a)) $;
+--| Axiom 63.
+axiom SYMBOL_NAME_INTERN (a b: obj):
+  $ holds (IMPLIES (AND (STRINGP a) (SYMBOLP b))
+            (EQUAL (SYMBOL_NAME (INTERN_IN_PACKAGE_OF_SYMBOL a b)) a)) $;
+--| Axiom 64.
+axiom INTERN_ACL2_INPUT_CHANNEL (a b: obj):
+  $ holds (IMPLIES (AND (STRINGP a) (AND (SYMBOLP b)
+              (EQUAL (SYMBOL_PACKAGE_NAME b) s_ACL2_INPUT_CHANNEL)))
+            (EQUAL (SYMBOL_PACKAGE_NAME (INTERN_IN_PACKAGE_OF_SYMBOL a b)) s_ACL2_INPUT_CHANNEL)) $;
+--| Axiom 65.
+axiom INTERN_ACL2_OUTPUT_CHANNEL (a b: obj):
+  $ holds (IMPLIES (AND (STRINGP a) (AND (SYMBOLP b)
+              (EQUAL (SYMBOL_PACKAGE_NAME b) s_ACL2_OUTPUT_CHANNEL)))
+            (EQUAL (SYMBOL_PACKAGE_NAME (INTERN_IN_PACKAGE_OF_SYMBOL a b)) s_ACL2_OUTPUT_CHANNEL)) $;
+--| Axiom 66. `(MEMBER-SYMBOL-NAME STR L)`
+term MEMBER_SYMBOL_NAME (a b: obj): obj;
+axiom MEMBER_SYMBOL_NAMEeq (a b c d: obj): $ a = b -> c = d -> MEMBER_SYMBOL_NAME a c = MEMBER_SYMBOL_NAME b d $;
+@(register-eqd 'MEMBER_SYMBOL_NAME) theorem MEMBER_SYMBOL_NAMEeqd (h1: $ G -> a = b $) (h2: $ G -> c = d $):
+  $ G -> MEMBER_SYMBOL_NAME a c = MEMBER_SYMBOL_NAME b d $ = '(sylc MEMBER_SYMBOL_NAMEeq h1 h2);
+do (add-eqN-thms 'MEMBER_SYMBOL_NAME);
+axiom MEMBER_SYMBOL_NAME_def (a b: obj): $ MEMBER_SYMBOL_NAME a b =
+  IF (NOT (CONSP b)) NIL
+    (IF (EQUAL a (SYMBOL_NAME (CAR b))) b (MEMBER_SYMBOL_NAME a (CDR b))) $;
+--| Axiom 67.
+axiom INTERN_ACL2 (a b: obj):
+  $ holds (IMPLIES (AND (STRINGP a) (AND (NOT (MEMBER_SYMBOL_NAME a CL_SYMBOLS))
+              (AND (SYMBOLP b) (EQUAL (SYMBOL_PACKAGE_NAME b) s_ACL2))))
+            (EQUAL (SYMBOL_PACKAGE_NAME (INTERN_IN_PACKAGE_OF_SYMBOL a b)) s_ACL2)) $;
+--| Axiom 68.
+axiom INTERN_ACL2_imported (a b: obj):
+  $ holds (IMPLIES (AND (MEMBER_SYMBOL_NAME a CL_SYMBOLS)
+              (AND (SYMBOLP b) (EQUAL (SYMBOL_PACKAGE_NAME b) s_ACL2)))
+            (EQUAL (INTERN_IN_PACKAGE_OF_SYMBOL a b) (CAR (MEMBER_SYMBOL_NAME a CL_SYMBOLS)))) $;
+--| Axiom 69.
+axiom INTERN_KEYWORD (a b: obj):
+  $ holds (IMPLIES (AND (STRINGP a) (AND (SYMBOLP b) (EQUAL (SYMBOL_PACKAGE_NAME b) s_KEYWORD)))
+            (EQUAL (SYMBOL_PACKAGE_NAME (INTERN_IN_PACKAGE_OF_SYMBOL a b)) s_KEYWORD)) $;
+--| Axiom 70.
+axiom INTERN_LISP (a b: obj):
+  $ holds (IMPLIES (AND (STRINGP a) (AND (SYMBOLP b) (EQUAL (SYMBOL_PACKAGE_NAME b) s_LISP)))
+            (EQUAL (SYMBOL_PACKAGE_NAME (INTERN_IN_PACKAGE_OF_SYMBOL a b)) s_LISP)) $;
+
+----------------------------------------------------------------------
+-- 9.8 Completions
+----------------------------------------------------------------------
+
+--| Axiom 71.
+axiom PLUS_completion (a b: obj): $ holds (EQUAL (BINARY_PLUS a b)
+  (IF (ACL2_NUMBERP a) (IF (ACL2_NUMBERP b) (BINARY_PLUS a b) a) (IF (ACL2_NUMBERP b) b 0))) $;
+--| Axiom 72.
+axiom STAR_completion (a b: obj): $ holds (EQUAL (BINARY_STAR a b)
+  (IF (ACL2_NUMBERP a) (IF (ACL2_NUMBERP b) (BINARY_STAR a b) 0) 0)) $;
+--| Axiom 73.
+axiom MINUS_completion (a: obj): $ holds (EQUAL (UNARY_MINUS a)
+  (IF (ACL2_NUMBERP a) (UNARY_MINUS a) 0)) $;
+--| Axiom 74.
+axiom SLASH_completion (a: obj): $ holds (EQUAL (UNARY_SLASH a)
+  (IF (AND (ACL2_NUMBERP a) (NOT (EQUAL a 0))) (UNARY_SLASH a) 0)) $;
+--| Axiom 75. (The `LET` binds `X1` to `(IF (ACL2-NUMBERP X) X 0)`, which is `(FIX X)`.)
+axiom LT_completion (a b: obj): $ holds (EQUAL (LT a b)
+  (IF (AND (RATIONALP a) (RATIONALP b)) (LT a b)
+    (OR (LT (REALPART (FIX a)) (REALPART (FIX b)))
+      (AND (EQUAL (REALPART (FIX a)) (REALPART (FIX b)))
+        (LT (IMAGPART (FIX a)) (IMAGPART (FIX b))))))) $;
+--| Axiom 76.
+axiom CAR_completion (a: obj): $ holds (EQUAL (CAR a) (IF (CONSP a) (CAR a) NIL)) $;
+--| Axiom 77.
+axiom CDR_completion (a: obj): $ holds (EQUAL (CDR a) (IF (CONSP a) (CDR a) NIL)) $;
+--| Axiom 78.
+axiom CHAR_CODE_completion (a: obj): $ holds (EQUAL (CHAR_CODE a)
+  (IF (CHARACTERP a) (CHAR_CODE a) 0)) $;
+--| Axiom 79.
+axiom CODE_CHAR_completion (a: obj): $ holds (EQUAL (CODE_CHAR a)
+  (IF (AND (INTEGERP a) (AND (NOT (LT a 0)) (LT a (B0 (B0 (B0 (B0 (B0 (B0 (B0 (B0 1)))))))))))
+    (CODE_CHAR a) (CODE_CHAR 0))) $;
+--| Axiom 80.
+axiom COMPLEX_completion (a b: obj): $ holds (EQUAL (COMPLEX a b)
+  (COMPLEX (IF (RATIONALP a) a 0) (IF (RATIONALP b) b 0))) $;
+--| Axiom 80.1. `(ATOM X)`
+@_ def ATOM (a: obj): obj = $ NOT (CONSP a) $;
+--| Axiom 80.2. `(MAKE-CHARACTER-LIST X)`
+term MAKE_CHARACTER_LIST (a: obj): obj;
+axiom MAKE_CHARACTER_LISTeq (a b: obj): $ a = b -> MAKE_CHARACTER_LIST a = MAKE_CHARACTER_LIST b $;
+@(register-eqd 'MAKE_CHARACTER_LIST) theorem MAKE_CHARACTER_LISTeqd (h: $ G -> a = b $): $ G -> MAKE_CHARACTER_LIST a = MAKE_CHARACTER_LIST b $ = '(syl MAKE_CHARACTER_LISTeq h);
+axiom MAKE_CHARACTER_LIST_def (a: obj): $ MAKE_CHARACTER_LIST a =
+  IF (ATOM a) NIL
+    (IF (CHARACTERP (CAR a)) (CONS (CAR a) (MAKE_CHARACTER_LIST (CDR a)))
+      (CONS (CODE_CHAR 0) (MAKE_CHARACTER_LIST (CDR a)))) $;
+--| Axiom 81.
+axiom COERCE_completion (a b: obj): $ holds (EQUAL (COERCE a b)
+  (IF (EQUAL b Q_LIST) (IF (STRINGP a) (COERCE a Q_LIST) NIL)
+    (COERCE (MAKE_CHARACTER_LIST a) Q_STRING))) $;
+--| Axiom 82.
+axiom DENOMINATOR_completion (a: obj): $ holds (EQUAL (DENOMINATOR a)
+  (IF (RATIONALP a) (DENOMINATOR a) 1)) $;
+--| Axiom 83.
+axiom IMAGPART_completion (a: obj): $ holds (EQUAL (IMAGPART a)
+  (IF (ACL2_NUMBERP a) (IMAGPART a) 0)) $;
+--| Axiom 84.
+axiom INTERN_completion (a b: obj): $ holds (EQUAL (INTERN_IN_PACKAGE_OF_SYMBOL a b)
+  (IF (AND (STRINGP a) (SYMBOLP b)) (INTERN_IN_PACKAGE_OF_SYMBOL a b) NIL)) $;
+--| Axiom 85.
+axiom NUMERATOR_completion (a: obj): $ holds (EQUAL (NUMERATOR a)
+  (IF (RATIONALP a) (NUMERATOR a) 0)) $;
+--| Axiom 86.
+axiom REALPART_completion (a: obj): $ holds (EQUAL (REALPART a)
+  (IF (ACL2_NUMBERP a) (REALPART a) 0)) $;
+--| Axiom 87.
+axiom SYMBOL_NAME_completion (a: obj): $ holds (EQUAL (SYMBOL_NAME a)
+  (IF (SYMBOLP a) (SYMBOL_NAME a) s_empty)) $;
+--| Axiom 88.
+axiom SYMBOL_PACKAGE_NAME_completion (a: obj): $ holds (EQUAL (SYMBOL_PACKAGE_NAME a)
+  (IF (SYMBOLP a) (SYMBOL_PACKAGE_NAME a) s_empty)) $;
+
+----------------------------------------------------------------------
+-- 10 The ordinals
+----------------------------------------------------------------------
+
+--| Axiom 89. `(E0-ORD-< X Y)`
+term E0_ORD_LT (a b: obj): obj;
+axiom E0_ORD_LTeq (a b c d: obj): $ a = b -> c = d -> E0_ORD_LT a c = E0_ORD_LT b d $;
+@(register-eqd 'E0_ORD_LT) theorem E0_ORD_LTeqd (h1: $ G -> a = b $) (h2: $ G -> c = d $):
+  $ G -> E0_ORD_LT a c = E0_ORD_LT b d $ = '(sylc E0_ORD_LTeq h1 h2);
+do (add-eqN-thms 'E0_ORD_LT);
+axiom E0_ORD_LT_def (a b: obj): $ E0_ORD_LT a b =
+  IF (CONSP a)
+    (IF (CONSP b)
+      (IF (E0_ORD_LT (CAR a) (CAR b)) T
+        (IF (EQUAL (CAR a) (CAR b)) (E0_ORD_LT (CDR a) (CDR b)) NIL))
+      NIL)
+    (IF (CONSP b) T (LT (IF (RATIONALP a) a 0) (IF (RATIONALP b) b 0))) $;
+--| Axiom 90. `(E0-ORDINALP X)`
+term E0_ORDINALP (a: obj): obj;
+axiom E0_ORDINALPeq (a b: obj): $ a = b -> E0_ORDINALP a = E0_ORDINALP b $;
+@(register-eqd 'E0_ORDINALP) theorem E0_ORDINALPeqd (h: $ G -> a = b $): $ G -> E0_ORDINALP a = E0_ORDINALP b $ = '(syl E0_ORDINALPeq h);
+axiom E0_ORDINALP_def (a: obj): $ E0_ORDINALP a =
+  IF (CONSP a)
+    (AND (E0_ORDINALP (CAR a)) (AND (NOT (EQUAL (CAR a) 0)) (AND (E0_ORDINALP (CDR a))
+      (OR (NOT (CONSP (CDR a))) (NOT (E0_ORD_LT (CAR a) (CAR (CDR a))))))))
+    (AND (INTEGERP a) (NOT (LT a 0))) $;
+
+----------------------------------------------------------------------
+-- 10.1 Measures
+----------------------------------------------------------------------
+
+--| Axiom 91. `(LEN X)`
+term LEN (a: obj): obj;
+axiom LENeq (a b: obj): $ a = b -> LEN a = LEN b $;
+@(register-eqd 'LEN) theorem LENeqd (h: $ G -> a = b $): $ G -> LEN a = LEN b $ = '(syl LENeq h);
+axiom LEN_def (a: obj): $ LEN a = IF (CONSP a) (BINARY_PLUS 1 (LEN (CDR a))) 0 $;
+--| Axiom 92. `(LENGTH X)`
+@_ def LENGTH (a: obj): obj = $ IF (STRINGP a) (LEN (COERCE a Q_LIST)) (LEN a) $;
+--| Axiom 93. `(INTEGER-ABS X)`
+@_ def INTEGER_ABS (a: obj): obj = $ IF (INTEGERP a) (IF (LT a 0) (UNARY_MINUS a) a) 0 $;
+--| Axiom 94. `(ACL2-COUNT X)`
+term ACL2_COUNT (a: obj): obj;
+axiom ACL2_COUNTeq (a b: obj): $ a = b -> ACL2_COUNT a = ACL2_COUNT b $;
+@(register-eqd 'ACL2_COUNT) theorem ACL2_COUNTeqd (h: $ G -> a = b $): $ G -> ACL2_COUNT a = ACL2_COUNT b $ = '(syl ACL2_COUNTeq h);
+axiom ACL2_COUNT_def (a: obj): $ ACL2_COUNT a =
+  IF (CONSP a)
+    (BINARY_PLUS 1 (BINARY_PLUS (ACL2_COUNT (CAR a)) (ACL2_COUNT (CDR a))))
+    (IF (RATIONALP a)
+      (IF (INTEGERP a) (INTEGER_ABS a)
+        (BINARY_PLUS (INTEGER_ABS (NUMERATOR a)) (DENOMINATOR a)))
+      (IF (COMPLEX_RATIONALP a)
+        (BINARY_PLUS 1 (BINARY_PLUS (ACL2_COUNT (REALPART a)) (ACL2_COUNT (IMAGPART a))))
+        (IF (STRINGP a) (LENGTH a) 0))) $;
+--| Axiom 95.
+axiom INTEGERP_ACL2_COUNT (a: obj): $ holds (INTEGERP (ACL2_COUNT a)) $;
+axiom ACL2_COUNT_nonneg (a: obj): $ holds (NOT (LT (ACL2_COUNT a) 0)) $;
+
+----------------------------------------------------------------------
+-- 11 Induction
+--
+-- The paper's rule of inference derives `p` from a base case and
+-- induction steps, given an ordinal measure `m` decreasing (under `E0-ORD-<`)
+-- along the substitutions of the steps. It follows from transfinite
+-- induction on `E0-ORD-<`, which we take as the axiom, for arbitrary MM0
+-- formulas. (This is stronger than the quantifier-free rule, but true in the
+-- intended model, where `E0-ORD-<` is a well-order of the `E0-ORDINALP`s.)
+----------------------------------------------------------------------
+
+axiom ord_ind {x y: obj} (p: wff x):
+  $ holds (E0_ORDINALP x) ->
+    A. y (holds (E0_ORDINALP y) -> holds (E0_ORD_LT y x) -> [ y / x ] p) -> p $ >
+  $ holds (E0_ORDINALP x) -> p $;
+
+----------------------------------------------------------------------
+-- 14 Function definition
+--
+-- `(DEFUN f (x1 .. xn) body)` adds the axiom `(f x1 .. xn) = body`, given an
+-- ordinal measure `m` decreasing on every recursive call under the tests
+-- governing it. Rather than a schema, we provide well-founded recursion
+-- over a sort of functions: the function defined by `DEFUN` is constructed
+-- with `wfrec`, and its defining equation is proved from `wfrec_ax` using
+-- the measure conjectures. Each `DEFUN` then becomes an MM0 `def`.
+----------------------------------------------------------------------
+
+--| The sort of (total) functions from objects to objects.
+sort fun;
+
+--| Function application: `f @ a`.
+term app (f: fun) (a: obj): obj; infixl app: $@$ prec 100;
+axiom appeq (f: fun) (a b: obj): $ a = b -> f @ a = f @ b $;
+
+--| Extensional equality of functions.
+def feq (f g: fun) {.x: obj}: wff = $ A. x f @ x = g @ x $;
+infixl feq: $==$ prec 50;
+theorem feqidd (f: fun): $ G -> f == f $ = '(a1i @ !! ax_gen x eqid);
+theorem appeq_r (f: fun) (h: $ G -> a = b $): $ G -> f @ a = f @ b $ = '(syl appeq h);
+theorem feq_app (f g: fun) (a: obj): $ f == g -> f @ a = g @ a $ =
+'(!! ealie x (bi1d @ eqeqd (appeq_r id) (appeq_r id)));
+@(register-eqd 'app) theorem appeqd (G: wff) (f g: fun) (a b: obj) (h1: $ G -> f == g $) (h2: $ G -> a = b $):
+  $ G -> f @ a = g @ b $ = '(eqtrd (appeq_r h2) (syl feq_app h1));
+do (add-eqN-thms 'app);
+
+--| Lambda abstraction: `\ x, a` is the function sending `x` to `a(x)`.
+term lam {x: obj} (a: obj x): fun;
+notation lam {x: obj} (a: obj x): fun = ($\$:53) x ($,$:55) a;
+--| Beta reduction: `(\ x, a(x)) @ b = c` if `a(b) = c`.
+axiom lam_beta {x: obj} (a: obj x) (b c: obj): $ A. x (x = b -> a = c) -> (\ x, a) @ b = c $;
+
+--| The for-all quantifier over functions.
+term alf {g: fun} (p: wff g): wff; prefix alf: $AF.$ prec 41;
+--| The exists quantifier over functions.
+def exf {g: fun} (p: wff g): wff = $ ~(AF. g ~p) $; prefix exf: $EF.$ prec 41;
+
+axiom alf_gen {g: fun} (p: wff g): $ p $ > $ AF. g p $;
+axiom alf_4 {g: fun} (p q: wff g): $ AF. g (p -> q) -> AF. g p -> AF. g q $;
+axiom alf_5 {g: fun} (p: wff): $ p -> AF. g p $;
+axiom alf_6 (f: fun) {g: fun}: $ EF. g g == f $;
+
+--| Well-founded recursion. `wfrec g x m b` is the function `R` with
+--| `R @ x = b(R, x)`, where recursive calls are written `g @ a` in the body
+--| `b`, and `m` is a measure function returning ordinals. Calls `g @ y` on
+--| arguments with `m @ y` not smaller than `m @ x` return `NIL`; the
+--| definitional principle amounts to showing that the body never makes
+--| such calls.
+term wfrec {g: fun} {x: obj} (m: fun) (b: obj g x): fun;
+axiom wfrec_ax {g: fun} {x y: obj} (m: fun) (b: obj g x):
+  $ holds (E0_ORDINALP (m @ x)) $ >
+  $ A. y (g @ y = IF (E0_ORD_LT (m @ y) (m @ x)) (wfrec g x m b @ y) NIL) ->
+    wfrec g x m b @ x = b $;

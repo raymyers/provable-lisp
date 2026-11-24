@@ -1,0 +1,53 @@
+
+----------------------------------------------------------------------
+-- Integers: `LEN` is a natural number
+----------------------------------------------------------------------
+
+--| `LEN` returns an integer (by induction, with `INTEGERP_PLUS`).
+theorem INTEGERP_LEN (a: obj): $ holds (INTEGERP (LEN a)) $ =
+'(!! count_ind x y (holdseqd @ INTEGERPeqd @ LENeqd id) (holdseqd @ INTEGERPeqd @ LENeqd id) @
+  cases
+    (exp @ holds_eq (INTEGERPeqd @ eqtrd (a1i LEN_def) (IF_hd anl))
+      (IMPLIES_mp (a1i INTEGERP_PLUS) @ AND_i (a1i INTEGERP_1) @
+        mpd (lt_CDR anl) @ syl (eale (imeqd (holdseqd @ LTeqd (ACL2_COUNTeqd id) eqidd) (holdseqd @ INTEGERPeqd @ LENeqd id))) anr))
+    (exp @ holds_eq (INTEGERPeqd @ eqtrd (a1i LEN_def) (IF_nhd anl)) (a1i INTEGERP_0)));
+theorem INTEGERP_LENe: $ INTEGERP (LEN a) = T $ = '(trud @ hd_bool INTEGERP_bool @ a1i INTEGERP_LEN);
+
+--| `LEN` is not negative.
+theorem LEN_nonneg (a: obj): $ LT (LEN a) 0 = NIL $ =
+'(!! count_ind x y (eqeq1d @ LTeqd (LENeqd id) eqidd) (eqeq1d @ LTeqd (LENeqd id) eqidd) @
+  cases
+    (exp @ eqtrd (LTeqd (eqtrd (a1i LEN_def) (IF_hd anl)) eqidd) @
+      nat_succd (a1i INTEGERP_LENe) @
+        mpd (lt_CDR anl) @ syl (eale (imeqd (holdseqd @ LTeqd (ACL2_COUNTeqd id) eqidd) (eqeq1d @ LTeqd (LENeqd id) eqidd))) anr)
+    (exp @ eqtrd (LTeqd (eqtrd (a1i LEN_def) (IF_nhd anl)) eqidd) (a1i LT_0_0e)));
+
+--| A number that is neither negative nor positive is 0.
+theorem le_ge_eq0 (ha: $ G -> holds (ACL2_NUMBERP a) $) (h1: $ G -> holds (NOT (LT a 0)) $)
+  (h2: $ G -> holds (NOT (LT 0 a)) $): $ G -> a = 0 $ =
+'(casesd
+  (exp @ sylc absurd anr (anwl @ NOT_e h2))
+  (exp @ casesd
+    (exp @ holds_EQUAL anr)
+    (exp @ sylc absurd
+      (holds_eq (eqtrd (LTeqd (eqcomd @ neg_negd @ anwl @ anwl ha) eqidd) (a1i @ eqcomi LT_neg))
+        (IF_nmp (IF_nmp (anwl @ anwl @ IMPLIES_mp (a1i LT_trichotomy) ha) anlr) anr))
+      (anwl @ anwl @ NOT_e h1))));
+
+--| ACL2's `commutativity-2-of-+`, used with `PLUS_comm` for ordered rewriting of sums.
+theorem PLUS_comm2 (a b c: obj): $ holds (EQUAL (BINARY_PLUS a (BINARY_PLUS b c)) (BINARY_PLUS b (BINARY_PLUS a c))) $ =
+'(trud @ eq_holds @ a1i PLUS_swap);
+
+--| A number is not equal to a non-number.
+theorem neq_num (h1: $ G -> holds (ACL2_NUMBERP a) $) (h2: $ G -> ~holds (ACL2_NUMBERP b) $): $ G -> EQUAL a b = NIL $ =
+'(syl EQUAL_f @ mtd h2 @ exp @ mpbid (holdseqd @ ACL2_NUMBERPeqd anr) (anwl h1));
+
+--| Cancellation in sums (with sums sorted, `a` and `(- a)` are usually adjacent).
+theorem PLUS_cancel (a b: obj): $ holds (EQUAL (BINARY_PLUS a (BINARY_PLUS (UNARY_MINUS a) b)) (FIX b)) $ =
+'(trud @ eq_holds @ a1i @ eqtr (eqcomi PLUS_assoce) @ eqtr (BINARY_PLUSeq PLUS_MINUSe eqid) PLUS_0e);
+theorem PLUS_cancel2 (a b: obj): $ holds (EQUAL (BINARY_PLUS (UNARY_MINUS a) (BINARY_PLUS a b)) (FIX b)) $ =
+'(trud @ eq_holds @ a1i @ eqtr (eqcomi PLUS_assoce) @ eqtr (BINARY_PLUSeq (eqtr PLUS_comme PLUS_MINUSe) eqid) PLUS_0e);
+
+--| Numeral subtraction: `(+ 1 (- (+ 1 b)))` is `(- b)`.
+theorem PLUS_1_neg_succ: $ BINARY_PLUS 1 (UNARY_MINUS (BINARY_PLUS 1 b)) = UNARY_MINUS b $ =
+'(eqtr (BINARY_PLUSeq eqid neg_sum) (lin_cancel ACL2_NUMBERP_MINUS));

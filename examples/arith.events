@@ -1,0 +1,25 @@
+; Pushed subgoals with generalization, and induction on plus.
+
+(defun append (x y)
+  (if (consp x) (cons (car x) (append (cdr x) y)) y))
+
+(defun len (x)
+  (if (consp x) (add1 (len (cdr x))) 0))
+
+(defun reverse (x)
+  (if (consp x) (append (reverse (cdr x)) (list (car x))) nil))
+
+(defthm len-append
+  (equal (len (append x y)) (plus (len x) (len y))))
+
+(defthm len-reverse
+  (equal (len (reverse x)) (len x)))
+
+(defthm plus-0
+  (implies (natp x) (equal (plus x 0) x)))
+
+(defthm plus-add1
+  (equal (plus x (add1 y)) (add1 (plus x y))))
+
+(defthm plus-commutes
+  (equal (plus x y) (plus y x)))

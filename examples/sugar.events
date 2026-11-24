@@ -1,0 +1,36 @@
+; ACL2-style syntax: docstrings, declare/xargs, cond, case, let, backquote,
+; negative numbers, :hints and :rule-classes. Note: false is f; nil is an atom.
+
+(defun app (x y)
+  "Concatenate two lists."
+  (if (consp x) (cons (car x) (app (cdr x) y)) y))
+
+(defun rev1 (x a)
+  (declare (xargs :measure (acl2-count x) :guard (true-listp x)))
+  (if (endp x) a (rev1 (cdr x) (cons (car x) a))))
+
+(defun classify (x)
+  (cond ((consp x) 'cons)
+        ((natp x) 'number)
+        ((null x) 'nil)
+        (t 'other)))
+
+(defthm classify-examples
+  (and (equal (classify '(1 2)) 'cons)
+       (equal (classify 7) 'number)
+       (equal (classify nil) 'nil)
+       (equal (classify -3) 'other))
+  :rule-classes nil)
+
+(defun swap (p) (let ((a (car p)) (b (cdr p))) `(,b . ,a)))
+
+(defthm swap-swap
+  (implies (consp p) (equal (swap (swap p)) p)))
+
+(defthm app-assoc
+  (equal (app (app x y) z) (app x (app y z)))
+  :hints (("Goal" :induct (app x y))))
+
+(defun kind (x) (case x ((a b) 1) (c 2) (otherwise 3)))
+
+(defthm kind-c (equal (kind 'c) 2))

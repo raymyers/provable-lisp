@@ -1,0 +1,53 @@
+
+----------------------------------------------------------------------
+-- Natural-number reasoning in context, and recursion on (1- n)
+----------------------------------------------------------------------
+
+theorem AND_l (h: $ G -> holds (AND a b) $): $ G -> holds a $ =
+'(casesd (exp anr) (exp @ sylc absurd (anwl h) (IF_nhd anr)));
+theorem AND_r (h: $ G -> holds (AND a b) $): $ G -> holds b $ = '(mpbid (holdseqd @ IF_hd @ AND_l h) h);
+
+theorem INTEGERP_succd (h: $ G -> INTEGERP a = T $): $ G -> INTEGERP (BINARY_PLUS 1 a) = T $ =
+'(hd_bool INTEGERP_bool @ holds_eq (a1i @ INTEGERPeq PLUS_comme) @ IMPLIES_mp (a1i INTEGERP_PLUS_1) (holds_eqT h));
+theorem LT_0_succd (h1: $ G -> INTEGERP a = T $) (h2: $ G -> LT a 0 = NIL $): $ G -> LT 0 (BINARY_PLUS 1 a) = T $ =
+'(hd_bool LT_bool @ pos_succ (holds_eqT h1) (NOT_holds h2));
+theorem nat_succd (h1: $ G -> INTEGERP a = T $) (h2: $ G -> LT a 0 = NIL $): $ G -> LT (BINARY_PLUS 1 a) 0 = NIL $ =
+'(eqtrd (a1i @ eqtr (LTeq (eqcomi @ trud @ neg_negd @ a1i ACL2_NUMBERP_PLUS) eqid) (eqcomi LT_neg))
+  (NOT_e @ IF_nmp (a1i LT_asym) (NOT_of_hd @ holds_eqT @ LT_0_succd h1 h2)));
+theorem rat_of_intd (h: $ G -> INTEGERP a = T $): $ G -> RATIONALP a = T $ =
+'(hd_bool RATIONALP_bool @ int_rat @ holds_eqT h);
+theorem crp_of_ratd (h: $ G -> RATIONALP a = T $): $ G -> COMPLEX_RATIONALP a = NIL $ =
+'(NOT_e @ IMPLIES_mp (a1i RATIONALP_COMPLEX_RATIONALP) (holds_eqT h));
+--| A positive number is not negative.
+theorem pos_nneg (h1: $ G -> holds (ACL2_NUMBERP a) $) (h2: $ G -> holds (LT 0 a) $): $ G -> LT a 0 = NIL $ =
+'(eqtrd (LTeqd (eqcomd @ neg_negd h1) eqidd) @ eqtrd (a1i @ eqcomi LT_neg) @
+  NOT_e @ IF_nmp (a1i LT_asym) (NOT_of_hd h2));
+
+--| `(1+ (1- a))` and `(1- (1+ a))` (after reassociation) are `(fix a)`.
+theorem PLUS_1_m1: $ BINARY_PLUS 1 (BINARY_PLUS a (UNARY_MINUS 1)) = FIX a $ =
+'(eqtr (BINARY_PLUSeq eqid PLUS_comme) @ eqtr (eqcomi PLUS_assoce) @ eqtr (BINARY_PLUSeq PLUS_MINUSe eqid) PLUS_0e);
+
+--| The `ACL2-COUNT` of a natural number is itself.
+theorem cnt_int (h1: $ G -> holds (INTEGERP a) $) (h2: $ G -> LT a 0 = NIL $): $ G -> ACL2_COUNT a = a $ =
+'(eqtrd (a1i ACL2_COUNT_def) @ eqtrd (syl IF_f @ num_ncons @ rat_num @ int_rat h1) @
+  eqtrd (IF_hd @ int_rat h1) @ eqtrd (IF_hd h1) @ eqtrd (IF_hd h1) (syl IF_f h2));
+
+--| `ACL2-COUNT` decreases on `(1- a)` for a positive integer `a` (this uses `INTEGERP_discrete`).
+theorem lt_1m (h1: $ G -> holds (INTEGERP a) $) (h2: $ G -> holds (LT 0 a) $):
+  $ G -> holds (LT (ACL2_COUNT (BINARY_PLUS a (UNARY_MINUS 1))) (ACL2_COUNT a)) $ =
+'(holds_eq
+  (LTeqd
+    (cnt_int (IMPLIES_mp (a1i INTEGERP_PLUS_m1) h1)
+      (eqtrd (a1i @ eqcomi @ EQUAL_i LT_PLUS) @ NOT_e @ IMPLIES_mp (a1i INTEGERP_discrete) (AND_i h1 h2)))
+    (cnt_int h1 (pos_nneg (rat_num @ int_rat h1) h2)))
+  (holds_eq (eqtrd (LTeqd eqidd @ eqcomd @ eqtrd (a1i PLUS_1_m1) (FIX_num @ rat_num @ int_rat h1)) (a1i LT_shift))
+    (a1i LT_0_1)));
+
+--| `(zp a)` is `(if (integerp a) (not (< 0 a)) t)`; when it is false, `a` is a positive integer.
+theorem zp_int (h: $ G -> ~holds (IF (INTEGERP a) (NOT (LT 0 a)) T) $): $ G -> holds (INTEGERP a) $ =
+'(syl (con1 @ holds_eqT @ IF_nhd id) h);
+theorem zp_pos (h: $ G -> ~holds (IF (INTEGERP a) (NOT (LT 0 a)) T) $): $ G -> holds (LT 0 a) $ =
+'(NOT_nhd @ mtbid (holdseqd @ IF_hd @ zp_int h) h);
+theorem lt_zp (h: $ G -> ~holds (IF (INTEGERP a) (NOT (LT 0 a)) T) $):
+  $ G -> holds (LT (ACL2_COUNT (BINARY_PLUS a (UNARY_MINUS 1))) (ACL2_COUNT a)) $ =
+'(lt_1m (zp_int h) (zp_pos h));

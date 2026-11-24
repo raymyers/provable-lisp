@@ -1,0 +1,405 @@
+delimiter $ ( { ~ $  $ } ) , $;
+--| Well formed formulas, or propositions - true or false.
+strict provable sort wff;
+--| Implication: if p, then q.
+term im (p q: wff): wff; infixr im: $->$ prec 25;
+--| Negation: p is false.
+term not (p: wff): wff; prefix not: $~$ prec 41;
+
+--| Axiom 1 of Lukasiewicz' axioms for classical propositional logic.
+axiom ax_1 (a b: wff): $ a -> b -> a $;
+--| Axiom 2 of Lukasiewicz' axioms for classical propositional logic.
+axiom ax_2 (a b c: wff): $ (a -> b -> c) -> (a -> b) -> a -> c $;
+--| Axiom 3 of Lukasiewicz' axioms for classical propositional logic.
+axiom ax_3 (a b: wff): $ (~a -> ~b) -> b -> a $;
+--| Modus ponens: from `a -> b` and `a`, infer `b`.
+axiom ax_mp (a b: wff): $ a -> b $ > $ a $ > $ b $;
+
+--| Conjunction: `a` and `b` are both true.
+def an (a b: wff): wff = $ ~(a -> ~b) $;
+infixl an: $/\$ prec 34;
+
+--| If and only if: `a` implies `b`, and `b` implies `a`.
+def iff (a b: wff): wff = $ (a -> b) /\ (b -> a) $;
+infixl iff: $<->$ prec 20;
+
+--| Disjunction: either `a` is true or `b` is true.
+def or (a b: wff): wff = $ ~a -> b $;
+infixl or: $\/$ prec 30;
+
+--| Selection: `ifp p a b` is equivalent to `a` if `p` is true,
+--| and equivalent to `b` if `p` is false.
+def ifp (p a b: wff): wff;
+theorem ifppos (p a b: wff): $ p -> (ifp p a b <-> a) $;
+theorem ifpneg (p a b: wff): $ ~p -> (ifp p a b <-> b) $;
+
+--| The constant `true`.
+term tru: wff; prefix tru: $T.$ prec max;
+--| `true` is true.
+axiom itru: $ T. $;
+--| The constant `false`.
+def fal: wff = $ ~T. $; prefix fal: $F.$ prec max;
+
+--| The sort of Nqthm objects (numbers, conses, literal atoms, negative
+--| integers, `TRUE`, `FALSE`, ...). This is the domain of discourse:
+--| first-order quantifiers range over it. Nqthm itself is quantifier-free;
+--| the quantifiers are used here to state its rules of inference.
+sort obj;
+
+--| The for-all quantifier. `A. x p` means
+--| "for all Nqthm objects `x`, `p` holds",
+--| where `(p: wff x)` in the declaration indicates that `p` may contain
+--| free occurrences of variable `x` that are bound by this quantifier.
+term al {x: obj} (p: wff x): wff; prefix al: $A.$ prec 41;
+
+--| The exists quantifier. `E. x p` means
+--| "there is a Nqthm object `x`, such that `p` holds",
+--| where `(p: wff x)` in the declaration indicates that `p` may contain
+--| free occurrences of variable `x` that are bound by this quantifier.
+def ex {x: obj} (p: wff x): wff = $ ~(A. x ~p) $;
+prefix ex: $E.$ prec 41;
+
+--| Equality of Nqthm objects: `a = b`
+--| means that `a` and `b` have the same value.
+term eq (a b: obj): wff; infixl eq: $=$ prec 50;
+
+--| The axiom of generalization. If `|- p` is derivable
+--| (the lack of a precondition means this is a proof in the empty context),
+--| then `p` is universally true, so `|- A. x p` is also true.
+axiom ax_gen {x: obj} (p: wff x): $ p $ > $ A. x p $;
+
+--| Axiom 4 for predicate logic: forall distributes over implication.
+axiom ax_4 {x: obj} (p q: wff x): $ A. x (p -> q) -> A. x p -> A. x q $;
+
+--| Axiom 5 for predicate logic: If `p` does not contain an occurrence of `x`
+--| (note that `(p: wff)` in contrast to `(p: wff x)` means that `p` cannot
+--| depend on variable `x`), then `p` implies `A. x p`
+--| because the quantifier is trivial.
+axiom ax_5 {x: obj} (p: wff): $ p -> A. x p $;
+
+--| Axiom 6 for predicate logic: for any term `a` (which cannot depend on `x`),
+--| there exists an `x` which is equal to `a`.
+axiom ax_6 (a: obj) {x: obj}: $ E. x x = a $;
+
+--| Axiom 7 for predicate logic: equality satisfies the euclidean property
+--| (which implies symmetry and transitivity, and reflexivity given axiom 6).
+axiom ax_7 (a b c: obj): $ a = b -> a = c -> b = c $;
+
+-- axiom 9 has been proven redundant; axiom 8 is displaced below
+
+--| Axiom 10 for predicate logic: `x` is bound in `~(A. x p)`, so we can
+--| safely introduce a `A. x` quantifier. (This axiom is used to internalize
+--| the notion of "bound in" when axiom 5 does not apply.)
+axiom ax_10 {x: obj} (p: wff x): $ ~(A. x p) -> A. x ~(A. x p) $;
+
+--| Axiom 11 for predicate logic: forall quantifiers commute.
+axiom ax_11 {x y: obj} (p: wff x y): $ A. x A. y p -> A. y A. x p $;
+
+--| Axiom 12 for predicate logic: If `x` is some fixed `a` and `p(x)` holds,
+--| then for all `x` which are equal to `a`, `p(x)` holds. This expresses the
+--| substitution property of `=`, but the name shadowing on `x` allows us to
+--| express this without changing `p`,
+--| because we haven't defined proper substitution yet.
+axiom ax_12 {x: obj} (a: obj) (p: wff x): $ x = a -> p -> A. x (x = a -> p) $;
+
+--| Not equal: `a != b` means `a` and `b` are distinct Nqthm objects.
+def ne (a b: obj): wff = $ ~ a = b $; infixl ne: $!=$ prec 50;
+
+--| Proper substitution. `[a / x] p` is `p`, with free occurrences of `x` in
+--| `p` replaced by `a`. If we write `p(x)`, this may also be denoted as `p(a)`.
+--| (Note that this is only provably equivalent to `p(a)`;
+--| `[0 / x] (x < x + y)` is equivalent but not syntactically identical to
+--| `0 < 0 + y`, and it requires a rewriting/substitution proof to show.)
+def sb (a: obj) {x .y: obj} (p: wff x): wff =
+$ A. y (y = a -> A. x (x = y -> p)) $;
+notation sb (a: obj) {x: obj} (p: wff x): wff =
+  ($[$:41) a ($/$:0) x ($]$:0) p;
+
+
+----------------------------------------------------------------------
+-- The Nqthm logic
+--
+-- This follows the "ground zero" theory of Boyer and Moore,
+-- "A Computational Logic Handbook" (2nd ed.), chapter 4.
+-- An Nqthm formula `p` (a term of sort `obj`) is a theorem when
+-- `holds p`, that is, `p != FALSE`.
+-- Free variables of an Nqthm theorem become (implicitly universally
+-- quantified) variables of the MM0 theorem.
+----------------------------------------------------------------------
+
+--| The object `(TRUE)`, written `T` in Nqthm.
+term TRUE: obj;
+--| The object `(FALSE)`, written `F` in Nqthm.
+term FALSE: obj;
+
+--| `holds a` means that the Nqthm formula `a` is true, i.e. not `F`.
+--| An Nqthm theorem `p` corresponds to the MM0 statement `$ holds p $`.
+def holds (a: obj): wff = $ a != FALSE $;
+
+--| Axiom 1: `T` and `F` are distinct.
+axiom TRUE_ne_FALSE: $ TRUE != FALSE $;
+
+--| `(EQUAL X Y)` is `T` if `X = Y` and `F` otherwise.
+term EQUAL (a b: obj): obj;
+--| Axiom 2.
+axiom EQUAL_t (a b: obj): $ a = b -> EQUAL a b = TRUE $;
+--| Axiom 3.
+axiom EQUAL_f (a b: obj): $ a != b -> EQUAL a b = FALSE $;
+
+--| `(IF X Y Z)` is `Z` if `X = F`, and `Y` otherwise.
+term IF (a b c: obj): obj;
+--| Axiom 4.
+axiom IF_f (a b c: obj): $ a = FALSE -> IF a b c = c $;
+--| Axiom 5.
+axiom IF_t (a b c: obj): $ a != FALSE -> IF a b c = b $;
+
+--| `(NOT P)`
+def NOT (a: obj): obj = $ IF a FALSE TRUE $;
+--| `(AND P Q)`
+def AND (a b: obj): obj = $ IF a (IF b TRUE FALSE) FALSE $;
+--| `(OR P Q)`
+def OR (a b: obj): obj = $ IF a TRUE (IF b TRUE FALSE) $;
+--| `(IMPLIES P Q)`
+def IMPLIES (a b: obj): obj = $ IF a (IF b TRUE FALSE) TRUE $;
+--| `(TRUEP X)`, the recognizer of the shell `TRUE`.
+def TRUEP (a: obj): obj = $ EQUAL a TRUE $;
+--| `(FALSEP X)`, the recognizer of the shell `FALSE`.
+def FALSEP (a: obj): obj = $ EQUAL a FALSE $;
+
+----------------------------------------------------------------------
+-- The shell principle, instantiated for the built-in shells.
+--
+-- For a shell with constructor `const`, recognizer `r`, optional bottom
+-- object `btm`, accessors `ac_i` with type restrictions `tr_i` and
+-- default values `dv_i`, we assume:
+--   * `r` returns `T` or `F`
+--   * `r (const x1 .. xn) = T` and `r btm = T`
+--   * `const x1 .. xn != btm`
+--   * `ac_i (const x1 .. xn) = IF (tr_i x_i) x_i dv_i`
+--   * `ac_i x = dv_i` if `r x = F` (or `x = btm`)
+--   * elimination: if `r x = T` (and `x != btm`) then
+--     `const (ac_1 x) .. (ac_n x) = x`
+--   * recognizers of different shells are disjoint
+--   * every function symbol respects equality
+--   * well-foundedness: `LESSP (COUNT (ac_i x)) (COUNT x)` (after `COUNT` below).
+----------------------------------------------------------------------
+
+--| `(ZERO)`, written `0`: the bottom object of the `ADD1` shell.
+term ZERO: obj; prefix ZERO: $0$ prec max;
+--| `(ADD1 X)`, the successor of a natural number.
+term ADD1 (a: obj): obj;
+--| `(NUMBERP X)`, the recognizer of natural numbers.
+term NUMBERP (a: obj): obj;
+--| `(SUB1 X)`, the predecessor of a natural number.
+term SUB1 (a: obj): obj;
+
+axiom ADD1eq (a b: obj): $ a = b -> ADD1 a = ADD1 b $;
+axiom NUMBERPeq (a b: obj): $ a = b -> NUMBERP a = NUMBERP b $;
+axiom SUB1eq (a b: obj): $ a = b -> SUB1 a = SUB1 b $;
+
+axiom NUMBERP_bool (a: obj): $ NUMBERP a = TRUE \/ NUMBERP a = FALSE $;
+axiom NUMBERP_ADD1 (a: obj): $ NUMBERP (ADD1 a) = TRUE $;
+axiom NUMBERP_ZERO: $ NUMBERP 0 = TRUE $;
+axiom ADD1_ne_ZERO (a: obj): $ ADD1 a != 0 $;
+axiom SUB1_ADD1 (a: obj): $ SUB1 (ADD1 a) = IF (NUMBERP a) a 0 $;
+axiom SUB1_nonnum (a: obj): $ NUMBERP a = FALSE -> SUB1 a = 0 $;
+axiom SUB1_ZERO: $ SUB1 0 = 0 $;
+axiom ADD1_SUB1 (a: obj): $ NUMBERP a = TRUE -> a != 0 -> ADD1 (SUB1 a) = a $;
+
+--| `(CONS X Y)`, an ordered pair.
+term CONS (a b: obj): obj;
+--| `(LISTP X)`, the recognizer of pairs.
+term LISTP (a: obj): obj;
+--| `(CAR X)`, the first component of a pair.
+term CAR (a: obj): obj;
+--| `(CDR X)`, the second component of a pair.
+term CDR (a: obj): obj;
+
+axiom CONSeq (a b c d: obj): $ a = b -> c = d -> CONS a c = CONS b d $;
+axiom LISTPeq (a b: obj): $ a = b -> LISTP a = LISTP b $;
+axiom CAReq (a b: obj): $ a = b -> CAR a = CAR b $;
+axiom CDReq (a b: obj): $ a = b -> CDR a = CDR b $;
+
+axiom LISTP_bool (a: obj): $ LISTP a = TRUE \/ LISTP a = FALSE $;
+axiom LISTP_CONS (a b: obj): $ LISTP (CONS a b) = TRUE $;
+axiom CAR_CONS (a b: obj): $ CAR (CONS a b) = a $;
+axiom CDR_CONS (a b: obj): $ CDR (CONS a b) = b $;
+axiom CAR_nonlist (a: obj): $ LISTP a = FALSE -> CAR a = 0 $;
+axiom CDR_nonlist (a: obj): $ LISTP a = FALSE -> CDR a = 0 $;
+axiom CONS_CAR_CDR (a: obj): $ LISTP a = TRUE -> CONS (CAR a) (CDR a) = a $;
+
+--| `(PACK X)`, the literal atom whose print name is described by `X`.
+term PACK (a: obj): obj;
+--| `(LITATOM X)`, the recognizer of literal atoms.
+term LITATOM (a: obj): obj;
+--| `(UNPACK X)`, the inverse of `PACK`.
+term UNPACK (a: obj): obj;
+
+axiom PACKeq (a b: obj): $ a = b -> PACK a = PACK b $;
+axiom LITATOMeq (a b: obj): $ a = b -> LITATOM a = LITATOM b $;
+axiom UNPACKeq (a b: obj): $ a = b -> UNPACK a = UNPACK b $;
+
+axiom LITATOM_bool (a: obj): $ LITATOM a = TRUE \/ LITATOM a = FALSE $;
+axiom LITATOM_PACK (a: obj): $ LITATOM (PACK a) = TRUE $;
+axiom UNPACK_PACK (a: obj): $ UNPACK (PACK a) = a $;
+axiom UNPACK_nonlitatom (a: obj): $ LITATOM a = FALSE -> UNPACK a = 0 $;
+axiom PACK_UNPACK (a: obj): $ LITATOM a = TRUE -> PACK (UNPACK a) = a $;
+
+--| `(MINUS X)`, the negative integer `-X` (for a natural number `X`).
+term MINUS (a: obj): obj;
+--| `(NEGATIVEP X)`, the recognizer of negative integers.
+term NEGATIVEP (a: obj): obj;
+--| `(NEGATIVE-GUTS X)`, the absolute value of a negative integer.
+term NEGATIVE_GUTS (a: obj): obj;
+
+axiom MINUSeq (a b: obj): $ a = b -> MINUS a = MINUS b $;
+axiom NEGATIVEPeq (a b: obj): $ a = b -> NEGATIVEP a = NEGATIVEP b $;
+axiom NEGATIVE_GUTSeq (a b: obj): $ a = b -> NEGATIVE_GUTS a = NEGATIVE_GUTS b $;
+
+axiom NEGATIVEP_bool (a: obj): $ NEGATIVEP a = TRUE \/ NEGATIVEP a = FALSE $;
+axiom NEGATIVEP_MINUS (a: obj): $ NEGATIVEP (MINUS a) = TRUE $;
+axiom NEGATIVE_GUTS_MINUS (a: obj): $ NEGATIVE_GUTS (MINUS a) = IF (NUMBERP a) a 0 $;
+axiom NEGATIVE_GUTS_nonneg (a: obj): $ NEGATIVEP a = FALSE -> NEGATIVE_GUTS a = 0 $;
+axiom MINUS_NEGATIVE_GUTS (a: obj): $ NEGATIVEP a = TRUE -> MINUS (NEGATIVE_GUTS a) = a $;
+
+-- Disjointness of the shells.
+axiom NUMBERP_LISTP (a: obj): $ NUMBERP a = TRUE -> LISTP a = FALSE $;
+axiom NUMBERP_LITATOM (a: obj): $ NUMBERP a = TRUE -> LITATOM a = FALSE $;
+axiom NUMBERP_NEGATIVEP (a: obj): $ NUMBERP a = TRUE -> NEGATIVEP a = FALSE $;
+axiom LISTP_LITATOM (a: obj): $ LISTP a = TRUE -> LITATOM a = FALSE $;
+axiom LISTP_NEGATIVEP (a: obj): $ LISTP a = TRUE -> NEGATIVEP a = FALSE $;
+axiom LITATOM_NEGATIVEP (a: obj): $ LITATOM a = TRUE -> NEGATIVEP a = FALSE $;
+axiom NUMBERP_TRUE: $ NUMBERP TRUE = FALSE $;
+axiom NUMBERP_FALSE: $ NUMBERP FALSE = FALSE $;
+axiom LISTP_TRUE: $ LISTP TRUE = FALSE $;
+axiom LISTP_FALSE: $ LISTP FALSE = FALSE $;
+axiom LITATOM_TRUE: $ LITATOM TRUE = FALSE $;
+axiom LITATOM_FALSE: $ LITATOM FALSE = FALSE $;
+axiom NEGATIVEP_TRUE: $ NEGATIVEP TRUE = FALSE $;
+axiom NEGATIVEP_FALSE: $ NEGATIVEP FALSE = FALSE $;
+
+--| `(ZEROP X)`: `X` is `0` or not a number.
+def ZEROP (a: obj): obj = $ IF (NUMBERP a) (EQUAL a 0) TRUE $;
+--| `(FIX X)`: `X` if it is a number, else `0`.
+def FIX (a: obj): obj = $ IF (NUMBERP a) a 0 $;
+
+----------------------------------------------------------------------
+-- Built-in recursive functions: COUNT, PLUS, LESSP, ORDINALP, ORD-LESSP.
+-- These are needed to state the induction and definitional principles,
+-- so their defining equations are taken as axioms.
+----------------------------------------------------------------------
+
+--| `(PLUS X Y)`, addition of natural numbers.
+term PLUS (a b: obj): obj;
+axiom PLUSeq (a b c d: obj): $ a = b -> c = d -> PLUS a c = PLUS b d $;
+axiom PLUS_def (a b: obj):
+  $ PLUS a b = IF (ZEROP a) (FIX b) (ADD1 (PLUS (SUB1 a) b)) $;
+
+--| `(LESSP X Y)`, the strict order on natural numbers.
+term LESSP (a b: obj): obj;
+axiom LESSPeq (a b c d: obj): $ a = b -> c = d -> LESSP a c = LESSP b d $;
+axiom LESSP_def (a b: obj):
+  $ LESSP a b = IF (ZEROP b) FALSE (IF (ZEROP a) TRUE (LESSP (SUB1 a) (SUB1 b))) $;
+
+--| `(COUNT X)`, the size of an object.
+term COUNT (a: obj): obj;
+axiom COUNTeq (a b: obj): $ a = b -> COUNT a = COUNT b $;
+axiom NUMBERP_COUNT (a: obj): $ NUMBERP (COUNT a) = TRUE $;
+axiom COUNT_ZERO: $ COUNT 0 = 0 $;
+axiom COUNT_ADD1 (a: obj): $ COUNT (ADD1 a) = ADD1 (IF (NUMBERP a) (COUNT a) 0) $;
+axiom COUNT_CONS (a b: obj): $ COUNT (CONS a b) = ADD1 (PLUS (COUNT a) (COUNT b)) $;
+axiom COUNT_PACK (a: obj): $ COUNT (PACK a) = ADD1 (COUNT a) $;
+axiom COUNT_MINUS (a: obj): $ COUNT (MINUS a) = ADD1 (IF (NUMBERP a) (COUNT a) 0) $;
+axiom COUNT_TRUE: $ COUNT TRUE = 0 $;
+axiom COUNT_FALSE: $ COUNT FALSE = 0 $;
+
+-- The well-foundedness axioms of the shell principle: accessors decrease `COUNT`.
+axiom COUNT_SUB1 (a: obj): $ NUMBERP a = TRUE -> a != 0 -> holds (LESSP (COUNT (SUB1 a)) (COUNT a)) $;
+axiom COUNT_CAR (a: obj): $ LISTP a = TRUE -> holds (LESSP (COUNT (CAR a)) (COUNT a)) $;
+axiom COUNT_CDR (a: obj): $ LISTP a = TRUE -> holds (LESSP (COUNT (CDR a)) (COUNT a)) $;
+axiom COUNT_UNPACK (a: obj): $ LITATOM a = TRUE -> holds (LESSP (COUNT (UNPACK a)) (COUNT a)) $;
+axiom COUNT_NEGATIVE_GUTS (a: obj):
+  $ NEGATIVEP a = TRUE -> holds (LESSP (COUNT (NEGATIVE_GUTS a)) (COUNT a)) $;
+
+--| `(ORD-LESSP X Y)`, the order on ordinals below epsilon-0.
+term ORD_LESSP (a b: obj): obj;
+axiom ORD_LESSPeq (a b c d: obj): $ a = b -> c = d -> ORD_LESSP a c = ORD_LESSP b d $;
+axiom ORD_LESSP_def (a b: obj): $ ORD_LESSP a b =
+  IF (NOT (LISTP a))
+    (IF (NOT (LISTP b)) (LESSP a b) TRUE)
+    (IF (NOT (LISTP b)) FALSE
+      (IF (ORD_LESSP (CAR a) (CAR b)) TRUE
+        (AND (EQUAL (CAR a) (CAR b)) (ORD_LESSP (CDR a) (CDR b))))) $;
+
+--| `(ORDINALP X)`, the recognizer of ordinals below epsilon-0
+--| (in Cantor normal form).
+term ORDINALP (a: obj): obj;
+axiom ORDINALPeq (a b: obj): $ a = b -> ORDINALP a = ORDINALP b $;
+axiom ORDINALP_def (a: obj): $ ORDINALP a =
+  IF (LISTP a)
+    (AND (NOT (EQUAL (CAR a) 0))
+      (AND (ORDINALP (CAR a))
+        (AND (ORDINALP (CDR a))
+          (OR (NOT (LISTP (CDR a))) (NOT (ORD_LESSP (CAR a) (CAR (CDR a))))))))
+    (NUMBERP a) $;
+
+----------------------------------------------------------------------
+-- The induction principle.
+----------------------------------------------------------------------
+
+--| Transfinite induction up to epsilon-0: if `p(x)` holds for every ordinal
+--| `x` assuming it holds for all smaller ordinals, then it holds for all
+--| ordinals. Nqthm's induction principle (with an arbitrary measure and
+--| case split) is derived from this.
+axiom ord_ind {x y: obj} (p: wff x):
+  $ holds (ORDINALP x) -> A. y (holds (ORDINALP y) -> holds (ORD_LESSP y x) -> [ y / x ] p) -> p $ >
+  $ holds (ORDINALP x) -> p $;
+
+----------------------------------------------------------------------
+-- The definitional principle.
+--
+-- To state well-founded recursion we need a sort of functions
+-- (from objects to objects). This is only used to construct the
+-- functions introduced by `DEFN`; Nqthm terms never mention it.
+----------------------------------------------------------------------
+
+--| The sort of (total) functions from objects to objects.
+sort fun;
+
+--| Function application: `f @ a`.
+term app (f: fun) (a: obj): obj; infixl app: $@$ prec 100;
+axiom appeq (f: fun) (a b: obj): $ a = b -> f @ a = f @ b $;
+
+--| Extensional equality of functions.
+def feq (f g: fun) {.x: obj}: wff = $ A. x f @ x = g @ x $;
+infixl feq: $==$ prec 50;
+
+--| Lambda abstraction: `\ x, a` is the function sending `x` to `a(x)`.
+term lam {x: obj} (a: obj x): fun;
+notation lam {x: obj} (a: obj x): fun = ($\$:53) x ($,$:55) a;
+--| Beta reduction: `(\ x, a(x)) @ b = c` if `a(b) = c`. (Substitution is
+--| expressed by an equality hypothesis, since there is no primitive
+--| substitution operator for `obj`.)
+axiom lam_beta {x: obj} (a: obj x) (b c: obj): $ A. x (x = b -> a = c) -> (\ x, a) @ b = c $;
+
+--| The for-all quantifier over functions.
+term alf {g: fun} (p: wff g): wff; prefix alf: $AF.$ prec 41;
+--| The exists quantifier over functions.
+def exf {g: fun} (p: wff g): wff = $ ~(AF. g ~p) $; prefix exf: $EF.$ prec 41;
+
+axiom alf_gen {g: fun} (p: wff g): $ p $ > $ AF. g p $;
+axiom alf_4 {g: fun} (p q: wff g): $ AF. g (p -> q) -> AF. g p -> AF. g q $;
+axiom alf_5 {g: fun} (p: wff): $ p -> AF. g p $;
+axiom alf_6 (f: fun) {g: fun}: $ EF. g g == f $;
+
+--| Well-founded recursion. `wfrec g x m b` is the function `R` with
+--| `R @ x = b(R, x)`, where recursive calls are written `g @ a` in the body
+--| `b`, and `m` is a measure function returning ordinals. Calls `g @ y` on
+--| arguments with `m @ y` not smaller than `m @ x` return `0`; the
+--| definitional principle for a `DEFN` amounts to showing that the body
+--| never makes such calls.
+term wfrec {g: fun} {x: obj} (m: fun) (b: obj g x): fun;
+axiom wfrec_ax {g: fun} {x y: obj} (m: fun) (b: obj g x):
+  $ holds (ORDINALP (m @ x)) $ >
+  $ A. y (g @ y = IF (ORD_LESSP (m @ y) (m @ x)) (wfrec g x m b @ y) 0) ->
+    wfrec g x m b @ x = b $;
