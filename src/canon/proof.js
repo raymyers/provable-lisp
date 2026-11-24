@@ -404,7 +404,7 @@ export class ProofPlan {
         const t = new Tester(this.prog).test(params, body);
         if (!t.ok) cex = t.counterexample;
         else cex = ['none', ':tested', BigInt(t.tested)];
-      } catch { /* the goal is not a Canon term we can test */ }
+      } catch (e) { if (process.env.CANON_DEBUG) process.stderr.write(`[cex] ${e.stack}\n`); /* the goal is not a Canon term we can test */ }
     }
     r.push(':counterexample', cex);
     r.push(':suggest', this.suggest(goal, hyps, blocked, near));

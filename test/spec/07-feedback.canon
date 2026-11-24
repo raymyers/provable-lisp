@@ -111,15 +111,15 @@
 
 ;;;; case stuck-report-counterexample-found
 ;; feature: stuck reports
-;; todo
-;; The property is false, so the stuck goal has a counterexample.
+;; The property is true, but the have is not: its stuck goal has a counterexample.
+;; (A false property is reported as false by testing, and its proof is not tried.)
 ;; $ canon check main.canon
 ;; expect: (stuck ln-pos ... :counterexample ((xs nil)) ...)
 (defun ln ((xs (List A))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
 
-(defprop ln-pos ((xs (List Nat))) (> (ln xs) 0))
-(defproof ln-pos (cases xs))
+(defprop ln-pos ((xs (List Nat))) (>= (ln xs) 0))
+(defproof ln-pos (have (> (ln xs) 0)))
 
 ;;;; case ask-eval
 ;; feature: queries

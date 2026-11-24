@@ -349,6 +349,7 @@ export class Program {
 
   ex(x, scope, cx) {
     const where = cx.where;
+    if (typeof x === 'bigint') return { k: 'num', value: x, ty: x < 0n ? INT : meta(true) }; // from decoded prover terms
     if (typeof x === 'object' && !Array.isArray(x)) {
       if ('num' in x) return { k: 'num', value: x.num, ty: x.num < 0n ? INT : meta(true) };
       if ('str' in x) return { k: 'str', value: x.str, ty: STRING };
