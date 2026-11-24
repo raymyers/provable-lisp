@@ -376,3 +376,19 @@
 (defprop ln-zero-nil ((xs (List Nat)))
   (implies (= (ln xs) 0) (= xs nil)))
 (defproof ln-zero-nil (cases xs))
+
+;;;; case inequality-lemma-is-linear-fact
+;; feature: auto
+;; A proven inequality is a fact for auto's arithmetic about each instance of
+;; its larger side, not only a rewrite of the same inequality.
+;; $ canon check main.canon
+;; expect: (proven len-small-2 :uses (len-small))
+(defun small ((xs (List Nat))) (List Nat)
+  (match xs (nil nil) ((cons h t) (if (< h 5) (cons h (small t)) (small t)))))
+
+(defprop len-small ((xs (List Nat))) (<= (len (small xs)) (len xs)))
+(defproof len-small (induct))
+
+(defprop len-small-2 ((x Nat) (xs (List Nat)))
+  (< (len (small xs)) (+ 1 (len (cons x xs)))))
+(defproof len-small-2 (use len-small))

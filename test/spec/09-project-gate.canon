@@ -160,3 +160,28 @@
 ;; creates: PROOF.cert
 (defprop ok ((x Nat)) (= (+ x 0) x))
 (defproof ok)
+
+;;;; case proof-of-unknown-name-is-open
+;; feature: gate
+;; A defproof whose name is no property (a typo) is an error, and the gate
+;; stays open: it would otherwise prove nothing silently.
+;; $ canon check main.canon
+;; expect: (error len-ap :code E023 ...)
+;; expect: (gate main.canon ... (open len-ap :code E023) ... SPEC-OPEN)
+(defprop len-app ((xs (List Nat))) (= (len (append xs nil)) (len xs)))
+(defproof len-app (induct))
+(defproof len-ap (induct))
+
+;;;; case hint-used-in-have-is-not-unused
+;; feature: gate
+;; A hint that a have step's proof uses is used: no W001.
+;; $ canon check main.canon
+;; expect: (proven q :uses (small-idem))
+;; expect-not: (warning q :code W001 ...)
+(defun small ((xs (List Nat))) (List Nat)
+  (match xs (nil nil) ((cons h t) (if (< h 5) (cons h (small t)) (small t)))))
+(defprop small-idem ((xs (List Nat))) (= (small (small xs)) (small xs)))
+(defproof small-idem (induct))
+(defprop q ((xs (List Nat)) (x Nat))
+  (implies (= xs (list x)) (= (small (small xs)) (small xs))))
+(defproof q (use small-idem) (have (= (small (small xs)) (small xs))))

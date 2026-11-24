@@ -1,3 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 // `canon explain CODE` pages and `canon guide TOPIC` subguides.
 
 export const CODES = {
@@ -25,9 +29,13 @@ export const CODES = {
   E021: ['Stuck', 'auto could not close a goal. The report lists :blocked calls (with what they wait on), :near-misses (rules whose condition failed), a :counterexample search, and :suggest (fixes tested but not proven).',
     '(defproof sorted-insert (induct (insert O x xs)))', 'Read :suggest first, then :near-misses, then :blocked. A (cases t) on a blocking variable, or a lemma about the stuck term, is the usual next step.'],
   E022: ['Bad ih citation', 'ih is cited at arguments that are not smaller than the case\'s, so it is not an induction hypothesis.', '(induct xs (case (cons h t) (use (ih (cons h xs)))))', 'Cite ih at a strict subterm of the induction variable, such as (ih t).'],
+  E023: ['Proof of nothing', 'A defproof names no property, measure obligation or impl obligation, so it proves nothing. Usually the name is misspelled, or the property was renamed.', '(defprop len-app ((xs (List A))) (= (len (append xs nil)) (len xs)))\n(defproof len-ap (induct))', 'Use the exact name from the gate: (defproof len-app (induct)).'],
   E030: ['Open measure obligation', 'A recursive call\'s :measure decrease was not proven by auto, so the def is not admitted. It still runs, but proofs that need its equation are blocked.',
     '(defun range ((lo Nat) (hi Nat)) (List Nat)\n  :measure (* (- hi lo) (- hi lo))\n  (if (>= lo hi) nil (cons lo (range (+ lo 1) hi))))',
     'Use a simpler :measure such as (- hi lo), or prove the obligation: (defproof range.measure.1 ...).'],
+  E031: ['No proof', 'A property has no defproof, so it is open. It was tested (no counterexample found), but not proven.', '(defprop len-app ((xs (List A))) (= (len (append xs nil)) (len xs)))', 'Add (defproof len-app (induct)), or (defproof len-app) if nothing in it recurses.'],
+  E033: ['Proof left open', 'A proof contains ? or todo, so it is open. ? also prints the goal and hypotheses at that point.', '(defproof len-app (induct ?))', 'Replace ? or todo with the steps that close the goal.'],
+  W001: ['Unused hint', 'A rule given with (use name) was never used by the proof. The proof succeeded without it, so the hint can go.', '(defproof len-app (use len-map) (induct))', 'Remove the hint, or check that it is the lemma you meant.'],
   A003: ['Mutation survivor', 'A small change to the code still meets the whole spec, so the spec is missing a property.', null, 'Report the survivor to whoever writes the spec, with a property that the mutant fails.'],
 };
 
@@ -41,50 +49,12 @@ export function explain(code) {
   return s;
 }
 
-export const GUIDES = {
-  io: `IO
+// The subguides are the Markdown files in guides/, one per topic.
+const GUIDE_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'guides');
+export const GUIDE_TOPICS = ['io', 'arrays', 'par', 'ints', 'base'];
 
-Defs returning (IO T) are outside the logic: they may loop, and no property
-can mention them. (print x) prints a value. Keep IO thin: put the logic in a
-pure function the spec covers, such as (step state input).
-
-Foreign code is declared with extern, and must return IO:
-
-    (extern read-line () (IO String))
-
-Not implemented yet: do blocks, files, sockets, processes, concurrency.
-`,
-  arrays: `Arrays
-
-Single-owner arrays with in-place writes, and properties relating each
-array operation to the same operation on lists. Not implemented yet.
-`,
-  par: `Parallel calls
-
-(par a b) evaluates a and b in parallel; the logic sees the result as a
-pair. Not implemented yet.
-`,
-  ints: `Fixed-width integers
-
-U8, U32 and U64 wrap around; conversions to and from Nat and Int are
-explicit. Not implemented yet.
-`,
-  base: `Base
-
-Types: Nat, Int, Bool, String, Unit (unit), (List A) (nil, cons),
-(Maybe A) (none, some), (IO A).
-
-    (len ((xs (List A)))) Nat
-    (append ((xs (List A)) (ys (List A)))) (List A)
-    (all ((p (-> A Bool)) (xs (List A)))) Bool
-    (nth ((xs (List A)) (i Nat))) (Maybe A)
-    (size x) Nat, for every type
-    (?? m d), the value in (some x), or d
-
-    (definterface (Order T)
-      (le ((a T) (b T)) Bool)
-      (defprop total ((a T) (b T)) (or (le a b) (le b a)))
-      (defprop trans ((a T) (b T) (c T)) (implies (and (le a b) (le b c)) (le a c))))
-    (defimpl NatOrder (Order Nat) (le ((a Nat) (b Nat)) Bool (<= a b)))
-`,
-};
+/** The text of subguide `topic`, or null. */
+export function guide(topic) {
+  if (!GUIDE_TOPICS.includes(topic)) return null;
+  return readFileSync(join(GUIDE_DIR, `${topic}.md`), 'utf8');
+}

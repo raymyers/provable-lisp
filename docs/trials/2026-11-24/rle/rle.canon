@@ -1,0 +1,25 @@
+(import "SPEC.canon")
+
+; how many items at the front of xs equal x
+(defun pl ((x Nat) (xs (List Nat))) Nat
+  (match xs
+    (nil 0)
+    ((cons h t) (if (= h x) (+ 1 (pl x t)) 0))))
+
+; xs without the items at its front that equal x
+(defun dp ((x Nat) (xs (List Nat))) (List Nat)
+  (match xs
+    (nil nil)
+    ((cons h t) (if (= h x) (dp x t) xs))))
+
+; fuel only bounds the recursion: (len xs) <= (len fuel) is enough
+(defun enc ((fuel (List Nat)) (xs (List Nat))) (List Run)
+  (match fuel
+    (nil nil)
+    ((cons _ ft)
+     (match xs
+       (nil nil)
+       ((cons h t) (cons (run (+ 1 (pl h t)) h) (enc ft (dp h t))))))))
+
+(defun encode ((xs (List Nat))) (List Run)
+  (enc xs xs))

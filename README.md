@@ -36,14 +36,19 @@ prover, and `--verdict` re-checks the resulting MM0 session with mm0-c:
 * the prover follows the guide's unfolding rule: a recursive def opens only
   if no undecided constructor test is left over one of its own calls;
 * a def admitted by a lexicographic measure is followed by `induct` through
-  a scheme on its arguments packed in one value, `i$<def> (p)`;
+  a scheme on its arguments packed in one value, `i$<def> (p)`; its type
+  theorems are proved the same way;
 * generic properties have their interface laws as MM0 hypotheses
   (`A. a A. b holds law`), see `docs/adr/0001-canon-proof-core.md`.
 
 `test/spec/` has a feature test for each part of the Canon guide, run by
-`node test/spec.mjs` against the `canon` command (`src/canon.js`, a stub
-for now). `npm run spec` prints the checklist of what passes. See
+`node test/spec.mjs` against the `canon` command (`src/canon.js`).
+`node test/spec.mjs --list` prints the checklist of what passes. See
 `test/spec/README.md`.
+
+`guides/` holds the subguides that `canon guide TOPIC` prints. Only `base`
+is implemented; `io`, `arrays`, `par` and `ints` are designs for planned
+work, marked as such at the top.
 
 The rest of this README is the inherited `nqthm-repl` documentation and
 describes the code as copied.

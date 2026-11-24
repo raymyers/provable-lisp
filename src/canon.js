@@ -5,7 +5,7 @@
 import { Program } from './canon/elaborate.js';
 import { CanonError, read, show, pretty } from './canon/reader.js';
 import { Interp, showValue } from './canon/eval.js';
-import { explain, GUIDES } from './canon/docs.js';
+import { explain, guide, GUIDE_TOPICS } from './canon/docs.js';
 import { gate } from './canon/gate.js';
 import { ask } from './canon/ask.js';
 import { audit } from './canon/audit.js';
@@ -68,8 +68,8 @@ async function main() {
       return 0;
     }
     case 'guide': {
-      const g = GUIDES[args[0]];
-      if (!g) { process.stderr.write(`topics: ${Object.keys(GUIDES).join(', ')}\n`); return 2; }
+      const g = guide(args[0]);
+      if (!g) { process.stderr.write(`topics: ${GUIDE_TOPICS.join(', ')}\n`); return 2; }
       process.stdout.write(g);
       return 0;
     }

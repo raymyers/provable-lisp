@@ -149,6 +149,39 @@ export class Prover {
   }
 
   /** The recognizer of type t applied to x, or null when every value has the type. */
+  /**
+   * A parameter's value inside a def admitted by a measure: v itself when it
+   * has its type, else a fixed value of the type ((nfix v) for a Nat, and
+   * (if (p v) v d) for a datatype with recognizer p and a value d). Under the
+   * type hypotheses of a proof this is v; and the measure conjectures see
+   * values of the right types, so lemmas about them apply.
+   */
+  fixTerm(t, v) {
+    const f = fixed(t, v);
+    if (f !== v) return f;
+    const h = this.typeHyp(t, v), d = h && this.inhabitant(t);
+    return h && d !== null ? ['if', h, v, d] : v;
+  }
+
+  /** A value of type t, as a term (the first constructor buildable without the type itself), or null. */
+  inhabitant(t, seen = new Set()) {
+    t = prune(t);
+    if (t.k !== 'con') return null;
+    switch (t.name) {
+      case 'Nat': case 'Int': return 0n;
+      case 'Bool': return 'nil';
+      case 'String': return { str: '' };
+    }
+    const D = this.prog.types.get(t.name), key = this.typeKey(t);
+    if (!D || D.opaque || seen.has(key)) return null;
+    const m = new Map(D.params.map((q, k) => [q, t.args[k]]));
+    for (const c of D.ctors) {
+      const args = c.fields.map((fl) => this.inhabitant(subst(fl.type, m), new Set([...seen, key])));
+      if (args.every((a) => a !== null)) return this.ctorTerm(c.name, args);
+    }
+    return null;
+  }
+
   typeHyp(t, x) {
     t = prune(t);
     if (t.k === 'tv' || t.k === 'meta') return null;
@@ -333,7 +366,7 @@ export class Prover {
     }
     const vparams = d.params.filter((p) => p.type.k !== 'fn' && p.type.k !== 'iface');
     // with an explicit :measure, Nat and Int parameters are fixed so the measure conjectures hold for all values
-    const fix = d.measure ? fixed : (_, v) => v;
+    const fix = d.measure ? (t, v) => this.fixTerm(t, v) : (_, v) => v;
     const scope = new Scope(this, vparams.map((p) => p.name), new Map(vparams.map((p) => [p.name, fix(p.type, `v-${mangle(p.name)}`)])));
     const cx = { tenv, self: { name, key, info, templates: d.templates }, deps: new Set() };
     let body, meas = null;
@@ -347,18 +380,27 @@ export class Prover {
     const formals = [...capParams, ...vparams.map((p) => `v-${mangle(p.name)}`)];
     for (const p of vparams) this.nameOf(`V-${mangle(p.name)}`, { var: p.name });
     const ev = ['defun', acl, formals, ...(meas ? [['declare', ['xargs', ':measure', meas]]] : []), body];
+    const snap0 = this.session.snapshot();
     try {
       try {
         this.run(ev);
       } catch (e) {
-        // no single parameter's size decreases: a lexicographic order of sizes
-        if (!(e instanceof ProverError) || d.measure || !d.selfCalls.length || vparams.length < 2) throw e;
-        const meas = this.lexAdmit(acl, formals, vparams, body);
-        if (!meas) throw e;
-        info.lex = { meas, formals, body };
+        if (!(e instanceof ProverError) || d.measure || !d.selfCalls.length) throw e;
+        // a Nat parameter counting down, as (f (- n 1)) under (= n 0): the
+        // parameter itself as the measure, as if written :measure n
+        const nat = this.natAdmit(acl, formals, vparams, d, cx);
+        if (nat) body = nat;
+        else {
+          // no single parameter's size decreases: a lexicographic order of sizes
+          if (vparams.length < 2) throw e;
+          const meas = this.lexAdmit(acl, formals, vparams, body);
+          if (!meas) throw e;
+          info.lex = { meas, formals, body };
+        }
       }
     } catch (e) {
       if (!(e instanceof ProverError)) throw e;
+      this.session.restore(snap0); // (a failed attempt may have proved some of its lemmas)
       info.ok = false;
       info.failure = e.message;
       // the measure obligations of the Canon def are open
@@ -369,6 +411,30 @@ export class Prover {
     if (d.ret && prune(d.ret).k === 'con' && prune(d.ret).name === 'Nat' && d.selfCalls.length) this.natType(info, formals, d);
     else this.returnType(info, formals, d, vparams, tenv);
     return info;
+  }
+
+  /**
+   * Admit a def with a Nat parameter as its measure, trying each in turn. As
+   * with an explicit :measure, the parameters are fixed (nfix, ifix) in the
+   * body so that the measure conjectures hold for all values. The body admitted, or null.
+   */
+  natAdmit(acl, formals, vparams, d, cx) {
+    const nats = vparams.filter((p) => { const t = prune(p.type); return t.k === 'con' && t.name === 'Nat'; });
+    if (!nats.length) return null;
+    const scope = new Scope(this, vparams.map((p) => p.name), new Map(vparams.map((p) => [p.name, this.fixTerm(p.type, `v-${mangle(p.name)}`)])));
+    let body;
+    try { body = this.term(d.body, scope, cx); } catch (e) { if (e instanceof Blocked) return null; throw e; }
+    for (const p of nats) {
+      const snap = this.session.snapshot();
+      try {
+        this.run(['defun', acl, formals, ['declare', ['xargs', ':measure', ['nfix', `v-${mangle(p.name)}`]]], body]);
+        return body;
+      } catch (e) {
+        if (!(e instanceof ProverError)) throw e;
+        this.session.restore(snap);
+      }
+    }
+    return null;
   }
 
   /**
@@ -434,7 +500,31 @@ export class Prover {
     for (const [suffix, concl] of [['nat', ['integerp', call]], ['nonneg', ['<=', '0', call]]]) {
       const S = this.session, budget = S.stepBudget;
       S.stepBudget = 200000; // best effort: these lemmas help, nothing needs them
-      try { this.run(['defthm', `${info.name}-${suffix}`, concl]); } catch (e) { if (!(e instanceof ProverError)) throw e; if (process.env.CANON_DEBUG) console.error('[natType]', info.name, suffix, e.message); } finally { S.stepBudget = budget; }
+      try { this.lexThm(info, `${info.name}-${suffix}`, concl, formals); } catch (e) { if (!(e instanceof ProverError)) throw e; if (process.env.CANON_DEBUG) console.error('[natType]', info.name, suffix, e.message); } finally { S.stepBudget = budget; }
+    }
+  }
+
+  /**
+   * (defthm name concl) about a def's formals; for a def admitted by a
+   * lexicographic measure, which the prover cannot induct on by itself, by
+   * induction on its pair scheme (as (induct (f ..)) does) and then the
+   * instance p := (cons a b).
+   */
+  lexThm(info, name, concl, formals, extra = []) {
+    if (!info.lex) return this.run(['defthm', name, concl, ...extra]);
+    const scheme = this.pairScheme(info);
+    const sub = (x) => {
+      if (typeof x === 'string') { const k = formals.indexOf(x); return k >= 0 ? scheme.proj[k] : x; }
+      return Array.isArray(x) ? (x[0] === 'quote' ? x : x.map(sub)) : x;
+    };
+    const aux = `${name}$pair`;
+    const snap = this.session.snapshot();
+    try {
+      this.run(['defthm', aux, sub(concl), ':rule-classes', 'nil', ':hints', [[{ str: 'Goal' }, ':induct', [scheme.name, 'p']]]]);
+      this.run(['defthm', name, concl, ...extra, ':hints', [[{ str: 'Goal' }, ':use', [[':instance', aux, ['p', scheme.tup(formals)]]], ':do-not-induct', 't']]]);
+    } catch (e) {
+      this.session.restore(snap);
+      throw e;
     }
   }
 
@@ -450,7 +540,7 @@ export class Prover {
     const concl = hyps.reduceRight((acc, h) => ['implies', h, acc], hyp);
     const saved = this.session.noPush;
     this.session.noPush = false;
-    try { this.run(['defthm', `${info.name}-type`, concl]); } catch (e) { if (!(e instanceof ProverError)) throw e; } finally { this.session.noPush = saved; }
+    try { this.lexThm(info, `${info.name}-type`, concl, formals); } catch (e) { if (!(e instanceof ProverError)) throw e; if (process.env.CANON_DEBUG) console.error("[returnType]", info.name, e.message.split("\n")[0]); } finally { this.session.noPush = saved; }
   }
 
   /** An uninterpreted function for an interface method in a generic property. */
@@ -477,7 +567,14 @@ export class Prover {
       case 'bool': return e.value ? 't' : 'nil';
       case 'str': return { str: e.value };
       case 'var': return scope.var(e.name);
-      case 'ctor': return this.ctorTerm(e.name, e.args.map(t));
+      case 'ctor': {
+        const args = e.args.map(t);
+        // rebuilding a matched value from its fields is that value: (cons h t) in
+        // the case (cons h t) of xs is xs, which keeps recursive calls on it structural
+        const same = (a, b) => a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((y, k) => same(y, b[k])));
+        const x = args.length && (scope.known ?? []).find(([y, c]) => c === e.name && args.every((a, k) => same(a, this.field(c, k, y))));
+        return x ? x[0] : this.ctorTerm(e.name, args);
+      }
       case 'if': return ['if', t(e.c), t(e.a), t(e.b)];
       case 'let': return this.term(e.body, scope.bind(e.name, t(e.value)), cx);
       case 'match': return this.matchTerm(e, scope, cx);
@@ -576,10 +673,11 @@ export class Prover {
     const s = this.term(e.scrut, scope, cx);
     const build = (i) => {
       const cl = e.clauses[i];
-      const binds = [];
-      const test = this.patTest(cl.pat, s, binds);
+      const binds = [], known = [];
+      const test = this.patTest(cl.pat, s, binds, known);
       let sc = scope;
       for (const [v, x] of binds) sc = sc.bind(v, x);
+      for (const [x, c] of known) sc = sc.know(x, c);
       const body = this.term(cl.body, sc, cx);
       if (i === e.clauses.length - 1 || test === 't') return body;
       return ['if', test, body, build(i + 1)];
@@ -587,12 +685,13 @@ export class Prover {
     return build(0);
   }
 
-  patTest(p, x, binds) {
+  patTest(p, x, binds, known = []) {
     if (p.k === 'wild') return 't';
     if (p.k === 'pvar') { binds.push([p.name, x]); return 't'; }
     const tests = [this.ctorTest(p.name, x)];
+    if (p.args.length) known.push([x, p.name]);
     p.args.forEach((q, k) => {
-      const tq = this.patTest(q, this.field(p.name, k, x), binds);
+      const tq = this.patTest(q, this.field(p.name, k, x), binds, known);
       if (tq !== 't') tests.push(tq);
     });
     return tests.length === 1 ? tests[0] : ['and', ...tests];
@@ -609,6 +708,33 @@ export class Prover {
     }
     const info = this.fn(it.def, []);
     if (info.ok) return { status: 'proven' };
+    if (info.undefined || !info.failure) return { status: 'open', code: 'E030' };
+    // a proof of one of the def's obligations: its (use lemma ...) hints are
+    // rules for admitting the def again (one admission proves every obligation)
+    const pf = [...this.prog.proofs.values()].find((q) => q.name.startsWith(`${it.def}.measure.`));
+    if (!pf) return { status: 'open', code: 'E030' };
+    const names = [];
+    for (const st of pf.steps) {
+      if (st === 'auto') continue;
+      if (!Array.isArray(st) || (st[0] !== 'use' && st[0] !== 'auto') || !st.slice(1).every((h) => typeof h === 'string'))
+        throw new CanonError(pf.name, 'E020', `a measure obligation's proof takes (use lemma ...) with lemma names only, got ${show(st)}`);
+      names.push(...st.slice(1));
+    }
+    const waits = [];
+    for (const n of names) {
+      if (!this.prog.props.has(n)) throw new CanonError(pf.name, 'E020', `(use ${n}): ${n} is not a property`);
+      const r = this.ensure(n);
+      if (r?.status !== 'proven') waits.push(n);
+    }
+    if (waits.length) return { status: 'blocked', waitsOn: waits };
+    const S = this.session, saved = new Set(S.disabled);
+    for (const n of names) S.disabled.delete(this.thmOf.get(n).thm.toUpperCase());
+    let info2;
+    try {
+      this.fnDone.delete(`${it.def}<>`);
+      info2 = this.fn(it.def, []);
+    } finally { S.disabled = saved; }
+    if (info2.ok) return { status: 'proven', uses: names };
     return { status: 'open', code: 'E030' };
   }
 
@@ -876,7 +1002,9 @@ export class Scope {
     if (!this.map.has(n)) throw new Error(`unbound ${n}`);
     return this.map.get(n);
   }
-  bind(n, x) { const m = new Map(this.map); m.set(n, x); return new Scope(this.prover, this.order, m); }
+  bind(n, x) { const m = new Map(this.map); m.set(n, x); const s = new Scope(this.prover, this.order, m); s.known = this.known; return s; }
+  /** A scope where the value x is known to be built by constructor c (inside a match case). */
+  know(x, c) { const s = new Scope(this.prover, this.order, this.map); s.known = [...(this.known ?? []), [x, c]]; return s; }
 }
 
 function mentionsBuilding(P, t) {

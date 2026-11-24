@@ -1,0 +1,21 @@
+(import "SPEC.canon")
+
+(defun insert ((x Nat) (t Tree)) Tree
+  (match t
+    (leaf (node leaf x leaf))
+    ((node l v r)
+     (if (< x v)
+         (node (insert x l) v r)
+         (if (> x v)
+             (node l v (insert x r))
+             t)))))
+
+(defun member ((x Nat) (t Tree)) Bool
+  (match t
+    (leaf false)
+    ((node l v r)
+     (if (= x v)
+         true
+         (if (< x v)
+             (member x l)
+             (member x r))))))

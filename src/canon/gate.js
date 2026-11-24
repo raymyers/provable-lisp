@@ -39,6 +39,13 @@ export async function gate(prog, file, { verdict = false, cert = null, print }) 
     if (it.kind === 'measure' && line[0] === 'proven' && !prog.defs.get(it.def).measure) continue;
     lines.push(line);
   }
+  // a proof of nothing: its name is a typo, or the property was renamed
+  const names = new Set(prog.items.map((it) => it.name));
+  for (const pf of prog.proofs.values()) {
+    if (!files.has(pf.file) || names.has(pf.name)) continue;
+    print(['error', pf.name, ':code', 'E023', { str: `${pf.name} is not a property, a measure obligation or an impl obligation` }]);
+    lines.push(['open', pf.name, ':code', 'E023']);
+  }
   for (const w of prover.warnings) print(w);
   const proven = lines.every((l) => l[0] === 'proven');
   print(['gate', file.name, ...lines, proven ? 'SPEC-PROVEN' : 'SPEC-OPEN']);

@@ -134,3 +134,115 @@
 (defprop mxn-ge-head ((h Nat) (t (List Nat)))
   (>= (mxn (cons h t)) h))
 (defproof mxn-ge-head)
+
+;;;; case lexicographic-def-has-type-facts
+;; feature: termination
+;; A Nat def admitted by a lexicographic order still gets the facts that its
+;; result is a natural number, so auto's arithmetic can use them.
+;; $ canon check main.canon
+;; expect: (proven lex-plus ...)
+(defun lex ((ys (List Nat)) (xs (List Nat))) Nat
+  (match xs
+    (nil 0)
+    ((cons _ xt)
+     (match ys
+       (nil (lex (list 1 2 3) xt))
+       ((cons _ yt) (+ 1 (lex yt xs)))))))
+
+(defprop lex-plus ((ys (List Nat)) (xs (List Nat)) (k Nat))
+  (>= (+ (lex ys xs) k) k))
+(defproof lex-plus)
+
+;;;; case lexicographic-def-has-return-type
+;; feature: termination
+;; The same for a def returning a datatype.
+;; $ canon check main.canon
+;; expect: (proven mix-len-ge ...)
+(defun mix ((ys (List Nat)) (xs (List Nat))) (List Nat)
+  (match xs
+    (nil ys)
+    ((cons x xt)
+     (match ys
+       (nil (mix (list 1 2) xt))
+       ((cons y yt) (cons y (mix yt xs)))))))
+
+(defun ln ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defprop mix-len-ge ((ys (List Nat)) (xs (List Nat)) (k Nat))
+  (>= (+ (ln (mix ys xs)) k) k))
+(defproof mix-len-ge)
+
+;;;; case nat-countdown-admitted
+;; feature: termination
+;; A Nat parameter counting down under a test that it is not 0 is structural:
+;; no :measure needed.
+;; $ canon check main.canon
+;; expect: (proven repeat-len ...)
+;; expect-not: (open repeat.measure.1 ...)
+(defun repeat ((n Nat) (x Nat)) (List Nat)
+  (if (= n 0) nil (cons x (repeat (- n 1) x))))
+
+(defun ln ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defprop repeat-len ((n Nat) (x Nat))
+  (= (ln (repeat n x)) n))
+(defproof repeat-len (induct))
+
+;;;; case rebuilt-pattern-is-structural
+;; feature: termination
+;; A recursive call on a value rebuilt from the pattern that matched it, such
+;; as (cons b t) in the case (cons a (cons b t)), is a call on that subterm.
+;; $ canon check main.canon
+;; expect: (proven sorted-tail ...)
+;; expect-not: (open sorted.measure.1 ...)
+(defun sorted ((xs (List Nat))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (<= a b) (sorted (cons b t))))
+    (_ true)))
+
+(defprop sorted-tail ((a Nat) (xs (List Nat)))
+  (implies (sorted (cons a xs)) (sorted xs)))
+(defproof sorted-tail (cases xs))
+
+;;;; case recursive-call-in-cons-with-changed-argument
+;; feature: termination
+;; A recursive call inside a constructor, passing a pattern variable for
+;; another parameter, is admitted (it used to crash), and ih can be cited at
+;; a call term.
+;; $ canon check main.canon
+;; expect: (proven enc-len ...)
+(defun enc ((xs (List Nat)) (c Nat)) (List Nat)
+  (match xs (nil nil) ((cons h t) (cons c (enc t h)))))
+
+(defun hd ((xs (List Nat))) Nat (match xs (nil 0) ((cons h _) h)))
+
+(defprop enc-len ((xs (List Nat)) (c Nat)) (= (len (enc xs c)) (len xs)))
+(defproof enc-len (induct xs (case (cons h t) (use (ih t (hd xs))))))
+
+;;;; case measure-obligation-proven-with-lemma
+;; feature: measure
+;; A measure obligation that auto cannot prove alone is proven by citing a
+;; lemma in its defproof. The obligation sees the parameters' types, so a
+;; lemma about typed values applies.
+;; $ canon check main.canon
+;; expect: (gate main.canon ... (proven encode.measure.1 :uses (len-drop-prefix)) ... SPEC-PROVEN)
+(deftype Run (run (count Nat) (item Nat)))
+
+(defun drop-prefix ((x Nat) (xs (List Nat))) (List Nat)
+  (match xs (nil nil) ((cons h t) (if (= h x) (drop-prefix x t) xs))))
+
+(defun prefix-len ((x Nat) (xs (List Nat))) Nat
+  (match xs (nil 0) ((cons h t) (if (= h x) (+ 1 (prefix-len x t)) 0))))
+
+(defun encode ((xs (List Nat))) (List Run)
+  :measure (len xs)
+  (match xs
+    (nil nil)
+    ((cons h t) (cons (run (+ 1 (prefix-len h t)) h) (encode (drop-prefix h t))))))
+
+(defprop len-drop-prefix ((x Nat) (xs (List Nat)))
+  (<= (len (drop-prefix x xs)) (len xs)))
+(defproof len-drop-prefix (induct))
+(defproof encode.measure.1 (use len-drop-prefix))

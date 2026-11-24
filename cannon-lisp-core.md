@@ -2,7 +2,7 @@
 
 Canon is a typed Lisp for writing programs, the spec they must meet, and proofs that they meet it. Its logic is Boyer and Moore's (NQTHM, ACL2): total first-order functions over datatypes, with induction. Each property in a spec is an ordinary Bool term, so every property can be run and tested.
 
-**Status:** the core in this guide is implemented by the `canon` command in this directory, with mm0-c as the kernel; `test/spec/` has a case for each feature. The subguides are not written yet. This tab is v2. Compared with v1 (the next tab), the syntax is s-expressions, the proof language is four steps, and the details live in the tool's own feedback rather than in this guide.
+**Status:** the core in this guide is implemented by the `canon` command in this directory, with mm0-c as the kernel; `test/spec/` has a case for each feature. Only the `base` subguide is implemented. `io`, `arrays`, `par` and `ints` are **planned, not implemented**: their pages are designs for future work. Until they land, the only action is `print`, there is no input, and there are no arrays, parallel calls, fixed-width integers or `Nat`/`Int` conversions. This tab is v2. Compared with v1 (the next tab), the syntax is s-expressions, the proof language is four steps, and the details live in the tool's own feedback rather than in this guide.
 
 Everything the tool prints is an s-expression in the same language you write: goals, counterexamples, suggested lemmas, certificates. Copy a stuck term straight into a lemma. When this guide is silent, ask the tool (see Feedback).
 
@@ -20,7 +20,7 @@ Everything the tool prints is an s-expression in the same language you write: go
 | `canon ask FILE 'QUERY'` | Asks the checker a question (see Feedback). |
 | `canon audit SPEC.canon` | Checks how strong the spec is (see Checking the Spec). |
 | `canon explain CODE` | A short page with an example for any error code. |
-| `canon guide TOPIC` | Subguides: `io`, `arrays`, `par`, `ints`, `base`. |
+| `canon guide TOPIC` | Subguides: `base` (implemented); `io`, `arrays`, `par`, `ints` (planned: designs only). |
 
 ## Terms and Definitions
 
@@ -60,7 +60,7 @@ Everything the tool prints is an s-expression in the same language you write: go
   (if (>= lo hi) nil (cons lo (range (+ lo 1) hi))))
 ```
 
-Each call creates an obligation that the measure decreases. **A def is admitted only once all its obligations are proven,** and they are proven without the def's own equation. An obligation that mentions the def itself, as nested recursion like `(f (f n))` would, is rejected. The checker tries `auto` first. One that fails becomes an open obligation (`range.measure.1`) for `PROOF.canon`.
+Each call creates an obligation that the measure decreases. **A def is admitted only once all its obligations are proven,** and they are proven without the def's own equation. An obligation that mentions the def itself, as nested recursion like `(f (f n))` would, is rejected. The checker tries `auto` first. One that fails becomes an open obligation (`range.measure.1`). Prove it in `PROOF.canon` by citing lemmas, as in `(defproof range.measure.1 (use len-drop))`; a measure obligation's proof takes only `(use name ...)`. The obligation sees the parameters' types, so lemmas about typed values apply.
 
 An unadmitted def still runs, so you can test it, but proofs cannot use its equation. A property whose proof needs it is reported `blocked`, never `proven`. Without this rule, `(defun bad ((n Nat)) Nat :measure n (+ 1 (bad n)))` would give the equation `(= (bad n) (+ 1 (bad n)))`, from which anything follows. Defs returning `IO` are outside the logic and may loop freely.
 
@@ -98,7 +98,7 @@ A property is a named Bool term that must be `true` for every value of its param
   :simp)
 ```
 
-Hypotheses are written with `(implies hyp concl)`. A property used as a rewrite rule works like this: a conclusion `(= l r)` rewrites `l` to `r`, any other conclusion `P` rewrites `P` to `true`, and each hypothesis becomes a condition that must simplify to `true` first.
+Hypotheses are written with `(implies hyp concl)`. A property used as a rewrite rule works like this: a conclusion `(= l r)` rewrites `l` to `r`, any other conclusion `P` rewrites `P` to `true`, and each hypothesis becomes a condition that must simplify to `true` first. A conclusion that is an inequality, such as `(<= (len (small xs)) (len xs))`, is also a fact for `auto`'s arithmetic about every instance of its side that mentions all the variables, here each `(len (small ...))`.
 
 `:simp` makes `auto` use the property in every proof in its own file. Other files opt in with `(use name)`, and Base's `:simp` rules apply everywhere. Keeping rules local means a new rule cannot silently break proofs elsewhere.
 
@@ -198,7 +198,7 @@ A proof is only as good as the spec it proves. `canon audit SPEC.canon` tells wh
 | Independence | A property that still passes when the code's functions are replaced by random ones, so it doesn't constrain the code. |
 | Mutation | A small change to the code that still meets the whole spec. Mutations include a flipped comparison, a branch returning a different value, a dropped recursive call, an off-by-one constant and swapped arguments. |
 | Coverage | A def reachable from `main` that no property mentions, directly or through another def. |
-| Unverified IO | Every `IO` def, since none of them are verified, and each place a `do` block computes a pure value and never uses it. Keep `IO` thin: put the logic in a pure function the spec covers, such as `(step state input)`. |
+| Unverified IO | Every `IO` def, since none of them are verified, and (once `do` blocks exist) each place a `do` block computes a pure value and never uses it. Keep `IO` thin: put the logic in a pure function the spec covers, such as `(step state input)`. |
 
 Suppose `SPEC.canon` stated only `isort-sorted`. The audit would print:
 
@@ -323,12 +323,12 @@ Nothing mentions a concrete ordering, so `(isort NatOrder xs)` gets both propert
 5. Orient lemmas toward simpler terms, with the complicated side on the left. Prefer several small lemmas that `(induct)` proves outright to one long proof.
 6. Finish when the gate prints SPEC-PROVEN, then run `--verdict`.
 
-More in subguides, via `canon guide TOPIC`:
+More in subguides, via `canon guide TOPIC` (the files in `guides/`). Only `base` describes the tool as it is. The others are **planned** features: their pages are designs, and the forms they describe are errors today.
 
-| Topic | Covers |
-| --- | --- |
-| `io` | `IO` actions and `do` blocks, files, sockets, processes, concurrency; `extern` (foreign code, which must return `IO`). |
-| `arrays` | Single-owner arrays with in-place writes, and the properties relating them to lists. |
-| `par` | Parallel calls `(par a b)`, which the logic sees as a pair, and balancing work. |
-| `ints` | `U8`, `U32` and `U64` with wraparound, and conversions. |
-| `base` | The standard library's signatures and properties. |
+| Topic | Status | Covers |
+| --- | --- | --- |
+| `base` | implemented | The standard library's signatures and properties. |
+| `io` | planned | `IO` actions and `do` blocks, files, sockets, processes, concurrency; `extern` (foreign code, which must return `IO`). Today: `print` only. |
+| `arrays` | planned | Single-owner arrays with in-place writes, and the properties relating them to lists. |
+| `par` | planned | Parallel calls `(par a b)`, which the logic sees as a pair, and balancing work. |
+| `ints` | planned | `U8`, `U32` and `U64` with wraparound, and conversions. |

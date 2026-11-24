@@ -263,6 +263,7 @@ export function linear(s, cx, e, want, opts = {}) {
     }
   };
   for (const q of [...facts]) nonneg(q);
+  addLinearFacts(s, cx2, L, facts);
   if (facts.length < 1) return null;
   return search(s, cx2, L, facts, goal, e, want)
     ?? (opts.noInt ? null : search(s, cx2, L, [...facts, ...tighten(s, cx2, L, facts)], goal, e, want));
@@ -475,9 +476,10 @@ function trichEq(s, G, a, b, na, nb, h1, h2) {
 export function refuteCtx(s, cx, p, depth = 0) {
   const c = s.c, L = new Linear(s), tn = (t) => s.tname(t);
   const cx2 = cx.extend(c.app('not', c.app('holds', p)));
-  const facts = [], nes = [];
+  const facts = [], nes = [], used = [];
   for (const f of cx2.facts) {
-    const k = f.concl;
+    const k = f.concl, nf = facts.length + nes.length;
+    if (tn(k) === 'holds' && NUM_RECS.has(tn(k.args[0]))) used.push(k);
     if (tn(k) === 'holds') {
       const t = k.args[0];
       if (tn(t) === 'LT') facts.push({ x: t.args[0], y: t.args[1], kind: 'lt', pf: () => f.pf });
@@ -495,8 +497,37 @@ export function refuteCtx(s, cx, p, depth = 0) {
       const [x, y] = (tn(k) === 'ne' ? k : k.args[0]).args;
       nes.push({ x, y, pf: () => s.env.conv(c.app('im', cx2.G, c.app('ne', x, y)), f.pf) });
     }
+    if (facts.length + nes.length > nf) used.push(k);
   }
   if (!facts.length && !nes.length) return null;
+  // the answer depends only on these facts (and the nonneg rules), so a failure
+  // is remembered: auto asks again in many contexts that differ elsewhere
+  const key = `${depth};${s.nonnegRules?.size ?? 0};${s.linearRules?.size ?? 0};${used.map((k) => termNo(k)).sort((a, b) => a - b).join(',')}`;
+  const failed = (FAILED.get(s) ?? FAILED.set(s, new Set()).get(s));
+  if (failed.has(key)) return null;
+  const r0 = refuteCtx1(s, cx, cx2, p, depth, facts, nes, L);
+  if (!r0) failed.add(key);
+  return r0;
+}
+
+/** Add the facts of proved inequalities (linear rules) about the atoms of facts. */
+function addLinearFacts(s, cx2, L, facts) {
+  if (!s.linearRules?.size) return;
+  const seen = new Set();
+  for (const q of [...facts]) for (const r of q.m.values()) {
+    if (seen.has(r.atom)) continue;
+    seen.add(r.atom);
+    for (const f of s.linearFacts(r.atom, cx2)) facts.push({ ...f, m: L.poly(f.y, -1, L.poly(f.x)) });
+  }
+}
+
+const NUM_RECS = new Set(['INTEGERP', 'ACL2_NUMBERP', 'RATIONALP']);
+const FAILED = new WeakMap(), TERM_NO = new WeakMap();
+let termCount = 0;
+const termNo = (t) => TERM_NO.get(t) ?? (TERM_NO.set(t, ++termCount), termCount);
+
+function refuteCtx1(s, cx, cx2, p, depth, facts, nes, L) {
+  const c = s.c, tn = (t) => s.tname(t);
   for (const q of facts) q.m = L.poly(q.y, -1, L.poly(q.x));
   const seen = new Set();
   for (const q of [...facts]) for (const r of q.m.values()) {
@@ -509,6 +540,7 @@ export function refuteCtx(s, cx, p, depth = 0) {
       : () => s.a1i(s.use('ACL2_COUNT_nonneg', [], { a: x.args[0] }), cx2.G);
     facts.push({ x, y, kind: 'le', m: L.poly(y, -1, L.poly(x)), pf });
   }
+  addLinearFacts(s, cx2, L, facts);
   if (facts.length + nes.length < 2) return null;
   if (facts.length) {
     const r = search(s, cx2, L, facts, p, null, null)

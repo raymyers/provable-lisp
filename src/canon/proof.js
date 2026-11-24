@@ -394,7 +394,8 @@ export class ProofPlan {
       if (!(e instanceof ProverError)) throw e;
       return this.stuck(e, hints, lemma);
     } finally {
-      this.traced = P.session.trace;
+      // the rules used by every prover call of this proof (its have lemmas too)
+      this.traced = new Set([...(this.traced ?? []), ...(P.session.trace ?? [])]);
       P.session.trace = null;
       P.session.laws = null;
       P.session.lawKey = null;

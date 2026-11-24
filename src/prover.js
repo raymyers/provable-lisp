@@ -454,7 +454,7 @@ export class Session {
   isConst(e) {
     let v = constMemo.get(e);
     // not CONS: a list constant can still be rewritten by the context (to a variable)
-    if (v === undefined) { v = e.args.length > 0 && this.tname(e) !== 'CONS' && this.constStr(e) !== null; constMemo.set(e, v); }
+    if (v === undefined) { v = e.k === 'a' && e.args.length > 0 && this.tname(e) !== 'CONS' && this.constStr(e) !== null; constMemo.set(e, v); }
     return v;
   }
 
@@ -1861,6 +1861,26 @@ export class Session {
         if ('t' in call && call.args.length && call.args.every((a) => 'v' in a) && new Set(call.args.map((a) => a.v)).size === call.args.length)
           (this.nonnegRules ??= new Map()).set(tn(call), { thm: thmName, vars: call.args.map((a) => th.varNames[a.v]) });
       }
+      // (implies h .. (< a b)) or (.. (not (< a b))): a fact for linear
+      // arithmetic about each instance of its trigger, a side that is a call
+      // mentioning every variable of the theorem, once its hypotheses are
+      // relieved (ACL2's :linear rules)
+      const lhyps = [];
+      let u = t;
+      while (tn(u) === 'IMPLIES') { lhyps.push(u.args[0]); u = u.args[1]; }
+      const strict = tn(u) === 'LT', ineq = strict ? u : tn(u) === 'NOT' && tn(u.args[0]) === 'LT' ? u.args[0] : null;
+      if (ineq) {
+        const vs = (x, acc = new Set()) => { if ('v' in x) acc.add(x.v); else (x.args ?? []).forEach((a) => vs(a, acc)); return acc; };
+        const all = vs(ineq);
+        for (const side of ineq.args) {
+          if (!('t' in side) || !side.args.length || vs(side).size !== all.size || this.isConst(side)) continue;
+          const head = tn(side);
+          if (head === 'ZERO' || head === 'BINARY_PLUS') continue;
+          const list = (this.linearRules ??= new Map()).get(head) ?? [];
+          list.push({ thm: thmName, name, trigger: side, nargs: th.args.length, strict, lhs: ineq.args[0], rhs: ineq.args[1], hyps: lhyps });
+          this.linearRules.set(head, list);
+        }
+      }
     }
     // register as a (conditional) rewrite rule: (IMPLIES h1 (IMPLIES h2 .. (EQUAL l r)))
     if (!local && rule) {
@@ -2501,6 +2521,36 @@ export class Session {
   }
 
 }
+
+/**
+ * The linear facts that proved inequalities give about the atom x, in the
+ * context with assumptions G: [{x, y, kind: 'lt' | 'le', pf}], where 'lt' is
+ * (< x y) and 'le' is (not (< x y)), the form linear arithmetic collects.
+ */
+Session.prototype.linearFacts = function (x, cx) {
+  const out = [];
+  if (x.k !== 'a' || this._inLinearRule) return out;
+  for (const r of this.linearRules?.get(this.env.terms[x.t].name) ?? []) {
+    if (r.name && this.disabled.has(r.name)) continue;
+    const subst = [];
+    if (!matchE(r.trigger, x, subst) || subst.filter(Boolean).length < r.nargs) continue;
+    const th = this.env.thms[this.env.thmId(r.thm)];
+    let p = this.a1i(this.use(r.thm, [], {}, this.c.inst(th.concl, subst)), cx.G), ok = true;
+    this._inLinearRule = true; // (relieving a hypothesis does not use linear rules again)
+    try {
+      for (const h of r.hyps) {
+        const hp = this.discharge(cx, this.c.inst(h, subst), {}, 0);
+        if (!hp) { if (process.env.CANON_DEBUG) console.error('[linear-hyp-fail]', r.name, this.nq(this.c.inst(h, subst))); ok = false; break; }
+        const ante = p.concl.args[1].args[0].args[0];
+        p = this.use('IMPLIES_mp', [p, this.env.conv(this.c.app('im', cx.G, this.c.app('holds', ante)), hp)]);
+      }
+    } finally { this._inLinearRule = false; }
+    if (!ok) continue;
+    const pf = p;
+    out.push({ x: this.c.inst(r.lhs, subst), y: this.c.inst(r.rhs, subst), kind: r.strict ? 'lt' : 'le', pf: () => pf });
+  }
+  return out;
+};
 
 /** match against templates whose variables are theorem arguments (no dummies) */
 function matchE(tmpl, e, subst) {
