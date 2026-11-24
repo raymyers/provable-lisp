@@ -62,7 +62,8 @@ export class Prover {
     const { L, mmb } = base();
     this.env = new Env(mmb);
     this.session = new Session(this.env, L);
-    this.session.noPush = true; // auto never starts an induction of its own
+    this.session.noPush = true;
+    this.session.strictOpen = true; // the guide's unfolding rule // auto never starts an induction of its own
     // the one fact about conses the encoding needs that the prover does not build in
     this.run(['defthm', 'cons-car-cdr', ['implies', ['consp', 'x'], ['equal', ['cons', ['car', 'x'], ['cdr', 'x']], 'x']]]);
     this.warnings = [];
@@ -160,6 +161,8 @@ export class Prover {
     }
     // a type nested in one whose recognizer is being built (Sexp in (List Sexp)): no recognizer, as recognizers cannot be mutually recursive
     if (this.building?.size && !this.building.has(this.typeKey(t)) && mentionsBuilding(this, t)) return null;
+    // (nor one being built further out: only the innermost may refer to itself)
+    if (this.buildStack?.length && this.building.has(this.typeKey(t)) && this.buildStack.at(-1) !== this.typeKey(t)) return null;
     return [this.recognizer(t), x];
   }
 
@@ -169,6 +172,7 @@ export class Prover {
     const name = `p-${mangle(key)}`;
     this.predDone.set(key, name);
     (this.building ??= new Set()).add(key);
+    (this.buildStack ??= []).push(key);
     const D = this.prog.types.get(t.name);
     const m = new Map(D.params.map((p, k) => [p, t.args[k]]));
     const x = 'x';
@@ -198,6 +202,7 @@ export class Prover {
       body = ['if', ['consp', x], pairs, atoms];
     }
     this.building.delete(key);
+    this.buildStack.pop();
     this.run(['defun', name, [x], body]);
     this.nameOf(name, { recognizer: t });
     // a value of (List Nat) is a value of (List A): the recognizer implies the one with its arguments erased
@@ -213,7 +218,8 @@ export class Prover {
    * The built-in size at type t: the number of constructors (numbers, Bools
    * and strings count 0), as an ACL2 function z-<type key>; null when it is
    * always 0. A type variable's values have an unknown size, (nfix (s-size x)).
-   * Types nested through t, as (List Sexp) in Sexp, use ACL2-COUNT for now.
+   * Types nested through t, as (List Sexp) in Sexp, share one function with a
+   * selector, z$<key> (i x).
    */
   sizeFn(t) {
     t = prune(t);
@@ -240,36 +246,42 @@ export class Prover {
     const mentions = (u) => u.k === 'con' && (this.typeKey(u) === key || u.args.some(mentions));
     const group = [t];
     for (const f of fieldTypes(t)) if (f.k === 'con' && this.typeKey(f) !== key && mentions(f) && !group.some((g) => this.typeKey(g) === this.typeKey(f))) group.push(f);
-    // a type nested through itself (Sexp with (List Sexp)) would need one size
-    // function with a selector for the group, which the prover cannot yet
-    // type in reasonable time: its size is ACL2-COUNT (still a measure)
-    if (group.length > 1) {
-      for (const g of group) this.sizeDone.set(this.typeKey(g), 'acl2-count');
-      return 'acl2-count';
-    }
-    const name = `z-${mangle(key)}`;
-    this.sizeDone.set(key, name);
-    const m = new Map(D.params.map((q, k) => [q, t.args[k]]));
-    const ctorSize = (c) => {
-      const parts = c.fields.map((fl, k) => {
-        const ft = prune(subst(fl.type, m)), y = this.field(c.name, k, 'x');
-        if (ft.k === 'con' && this.typeKey(ft) === key) return [name, y];
-        const f = this.sizeFn(ft);
-        return f ? [f, y] : null;
-      }).filter(Boolean);
-      return parts.length ? ['+', 1, ...parts] : 1;
-    };
-    let body;
-    if (this.shape(t.name) === 'nilcons') body = ['if', ['consp', 'x'], ctorSize(D.ctors.find((c) => c.fields.length)), 1];
-    else {
+    // types nested through t (Sexp with (List Sexp)) share one function with a
+    // selector i, as there is no mutual recursion
+    const names = group.map((g) => `z-${mangle(this.typeKey(g))}`);
+    group.forEach((g, i) => this.sizeDone.set(this.typeKey(g), names[i]));
+    const grp = group.length > 1 ? `z$${mangle(key)}` : null;
+    const bodyOf = (u) => {
+      const Du = this.prog.types.get(u.name);
+      const m = new Map(Du.params.map((q, k) => [q, u.args[k]]));
+      const ctorSize = (c) => {
+        const parts = c.fields.map((fl, k) => {
+          const ft = prune(subst(fl.type, m)), y = this.field(c.name, k, 'x');
+          const gi = ft.k === 'con' ? group.findIndex((g) => this.typeKey(g) === this.typeKey(ft)) : -1;
+          if (gi >= 0) return grp ? [grp, gi, y] : [names[0], y];
+          const f = this.sizeFn(ft);
+          return f ? [f, y] : null;
+        }).filter(Boolean);
+        return parts.length ? ['+', 1, ...parts] : 1;
+      };
+      if (this.shape(u.name) === 'nilcons') return ['if', ['consp', 'x'], ctorSize(Du.ctors.find((c) => c.fields.length)), 1];
       let pairs = 1;
-      for (const c of [...D.ctors].reverse()) if (c.fields.length) pairs = ['if', ['equal', ['car', 'x'], Q(this.tag(c.name))], ctorSize(c), pairs];
-      body = ['if', ['consp', 'x'], pairs, 1];
+      for (const c of [...Du.ctors].reverse()) if (c.fields.length) pairs = ['if', ['equal', ['car', 'x'], Q(this.tag(c.name))], ctorSize(c), pairs];
+      return ['if', ['consp', 'x'], pairs, 1];
+    };
+    if (grp) {
+      let body = bodyOf(group.at(-1));
+      for (let i = group.length - 2; i >= 0; i--) body = ['if', ['equal', 'i', i], bodyOf(group[i]), body];
+      this.run(['defun', grp, ['i', 'x'], body]);
+      this.nameOf(grp, { size: true });
+      this.natType({ name: grp }, ['i', 'x']);
+      group.forEach((g, i) => { this.run(['defun', names[i], ['x'], [grp, i, 'x']]); this.nameOf(names[i], { size: true }); });
+    } else {
+      this.run(['defun', names[0], ['x'], bodyOf(t)]);
+      this.nameOf(names[0], { size: true });
+      this.natType({ name: names[0] }, ['x']);
     }
-    this.run(['defun', name, ['x'], body]);
-    this.nameOf(name, { size: true });
-    this.natType({ name }, ['x']);
-    return name;
+    return names[0];
   }
 
   // ---------------------------------------------------------------------
@@ -341,7 +353,9 @@ export class Prover {
       } catch (e) {
         // no single parameter's size decreases: a lexicographic order of sizes
         if (!(e instanceof ProverError) || d.measure || !d.selfCalls.length || vparams.length < 2) throw e;
-        if (!this.lexAdmit(acl, formals, vparams, body)) throw e;
+        const meas = this.lexAdmit(acl, formals, vparams, body);
+        if (!meas) throw e;
+        info.lex = { meas, formals, body };
       }
     } catch (e) {
       if (!(e instanceof ProverError)) throw e;
@@ -375,20 +389,52 @@ export class Prover {
       const snap = this.session.snapshot();
       try {
         this.run(['defun', acl, formals, ['declare', ['xargs', ':measure', meas]], body]);
-        return true;
+        return meas;
       } catch (e) {
         if (!(e instanceof ProverError)) throw e;
         this.session.restore(snap); // (a failed attempt may have proved some of its lemmas)
       }
     }
-    return false;
+    return null;
+  }
+
+  /**
+   * An induction scheme over one variable p for a def admitted by a
+   * lexicographic measure: the def's formals are (car p), (car (cdr p)), ..,
+   * and each recursive call (f a b) is a call on (cons a b). Its measure is
+   * the def's with the same substitution, so its induction hypotheses are at
+   * the recursive calls' arguments.
+   */
+  pairScheme(info) {
+    const name = `i$${info.name}`;
+    if (this.pairDone?.has(name)) return this.pairDone.get(name);
+    const { meas, formals, body } = info.lex;
+    const proj = formals.map((_, k) => {
+      let y = 'p';
+      for (let i = 0; i < k; i++) y = ['cdr', y];
+      return k === formals.length - 1 ? y : ['car', y];
+    });
+    const tup = (as) => as.slice(0, -1).reduceRight((acc, a) => ['cons', a, acc], as.at(-1));
+    const sub = (x) => {
+      if (typeof x === 'string') { const k = formals.indexOf(x); return k >= 0 ? proj[k] : x; }
+      if (!Array.isArray(x)) return x;
+      if (x[0] === 'quote') return x;
+      if (x[0] === info.name) return [name, tup(x.slice(1).map(sub))];
+      return x.map(sub);
+    };
+    const info2 = { name, vars: formals, proj, tup };
+    this.run(['defun', name, ['p'], ['declare', ['xargs', ':measure', sub(meas)]], sub(body)]);
+    (this.pairDone ??= new Map()).set(name, info2);
+    return info2;
   }
 
   /** A Nat-valued recursive function: prove (natp (f ...)) for linear arithmetic and type reasoning. */
   natType(info, formals, d) {
     const call = [info.name, ...formals];
     for (const [suffix, concl] of [['nat', ['integerp', call]], ['nonneg', ['<=', '0', call]]]) {
-      try { this.run(['defthm', `${info.name}-${suffix}`, concl]); } catch (e) { if (!(e instanceof ProverError)) throw e; if (process.env.CANON_DEBUG) console.error('[natType]', info.name, suffix, e.message); }
+      const S = this.session, budget = S.stepBudget;
+      S.stepBudget = 200000; // best effort: these lemmas help, nothing needs them
+      try { this.run(['defthm', `${info.name}-${suffix}`, concl]); } catch (e) { if (!(e instanceof ProverError)) throw e; if (process.env.CANON_DEBUG) console.error('[natType]', info.name, suffix, e.message); } finally { S.stepBudget = budget; }
     }
   }
 
@@ -597,7 +643,7 @@ export class Prover {
     if (p.selfImpl) tenv.set('$self', { k: 'impl', name: p.selfImpl, key: p.selfImpl });
     else if (p.iface) tenv.set('$self', { k: 'stub', iface: p.iface, param: 'self', key: 'stub:self' });
     const scope = new Scope(this, vals.map((q) => q.name), new Map(vals.map((q) => [q.name, `v-${mangle(q.name)}`])));
-    for (const q of vals) this.nameOf(`V-${mangle(q.name)}`, { var: q.name });
+    for (const q of vals) this.nameOf(`V-${mangle(q.name)}`, { var: q.name, type: q.type });
     const cx = { tenv, self: null, deps: new Set() };
     const body = this.term(p.body, scope, cx);
     const hyps = vals.map((q) => this.typeHyp(q.type, `v-${mangle(q.name)}`)).filter(Boolean);

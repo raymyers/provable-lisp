@@ -219,3 +219,42 @@
 
 (defprop trivial ((x Nat)) (= x x))
 (defproof trivial (use unneeded))
+
+;;;; case suggested-lemma-is-not-trivial
+;; feature: stuck reports
+;; A candidate lemma whose conclusion is (= t t) says nothing: not suggested.
+;; $ canon check main.canon
+;; expect: (stuck use-at-app ...)
+;; expect-not: (lemma (implies _ (= (at xs i) (at xs i))) ...)
+;; It suggests the lemma that turns the hypothesis into at-app's condition
+;; (at the innermost difference, the most general such equation).
+;; expect: (lemma (= (app xs nil) xs) :tested 2000)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun at ((xs (List Nat)) (i Nat)) Nat
+  (match xs (nil 0) ((cons h t) (if (= i 0) h (at t (- i 1))))))
+
+(defprop at-app ((xs (List Nat)) (ys (List Nat)) (i Nat))
+  (implies (< i (ln xs)) (= (at (app xs ys) i) (at xs i)))
+  :simp)
+(defproof at-app (induct (at xs i)))
+
+(defprop use-at-app ((xs (List Nat)) (i Nat))
+  (implies (< i (ln (app xs nil))) (= (at (app xs (list 7)) i) (at xs i))))
+(defproof use-at-app)
+
+;;;; case stuck-report-prints-nil
+;; feature: stuck reports
+;; The empty list in a hypothesis prints as nil, not false.
+;; $ canon check main.canon
+;; expect: (stuck p ... :hyps (... (not (= xs nil)) ...) ...)
+;; expect-not: (= xs false)
+;; With the goal false, the blocked calls are the hypotheses'.
+;; expect: (stuck p ... :suggest ((cases xs) ...))
+(defun ln ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defprop p ((xs (List Nat))) (implies (not (= xs nil)) (>= (ln xs) 1)))
+(defproof p)

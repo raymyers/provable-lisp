@@ -38,7 +38,12 @@ export function decode(prover, x, fields = new Map(), want = null) {
     return quoted(v);
   }
   switch (h) {
-    case 'EQUAL': return ['=', d(a[0]), d(a[1])];
+    case 'EQUAL': {
+      // NIL beside a variable of a datatype is the empty list (or none), not false
+      const ty = (y) => (typeof y === 'string' ? prover.names.get(y)?.type : null);
+      const w = (y) => { const t = ty(y) && prune(ty(y)); return t && t.k === 'con' && t.name !== 'Bool' ? 'list' : null; };
+      return ['=', d(a[0], w(a[1])), d(a[1], w(a[0]))];
+    }
     case 'NOT': return ['not', d(a[0], 'bool')];
     case 'IMPLIES': return ['implies', d(a[0], 'bool'), d(a[1], 'bool')];
     case 'IF': {

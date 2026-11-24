@@ -10,6 +10,8 @@ import { Evaluator, fromSexp, toSexp, list as lispList, Cons, STATE } from './li
 export class ProverError extends Error {}
 /** The guide's limit: auto stops after this many rewrites in one proof and reports :looped. */
 const REWRITE_LIMIT = 10000;
+/** Simplifier steps for a type lemma the prover tries by itself (it may not hold, or need a real proof). */
+const TYPE_BUDGET = 40000;
 export { ProverError as NqthmError };
 // Messages are printed in lowercase, like modern Lisp style (input is case-insensitive).
 export const fail = (msg) => { throw new ProverError(msg.toLowerCase()); };
@@ -926,6 +928,8 @@ export class Session {
   }
 
   simp1(cx, e, opts, depth) {
+    // a best-effort proof (a type lemma) gives up after its budget of steps
+    if (this.stepBudget != null && --this.stepBudget < 0) fail('the proof took too many steps');
     if (prof) { prof.simp1++; if (e.k === 'a') { const n = this.env.terms[e.t].name; prof.by[n] = (prof.by[n] ?? 0) + 1; } }
     if (depth > (process.env.DEEP ? +process.env.DEEP : 1960) && typeof process !== 'undefined' && process.env?.NQTHM_DEBUG) console.error('[deep]', depth, this.nq(e).slice(0, 200), 'facts:', cx.facts.filter((f) => this.tname(f.concl) === 'eq').map((f) => this.env.show(f.concl)).join(' ; '));
     if (depth > 2000) this.loopFail();
@@ -977,6 +981,7 @@ export class Session {
       }
     }
     const cur = r ? r.to : e;
+    const budget0 = this.openBudget;
     const step = this.root(cx, cur, opts);
     if (!step) return r;
     let opts2 = opts;
@@ -989,6 +994,9 @@ export class Session {
     }
     const step2 = this.simp(cx, step.to, opts2, depth + 1);
     const res = { to: step2 ? step2.to : step.to, pf: this.eqtrd(this.eqtrd(r?.pf, step.pf), step2?.pf) };
+    // Canon's rule: a def unfolds only when its match picks a single branch, so
+    // not when an undecided constructor test still guards one of its own calls
+    if (step.opened && this.strictOpen && this.matchOverCall(res.to, this.fns.get(step.opened)?.mm0)) { if (process.env.CANON_DEBUG) console.error("[no-open]", this.nq(cur).slice(0, 200), "=>", this.nq(res.to).slice(0, 400)); this.openBudget = budget0; return r; }
     // ground evaluation: a recursive call on constants, evaluated, is its own lemma
     // (f consts) = value, so that a long computation is a chain of small theorems
     // rather than one proof too big for the checker
@@ -1088,6 +1096,21 @@ export class Session {
     const e2 = this.use('IF_nhd', [this.use('anr', [], { a: G, b: c.app('not', hh) })], { b: X, c: this.T });
     const p2 = this.env.conv(target(G2), this.use('holds_eqT', [e2]));
     return this.use('casesda', [p1, p2]);
+  }
+
+  /** x has an IF on a constructor test (CONSP y, or y or (CAR y) EQUAL to a quoted symbol) with a call of mm0 in a branch. */
+  matchOverCall(x, mm0) {
+    if (!mm0 || x.k !== 'a') return false;
+    const id = this.env.termIds.get(mm0);
+    const calls = (y) => y.k === 'a' && (y.t === id || y.args.some(calls));
+    const ctorTest = (t) => {
+      const n = this.tname(t);
+      if (n === 'NOT') return ctorTest(t.args[0]);
+      if (n === 'CONSP') return true;
+      return n === 'EQUAL' && t.args.some((a) => this.tname(a) === 'QUOTE' || (a.k === 'a' && this.constStr(a) !== null && this.tname(a) !== 'ZERO' && this.tname(a) !== 'ONE' && this.tname(a) !== 'BINARY_PLUS'));
+    };
+    const go = (y) => y.k === 'a' && ((this.tname(y) === 'IF' && ctorTest(y.args[0]) && (calls(y.args[1]) || calls(y.args[2]))) || y.args.some(go));
+    return go(x);
   }
 
   /** A test that linear arithmetic can use: (< a b), (equal a b), or their negation. */
@@ -1412,10 +1435,12 @@ export class Session {
       // nested calls (in the arguments) come before the call that contains them
       if (x.self) { x.self.forEach((a) => walk(a, govs)); calls.push({ args: x.self, govs }); return; }
       if (x.app === 'IF') {
-        if (hasSelf(x.args[0])) fail(`recursive call inside an IF test of ${name} is not supported yet`);
+        // a test with a recursive call in it is governed by the outer tests, and
+        // does not itself govern the branches (it cannot justify their calls)
         walk(x.args[0], govs);
-        walk(x.args[1], [...govs, { test: x.args[0], pol: true }]);
-        walk(x.args[2], [...govs, { test: x.args[0], pol: false }]);
+        const selfTest = hasSelf(x.args[0]);
+        walk(x.args[1], selfTest ? govs : [...govs, { test: x.args[0], pol: true }]);
+        walk(x.args[2], selfTest ? govs : [...govs, { test: x.args[0], pol: false }]);
         return;
       }
       (x.args ?? []).forEach((a) => walk(a, govs));
@@ -1540,7 +1565,13 @@ export class Session {
         if (meas.rel === 'LESSP') p = this.use('ord_lt_lessp', [numM(Ma), numM(Mx2), p]);
         const bt = beta(t);
         const sp = this.simp(new Context(this, cx.G), bt.concl.args[1], { projOnly: true });
-        const h1 = this.eqtrd(this.a1i(bt, cx.G), sp?.pf);
+        let h1 = this.eqtrd(this.a1i(bt, cx.G), sp?.pf);
+        // the lemma states the measure at the call's arguments as written; meet it
+        // at the same normal form (projections of the arguments may reduce further)
+        if (h1.concl.args[1].args[1] !== Ma) {
+          const sa = this.simp(new Context(this, cx.G), Ma, { projOnly: true });
+          if (sa && sa.to === h1.concl.args[1].args[1]) h1 = this.use('eqtrd', [h1, this.use('eqcomd', [sa.pf])]);
+        }
         const ord = this.use('mpbird', [this.use('holdseqd', [this.use(`${L.ordLt}eqd`, [h1, this.a1i(beta(X), cx.G)])]), p]);
         const inst = this.use('rsyl', [cx.find(H), this.use('rec_inst', [], { y: yd, g: gd, R, m, x: X, t })]);
         const res = this.eqtrd(inst, this.use('IF_hd', [ord], { b: c2.app('app', R, t), c: c2.app(L.wfDefault) }));
@@ -1572,6 +1603,12 @@ export class Session {
         const inst = this.use('rsyl', [cx.find(H), this.use('rec_inst', [], { y: yd, g: gd, R, m, x: X, t })]);
         const res = this.eqtrd(inst, this.use('IF_hd', [ord], { b: c2.app('app', R, t), c: c2.app(L.wfDefault) }));
         return pre ? this.eqtrd(pre, res) : res;
+      }
+      if (x.app === 'IF' && hasSelf(x.args[0])) {
+        // a test with recursive calls: rewritten like any argument, and not assumed
+        const gf = (as) => c2.app('app', gd, this.tuple(as));
+        const [pt, pb, pc] = x.args.map((a) => prove2(cx, a) ?? this.refl(cx.G, this.trans(a, pv, gf)));
+        return this.use('IFeqd', [pt, pb, pc]);
       }
       if (x.app === 'IF') {
         const t = this.trans(x.args[0], pv), ht = c2.app('holds', t);
@@ -1673,7 +1710,9 @@ export class Session {
       const eq = (k) => ({ app: 'EQUAL', args: [call, { app: k, args: [] }] });
       const stmt = ty === 'num' ? { app: this.L.numRec ?? 'ACL2_NUMBERP', args: [call] } : { app: 'OR', args: [eq(this.L.T), eq(this.L.F)] };
       const thm = `${fn.mm0}_TYPE`;
-      try { this.proveCore(thm, thm, stmt, fn.nqFormals, [], { local: true }); } catch (e) { if (e instanceof ProverError) continue; throw e; }
+      const budget = this.stepBudget;
+      this.stepBudget = Math.min(budget ?? Infinity, TYPE_BUDGET);
+      try { this.proveCore(thm, thm, stmt, fn.nqFormals, [], { local: true }); } catch (e) { if (e instanceof ProverError) continue; throw e; } finally { this.stepBudget = budget; }
       if (ty === 'num' && !this.L.numRec) {
         // ACL2: a type prescription, used as the rewrite rule (acl2-numberp (f ..)) -> T
         const th = this.env.thms[this.env.thmId(thm)];

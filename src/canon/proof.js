@@ -122,7 +122,9 @@ export class ProofPlan {
     if (typeof h === 'string') {
       if (!P.thmOf.has(h)) P.ensure(h);
       const info = P.thmOf.get(h);
-      if (!info) throw new CanonError(this.prop.name, 'E020', `(use ${h}): ${h} is not a proven property`);
+      // a property not proven yet: this proof waits on it
+      if (!info && this.prog.props.has(h)) throw new Blocked([h]);
+      if (!info) throw new CanonError(this.prop.name, 'E020', `(use ${h}): ${h} is not a property`);
       // in a replay at impls, the rule's instance at the same bindings (its
       // interface parameters of the same name and interface)
       const q = this.prog.props.get(h);
@@ -265,6 +267,13 @@ export class ProofPlan {
     const { core, acl2 } = this.canonTerm(a);
     if (core.k !== 'call') throw new CanonError(this.prop.name, 'E020', `(induct ${show(a)}): expected a call of a recursive def`);
     hints.inductTermAcl2 = acl2;
+    // a def admitted by a lexicographic measure: induct on its arguments packed in one
+    const fi = P.fnDone.get(`${core.name}<${(core.targs ?? []).map((t) => t.key ?? '').join(';')}>`) ?? [...P.fnDone.values()].find((f) => f.name === acl2[0]);
+    if (fi?.lex) {
+      const args = acl2.slice(1 + (fi.caps ?? 0));
+      if (!args.every((x) => typeof x === 'string' && x.startsWith('v-')) || new Set(args).size !== args.length) throw new CanonError(this.prop.name, 'E020', `(induct ${show(a)}): following a def with a lexicographic measure needs distinct variables as its arguments`);
+      hints.pair = { scheme: P.pairScheme(fi), args };
+    }
     // the variable the followed def matches on
     const d = this.prog.defs.get(core.name);
     const sv = scrutParam(d);
@@ -349,6 +358,22 @@ export class ProofPlan {
   /** Run the prover on `goal` with the hints; the result status. */
   prove(thm, goal, hints, { lemma = false } = {}) {
     const P = this.prover;
+    if (hints.pair) {
+      // induct on p, with the arguments as its parts, then instantiate p := (cons a b)
+      const { scheme, args } = hints.pair;
+      const p = `v-p$${thm}`.replace(/[^a-z0-9$-]/gi, '');
+      const proj = scheme.proj.map((x) => JSON.parse(JSON.stringify(x).replace(/"p"/g, JSON.stringify(p))));
+      const sub = (x) => {
+        if (typeof x === 'string') { const k = args.indexOf(x); return k >= 0 ? proj[k] : x; }
+        return Array.isArray(x) ? (x[0] === 'quote' ? x : x.map(sub)) : x;
+      };
+      const aux = `${thm}$pair`;
+      const h1 = { ...hints, pair: null, inductTermAcl2: [scheme.name, p], use: hints.use.map(sub), caseTerms: (hints.caseTerms ?? []).map(sub) };
+      const r = this.prove(aux, sub(goal), h1, { lemma: true });
+      if (r.status !== 'proven') return r;
+      const h2 = { use: [[':instance', aux, [p, scheme.tup(args)]]], enable: hints.enable, induct: null, doNotInduct: true, caseTerms: [], assume: [] };
+      return this.prove(thm, goal, h2, { lemma });
+    }
     if (this.assume.length) goal = ['implies', this.assume.length === 1 ? this.assume[0] : ['and', ...this.assume], goal];
     const h = [];
     if (hints.induct && hints.inductTermAcl2) h.push(':induct', hints.inductTermAcl2);
@@ -436,7 +461,8 @@ export class ProofPlan {
     if (hyps.length) r.push(':hyps', hyps);
     if (goal !== null) r.push(':goal', goal);
     else if (message) r.push(':message', { str: message.split('\n')[0] });
-    const blocked = goal ? blockedCalls(this.prog, goal) : [];
+    // (a goal false: the hypotheses contradict, and their calls are what is blocked)
+    const blocked = goal ? blockedCalls(this.prog, goal === 'false' ? ['and', ...hyps] : goal) : [];
     r.push(':blocked', blocked.map((b) => [b.term, ':waits-on', b.waitsOn, ':because', b.because]));
     r.push(':near-misses', near);
     // a counterexample search on the stuck goal with its hypotheses
@@ -465,11 +491,40 @@ export class ProofPlan {
       if (b.because[0] === 'variable' && !seen.has(b.because[1])) { seen.add(b.because[1]); out.push(['cases', b.because[1]]); }
     }
     for (const [, cond] of near) out.push(cond);
+    // a near-miss condition that a hypothesis states about a different term:
+    // the equation between the two terms, as a lemma
+    for (const [, cond] of near) for (const b of this.bridgeLemmas(cond, hyps)) {
+      if (!out.some((x) => show(x) === show(b))) out.push(b);
+    }
     // a fact that would close the goal: an argument of a comparison or test that a hypothesis implies (ordering facts)
     if (goal) {
       for (const f of this.orderFacts(goal, hyps)) out.push(f);
       const lemma = this.candidateLemma(goal, hyps, blocked);
       if (lemma) out.push(['lemma', lemma, ':tested', BigInt(TESTS)]);
+    }
+    return out;
+  }
+
+  /**
+   * (lemma (= a b) :tested ..) when the condition c and a hypothesis h have the
+   * same form and differ in one place, with a in h and b in c: proving it
+   * turns h into c. E.g. h = (< i (ln (app xs nil))), c = (< i (ln xs)).
+   */
+  bridgeLemmas(c, hyps) {
+    const out = [];
+    const diff = (x, y) => {
+      if (show(x) === show(y)) return [];
+      if (!Array.isArray(x) || !Array.isArray(y) || x.length !== y.length || x[0] !== y[0]) return [[x, y]];
+      return x.slice(1).flatMap((a, k) => diff(a, y[k + 1]));
+    };
+    for (const h of hyps) {
+      if (!Array.isArray(h) || !Array.isArray(c) || h[0] !== c[0]) continue;
+      const d = diff(h, c);
+      if (d.length !== 1) continue;
+      const [a, b] = d[0];
+      if (!Array.isArray(a) && !Array.isArray(b)) continue;
+      const cand = this.testedCandidate(['=', a, b]);
+      if (cand) out.push(['lemma', cand, ':tested', BigInt(TESTS)]);
     }
     return out;
   }
@@ -488,8 +543,11 @@ export class ProofPlan {
     return this.ihLemma(goal) ?? this.blockedLemma(goal, hyps, blocked);
   }
 
-  /** A candidate passes 2000 tests: the candidate, else null. */
+  /** A candidate passes 2000 tests: the candidate, else null. One whose conclusion is trivially true says nothing. */
   testedCandidate(cand) {
+    let concl = cand;
+    while (Array.isArray(concl) && concl[0] === 'implies') concl = concl[2];
+    if (concl === 'true' || (Array.isArray(concl) && concl[0] === '=' && show(concl[1]) === show(concl[2]))) return null;
     try {
       const vars = freeTermVars(this.prog, cand);
       for (const q of this.prop.params) if (vars.has(q.name)) vars.set(q.name, q.type);
@@ -542,14 +600,7 @@ export class ProofPlan {
     const g = rep(goal);
     const hs = hyps.map(rep).filter((h) => show(h).includes(fresh) && !show(h).includes(show(t)));
     const cand = hs.length ? ['implies', hs.length === 1 ? hs[0] : ['and', ...hs], g] : g;
-    try {
-      const vars = freeTermVars(this.prog, cand);
-      for (const q of this.prop.params) if (vars.has(q.name)) vars.set(q.name, q.type);
-      const body = this.prog.term(cand, vars, this.prop.name);
-      const params = [...vars].map(([name, type]) => ({ name, type }));
-      const r = new Tester(this.prog).test(params, body);
-      return r.ok ? cand : null;
-    } catch { return null; }
+    return this.testedCandidate(cand);
   }
 }
 

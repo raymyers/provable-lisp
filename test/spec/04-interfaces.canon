@@ -123,3 +123,21 @@
 
 (defprop anything ((O (Odd T)) (a T) (n Nat)) (= n 0))
 (defproof anything (use (O.yes a) (O.no a)))
+
+;;;; case interface-law-inside-induction
+;; feature: interfaces
+;; Laws cited in induction cases hold at those cases' terms: interface laws
+;; are hypotheses of the generic theorem for all arguments.
+;; $ canon check main.canon
+;; expect: (proven mx-ge-d ...)
+(defun mx ((O (Order T)) (d T) (xs (List T))) T
+  (match xs
+    (nil d)
+    ((cons h t) (if (O.le h (mx O d t)) (mx O d t) h))))
+
+(defprop mx-ge-d ((O (Order T)) (d T) (xs (List T)))
+  (O.le d (mx O d xs)))
+(defproof mx-ge-d
+  (induct xs
+    (case nil (use (O.total d d)))
+    (case (cons h t) (use (O.total h (mx O d t)) (O.trans d (mx O d t) h)))))

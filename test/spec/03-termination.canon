@@ -99,3 +99,38 @@
 ;; expect-not: (open ...)
 (defun forever () (IO Unit)
   (forever))
+
+;;;; case induct-following-lexicographic-def
+;; feature: termination
+;; A def admitted by a lexicographic order can be followed by induct.
+;; $ canon check main.canon
+;; expect: (proven lex-ge-len ...)
+(defun ln ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defun lex ((ys (List Nat)) (xs (List Nat))) Nat
+  (match xs
+    (nil 0)
+    ((cons _ xt)
+     (match ys
+       (nil (lex (list 1 2 3) xt))
+       ((cons _ yt) (+ 1 (lex yt xs)))))))
+
+(defprop lex-ge-len ((ys (List Nat)) (xs (List Nat)))
+  (implies (not (= xs nil)) (>= (lex ys xs) (ln ys))))
+(defproof lex-ge-len (induct (lex ys xs)))
+
+;;;; case recursive-call-in-if-test
+;; feature: termination
+;; A recursive call may appear in an if test; the outer tests govern it.
+;; $ canon check main.canon
+;; expect: (proven mxn-ge-head ...)
+;; expect-not: (open mxn.measure.1 ...)
+(defun mxn ((xs (List Nat))) Nat
+  (match xs
+    (nil 0)
+    ((cons h t) (if (< h (mxn t)) (mxn t) h))))
+
+(defprop mxn-ge-head ((h Nat) (t (List Nat)))
+  (>= (mxn (cons h t)) h))
+(defproof mxn-ge-head)

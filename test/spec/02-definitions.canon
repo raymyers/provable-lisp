@@ -164,3 +164,47 @@
 ;; $ canon check main.canon
 ;; expect: (error untyped ...)
 (defun untyped (x) Nat x)
+
+;;;; case size-counts-constructors-nested
+;; feature: size
+;; size counts constructors through a nested list field too: (atom 5) is one
+;; constructor, (seq (list (atom 5))) is seq, cons, atom and nil.
+;; $ canon check main.canon
+;; expect: (proven size-atom ...)
+;; expect: (proven size-seq ...)
+(deftype Sexp (atom (n Nat)) (seq (items (List Sexp))))
+
+(defprop size-atom ((n Nat)) (= (size (atom n)) 1))
+(defproof size-atom)
+
+(defprop size-seq ((n Nat)) (= (size (seq (list (atom n)))) 4))
+(defproof size-seq)
+
+;;;; case size-nested-eval-matches-logic
+;; feature: size
+;; $ canon ask main.canon '(eval (size (seq (list (atom 5) (atom 6)))))'
+;; output: 6
+(deftype Sexp (atom (n Nat)) (seq (items (List Sexp))))
+
+;;;; case nested-type-parameter-first
+;; feature: types
+;; A property whose first mention of Sexp is through (List Sexp) checks.
+;; $ canon check main.canon
+;; expect: (proven first-smaller ...)
+(deftype Sexp (atom (n Nat)) (seq (items (List Sexp))))
+
+(defprop first-smaller ((items (List Sexp)) (x Sexp))
+  (< (size x) (size (seq (cons x items)))))
+(defproof first-smaller)
+
+;;;; case size-of-unknown-list-needs-cases
+;; feature: size
+;; (size items) unfolds only once the match on items is decided, so auto
+;; leaves it alone and (cases items) proves it.
+;; $ canon check main.canon
+;; expect: (proven seq-size-ge-2 ...)
+(deftype Sexp (atom (n Nat)) (seq (items (List Sexp))))
+
+(defprop seq-size-ge-2 ((items (List Sexp)))
+  (implies (not (= items nil)) (>= (size (seq items)) 2)))
+(defproof seq-size-ge-2 (cases items))

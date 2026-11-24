@@ -2,7 +2,7 @@
 
 Canon is a typed Lisp for writing programs, the spec they must meet, and proofs that they meet it. Its logic is Boyer and Moore's (NQTHM, ACL2): total first-order functions over datatypes, with induction. Each property in a spec is an ordinary Bool term, so every property can be run and tested.
 
-**Status:** design draft, nothing implemented. This tab is v2. Compared with v1 (the next tab), the syntax is s-expressions, the proof language is four steps, and the details live in the tool's own feedback rather than in this guide.
+**Status:** the core in this guide is implemented by the `canon` command in this directory, with mm0-c as the kernel; `test/spec/` has a case for each feature. The subguides are not written yet. This tab is v2. Compared with v1 (the next tab), the syntax is s-expressions, the proof language is four steps, and the details live in the tool's own feedback rather than in this guide.
 
 Everything the tool prints is an s-expression in the same language you write: goals, counterexamples, suggested lemmas, certificates. Copy a stuck term straight into a lemma. When this guide is silent, ask the tool (see Feedback).
 
@@ -46,13 +46,13 @@ Everything the tool prints is an s-expression in the same language you write: go
 - **Definitions** are `(defun name ((param Type) ...) ReturnType body)`. Parameters and return types are annotated; `let` bindings and type arguments are inferred. Single capital letters (`A`, `T`) are type variables.
 - **Forms:** `(match e (pattern body) ...)` must be exhaustive, and patterns nest, with `_` as a wildcard. Also `(if c a b)`, `(let ((x e) ...) body)`, and `(list 1 2 3)`. The Bool values are `true` and `false`.
 - **Every type must be inhabited.** A `deftype` needs at least one constructor buildable without already having a value of the type, so `(deftype Void (loop (v Void)))` is rejected.
-- **Every type gets a built-in `(size x)`**, which counts constructors, including through nested types such as `(deftype Sexp (atom (n Nat)) (seq (items (List Sexp))))`. Base proves that a field, or a member of a list field, is smaller than its parent, so `size` works as a measure anywhere.
+- **Every type gets a built-in `(size x)`**, which counts constructors, including through nested types such as `(deftype Sexp (atom (n Nat)) (seq (items (List Sexp))))`. Numbers, Bools and strings count 0. Like any def, `size` unfolds when the constructor is known, so `(size (node l v r))` is `(+ 1 (size l) (size r))` and a field is smaller than its parent by `auto`. A member of a list field takes `(induct items)`. So `size` works as a measure anywhere.
 - **All values are first-order data,** so `=` is structural equality at every type, and anything can be printed or generated for tests.
 - **Function parameters are templates.** A parameter of type `(-> A B)` takes a def name or a `(fn ...)` lambda at compile time, and the lambda may capture variables. Each distinct argument compiles to its own first-order function, so no function value ever exists at runtime or in the logic. In a recursive call, a template argument must be the parameter itself, or a term that does not mention the def's template parameters. Otherwise compilation would create a new function at every level.
 - **Partial operations return `Maybe`** (`none` or `(some x)`); `(?? m d)` unwraps with a default. The only defaults in the language are arithmetic conventions: `Nat` subtraction truncates at 0, `(/ x 0)` is 0, and `(% x 0)` is `x`.
 - **Definitions come before use,** and there is no mutual recursion. For two functions that call each other, write one def with an argument that selects which part runs, and a `size` measure.
 
-**Termination.** Recursion must terminate. The checker accepts calls where some ordering of the arguments, compared lexicographically, gets structurally smaller, and it tries the orderings itself. Otherwise add a `Nat` measure:
+**Termination.** Recursion must terminate. The checker accepts calls where some ordering of the arguments, compared lexicographically, gets structurally smaller, and it tries the orderings itself (of up to three arguments). `(induct (f ...))` follows such a def like any other. A recursive call may appear in an `if` test, as in `(if (< h (mx t)) (mx t) h)`; the tests around it justify it, but a test containing a recursive call does not justify the calls under it. Otherwise add a `Nat` measure:
 
 ```lisp
 (defun range ((lo Nat) (hi Nat)) (List Nat)
@@ -102,6 +102,8 @@ Hypotheses are written with `(implies hyp concl)`. A property used as a rewrite 
 
 `:simp` makes `auto` use the property in every proof in its own file. Other files opt in with `(use name)`, and Base's `:simp` rules apply everywhere. Keeping rules local means a new rule cannot silently break proofs elsewhere.
 
+**Only proven properties are rules.** An open `:simp` property is not used, so no proof quietly depends on it. A proof that cites an unproven property with `use` is reported `blocked`, waiting on it, and is checked once the property is proven.
+
 There is no `exists`. State existence by writing the function that finds the witness and saying what it returns:
 
 ```lisp
@@ -122,11 +124,11 @@ A proof is `(defproof name step ...)`. The steps run in order, and **whatever go
 
 | Step | Meaning |
 | --- | --- |
-| `(use h ...)` | Adds hints for the rest of this scope. A property with all its arguments, like `(O.total x h)`, is added as a hypothesis. A bare property name is added as a rewrite rule. |
+| `(use h ...)` | Adds hints for the rest of this scope. A property with all its arguments, like `(O.total x h)`, is added as a hypothesis. A bare property name is added as a rewrite rule. Before `induct`, an instance is a hypothesis of each case's goal, at that case's variables; it is not part of what is inducted on. |
 | `(induct)` | Induction, closing every case with `auto`. With no argument it follows the first recursive call in the conclusion whose shrinking arguments are variables. `(induct xs)` picks a variable; `(induct (f a b))` follows a call. |
 | `(cases e)` | Splits on a datatype value (one case per constructor) or a Bool. |
 | `(case pattern :if guard step ...)` | Inside `induct` or `cases`: extra steps for one case, which is written as it appears in the function followed. Cases you don't list are closed by `auto`. |
-| `(have term step ...)` | Proves `term` with the steps (default `auto`), then adds it as a hypothesis. |
+| `(have term step ...)` | Proves `term` with the steps (default `auto`), under the current case's hypotheses, then adds it as a hypothesis. It is about this goal's variables only. A fact needed at other arguments, such as inside its own induction, is a lemma: a `defprop` cited with `use`. |
 | `(auto h ...)` | Closes the goal now, with extra hints. |
 | `?` | Prints the goal and hypotheses, and leaves the goal open. |
 | `todo` | Leaves the goal open. |
@@ -135,9 +137,9 @@ Inside an induction, `ih` is the property itself, citable at smaller arguments. 
 
 **What `auto` does**, deterministically:
 
-1. It rewrites with definitions, `:simp` properties, hints and hypotheses. A recursive def unfolds only when its `match` picks a single branch without testing a variable. So `(len (cons h t))` opens, but `(len t)` does not, and neither does `(sorted O (cons h (insert O x t)))`, whose pattern would have to test the unknown tail.
-2. It applies built-in facts: Bool and `if` simplification, constructors injective and distinct, and arithmetic normalized. A rule that only permutes its arguments, such as commutativity, fires only when the result is smaller in a fixed term order. After 10,000 rewrites `auto` stops and reports `:looped` with the rules that cycled.
-3. It splits on each remaining `if` and `match`, and finishes each case with linear arithmetic over `Nat` and `Int`. `Nat` subtraction becomes `(if (>= a b) (- a b) 0)` over `Int` first, so obligations like `:measure (- hi lo)` go through.
+1. It rewrites with definitions, `:simp` properties, hints and hypotheses. A recursive def unfolds only when its `match` picks a single branch without testing a variable. So `(len (cons h t))` opens, but `(len t)` does not, and neither does `(sorted O (cons h (insert O x t)))`, whose pattern would have to test the unknown tail. An `if` in the body is no obstacle: `(insert O x (cons h t))` opens, and step 3 splits on `(O.le x h)`.
+2. It applies built-in facts: Bool and `if` simplification, constructors injective and distinct, and arithmetic normalized. A rule that only permutes its arguments, such as commutativity, fires only when the result is smaller in a fixed term order. After 10,000 rewrites with properties, `auto` stops and reports `:looped` with the rules that cycled.
+3. It splits on each remaining `if` and `match`, and finishes each case with linear arithmetic over `Nat` and `Int`. The arithmetic uses every hypothesis, whatever the goal, so contradictory hypotheses such as `(= (+ 1 (len t)) 0)` close the case; an integer `(not (= a b))` is split into `(< a b)` and `(> a b)`. `Nat` subtraction becomes `(if (>= a b) (- a b) 0)` over `Int` first, so obligations like `:measure (- hi lo)` go through.
 
 It never invents a lemma, never generalizes, and treats `(* x y)` as an opaque term unless one side is a constant. When it gets stuck, the report says why (next section). Every run leaves a certificate that the kernel replays, so automation is never trusted.
 
@@ -165,10 +167,10 @@ When `auto` cannot close a goal, it prints:
   :suggest ((cases t)))
 ```
 
-- **`:blocked`** names each call that could not unfold, and why.
+- **`:blocked`** names each call that could not unfold, and why. When the goal is `false` (the hypotheses should contradict), these are the hypotheses' calls.
 - **`:near-misses`** lists rules whose left side matched a term but whose condition failed, with the condition that failed. This is the usual sign that a hypothesis or lemma is missing.
 - **`:counterexample`** is a search on the stuck goal with its hypotheses. Finding one means this route fails, though the property may still be true. Typically the induction hypothesis is too weak and a more general lemma is needed.
-- **`:suggest`** lists fixes the checker has tested but not proven, best first. They are case splits on blocking variables, near-miss conditions to prove, and candidate lemmas. A candidate lemma comes from generalizing the stuck term and is kept only if it survives 2,000 test cases, for example `(lemma (= (len (rev x)) (len x)) :tested 2000)`. Proving a suggestion is still your job.
+- **`:suggest`** lists fixes the checker has tested but not proven, best first. They are case splits on blocking variables, near-miss conditions to prove, and candidate lemmas. A candidate lemma comes from generalizing the stuck term, or the induction hypothesis's call, as `(implies (sorted O ys) (sorted O (insert O h ys)))` for `(sorted O (insert O h (isort O t)))`. When a near-miss condition differs from a hypothesis in one term, the candidate is the equation between the two, such as `(= (app xs nil) xs)`. A candidate is kept only if it survives 2,000 test cases and says something (a conclusion `(= t t)` does not), for example `(lemma (= (len (rev x)) (len x)) :tested 2000)`. Proving a suggestion is still your job.
 
 ### Queries
 
@@ -231,7 +233,7 @@ Testing an interface parameter uses every `defimpl` in scope, plus small lawful 
   SPEC-OPEN)
 ```
 
-The items are the spec's properties, the lemmas, termination obligations and impl obligations. The statuses are `proven`, `open`, `false`, `blocked` (the proof is done but relies on a def that is not yet admitted) and `vacuous-risk` (its interface has no proven witness). SPEC-PROVEN requires every item to be `proven`. A property with no `defproof`, or a proof containing `?` or `todo`, is open. Circular citations are rejected and the cycle is printed. There are no axioms outside Base, and `IO` defs and foreign code cannot appear in properties.
+The items are the spec's properties, the lemmas, termination obligations and impl obligations. The statuses are `proven`, `open`, `false`, `blocked` (it waits on a def that is not yet admitted, or a property it cites that is not yet proven, named in `:waits-on`) and `vacuous-risk` (its interface has no proven witness). SPEC-PROVEN requires every item to be `proven`. A property with no `defproof`, or a proof containing `?` or `todo`, is open. Circular citations are rejected and the cycle is printed. There are no axioms outside Base, and `IO` defs and foreign code cannot appear in properties.
 
 `--verdict` checks everything again with a separate small kernel. The elaborator does all the work that needs types or templates, so the kernel sees only concrete first-order terms:
 

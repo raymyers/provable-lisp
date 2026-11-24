@@ -308,3 +308,71 @@
 ;; f-g and g-f rewrite (f xs) to (g xs) and back
 (defprop p ((xs (List Nat))) (>= (f xs) 0))
 (defproof p)
+
+;;;; case citing-open-lemma-blocks
+;; feature: use
+;; A proof that cites a lemma which is not proven yet is blocked on it, not
+;; an error: it is done once the lemma is.
+;; $ canon check main.canon
+;; expect: (blocked p :waits-on (lemma) ...)
+;; expect: (open lemma ...)
+;; expect-not: (error p ...)
+(defun dbl ((x Nat)) Nat (+ x x))
+
+(defprop lemma ((x Nat)) (= (dbl x) (* 2 x)))
+(defproof lemma todo)
+
+(defprop p ((x Nat)) (= (dbl (dbl x)) (* 4 x)))
+(defproof p (use lemma))
+
+;;;; case open-simp-property-is-not-a-rule
+;; feature: :simp
+;; An unproven :simp property is not used, so nothing can quietly depend on it.
+;; $ canon check main.canon
+;; expect: (open f-ge ...)
+;; expect: (stuck uses-it ...)
+;; expect-not: (proven uses-it ...)
+(defun f ((x Nat)) Nat (* x x))
+
+(defprop f-ge ((x Nat)) (>= (f x) x) :simp)
+(defproof f-ge todo)
+
+(defprop uses-it ((x Nat)) (>= (+ (f x) 1) x))
+(defproof uses-it)
+
+;;;; case use-instance-is-per-case
+;; feature: use
+;; Under induct, a (use ...) instance is a hypothesis of each case's goal at
+;; that case's variables, not part of the property inducted on.
+;; $ canon check main.canon
+;; expect: (proven ln-app-3 ...)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defprop ln-app ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+(defproof ln-app (induct xs))
+
+(defprop ln-app-3 ((xs (List A)) (ys (List A)) (zs (List A)))
+  (= (ln (app (app xs ys) zs)) (+ (ln xs) (ln ys) (ln zs))))
+(defproof ln-app-3 (use (ln-app ys zs)) (induct xs))
+
+;;;; case arithmetic-hypotheses-contradict
+;; feature: auto
+;; Linear arithmetic uses every hypothesis, whatever the goal, and splits an
+;; integer disequality into < and >.
+;; $ canon check main.canon
+;; expect: (proven no-nat-between ...)
+;; expect: (proven ln-zero-nil ...)
+(defun ln ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defprop no-nat-between ((i Nat) (xs (List Nat)))
+  (implies (and (< i 1) (not (= i 0))) (= xs (list 7))))
+(defproof no-nat-between)
+
+(defprop ln-zero-nil ((xs (List Nat)))
+  (implies (= (ln xs) 0) (= xs nil)))
+(defproof ln-zero-nil (cases xs))

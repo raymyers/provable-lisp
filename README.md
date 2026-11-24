@@ -30,10 +30,13 @@ prover, and `--verdict` re-checks the resulting MM0 session with mm0-c:
 * proof steps become prover hints (`:induct`, `:use`, `:in-theory`,
   `:cases`, `:do-not-induct`) or separate lemmas (`have`);
 * `(size x)` is a function per type, `z-<type>`, counting constructors as
-  the evaluator does; a type variable's size is uninterpreted. A type
-  nested through itself (`Sexp` with a `(List Sexp)` field) still uses
-  `acl2-count` of the encoding, which is also a measure but counts
-  differently;
+  the evaluator does; a type variable's size is uninterpreted. Types
+  nested through each other (`Sexp` with a `(List Sexp)` field) share one
+  function with a selector, `z$<type> (i x)`;
+* the prover follows the guide's unfolding rule: a recursive def opens only
+  if no undecided constructor test is left over one of its own calls;
+* a def admitted by a lexicographic measure is followed by `induct` through
+  a scheme on its arguments packed in one value, `i$<def> (p)`;
 * generic properties have their interface laws as MM0 hypotheses
   (`A. a A. b holds law`), see `docs/adr/0001-canon-proof-core.md`.
 
