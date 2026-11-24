@@ -146,7 +146,6 @@
 
 ;;;; case arithmetic-conventions-in-logic
 ;; feature: arithmetic
-;; todo
 ;; $ canon check main.canon
 ;; expect: (gate main.canon ... (proven conventions ...) ... SPEC-PROVEN)
 (defprop conventions ((x Nat))

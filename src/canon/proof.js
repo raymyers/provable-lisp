@@ -389,7 +389,8 @@ export class ProofPlan {
     const f = P.session.lastFailure;
     const msg = e.message;
     if (/rewriting ran too deep|looping|too many rewrites|budget/i.test(msg)) {
-      const rules = [...this.prog.props.values()].filter((q) => q.simp && P.thmOf.has(q.name)).map((q) => q.name);
+      // the rules that cycled, by their property names
+      const rules = (P.session.lastLoop ?? []).map((r) => canonRule(P, r));
       this.report({ looped: rules });
       return { status: 'open', code: 'E021' };
     }

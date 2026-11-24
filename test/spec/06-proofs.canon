@@ -292,7 +292,6 @@
 
 ;;;; case auto-reports-loop
 ;; feature: auto
-;; todo
 ;; $ canon check main.canon
 ;; expect: (stuck p ...)
 ;; expect: :looped
@@ -302,9 +301,10 @@
 (defun g ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (g t)))))
 
 (defprop f-g ((xs (List Nat))) (= (f xs) (g xs)) :simp)
-(defproof f-g todo)
+(defproof f-g (induct xs))
 (defprop g-f ((xs (List Nat))) (= (g xs) (f xs)) :simp)
-(defproof g-f todo)
+(defproof g-f)
 
-(defprop p ((xs (List Nat))) (= (f xs) 0))
+;; f-g and g-f rewrite (f xs) to (g xs) and back
+(defprop p ((xs (List Nat))) (>= (f xs) 0))
 (defproof p)

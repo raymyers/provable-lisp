@@ -272,7 +272,13 @@ export class Prover {
     for (const p of vparams) this.nameOf(`V-${mangle(p.name)}`, { var: p.name });
     const ev = ['defun', acl, formals, ...(meas ? [['declare', ['xargs', ':measure', meas]]] : []), body];
     try {
-      this.run(ev);
+      try {
+        this.run(ev);
+      } catch (e) {
+        // no single parameter's size decreases: a lexicographic order of sizes
+        if (!(e instanceof ProverError) || d.measure || !d.selfCalls.length || vparams.length < 2) throw e;
+        if (!this.lexAdmit(acl, formals, vparams, body)) throw e;
+      }
     } catch (e) {
       if (!(e instanceof ProverError)) throw e;
       info.ok = false;
@@ -285,6 +291,33 @@ export class Prover {
     if (d.ret && prune(d.ret).k === 'con' && prune(d.ret).name === 'Nat' && d.selfCalls.length) this.natType(info, formals, d);
     else this.returnType(info, formals, d, vparams, tenv);
     return info;
+  }
+
+  /**
+   * Admit a def by a lexicographic order of its parameters' sizes, trying the
+   * orders of 2 and then 3 parameters. The measure of (c1 .. cn) is the E0
+   * ordinal (cons E c_n) with E = (+ 1 c1) for n = 2 and E = (cons E' c_(n-1))
+   * above: w^(1+c1) + c2, and so on, compared lexicographically.
+   */
+  lexAdmit(acl, formals, vparams, body) {
+    const vs = vparams.map((p) => `v-${mangle(p.name)}`);
+    const orders = [];
+    for (const a of vs) for (const b of vs) if (a !== b) orders.push([a, b]);
+    if (vs.length >= 3) for (const a of vs) for (const b of vs) for (const c of vs) if (new Set([a, b, c]).size === 3) orders.push([a, b, c]);
+    const size = (v) => ['acl2-count', v];
+    const expo = (cs) => (cs.length === 1 ? ['+', 1, size(cs[0])] : ['cons', expo(cs.slice(0, -1)), size(cs.at(-1))]);
+    for (const o of orders.slice(0, 24)) {
+      const meas = ['cons', expo(o.slice(0, -1)), size(o.at(-1))];
+      const snap = this.session.snapshot();
+      try {
+        this.run(['defun', acl, formals, ['declare', ['xargs', ':measure', meas]], body]);
+        return true;
+      } catch (e) {
+        if (!(e instanceof ProverError)) throw e;
+        this.session.restore(snap); // (a failed attempt may have proved some of its lemmas)
+      }
+    }
+    return false;
   }
 
   /** A Nat-valued recursive function: prove (natp (f ...)) for linear arithmetic and type reasoning. */
@@ -417,9 +450,12 @@ export class Prover {
     const name = op === '/' ? 'c-nat-div' : 'c-nat-mod';
     if (!this.fnDone.has(name)) {
       this.fnDone.set(name, { name });
+      // one test for the base case, so that a call opens only when it is decided
+      // (testing b first would unfold (a - b), (a - 2b), ... while (< a b) is unknown)
+      const base = ['or', ['zp', 'b'], ['<', ['nfix', 'a'], 'b']];
       const body = op === '/'
-        ? ['if', ['zp', 'b'], '0', ['if', ['<', ['nfix', 'a'], 'b'], '0', ['+', '1', [name, ['-', ['nfix', 'a'], 'b'], 'b']]]]
-        : ['if', ['zp', 'b'], ['nfix', 'a'], ['if', ['<', ['nfix', 'a'], 'b'], ['nfix', 'a'], [name, ['-', ['nfix', 'a'], 'b'], 'b']]];
+        ? ['if', base, '0', ['+', '1', [name, ['-', ['nfix', 'a'], 'b'], 'b']]]
+        : ['if', base, ['nfix', 'a'], [name, ['-', ['nfix', 'a'], 'b'], 'b']];
       this.run(['defun', name, ['a', 'b'], ['declare', ['xargs', ':measure', ['nfix', 'a']]], body]);
     }
     return name;

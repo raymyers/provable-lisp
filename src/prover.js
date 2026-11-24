@@ -8,6 +8,8 @@ import { readAll, show as showS } from './sexp.js';
 import { Evaluator, fromSexp, toSexp, list as lispList, Cons, STATE } from './lisp.js';
 
 export class ProverError extends Error {}
+/** The guide's limit: auto stops after this many rewrites in one proof and reports :looped. */
+const REWRITE_LIMIT = 10000;
 export { ProverError as NqthmError };
 // Messages are printed in lowercase, like modern Lisp style (input is case-insensitive).
 export const fail = (msg) => { throw new ProverError(msg.toLowerCase()); };
@@ -167,6 +169,25 @@ export class Session {
     }
     return this.env.use(this.c, this.L.thm?.[name] ?? name, hyps, sub, target);
   }
+  /**
+   * A user rule fired: after REWRITE_LIMIT rewrites in one proof, stop and
+   * report the rules that cycled (those repeating among the recent ones).
+   */
+  noteRewrite(name) {
+    if (!name) return;
+    const r = (this.recentRules ??= []);
+    r.push(name);
+    if (r.length > 64) r.shift();
+    this.rewrites = (this.rewrites ?? 0) + 1;
+    if (this.rewrites > REWRITE_LIMIT) this.loopFail();
+  }
+  loopFail() {
+    const n = new Map();
+    for (const x of this.recentRules ?? []) n.set(x, (n.get(x) ?? 0) + 1);
+    this.lastLoop = [...n].filter(([, k]) => k > 2).map(([x]) => x);
+    fail(`too many rewrites (looping rewrite rules?)${this.lastLoop.length ? `: ${this.lastLoop.join(', ').toLowerCase()}` : ''}`);
+  }
+
   /** Bind a law theorem's binders (which no rule pattern mentions) to the current theorem's. */
   lawBinders(thm, subst) {
     const law = this.c.law;
@@ -907,7 +928,7 @@ export class Session {
   simp1(cx, e, opts, depth) {
     if (prof) { prof.simp1++; if (e.k === 'a') { const n = this.env.terms[e.t].name; prof.by[n] = (prof.by[n] ?? 0) + 1; } }
     if (depth > (process.env.DEEP ? +process.env.DEEP : 1960) && typeof process !== 'undefined' && process.env?.NQTHM_DEBUG) console.error('[deep]', depth, this.nq(e).slice(0, 200), 'facts:', cx.facts.filter((f) => this.tname(f.concl) === 'eq').map((f) => this.env.show(f.concl)).join(' ; '));
-    if (depth > 2000) fail(`rewriting depth exceeded (looping rewrite rules?) at ${this.nq(e).slice(0, 300)}`);
+    if (depth > 2000) this.loopFail();
     if (e.k !== 'a') {
       // variables: rewrite with equality facts
       for (const f of cx.facts) if (this.tname(f.concl) === 'eq' && f.concl.args[0] === e) return { to: f.concl.args[1], pf: f.pf };
@@ -1287,6 +1308,7 @@ export class Session {
         const bp = this.boolProof(e);
         if (!bp) continue;
         this.trace?.add(rule.name);
+        this.noteRewrite(rule.name);
         return { to: this.T, pf: this.use('hd_bool', [bp, env.conv(this.c.app('im', G, this.c.app('holds', e)), p)]) };
       }
       const to = this.c.inst(rule.rhs, subst);
@@ -1294,6 +1316,7 @@ export class Session {
       // rewrites to a smaller term
       if (rule.perm && termCmp(to, e) >= 0) continue;
       this.trace?.add(rule.name);
+      this.noteRewrite(rule.name);
       return { to, pf: env.conv(this.c.app('im', G, this.c.app('eq', e, to)), this.use('holds_EQUAL', [p])) };
     }
     // 4. open non-recursive definitions
@@ -1715,12 +1738,12 @@ export class Session {
       for (const sp of h[1]) if (Array.isArray(sp) && sp[0] === ':LAW') for (const t of sp.slice(2)) for (const v of this.freeVars(this.macroexpandAll(t))) if (!fv.includes(v)) fv.push(v);
     }
     const core = this.expand(termS, new Set(fv));
-    if (depth === 0 && !local) { this.unfired = { by: new Map(), n: 0 }; this.lastFailure = null; }
+    if (depth === 0 && !local) { this.unfired = { by: new Map(), n: 0 }; this.lastFailure = null; this.rewrites = 0; this.recentRules = []; this.lastLoop = null; }
     try {
       return this.proveCore(name, thmName, core, fv, hints, { local, depth, rule });
     } catch (e) {
       // two rules that undo each other can exhaust the JS stack before the depth limit of simp1
-      if (e instanceof RangeError) { if (process.env.CANON_DEBUG) console.error('[range]', e.stack.split('\n').slice(0, 40).join('\n')); fail('rewriting ran too deep (looping rewrite rules?)'); }
+      if (e instanceof RangeError) { if (process.env.CANON_DEBUG) console.error('[range]', e.stack.split('\n').slice(0, 40).join('\n')); this.loopFail(); }
       throw e;
     }
   }

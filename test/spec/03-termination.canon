@@ -16,7 +16,6 @@
 
 ;;;; case lexicographic-ordering-found
 ;; feature: termination
-;; todo
 ;; The first call shrinks xs (ys grows), the second shrinks ys (xs is the
 ;; same), so only the ordering (xs ys) works, which is not the parameter order.
 ;; $ canon check main.canon
