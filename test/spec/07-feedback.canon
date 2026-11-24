@@ -89,8 +89,8 @@
 
 ;;;; case stuck-report-near-miss
 ;; feature: stuck reports
-;; todo
-;; at-app matches (at (app xs ys) i), but its condition is not known.
+;; at-app matches (at (app xs ys) i), but its condition is not known: it
+;; needs (ln (app xs nil)) = (ln xs), which nothing has proved.
 ;; $ canon check main.canon
 ;; expect: (stuck use-at-app ... :near-misses (... (at-app ... (< i (ln xs)) ...) ...) ...)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -106,7 +106,7 @@
 (defproof at-app (induct (at xs i)))
 
 (defprop use-at-app ((xs (List Nat)) (i Nat))
-  (= (at (app xs (list 7)) i) (at xs i)))
+  (implies (< i (ln (app xs nil))) (= (at (app xs (list 7)) i) (at xs i))))
 (defproof use-at-app)
 
 ;;;; case stuck-report-counterexample-found

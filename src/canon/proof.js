@@ -79,7 +79,9 @@ export class ProofPlan {
           hints.doNotInduct = false;
           hints.inductCases = rest;
           this.inductTerm(hints);
+          hints.ihCalls = [];
           for (const c of rest) this.caseSteps(c, hints, ctx, thm);
+          this.ihScheme(hints, thm);
           break;
         }
         case 'cases': {
@@ -200,6 +202,34 @@ export class ProofPlan {
     const a = args[k];
     const sub = ctx.subterms ?? new Set();
     if (!(typeof a === 'string' && sub.has(a))) throw new CanonError(this.prop.name, 'E022', `(ih ${args.map(show).join(' ')}): ${show(a)} is not a strict subterm of ${v}`);
+    if (args.length !== vals.length) throw new CanonError(this.prop.name, 'E022', `(ih ...) takes ${vals.length} arguments, one per value parameter`);
+    hints.ihCalls?.push({ args: args.map((x) => this.canonTerm(x, ctx.binds).acl2), tests: ctx.tests });
+  }
+
+  /**
+   * When an (ih ...) changes a parameter other than the induction variable
+   * (an accumulator), induct by a scheme whose recursive calls are exactly the
+   * ih's in each case, so that the induction hypotheses are at those arguments.
+   */
+  ihScheme(hints, thm) {
+    const calls = hints.ihCalls ?? [];
+    const formals = this.st.formals;
+    if (!calls.some((c) => c.args.some((a, k) => a !== formals[k]))) return;
+    const name = `i$${thm}`;
+    const byCase = new Map();
+    for (const c of calls) {
+      const key = JSON.stringify(c.tests);
+      if (!byCase.has(key)) byCase.set(key, { tests: c.tests, recs: [] });
+      byCase.get(key).recs.push([name, ...c.args]);
+    }
+    let body = 't';
+    for (const { tests, recs } of [...byCase.values()].reverse()) {
+      const test = tests.length === 1 ? tests[0] : ['and', ...tests];
+      const val = recs.reduceRight((acc, r) => (acc === null ? r : ['cons', r, acc]), null);
+      body = ['if', test, val, body];
+    }
+    this.prover.run(['defun', name, formals, body]);
+    hints.inductTermAcl2 = [name, ...formals];
   }
 
   /** The :induct term of (induct), (induct x) or (induct (f ...)). */

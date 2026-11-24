@@ -33,7 +33,6 @@
 
 ;;;; case conditional-rewrite-rule
 ;; feature: rewrite rules
-;; todo
 ;; nth-app is used as a rewrite rule; its hypothesis is relieved from the goal's.
 ;; $ canon check main.canon
 ;; expect: (proven use-nth-app :uses (nth-app))

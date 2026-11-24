@@ -42,7 +42,6 @@
 
 ;;;; case induct-following-a-call
 ;; feature: induct
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven at-app ...)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -86,7 +85,6 @@
 
 ;;;; case ih-with-changed-accumulator
 ;; feature: ih
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven sum-acc-sum ...)
 (defun sum ((xs (List Nat))) Nat
@@ -118,7 +116,6 @@
 
 ;;;; case cases-on-datatype
 ;; feature: cases
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven ln-zero-nil ...)
 (defun ln ((xs (List A))) Nat
@@ -140,7 +137,6 @@
 
 ;;;; case have-step
 ;; feature: have
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven ln-app-3 ...)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -148,11 +144,15 @@
 (defun ln ((xs (List A))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
 
+(defprop ln-app ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+(defproof ln-app (induct xs))
+
 (defprop ln-app-3 ((xs (List A)) (ys (List A)) (zs (List A)))
   (= (ln (app (app xs ys) zs)) (+ (ln xs) (ln ys) (ln zs))))
 (defproof ln-app-3
-  (have (= (ln (app xs ys)) (+ (ln xs) (ln ys))) (induct xs))
-  (have (= (ln (app (app xs ys) zs)) (+ (ln (app xs ys)) (ln zs))) (induct (app xs ys))))
+  (have (= (ln (app xs ys)) (+ (ln xs) (ln ys))) (use (ln-app xs ys)))
+  (have (= (ln (app (app xs ys) zs)) (+ (ln (app xs ys)) (ln zs))) (use (ln-app (app xs ys) zs))))
 
 ;;;; case use-instance-as-hypothesis
 ;; feature: use

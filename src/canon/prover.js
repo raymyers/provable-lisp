@@ -291,7 +291,7 @@ export class Prover {
   natType(info, formals, d) {
     const call = [info.name, ...formals];
     for (const [suffix, concl] of [['nat', ['integerp', call]], ['nonneg', ['<=', '0', call]]]) {
-      try { this.run(['defthm', `${info.name}-${suffix}`, concl]); } catch (e) { if (!(e instanceof ProverError)) throw e; }
+      try { this.run(['defthm', `${info.name}-${suffix}`, concl]); } catch (e) { if (!(e instanceof ProverError)) throw e; if (process.env.CANON_DEBUG) console.error('[natType]', info.name, suffix, e.message); }
     }
   }
 
@@ -303,7 +303,8 @@ export class Prover {
     const hyp = this.typeHyp(rt, [info.name, ...formals]);
     if (!hyp) return;
     const hyps = vparams.map((p) => this.typeHyp(p.type, `v-${mangle(p.name)}`)).filter(Boolean);
-    const concl = hyps.length ? ['implies', hyps.length === 1 ? hyps[0] : ['and', ...hyps], hyp] : hyp;
+    // nested implications: the rewriter relieves each hypothesis of a rule separately
+    const concl = hyps.reduceRight((acc, h) => ['implies', h, acc], hyp);
     const saved = this.session.noPush;
     this.session.noPush = false;
     try { this.run(['defthm', `${info.name}-type`, concl]); } catch (e) { if (!(e instanceof ProverError)) throw e; } finally { this.session.noPush = saved; }

@@ -256,7 +256,7 @@ export function linear(s, cx, e, want, opts = {}) {
       seen.add(r.atom);
       const x = r.atom, y = L.ZERO;
       // a proved theorem (<= 0 (f v1 .. vn)) is a linear fact about each call of f
-      const pf = user ? () => s.use('NOT_holds', [s.a1i(s.use(user.thm, [], Object.fromEntries(user.vars.map((v, i) => [v, x.args[i]]))), cx2.G)])
+      const pf = user ? () => s.a1i(s.use(user.thm, [], Object.fromEntries(user.vars.map((v, i) => [v, x.args[i]]))), cx2.G)
         : n === 'LEN' ? () => s.use('NOT_holds', [s.a1i(s.use('LEN_nonneg', [], { a: x.args[0] }), cx2.G)])
         : () => s.a1i(s.use('ACL2_COUNT_nonneg', [], { a: x.args[0] }), cx2.G);
       facts.push({ x, y, kind: 'le', m: L.poly(y, -1, L.poly(x)), pf });
@@ -328,6 +328,7 @@ function search(s, cx2, L, facts0, goal, e, want) {
   const r = L.ins(A, L.ZERO);
   if (r.to !== L.ZERO) return null; // certificate and normaliser disagree (should not happen)
   const pf = s.use('lin_contra', [s.use('lin_close', [r.pf, acc])], { p: goal });
+  if (want === null) return pf;
   if (want) {
     const bp = s.boolProof(e);
     return bp ? s.use('hd_bool', [bp, pf]) : null;
@@ -431,4 +432,130 @@ export function sumCancel(s, e) {
   const fixE = s.use('trud', [s.use('FIX_num', [s.a1i(s.use('ACL2_NUMBERP_PLUS', [], { a: e.args[0], b: e.args[1] }), T)])]); // FIX e = e
   const pf = L.eqtr(s.use('eqcomi', [fixE]), L.eqtr(s.use('eqcomi', [s.use('PLUS_0re', [], { a: e })]), r.pf));
   return { to: r.to, pf };
+}
+
+/**
+ * `G -> a = b` for numbers a and b with ~(< a b) and ~(< b a): trichotomy of
+ * d = (+ b (- a)). `na`, `nb`: G -> holds (ACL2_NUMBERP a|b); h1: G -> ~holds
+ * (LT a b); h2: G -> ~holds (LT b a).
+ */
+function trichEq(s, G, a, b, na, nb, h1, h2) {
+  const c = s.c, L = new Linear(s);
+  const u = (n, hs = [], sub = {}) => s.use(n, hs, sub);
+  const a1 = (p) => s.a1i(p, G);
+  const ma = L.neg(a), mb = L.neg(b), d = L.plus(b, ma);
+  const notOf = (eq, h) => u('NOT_hd', [u('NOT_holds', [u('eqtrd', [eq, u('nhd_F', [h])])])]);
+  const tri = u('IMPLIES_mp', [a1(u('LT_trichotomy', [], { a: d })), a1(u('ACL2_NUMBERP_PLUS', [], { a: b, b: ma }))]);
+  // ~(< 0 d)
+  const n1 = notOf(u('eqcomd', [u('LT_diff', [na], { b })]), h1);
+  // -d = (+ a (- b)), so ~(< 0 (- d))
+  const negd = u('eqtrd', [a1(u('neg_sum', [], { p: b, d: ma })), u('eqtrd', [u('BINARY_PLUSeqd', [u('eqidd', [], { G, a: mb }), u('neg_negd', [na])]), a1(u('PLUS_comme', [], { a: mb, b: a }))])]);
+  const ltNeg = u('eqtrd', [u('LTeqd', [u('eqidd', [], { G, a: L.ZERO }), negd]), u('eqcomd', [u('LT_diff', [nb], { b: a })])]);
+  const n2 = notOf(ltNeg, h2);
+  const e = c.app('EQUAL', d, L.ZERO), l = c.app('LT', L.ZERO, L.neg(d)), g = c.app('LT', L.ZERO, d);
+  const IF = (x, y) => c.app('IF', x, x, y); // (OR x y) unfolded
+  const triIf = s.env.conv(c.app('im', G, c.app('holds', IF(g, c.app('OR', e, l)))), tri);
+  const q = s.env.conv(c.app('im', G, c.app('holds', IF(e, l))), u('IF_nmp', [triIf, n1]));
+  const he = c.app('holds', e), hl = c.app('holds', l);
+  const ne = c.app('not', he);
+  const q2 = u('casesda', [
+    u('anr', [], { a: G, b: he }),
+    u('sylc', [u('absurd', [], { a: hl, b: he }), u('anwl', [n2], { b: ne }), u('IF_nmp', [u('anwl', [q], { b: ne }), u('anr', [], { a: G, b: ne })])]),
+  ]);
+  const d0 = u('eqtrd', [a1(u('PLUS_comme', [], { a: ma, b })), u('holds_EQUAL', [q2])]); // (+ (- a) b) = 0
+  return u('eqtrd', [u('eqcomd', [u('neg_negd', [na])]), u('inv_uniq', [nb, d0])]);
+}
+
+/**
+ * `G -> holds p` when the arithmetic facts of cx are contradictory, whatever
+ * p is; or null. Uses every fact (not only those connected to a goal), the
+ * integer tightening, and splits a disequality a != b of integers into
+ * (< a b) and (< b a).
+ */
+export function refuteCtx(s, cx, p, depth = 0) {
+  const c = s.c, L = new Linear(s), tn = (t) => s.tname(t);
+  const cx2 = cx.extend(c.app('not', c.app('holds', p)));
+  const facts = [], nes = [];
+  for (const f of cx2.facts) {
+    const k = f.concl;
+    if (tn(k) === 'holds') {
+      const t = k.args[0];
+      if (tn(t) === 'LT') facts.push({ x: t.args[0], y: t.args[1], kind: 'lt', pf: () => f.pf });
+      else if (tn(t) === 'NOT' && tn(t.args[0]) === 'LT') facts.push({ x: t.args[0].args[0], y: t.args[0].args[1], kind: 'le', pf: () => f.pf });
+    } else if (tn(k) === 'not' && tn(k.args[0]) === 'holds') {
+      const t = k.args[0].args[0];
+      if (tn(t) === 'LT') facts.push({ x: t.args[0], y: t.args[1], kind: 'le', pf: () => s.use('nhd_NOT', [f.pf]) });
+      else if (tn(t) === 'NOT' && tn(t.args[0]) === 'LT') facts.push({ x: t.args[0].args[0], y: t.args[0].args[1], kind: 'lt', pf: () => s.use('NOT_nhd', [f.pf]) });
+      else if (tn(t) === 'EQUAL') nes.push({ x: t.args[0], y: t.args[1], pf: () => s.use('nhd_EQUAL', [f.pf]) });
+    } else if (tn(k) === 'eq' && k.args[0].sort === s.obj) {
+      const [x, y] = k.args;
+      facts.push({ x, y, kind: 'eq', pf: () => f.pf });
+      facts.push({ x: y, y: x, kind: 'eq', pf: () => s.use('eqcomd', [f.pf]) });
+    } else if ((tn(k) === 'ne' || (tn(k) === 'not' && tn(k.args[0]) === 'eq')) && (tn(k) === 'ne' ? k : k.args[0]).args[0].sort === s.obj) {
+      const [x, y] = (tn(k) === 'ne' ? k : k.args[0]).args;
+      nes.push({ x, y, pf: () => s.env.conv(c.app('im', cx2.G, c.app('ne', x, y)), f.pf) });
+    }
+  }
+  if (!facts.length && !nes.length) return null;
+  for (const q of facts) q.m = L.poly(q.y, -1, L.poly(q.x));
+  const seen = new Set();
+  for (const q of [...facts]) for (const r of q.m.values()) {
+    const n = tn(r.atom), user = s.nonnegRules?.get(n);
+    if ((n !== 'ACL2_COUNT' && !user && !(n === 'LEN' && s.env.hasThm('LEN_nonneg'))) || seen.has(r.atom)) continue;
+    seen.add(r.atom);
+    const x = r.atom, y = L.ZERO;
+    const pf = user ? () => s.a1i(s.use(user.thm, [], Object.fromEntries(user.vars.map((v, i) => [v, x.args[i]]))), cx2.G)
+      : n === 'LEN' ? () => s.use('NOT_holds', [s.a1i(s.use('LEN_nonneg', [], { a: x.args[0] }), cx2.G)])
+      : () => s.a1i(s.use('ACL2_COUNT_nonneg', [], { a: x.args[0] }), cx2.G);
+    facts.push({ x, y, kind: 'le', m: L.poly(y, -1, L.poly(x)), pf });
+  }
+  if (facts.length + nes.length < 2) return null;
+  if (facts.length) {
+    const r = search(s, cx2, L, facts, p, null, null)
+      ?? search(s, cx2, L, [...facts, ...tighten(s, cx2, L, facts)], p, null, null);
+    if (r) return r;
+  }
+  // split a disequality of integers: (< a b), (< b a), or a = b (absurd)
+  if (depth >= 2) return null;
+  for (const q of nes) {
+    const ia = intProof(s, cx, q.x), ib = ia && intProof(s, cx, q.y);
+    if (!ib) continue;
+    const ab = c.app('holds', c.app('LT', q.x, q.y)), ba = c.app('holds', c.app('LT', q.y, q.x));
+    const r1 = refuteCtx(s, cx.extend(ab), p, depth + 1);
+    if (!r1) continue;
+    const cxN = cx.extend(c.app('not', ab));
+    const r2 = refuteCtx(s, cxN.extend(ba), p, depth + 1);
+    if (!r2) continue;
+    const cx3 = cxN.extend(c.app('not', ba));
+    const G3 = cx3.G;
+    const lift = (pf) => s.use('anwl', [s.use('anwl', [pf], { b: c.app('not', ab) })], { b: c.app('not', ba) });
+    const na = lift(s.use('rat_num', [s.use('int_rat', [ia])])), nb = lift(s.use('rat_num', [s.use('int_rat', [ib])]));
+    const h1 = s.use('anwl', [s.use('anr', [], { a: cx.G, b: c.app('not', ab) })], { b: c.app('not', ba) });
+    const h2 = s.use('anr', [], { a: cxN.G, b: c.app('not', ba) });
+    const eqab = trichEq(s, G3, q.x, q.y, na, nb, h1, h2);
+    const nePf = neFact(s, cx, q.x, q.y);
+    if (!nePf) continue;
+    const r3 = s.use('sylc', [s.use('absurd', [], { a: c.app('eq', q.x, q.y), b: c.app('holds', p) }), s.env.conv(c.app('im', G3, c.app('not', c.app('eq', q.x, q.y))), lift(nePf)), eqab]);
+    return s.use('casesda', [r1, s.use('casesda', [r2, r3])]);
+  }
+  return null;
+}
+
+/** `G -> a != b` from a fact of cx (~holds (EQUAL a b), a != b or ~ a = b); or null. */
+function neFact(s, cx, x, y) {
+  const c = s.c;
+  const f1 = cx.find(c.app('not', c.app('holds', c.app('EQUAL', x, y))));
+  if (f1) return s.use('nhd_EQUAL', [f1]);
+  const f2 = cx.find(c.app('ne', x, y)) ?? cx.find(c.app('not', c.app('eq', x, y)));
+  if (f2) return s.env.conv(c.app('im', cx.G, c.app('ne', x, y)), f2);
+  return null;
+}
+
+/** a and b are sums with the same polynomial (equal up to the arithmetic normaliser). */
+export function samePoly(s, a, b) {
+  const ar = (t) => ['BINARY_PLUS', 'UNARY_MINUS', 'BINARY_STAR'].includes(s.tname(t));
+  if (!ar(a) && !ar(b)) return false;
+  const L = new Linear(s);
+  for (const r of L.poly(b, -1, L.poly(a)).values()) if (r.c) return false;
+  return true;
 }

@@ -705,7 +705,7 @@ export class Session {
         if (!nl) continue;
         const nr = this.eqNorm(cx.G, r, E, null);
         const L = nl.to, R = nr ? nr.to : r;
-        if (L === R) continue;
+        if (L === R || this.L.samePoly?.(this, L, R)) continue;
         // G -> L = R
         let pf = this.use('eqtrd', [this.use('eqcomd', [nl.pf]), nr ? this.use('eqtrd', [f.pf, nr.pf]) : f.pf]);
         let lhs = L, rhs = R;
@@ -883,7 +883,7 @@ export class Session {
 
   simp1(cx, e, opts, depth) {
     if (prof) { prof.simp1++; if (e.k === 'a') { const n = this.env.terms[e.t].name; prof.by[n] = (prof.by[n] ?? 0) + 1; } }
-    if (depth > 1960 && typeof process !== 'undefined' && process.env?.NQTHM_DEBUG) console.error('[deep]', depth, this.nq(e).slice(0, 200), 'facts:', cx.facts.filter((f) => this.tname(f.concl) === 'eq').map((f) => this.env.show(f.concl)).join(' ; '));
+    if (depth > (process.env.DEEP ? +process.env.DEEP : 1960) && typeof process !== 'undefined' && process.env?.NQTHM_DEBUG) console.error('[deep]', depth, this.nq(e).slice(0, 200), 'facts:', cx.facts.filter((f) => this.tname(f.concl) === 'eq').map((f) => this.env.show(f.concl)).join(' ; '));
     if (depth > 2000) fail(`rewriting depth exceeded (looping rewrite rules?) at ${this.nq(e).slice(0, 300)}`);
     if (e.k !== 'a') {
       // variables: rewrite with equality facts
@@ -1014,10 +1014,42 @@ export class Session {
       }
     }
     const rb = this.simp(cxT, b, opts, depth + 1), rc = this.simp(cxF, c2, opts, depth + 1);
-    if (!rb && !rc) return rt ? { to: e1, pf: pf0 } : null;
     const b2 = rb ? rb.to : b, c3 = rc ? rc.to : c2;
+    // an arithmetic test whose branch is impossible: the IF is its other branch
+    if (b2 !== c3 && this.L.refute && this.isArith(t2)) {
+      const dT = this.L.refute(this, cxT, this.c.app('EQUAL', b, c3));
+      if (dT) {
+        const pf1 = this.use('IF_cong', [this.use('holds_EQUAL', [dT]), rc ? rc.pf : this.refl(cxF.G, c2)]);
+        return { to: c3, pf: this.eqtrd(pf0, this.eqtrd(pf1, this.a1i(this.use('IF_same', [], { a: t2, b: c3 }), G))) };
+      }
+      const dF = this.L.refute(this, cxF, this.c.app('EQUAL', c2, b2));
+      if (dF) {
+        const pf1 = this.use('IF_cong', [rb ? rb.pf : this.refl(cxT.G, b), this.use('holds_EQUAL', [dF])]);
+        return { to: b2, pf: this.eqtrd(pf0, this.eqtrd(pf1, this.a1i(this.use('IF_same', [], { a: t2, b: b2 }), G))) };
+      }
+    }
+    if (!rb && !rc) return rt ? { to: e1, pf: pf0 } : null;
     const pf1 = this.use('IF_cong', [rb ? rb.pf : this.refl(cxT.G, b), rc ? rc.pf : this.refl(cxF.G, c2)]);
     return { to: this.c.app('IF', t2, b2, c3), pf: this.eqtrd(pf0, pf1) };
+  }
+
+  /** `G -> holds (IMPLIES h c)` from `G /\ holds h -> holds c`. */
+  impIntro(G, h, pc) {
+    const c = this.c, cc = pc.concl.args[1].args[0];
+    const hh = c.app('holds', h), X = c.app('IF', cc, this.T, this.F);
+    const target = (H) => c.app('im', H, c.app('holds', c.app('IMPLIES', h, cc)));
+    const G1 = c.app('an', G, hh), G2 = c.app('an', G, c.app('not', hh));
+    const e1 = this.use('eqtrd', [this.use('IF_hd', [this.use('anr', [], { a: G, b: hh })], { b: X, c: this.T }), this.use('IF_hd', [pc], { b: this.T, c: this.F })]);
+    const p1 = this.env.conv(target(G1), this.use('holds_eqT', [e1]));
+    const e2 = this.use('IF_nhd', [this.use('anr', [], { a: G, b: c.app('not', hh) })], { b: X, c: this.T });
+    const p2 = this.env.conv(target(G2), this.use('holds_eqT', [e2]));
+    return this.use('casesda', [p1, p2]);
+  }
+
+  /** A test that linear arithmetic can use: (< a b), (equal a b), or their negation. */
+  isArith(t) {
+    const n = this.tname(t);
+    return n === 'LT' || n === 'EQUAL' || (n === 'NOT' && this.isArith(t.args[0]));
   }
 
   /**
@@ -1655,7 +1687,7 @@ export class Session {
       return this.proveCore(name, thmName, core, fv, hints, { local, depth, rule });
     } catch (e) {
       // two rules that undo each other can exhaust the JS stack before the depth limit of simp1
-      if (e instanceof RangeError) fail('rewriting ran too deep (looping rewrite rules?)');
+      if (e instanceof RangeError) { if (process.env.CANON_DEBUG) console.error('[range]', e.stack.split('\n').slice(0, 40).join('\n')); fail('rewriting ran too deep (looping rewrite rules?)'); }
       throw e;
     }
   }
@@ -1694,7 +1726,13 @@ export class Session {
   }
 
   proveCore1(name, thmName, c, goal, p, vm, fv, insts, steps, hints, { local, depth, rule }) {
-    const p1 = insts.reduceRight((acc, ip) => c.app('IMPLIES', ip.concl.args[0], acc), p);
+    // the instances go inside the goal's own hypotheses, so that their
+    // conditions are decided knowing those: (IMPLIES h (IMPLIES inst c))
+    const hs = [];
+    let C = p;
+    while (insts.length && this.tname(C) === 'IMPLIES') { hs.push(C.args[0]); C = C.args[1]; }
+    const inner = insts.reduceRight((acc, ip) => c.app('IMPLIES', ip.concl.args[0], acc), C);
+    const p1 = hs.reduceRight((acc, h) => c.app('IMPLIES', h, acc), inner);
     // 1. try simplification alone
     let pf = this.proveBySimp(new Context(this, c.app('tru')), p1, steps);
     if (pf) pf = this.use('trud', [pf]);
@@ -1706,9 +1744,13 @@ export class Session {
     }
     if (insts.length) {
       const T = c.app('tru');
-      let q = this.a1i(pf, T);
-      for (const ip of insts) q = this.use('IMPLIES_mp', [q, this.a1i(ip, T)]);
-      pf = this.use('trud', [q]);
+      const rebuild = (G, q, k) => {
+        if (k === hs.length) { for (const ip of insts) q = this.use('IMPLIES_mp', [q, this.a1i(ip, G)]); return q; }
+        const hh = c.app('holds', hs[k]);
+        const q2 = this.use('IMPLIES_mp', [this.use('anwl', [q], { b: hh }), this.use('anr', [], { a: G, b: hh })]);
+        return this.impIntro(G, hs[k], rebuild(c.app('an', G, hh), q2, k + 1));
+      };
+      pf = this.use('trud', [rebuild(T, this.a1i(pf, T), 0)]);
       steps.unshift(`using ${insts.length === 1 ? 'an instance' : `${insts.length} instances`} of earlier theorems`);
     }
     if (pf.concl !== goal) fail('internal: proved the wrong statement');
@@ -1716,12 +1758,13 @@ export class Session {
     if (!local) (this.thmOf ??= new Map()).set(name, { thm: thmName, fv: fv.map(mm0Name) });
     // (<= 0 (f v1 .. vn)) over distinct variables: a fact for linear arithmetic
     if (!local) {
-      const t = this.env.thms[this.env.thmId(thmName)].concl.args[0];
+      const th = this.env.thms[this.env.thmId(thmName)];
+      const t = th.concl.args[0];
       const tn = (x) => ('t' in x ? this.env.terms[x.t].name : null);
-      if (tn(t) === 'NOT' && tn(t.args[0]) === 'LT' && this.constStr(t.args[0].args[1]) === '0') {
+      if (tn(t) === 'NOT' && tn(t.args[0]) === 'LT' && tn(t.args[0].args[1]) === 'ZERO') {
         const call = t.args[0].args[0];
-        if ('t' in call && call.args.length && call.args.every((a) => a.k === 'v') && new Set(call.args).size === call.args.length)
-          (this.nonnegRules ??= new Map()).set(tn(call), { thm: thmName, vars: call.args.map((a) => a.name) });
+        if ('t' in call && call.args.length && call.args.every((a) => 'v' in a) && new Set(call.args.map((a) => a.v)).size === call.args.length)
+          (this.nonnegRules ??= new Map()).set(tn(call), { thm: thmName, vars: call.args.map((a) => th.varNames[a.v]) });
       }
     }
     // register as a (conditional) rewrite rule: (IMPLIES h1 (IMPLIES h2 .. (EQUAL l r)))
@@ -2086,8 +2129,9 @@ export class Session {
     const r = this.simp(cx, p);
     const to = r ? r.to : p;
     if (this.isT(to)) return r ? this.use('holds_eqT', [r.pf]) : this.a1i(this.use('holds_TRUE'), cx.G);
-    const f = this.knownHolds(cx, to);
+    const f = this.knownHolds(cx, to) ?? this.L.refute?.(this, cx, to);
     if (f) return r ? this.use('mpbird', [this.use('holdseqd', [r.pf]), f]) : f;
+    if (process.env.CANON_DEBUG) console.error("[leaf]", this.nq(to), "||", cx.facts.map((x) => this.nq(x.concl)).join(" ; ").slice(0, 600));
     this.lastStuck = to;
     return null;
   }

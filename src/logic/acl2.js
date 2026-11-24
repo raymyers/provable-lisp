@@ -9,7 +9,7 @@
 //   * measures are ACL2-COUNT (under <) or ordinals under E0-ORD-<.
 
 import { fail } from '../prover.js';
-import { linear, arithEqual, numProof, intProof, sumCancel } from './linear.js';
+import { linear, arithEqual, numProof, intProof, sumCancel, refuteCtx, samePoly } from './linear.js';
 
 // the types whose recognizers are pairwise disjoint (Axiom 14), with their boolean lemmas
 const TYPES = { CONSP: 'CONSP_bool', SYMBOLP: 'SYMBOLP_bool', STRINGP: 'STRINGP_bool', CHARACTERP: 'CHARACTERP_bool', ACL2_NUMBERP: 'ACL2_NUMBERP_bool' };
@@ -492,6 +492,9 @@ export const acl2 = {
   },
   numProof: () => null,
   /** `holds x` when the context says x has a type that does not contain NIL. */
+  /** `G -> holds p` when cx's arithmetic facts are contradictory; or null. */
+  refute(s, cx, p) { return refuteCtx(s, cx, p); },
+  samePoly(s, a, b) { return samePoly(s, a, b); },
   knownHolds(s, cx, t) {
     for (const R of ['CONSP', 'STRINGP', 'CHARACTERP', 'ACL2_NUMBERP', 'INTEGERP', 'RATIONALP', 'COMPLEX_RATIONALP']) {
       const f = cx.find(s.c.app('holds', s.c.app(R, t)));
