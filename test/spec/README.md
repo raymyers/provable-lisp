@@ -64,6 +64,10 @@ differently:
 - `canon ask '(eval e)'` prints just the value. `(test p)` prints
   `(pass p ...)` or a counterexample in the form `((x v) ...)`. `(plan p)`
   includes `(induct ...)` and a `(case pattern ...)` per case.
+- `(simp e)` prints `(simp NORMAL-FORM :rules (names...))`, `(plan p)`
+  prints `(plan p (induct call) (case pattern [:ih (...)] :goal g) ...)`,
+  and `(rules f)` prints `(rules f (defun f) (defprop name [:simp]) ...)`.
+- A stuck goal inside a proof prints `(goal NAME :hyps (...) :goal g)` for `?`.
 - `canon audit` prints `(audit FILE ...)`, containing `(survivor ...)`,
   `(vacuous NAME ...)`, `(independent NAME ...)`, `(uncovered NAME ...)` and
   `(unverified-io NAME ...)`. Audit finds the code in the same directory as

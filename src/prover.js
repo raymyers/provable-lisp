@@ -277,6 +277,25 @@ export class Session {
     return { app: name, args: args.map(ex) };
   }
 
+  /** Simplify an ACL2 term over the variables fv (strings): {text, used} with the names of the rules and definitions used. */
+  simplifyTerm(termS, fv, hypsS = []) {
+    termS = this.macroexpandAll(termS);
+    const c = (this.c = new Ctx(this.env, fv.map((v) => ({ name: mm0Name(v), sort: this.obj }))));
+    const vm = new Map(fv.map((v, i) => [v, c.vars[i]]));
+    const e = this.trans(this.expand(termS, new Set(fv)), vm);
+    let cx = new Context(this, c.app('tru'));
+    for (const h of hypsS) {
+      const he = this.trans(this.expand(this.macroexpandAll(h), new Set(fv)), vm);
+      cx = cx.extend(c.app('holds', he));
+    }
+    this.trace = new Set();
+    this.openBudget = 400;
+    try {
+      const r = this.simp(cx, e);
+      return { text: this.nq(r ? r.to : e).toLowerCase(), used: [...this.trace] };
+    } finally { this.trace = null; }
+  }
+
   /** An uninterpreted function (a term with no definition and no axioms), as for a generic proof. */
   defstub(name, formals) {
     if (this.fns.has(name) || this.L.builtin[name]) fail(`${name} is already defined`);
@@ -1213,6 +1232,7 @@ export class Session {
       // ordered rewriting: a permutative rule (such as commutativity) only
       // rewrites to a smaller term
       if (rule.perm && termCmp(to, e) >= 0) continue;
+      this.trace?.add(rule.name);
       return { to, pf: env.conv(this.c.app('im', G, this.c.app('eq', e, to)), this.use('holds_EQUAL', [p])) };
     }
     // 4. open non-recursive definitions
@@ -1220,6 +1240,7 @@ export class Session {
     // (a disabled definition still runs on constants, like ACL2's executable counterpart)
     const enabled = (f) => !this.disabled.has(f.name) || isGround(e);
     if (this.L.openable.has(name) || (fn?.kind === 'def' && enabled(fn))) {
+      if (fn) this.trace?.add(fn.name);
       const u = env.unfold(this.c, e);
       return { to: u, pf: this.a1i(env.conv(this.c.app('eq', e, u), this.use('eqid', [], { a: u })), G) };
     }
@@ -1246,6 +1267,7 @@ export class Session {
         if (!decided) return null;
       }
       if (this.openBudget !== undefined) this.openBudget--;
+      this.trace?.add(f.name);
       return { to: body, pf: this.a1i(eqn, G), opened: f.name };
     }
     return null;
@@ -1661,6 +1683,17 @@ export class Session {
         (this.expandSet ??= new Set()).add(e);
       }
     }
+    // :cases (t1 ..): each goal is split on each term (also in the cases of an induction)
+    const savedCases = [this.caseTermsAll, this.caseTermsCur];
+    const ch = hints.find((h) => Array.isArray(h) && h[0] === 'CASES');
+    this.caseTermsAll = ch ? (Array.isArray(ch[1]) ? ch[1] : []).map((t) => this.trans(this.expand(this.macroexpandAll(t), new Set(fv)), vm)) : null;
+    this.caseTermsCur = this.caseTermsAll;
+    try {
+      return this.proveCore1(name, thmName, c, goal, p, vm, fv, insts, steps, hints, { local, depth, rule });
+    } finally { [this.caseTermsAll, this.caseTermsCur] = savedCases; }
+  }
+
+  proveCore1(name, thmName, c, goal, p, vm, fv, insts, steps, hints, { local, depth, rule }) {
     const p1 = insts.reduceRight((acc, ip) => c.app('IMPLIES', ip.concl.args[0], acc), p);
     // 1. try simplification alone
     let pf = this.proveBySimp(new Context(this, c.app('tru')), p1, steps);
@@ -2034,6 +2067,21 @@ export class Session {
 
   /** Prove `G -> holds p` by simplification; returns null if p does not simplify to T. */
   proveBySimp(cx, p, steps) {
+    // a :cases hint: prove (IF t p p) instead, which the simplifier splits on t, and get p by IF_same
+    const terms = this.caseTermsCur;
+    if (terms?.length && this.env.hasThm('IF_same')) {
+      const c = this.c;
+      let q = p, eq = null;
+      for (const t of terms) {
+        const e = this.a1i(this.use('IF_same', [], { a: t, b: q }), cx.G);
+        q = c.app('IF', t, q, q);
+        eq = eq ? this.use('eqtrd', [e, eq]) : e;
+      }
+      this.caseTermsCur = null;
+      let pq;
+      try { pq = this.proveBySimp(cx, q, steps); } finally { this.caseTermsCur = terms; }
+      return pq && this.use('mpbird', [this.use('holdseqd', [this.use('eqcomd', [eq])]), pq]);
+    }
     this.openBudget = 400; // bound the number of openings of recursive functions
     const r = this.simp(cx, p);
     const to = r ? r.to : p;
@@ -2122,6 +2170,7 @@ export class Session {
       : c.app('holds', c.app(LG.lt, c.app(LG.count, t), c.app(LG.count, X)));
     const IH = c.app('al', Y, c.app('im', L(Y), F(Y)));
     const cx0 = new Context(this, IH, [{ concl: IH, pf: this.use('id', [], { a: IH }) }]);
+    if (this.caseTermsAll) this.caseTermsCur = this.caseTermsAll.map((t) => gens.reduce((q, g) => this.substEq(g.u, g.S, q).to, this.substEq(v, X, t).to));
     // the formals of fn, instantiated by the call (with v := X)
     const fm = new Map(fn.nqFormals.map((f, i) => [f, gens.find((g) => g.i === i)?.S ?? this.substEq(v, X, callE.args[i]).to]));
     const stuck = [];
@@ -2315,7 +2364,8 @@ function goalHints(h) {
       else if (k === 'IN-THEORY') out.push(['IN-THEORY', v]);
       else if (k === 'DO-NOT-INDUCT') { if (!isNil(v)) out.push(['DO-NOT-INDUCT']); }
       else if (k === 'EXPAND') out.push(['EXPAND', v]);
-      else fail(`unsupported hint :${k.toLowerCase()} (supported: :induct, :use, :in-theory, :expand, :do-not-induct)`);
+      else if (k === 'CASES') out.push(['CASES', v]);
+      else fail(`unsupported hint :${k.toLowerCase()} (supported: :induct, :use, :in-theory, :expand, :cases, :do-not-induct)`);
     }
   }
   return out;

@@ -11,6 +11,27 @@ can diverge from those. The verifier itself is still `../mm0-c`, compiled
 to WebAssembly by `build.sh`. The implementation language can change,
 but whatever replaces it must build to wasm and emit `.mmb` for `mm0-c`.
 
+`src/canon.js` and `src/canon/` implement the `canon` command on top of
+the inherited prover. The front end (reader, elaborator with type
+inference, templates, interfaces, evaluator, random testing, audit) is
+Canon's own; properties are proved by translating them to the ACL2-logic
+prover, and `--verdict` re-checks the resulting MM0 session with mm0-c:
+
+* values become untyped ACL2 objects: lists are conses, a datatype with
+  one constant and one other constructor is `nil` or its fields consed
+  together, other datatypes are tagged lists; Bool is `t`/`nil`;
+* each parameter's type becomes a recognizer hypothesis, such as
+  `(p-^list-^nat xs)`, and each def returning a datatype gets a proved
+  type theorem;
+* function and interface arguments are compiled to specialized
+  first-order functions; in a generic property, interface methods and
+  function parameters are uninterpreted functions (`defstub`: a def over a
+  fresh constant of sort `fun`, so no axioms are added);
+* proof steps become prover hints (`:induct`, `:use`, `:in-theory`,
+  `:cases`, `:do-not-induct`) or separate lemmas (`have`);
+* `(size x)` is `acl2-count` of the encoding, so every field is smaller
+  than the value that contains it.
+
 `test/spec/` has a feature test for each part of the Canon guide, run by
 `node test/spec.mjs` against the `canon` command (`src/canon.js`, a stub
 for now). `npm run spec` prints the checklist of what passes. See

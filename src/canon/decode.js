@@ -84,7 +84,15 @@ function wantOf(t) {
   return null;
 }
 
-const flat = (op, xs) => [op, ...xs.flatMap((y) => (Array.isArray(y) && y[0] === op ? y.slice(1) : [y]))];
+const flat = (op, xs) => {
+  const items = xs.flatMap((y) => (Array.isArray(y) && y[0] === op ? y.slice(1) : [y]));
+  // constants are folded and put first, as written in Canon: (+ 2 (ln t))
+  const nums = items.filter((y) => typeof y === 'bigint');
+  const rest = items.filter((y) => typeof y !== 'bigint');
+  if (nums.length <= 1) return [op, ...nums, ...rest];
+  const k = nums.reduce((a, b) => (op === '+' ? a + b : a * b));
+  return rest.length ? [op, k, ...rest] : k;
+};
 
 function quoted(v) {
   // a quoted list constant

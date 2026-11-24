@@ -283,6 +283,7 @@ export class Prover {
       return info;
     }
     if (d.ret && prune(d.ret).k === 'con' && prune(d.ret).name === 'Nat' && d.selfCalls.length) this.natType(info, formals, d);
+    else this.returnType(info, formals, d, vparams, tenv);
     return info;
   }
 
@@ -292,6 +293,20 @@ export class Prover {
     for (const [suffix, concl] of [['nat', ['integerp', call]], ['nonneg', ['<=', '0', call]]]) {
       try { this.run(['defthm', `${info.name}-${suffix}`, concl]); } catch (e) { if (!(e instanceof ProverError)) throw e; }
     }
+  }
+
+  /** A def returning a datatype: prove its result has the type, given its parameters' types (ACL2's type prescriptions). */
+  returnType(info, formals, d, vparams, tenv) {
+    const rt = prune(d.ret);
+    if (rt.k !== 'con' || ['Nat', 'Int', 'Bool', 'String', 'IO', 'Unit'].includes(rt.name)) return;
+    // type variables bound by templates (an impl's types) are erased
+    const hyp = this.typeHyp(rt, [info.name, ...formals]);
+    if (!hyp) return;
+    const hyps = vparams.map((p) => this.typeHyp(p.type, `v-${mangle(p.name)}`)).filter(Boolean);
+    const concl = hyps.length ? ['implies', hyps.length === 1 ? hyps[0] : ['and', ...hyps], hyp] : hyp;
+    const saved = this.session.noPush;
+    this.session.noPush = false;
+    try { this.run(['defthm', `${info.name}-type`, concl]); } catch (e) { if (!(e instanceof ProverError)) throw e; } finally { this.session.noPush = saved; }
   }
 
   /** An uninterpreted function for an interface method in a generic property. */

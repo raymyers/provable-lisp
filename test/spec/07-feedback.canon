@@ -3,7 +3,6 @@
 
 ;;;; case stuck-report-blocked
 ;; feature: stuck reports
-;; todo
 ;; The case of the guide's "Stuck reports" section.
 ;; $ canon check main.canon
 ;; expect: (stuck sorted-insert :code E021 ...)
@@ -26,7 +25,6 @@
 
 ;;;; case stuck-report-suggests-cases
 ;; feature: stuck reports
-;; todo
 ;; $ canon check main.canon
 ;; expect: (stuck sorted-insert ... :suggest (... (cases t) ...))
 (defun sorted ((O (Order T)) (xs (List T))) Bool
@@ -45,7 +43,6 @@
 
 ;;;; case stuck-report-suggests-fact
 ;; feature: stuck reports
-;; todo
 ;; After (cases t), both cases need (O.le h x), which follows from O.total.
 ;; $ canon check main.canon
 ;; expect: (stuck sorted-insert ... :suggest (... (O.le h x) ...))
@@ -133,7 +130,6 @@
 
 ;;;; case ask-simp-lists-rules
 ;; feature: queries
-;; todo
 ;; $ canon ask main.canon '(simp (ln (app (list 1) ys)))'
 ;; expect: (+ 1 (ln ys))
 ;; expect: app
@@ -178,7 +174,6 @@
 
 ;;;; case ask-plan
 ;; feature: queries
-;; todo
 ;; $ canon ask main.canon '(plan app-ln)'
 ;; expect: (induct ...)
 ;; expect: (case nil ...)
@@ -193,7 +188,6 @@
 
 ;;;; case ask-rules
 ;; feature: queries
-;; todo
 ;; $ canon ask main.canon '(rules ln)'
 ;; expect: app-ln
 ;; expect: ln-map2
@@ -218,7 +212,6 @@
 
 ;;;; case warn-unused-hint
 ;; feature: gate warnings
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven trivial ...)
 ;; expect: (warning trivial ... unneeded ...)

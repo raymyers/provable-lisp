@@ -10,13 +10,14 @@
 //   ?  todo           leave the goal open (? prints it)
 // Whatever goal is left is closed by auto: simplification, no induction.
 
-import { ProverError } from '../prover.js';
+import { ProverError, mm0Name } from '../prover.js';
 import { CanonError, show } from './reader.js';
 import { prune, subst, meta, NAT, unify } from './types.js';
 import { decodeTerm, decode } from './decode.js';
 import { Tester, TESTS } from './testing.js';
 import { freeTermVars } from './ask.js';
 import { mangle, Blocked, Scope } from './prover.js';
+import { walk } from './elaborate.js';
 
 export class ProofPlan {
   constructor(prover, prop, st, steps) {
@@ -27,6 +28,7 @@ export class ProofPlan {
     this.steps = steps;
     this.uses = new Set();
     this.lemmaCount = 0;
+    this.assume = [];
   }
 
   /** Canon types of the property's value parameters. */
@@ -45,7 +47,7 @@ export class ProofPlan {
   }
 
   run(thm, goal) {
-    const hints = { use: [], enable: [], induct: null, doNotInduct: true, cases: null, assume: [] };
+    const hints = { use: [], enable: [], induct: null, doNotInduct: true, caseTerms: [], assume: [] };
     try {
       const r = this.steps1(this.steps, hints, { binds: new Map(), tests: [] }, thm);
       if (r) return r;
@@ -81,7 +83,13 @@ export class ProofPlan {
           break;
         }
         case 'cases': {
-          hints.cases = { on: a[0], steps: a.slice(1) };
+          const [on, ...sub] = a;
+          const subj = this.subject(on, ctx);
+          hints.caseTerms.push(...subj.terms);
+          for (const c of sub) {
+            if (!Array.isArray(c) || c[0] !== 'case') throw new CanonError(this.prop.name, 'E020', `expected (case pattern step ...), got ${show(c)}`);
+            this.caseSteps(c, hints, ctx, thm, subj);
+          }
           break;
         }
         case 'have': {
@@ -176,7 +184,8 @@ export class ProofPlan {
     const sc = new Scope(P, [], scopeVals);
     const tenv = new Map([['$self', binding]]);
     const t = P.term(p.body, sc, { tenv, self: null });
-    hints.assume.push(t);
+    // an interface fact holds everywhere in a generic proof: assume it in every goal of the plan
+    if (!this.assume.some((x) => JSON.stringify(x) === JSON.stringify(t))) this.assume.push(t);
   }
 
   ih(args, hints, ctx) {
@@ -197,7 +206,12 @@ export class ProofPlan {
   inductTerm(hints) {
     const P = this.prover;
     const a = hints.inductArg;
-    if (a === undefined) return;
+    if (a === undefined) {
+      const body = this.prop.body.k === 'prim' && this.prop.body.op === 'implies' ? this.prop.body.args[1] : this.prop.body;
+      const on = defaultInduction(this.prog, body);
+      if (on) { hints.inductOn = on; hints.inductVar = on.var; }
+      return;
+    }
     if (typeof a === 'string') {
       const q = this.prop.params.find((p) => p.name === a);
       if (!q) throw new CanonError(this.prop.name, 'E020', `(induct ${a}): ${a} is not a parameter`);
@@ -220,18 +234,34 @@ export class ProofPlan {
   }
 
   /** (case pattern [:if guard] step ...) inside an induction. */
-  caseSteps(c, hints, ctx, thm) {
+  /** The subject of (cases e): its ACL2 term, type, and the terms to split on. */
+  subject(on, ctx) {
+    const P = this.prover;
+    let acl2, type;
+    if (typeof on === 'string' && ctx.binds.has(on)) ({ acl2, type } = ctx.binds.get(on));
+    else {
+      const r = this.canonTerm(on, ctx.binds);
+      acl2 = r.acl2; type = r.core.ty;
+    }
+    const t = prune(type);
+    if (t.k === 'con' && t.name === 'Bool') return { acl2, type: t, terms: [acl2] };
+    const D = t.k === 'con' ? this.prog.types.get(t.name) : null;
+    if (!D || D.opaque) throw new CanonError(this.prop.name, 'E020', `(cases ${show(on)}): only values of a datatype and Bool terms can be split`);
+    return { acl2, type: t, terms: D.ctors.slice(0, -1).map((c) => P.ctorTest(c.name, acl2)) };
+  }
+
+  caseSteps(c, hints, ctx, thm, subj = null) {
     if (!Array.isArray(c) || c[0] !== 'case') throw new CanonError(this.prop.name, 'E020', `expected (case pattern step ...), got ${show(c)}`);
     let [, pat, ...rest] = c;
     let guard = null;
     if (rest[0] === ':if') { guard = rest[1]; rest = rest.slice(2); }
-    const on = hints.inductOn;
+    const on = subj ? { acl2: subj.acl2, type: subj.type } : hints.inductOn && { acl2: `v-${mangle(hints.inductOn.var)}`, type: hints.inductOn.type };
     if (!on) throw new CanonError(this.prop.name, 'E020', '(case ...) needs an induction on a variable or a call that matches on one');
     const binds = new Map(ctx.binds);
     const tests = [...ctx.tests];
     const subterms = new Set(ctx.subterms ?? []);
-    const x = `v-${mangle(on.var)}`;
-    const tests1 = this.patBind(pat, x, on.type, binds, subterms);
+    const x = on.acl2;
+    const tests1 = (pat === 'true' || pat === 'false') ? [pat === 'true' ? x : ['not', x]] : this.patBind(pat, x, on.type, binds, subterms);
     tests.push(...tests1);
     if (guard !== null) tests.push(this.canonTerm(guard, binds).acl2);
     const ctx2 = { binds, tests, subterms };
@@ -266,7 +296,7 @@ export class ProofPlan {
     const name = `${thm}$have${++this.lemmaCount}`;
     const hyps = [...ctx.tests, ...this.st.hyps];
     const goal = hyps.length ? ['implies', hyps.length === 1 ? hyps[0] : ['and', ...hyps], acl2] : acl2;
-    const h2 = { use: [], enable: [...hints.enable], induct: null, doNotInduct: true, cases: null, assume: [...(hints.assume ?? [])] };
+    const h2 = { use: [], enable: [...hints.enable], induct: null, doNotInduct: true, caseTerms: [], assume: [...(hints.assume ?? [])] };
     const r = this.steps1(sub, h2, ctx, name);
     if (r) throw new OpenProof(r);
     const res = this.prove(name, goal, h2, { lemma: true });
@@ -274,70 +304,35 @@ export class ProofPlan {
     hints.use.push([':instance', name, ...this.st.formals.map((f) => [f, f])]);
   }
 
-  /** (cases e): one lemma per case, then the goal from them. */
-  casesLemmas(thm, goal, hints) {
-    const P = this.prover;
-    const { on, steps } = hints.cases;
-    let splits;
-    if (typeof on === 'string' && this.prop.params.some((q) => q.name === on)) {
-      const q = this.prop.params.find((p) => p.name === on);
-      const t = prune(q.type);
-      if (t.k === 'con' && t.name === 'Bool') splits = [{ pat: 'true', test: `v-${mangle(on)}` }, { pat: 'false', test: ['not', `v-${mangle(on)}`] }];
-      else {
-        const D = this.prog.types.get(t.name);
-        if (!D || D.opaque) throw new CanonError(this.prop.name, 'E020', `(cases ${on}): ${on} is not of a datatype or Bool`);
-        splits = D.ctors.map((c) => ({ pat: c.fields.length ? [c.name, ...c.fields.map((f, k) => `$${on}${k}`)] : c.name, test: P.ctorTest(c.name, `v-${mangle(on)}`), ctor: c }));
-      }
-    } else {
-      const { core, acl2 } = this.canonTerm(on);
-      if (prune(core.ty).name !== 'Bool') throw new CanonError(this.prop.name, 'E020', `(cases ${show(on)}): only variables of a datatype and Bool terms can be split`);
-      splits = [{ pat: 'true', test: acl2 }, { pat: 'false', test: ['not', acl2] }];
-    }
-    const uses = [];
-    splits.forEach((sp, k) => {
-      const name = `${thm}$case${k + 1}`;
-      const extra = steps.filter((s) => Array.isArray(s) && s[0] === 'case' && sameCase(s[1], sp.pat, this.prog));
-      const ctx = { binds: new Map(), tests: [sp.test] };
-      if (sp.ctor && extra.length) {
-        const pat = extra[0][1];
-        this.patBind(pat, `v-${mangle(on)}`, this.prop.params.find((p) => p.name === on).type, ctx.binds, new Set());
-      }
-      const h2 = { use: [...hints.use], enable: [...hints.enable], induct: null, doNotInduct: true, cases: null, assume: [...(hints.assume ?? [])] };
-      for (const s of extra) { const r = this.steps1(s.slice(2).filter((x) => x !== ':if'), h2, ctx, name); if (r) throw new OpenProof(r); }
-      const hyps = [sp.test, ...this.st.hyps];
-      const g = ['implies', hyps.length === 1 ? hyps[0] : ['and', ...hyps], this.st.body];
-      const res = this.prove(name, g, h2, { lemma: true });
-      if (res.status !== 'proven') throw new OpenProof(res, k);
-      uses.push([':instance', name, ...this.st.formals.map((f) => [f, f])]);
-    });
-    return uses;
-  }
-
   /** Run the prover on `goal` with the hints; the result status. */
   prove(thm, goal, hints, { lemma = false } = {}) {
     const P = this.prover;
-    if (hints.cases && !lemma) {
-      try { hints.use.push(...this.casesLemmas(thm, goal, hints)); } catch (e) {
-        if (e instanceof OpenProof) return e.result;
-        throw e;
-      }
-      hints.cases = null;
-    }
-    if (hints.assume?.length) goal = ['implies', hints.assume.length === 1 ? hints.assume[0] : ['and', ...hints.assume], goal];
+    if (this.assume.length) goal = ['implies', this.assume.length === 1 ? this.assume[0] : ['and', ...this.assume], goal];
     const h = [];
     if (hints.induct && hints.inductTermAcl2) h.push(':induct', hints.inductTermAcl2);
     if (hints.doNotInduct) h.push(':do-not-induct', 't');
     if (hints.use.length) h.push(':use', hints.use);
+    if (hints.caseTerms?.length) h.push(':cases', hints.caseTerms);
     if (hints.enable.length) h.push(':in-theory', ['enable', ...hints.enable]);
     P.theoryFor(this.prop);
     P.session.disabled.delete(thm.toUpperCase());
-    const ev = ['defthm', thm, goal, ...(h.length ? [':hints', [[{ str: 'Goal' }, ...h]]] : [])];
+    const ev = ['defthm', thm, goal, ...(lemma ? [':rule-classes', 'nil'] : []), ...(h.length ? [':hints', [[{ str: 'Goal' }, ...h]]] : [])];
     P.session.lastFailure = null;
+    P.session.trace = new Set();
     try {
       P.run(ev);
     } catch (e) {
       if (!(e instanceof ProverError)) throw e;
       return this.stuck(e, hints, lemma);
+    } finally {
+      this.traced = P.session.trace;
+      P.session.trace = null;
+    }
+    // a rule given as a hint that the proof never used
+    if (!lemma) for (const t of hints.enable) {
+      if (this.traced.has(t.toUpperCase())) continue;
+      const name = [...P.thmOf].find(([, i]) => i.thm === t)?.[0] ?? t;
+      P.warnings.push(['warning', this.prop.name, ':code', 'W001', { str: `the hint ${name} was not used` }, ':unused', name]);
     }
     return { status: 'proven', uses: [...this.uses].filter((u) => u !== this.prop.name) };
   }
@@ -374,7 +369,7 @@ export class ProofPlan {
     const d = on.def;
     const cl = d.body?.k === 'match' ? d.body.clauses.find((c) => c.pat.k === 'pctor' && c.pat.args.length) : null;
     if (!cl) return m;
-    const x = `V-${mangle(on.var)}`.toUpperCase();
+    const x = mm0Name(`V-${mangle(on.var)}`.toUpperCase());
     const go = (p, path) => {
       if (p.k === 'pvar') m.set(path, p.name);
       if (p.k === 'pctor') p.args.forEach((q, k) => go(q, showField(this.prover, p.name, k, path)));
@@ -476,6 +471,22 @@ function showField(P, cname, k, path) {
   const f = P.field(cname, k, path);
   const sh = (x) => (Array.isArray(x) ? `(${x.map(sh).join(' ')})` : String(x).toUpperCase());
   return sh(f);
+}
+
+/** For (induct) with no argument: the first call in the conclusion of a recursive def matching on a variable. */
+function defaultInduction(prog, body) {
+  let found = null;
+  walk(body, (n) => {
+    if (found || n.k !== 'call') return;
+    const d = prog.defs.get(n.name);
+    if (!d?.selfCalls?.length) return;
+    const sv = scrutParam(d);
+    if (sv === null) return;
+    const vals = d.params.filter((p) => p.type.k !== 'fn' && p.type.k !== 'iface');
+    const arg = n.args[vals.findIndex((p) => p.name === sv)];
+    if (arg?.k === 'var') found = { var: arg.name, type: arg.ty, def: d };
+  });
+  return found;
 }
 
 function sameCase(pat, want, prog) {
