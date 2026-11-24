@@ -1,0 +1,141 @@
+; Checking the Spec: canon audit's five checks.
+
+;;;; case audit-mutation-survivor
+;; feature: audit/mutation
+;; todo
+;; The guide's example: with only isort-sorted, a sort returning nil survives.
+;; $ canon audit SPEC.canon
+;; expect: (survivor isort :code A003 ... :passes (isort-sorted))
+;; expect: (survivor isort ... :mutant (replace-branch (cons h t) nil) ...)
+;;; file SPEC.canon
+(declare isort ((O (Order T)) (xs (List T))) (List T))
+
+(defun sorted ((O (Order T)) (xs (List T))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
+    (_ true)))
+
+(defprop isort-sorted ((O (Order T)) (xs (List T)))
+  (sorted O (isort O xs)))
+;;; file sort.canon
+(import "SPEC.canon")
+
+(defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
+  (match xs
+    (nil (list x))
+    ((cons h t) (if (O.le x h) (cons x xs) (cons h (insert O x t))))))
+
+(defun isort ((O (Order T)) (xs (List T))) (List T)
+  (match xs
+    (nil nil)
+    ((cons h t) (insert O h (isort O t)))))
+
+;;;; case audit-no-survivor
+;; feature: audit/mutation
+;; todo
+;; With isort-count as well, the nil mutant is killed.
+;; $ canon audit SPEC.canon
+;; expect-not: (survivor isort ... :mutant (replace-branch (cons h t) nil) ...)
+;; expect: (audit SPEC.canon ...)
+;;; file SPEC.canon
+(declare isort ((O (Order T)) (xs (List T))) (List T))
+
+(defun sorted ((O (Order T)) (xs (List T))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
+    (_ true)))
+
+(defun count ((x T) (xs (List T))) Nat
+  (match xs
+    (nil 0)
+    ((cons h t) (+ (if (= h x) 1 0) (count x t)))))
+
+(defprop isort-sorted ((O (Order T)) (xs (List T)))
+  (sorted O (isort O xs)))
+
+(defprop isort-count ((O (Order T)) (x T) (xs (List T)))
+  (= (count x (isort O xs)) (count x xs)))
+;;; file sort.canon
+(import "SPEC.canon")
+
+(defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
+  (match xs
+    (nil (list x))
+    ((cons h t) (if (O.le x h) (cons x xs) (cons h (insert O x t))))))
+
+(defun isort ((O (Order T)) (xs (List T))) (List T)
+  (match xs
+    (nil nil)
+    ((cons h t) (insert O h (isort O t)))))
+
+;;;; case audit-vacuity
+;; feature: audit/vacuity
+;; todo
+;; $ canon audit SPEC.canon
+;; expect: (vacuous never ...)
+;;; file SPEC.canon
+(declare double ((x Nat)) Nat)
+
+(defprop never ((x Nat))
+  (implies (and (< x 3) (> x 5)) (= (double x) 0)))
+;;; file code.canon
+(import "SPEC.canon")
+(defun double ((x Nat)) Nat (+ x x))
+
+;;;; case audit-vacuity-no-witness
+;; feature: audit/vacuity
+;; todo
+;; $ canon audit SPEC.canon
+;; expect: (vacuous le-self ...)
+;;; file SPEC.canon
+(definterface (Pre T)
+  (le ((a T) (b T)) Bool)
+  (defprop refl ((a T)) (le a a)))
+
+(defprop le-self ((O (Pre T)) (a T)) (O.le a a))
+
+;;;; case audit-independence
+;; feature: audit/independence
+;; todo
+;; double-eq holds whatever double does.
+;; $ canon audit SPEC.canon
+;; expect: (independent double-eq ...)
+;;; file SPEC.canon
+(declare double ((x Nat)) Nat)
+
+(defprop double-eq ((x Nat)) (= (double x) (double x)))
+(defprop double-def ((x Nat)) (= (double x) (+ x x)))
+;;; file code.canon
+(import "SPEC.canon")
+(defun double ((x Nat)) Nat (+ x x))
+
+;;;; case audit-coverage
+;; feature: audit/coverage
+;; todo
+;; helper is reachable from main, and no property mentions it.
+;; $ canon audit SPEC.canon
+;; expect: (uncovered helper ...)
+;; expect-not: (uncovered double ...)
+;;; file SPEC.canon
+(declare double ((x Nat)) Nat)
+(defprop double-def ((x Nat)) (= (double x) (+ x x)))
+;;; file code.canon
+(import "SPEC.canon")
+(defun double ((x Nat)) Nat (+ x x))
+(defun helper ((x Nat)) Nat (+ x 1))
+(defun main () (IO Unit)
+  (print (helper (double 2))))
+
+;;;; case audit-unverified-io
+;; feature: audit/IO
+;; todo
+;; $ canon audit SPEC.canon
+;; expect: (unverified-io main ...)
+;;; file SPEC.canon
+(declare double ((x Nat)) Nat)
+(defprop double-def ((x Nat)) (= (double x) (+ x x)))
+;;; file code.canon
+(import "SPEC.canon")
+(defun double ((x Nat)) Nat (+ x x))
+(defun main () (IO Unit)
+  (print (double 2)))

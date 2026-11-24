@@ -1,0 +1,186 @@
+; Terms and Definitions: deftype, defun, match, templates, Maybe,
+; arithmetic conventions, size.
+
+;;;; case deftype-defun-eval
+;; feature: deftype/defun
+;; todo
+;; $ canon ask main.canon '(eval (nodes (node (node leaf 1 leaf) 2 leaf)))'
+;; output: 2
+(deftype (Tree A)
+  leaf
+  (node (left (Tree A)) (val A) (right (Tree A))))
+
+(defun nodes ((t (Tree A))) Nat
+  (match t
+    (leaf 0)
+    ((node l _ r) (+ 1 (nodes l) (nodes r)))))
+
+;;;; case lists-print-as-list
+;; feature: printing
+;; todo
+;; $ canon ask main.canon '(eval (cons 1 (cons 2 nil)))'
+;; output: (list 1 2)
+
+;;;; case template-lambda-capture
+;; feature: templates
+;; todo
+;; $ canon ask main.canon '(eval (shift 3 (list 1 2)))'
+;; output: (list 4 5)
+(defun my-map ((f (-> A B)) (xs (List A))) (List B)
+  (match xs
+    (nil nil)
+    ((cons h t) (cons (f h) (my-map f t)))))
+
+(defun shift ((k Nat) (xs (List Nat))) (List Nat)
+  (my-map (fn (x) (+ x k)) xs))
+
+;;;; case template-def-name
+;; feature: templates
+;; todo
+;; $ canon ask main.canon '(eval (my-map inc (list 1 2)))'
+;; output: (list 2 3)
+(defun inc ((x Nat)) Nat (+ x 1))
+
+(defun my-map ((f (-> A B)) (xs (List A))) (List B)
+  (match xs
+    (nil nil)
+    ((cons h t) (cons (f h) (my-map f t)))))
+
+;;;; case template-recursion-new-function-rejected
+;; feature: templates
+;; todo
+;; $ canon check main.canon
+;; expect: (error grow ...)
+(defun grow ((f (-> Nat Nat)) (xs (List Nat))) (List Nat)
+  (match xs
+    (nil nil)
+    ((cons h t) (cons (f h) (grow (fn (x) (f (f x))) t)))))
+
+;;;; case template-recursion-closed-argument-allowed
+;; feature: templates
+;; todo
+;; $ canon check main.canon
+;; expect: (gate main.canon ... SPEC-PROVEN)
+;; expect-not: (error ...)
+(defun swap-in ((f (-> Nat Nat)) (xs (List Nat))) (List Nat)
+  (match xs
+    (nil nil)
+    ((cons h t) (cons (f h) (swap-in (fn (x) (+ x 1)) t)))))
+
+;;;; case nested-patterns-and-wildcard
+;; feature: match
+;; todo
+;; $ canon ask main.canon '(eval (pairs-ok (list 1 2 2 5)))'
+;; output: true
+(defun pairs-ok ((xs (List Nat))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (<= a b) (pairs-ok (cons b t))))
+    (_ true)))
+
+;;;; case match-must-be-exhaustive
+;; feature: match
+;; todo
+;; $ canon check main.canon
+;; expect: (error head ...)
+(defun head ((xs (List Nat))) Nat
+  (match xs
+    ((cons h _) h)))
+
+;;;; case if-let-list-bool
+;; feature: forms
+;; todo
+;; $ canon ask main.canon '(eval (let ((x 1) (y 2)) (if (< x y) (list x y) nil)))'
+;; output: (list 1 2)
+
+;;;; case bool-values
+;; feature: forms
+;; todo
+;; $ canon ask main.canon '(eval (and true (not false)))'
+;; output: true
+
+;;;; case uninhabited-type-rejected
+;; feature: deftype
+;; todo
+;; $ canon check main.canon
+;; expect: (error Void ...)
+(deftype Void (loop (v Void)))
+
+;;;; case size-field-smaller
+;; feature: size
+;; todo
+;; $ canon check main.canon
+;; expect: (proven size-left ...)
+(deftype (Tree A)
+  leaf
+  (node (left (Tree A)) (val A) (right (Tree A))))
+
+(defprop size-left ((l (Tree Nat)) (v Nat) (r (Tree Nat)))
+  (< (size l) (size (node l v r))))
+(defproof size-left)
+
+;;;; case size-through-list-field
+;; feature: size
+;; todo
+;; $ canon check main.canon
+;; expect: (proven member-smaller ...)
+(deftype Sexp (atom (n Nat)) (seq (items (List Sexp))))
+
+(defun mem ((x Sexp) (xs (List Sexp))) Bool
+  (match xs
+    (nil false)
+    ((cons h t) (or (= x h) (mem x t)))))
+
+(defprop member-smaller ((x Sexp) (items (List Sexp)))
+  (implies (mem x items) (< (size x) (size (seq items)))))
+(defproof member-smaller (induct items))
+
+;;;; case structural-equality
+;; feature: equality
+;; todo
+;; $ canon ask main.canon '(eval (= (node leaf (list 1) leaf) (node leaf (list 1) leaf)))'
+;; output: true
+(deftype (Tree A)
+  leaf
+  (node (left (Tree A)) (val A) (right (Tree A))))
+
+;;;; case maybe-default
+;; feature: Maybe
+;; todo
+;; $ canon ask main.canon '(eval (list (?? (some 3) 0) (?? none 7)))'
+;; output: (list 3 7)
+
+;;;; case nat-subtraction-truncates
+;; feature: arithmetic
+;; todo
+;; $ canon ask main.canon '(eval (- 2 5))'
+;; output: 0
+
+;;;; case divide-by-zero
+;; feature: arithmetic
+;; todo
+;; $ canon ask main.canon '(eval (list (/ 7 0) (% 7 0) (/ 7 2) (% 7 2)))'
+;; output: (list 0 7 3 1)
+
+;;;; case arithmetic-conventions-in-logic
+;; feature: arithmetic
+;; todo
+;; $ canon check main.canon
+;; expect: (gate main.canon ... (proven conventions ...) ... SPEC-PROVEN)
+(defprop conventions ((x Nat))
+  (and (= (- 2 5) 0) (= (/ x 0) 0) (= (% x 0) x)))
+(defproof conventions)
+
+;;;; case definitions-before-use
+;; feature: defun
+;; todo
+;; $ canon check main.canon
+;; expect: (error early ...)
+(defun early ((x Nat)) Nat (late x))
+(defun late ((x Nat)) Nat x)
+
+;;;; case parameter-types-required
+;; feature: defun
+;; todo
+;; $ canon check main.canon
+;; expect: (error untyped ...)
+(defun untyped (x) Nat x)

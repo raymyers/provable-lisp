@@ -1,0 +1,110 @@
+; Termination: structural and lexicographic orderings, measures, open
+; obligations, unadmitted defs, nested recursion, IO defs.
+
+;;;; case structural-recursion-admitted
+;; feature: termination
+;; todo
+;; $ canon check main.canon
+;; expect: (gate main.canon ... (proven len2-cons ...) ... SPEC-PROVEN)
+(defun len2 ((xs (List Nat))) Nat
+  (match xs
+    (nil 0)
+    ((cons _ t) (+ 1 (len2 t)))))
+
+(defprop len2-cons ((x Nat) (xs (List Nat)))
+  (= (len2 (cons x xs)) (+ 1 (len2 xs))))
+(defproof len2-cons)
+
+;;;; case lexicographic-ordering-found
+;; feature: termination
+;; todo
+;; The first call shrinks xs (ys grows), the second shrinks ys (xs is the
+;; same), so only the ordering (xs ys) works, which is not the parameter order.
+;; $ canon check main.canon
+;; expect: (gate main.canon ... SPEC-PROVEN)
+;; expect-not: (open ...)
+(defun lex ((ys (List Nat)) (xs (List Nat))) Nat
+  (match xs
+    (nil 0)
+    ((cons _ xt)
+     (match ys
+       (nil (lex (list 1 2 3) xt))
+       ((cons _ yt) (+ 1 (lex yt xs)))))))
+
+;;;; case measure-obligation-proven
+;; feature: measure
+;; todo
+;; $ canon check main.canon
+;; expect: (proven range.measure.1 ...)
+;; expect: (gate main.canon ... SPEC-PROVEN)
+(defun range ((lo Nat) (hi Nat)) (List Nat)
+  :measure (- hi lo)
+  (if (>= lo hi) nil (cons lo (range (+ lo 1) hi))))
+
+;;;; case measure-obligation-open
+;; feature: measure
+;; todo
+;; True, but auto treats (* x y) as opaque, so it cannot prove the decrease.
+;; $ canon check main.canon
+;; expect: (open range.measure.1 :code E030 ...)
+;; expect: (gate main.canon ... SPEC-OPEN)
+(defun range ((lo Nat) (hi Nat)) (List Nat)
+  :measure (* (- hi lo) (- hi lo))
+  (if (>= lo hi) nil (cons lo (range (+ lo 1) hi))))
+
+;;;; case blocked-on-unadmitted-def
+;; feature: admission
+;; todo
+;; $ canon check main.canon
+;; expect: (blocked range-len :waits-on (range.measure.1) ...)
+;; expect-not: (proven range-len ...)
+(defun range ((lo Nat) (hi Nat)) (List Nat)
+  :measure (* (- hi lo) (- hi lo))
+  (if (>= lo hi) nil (cons lo (range (+ lo 1) hi))))
+
+(defprop range-len ((lo Nat) (hi Nat))
+  (= (len (range lo hi)) (- hi lo)))
+(defproof range-len (induct (range lo hi)))
+
+;;;; case unadmitted-def-still-runs
+;; feature: admission
+;; todo
+;; $ canon ask main.canon '(eval (range 1 4))'
+;; output: (list 1 2 3)
+(defun range ((lo Nat) (hi Nat)) (List Nat)
+  :measure (* (- hi lo) (- hi lo))
+  (if (>= lo hi) nil (cons lo (range (+ lo 1) hi))))
+
+;;;; case non-terminating-def-gives-no-equation
+;; feature: admission
+;; todo
+;; $ canon check main.canon
+;; expect: (open bad.measure.1 ...)
+;; expect: (blocked bad-eq ...)
+;; expect-not: (proven bad-eq ...)
+;; expect-not: (proven absurd ...)
+(defun bad ((n Nat)) Nat :measure n (+ 1 (bad n)))
+
+(defprop bad-eq ((n Nat)) (= (bad n) (+ 1 (bad n))))
+(defproof bad-eq)
+
+(defprop absurd () false)
+(defproof absurd (use (bad-eq 0)))
+
+;;;; case nested-recursion-rejected
+;; feature: termination
+;; todo
+;; $ canon check main.canon
+;; expect: (error g ...)
+(defun g ((n Nat)) Nat
+  :measure n
+  (if (= n 0) 0 (g (g (- n 1)))))
+
+;;;; case io-defs-may-loop
+;; feature: IO
+;; todo
+;; $ canon check main.canon
+;; expect: (gate main.canon ... SPEC-PROVEN)
+;; expect-not: (open ...)
+(defun forever () (IO Unit)
+  (forever))

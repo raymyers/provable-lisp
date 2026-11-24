@@ -1,0 +1,174 @@
+; Project and Gate: SPEC / code / PROOF files, declare, gate statuses,
+; circularity, axioms, IO in properties, --verdict and certificates.
+
+;;;; case spec-checks-before-code-exists
+;; feature: project
+;; todo
+;; $ canon check SPEC.canon
+;; expect: (open double-def ...)
+;; expect: (gate SPEC.canon ... SPEC-OPEN)
+;; expect-not: (error ...)
+;;; file SPEC.canon
+(declare double ((x Nat)) Nat)
+(defprop double-def ((x Nat)) (= (double x) (+ x x)))
+
+;;;; case declared-signature-must-match
+;; feature: project
+;; todo
+;; $ canon check code.canon
+;; expect: (error double ...)
+;;; file SPEC.canon
+(declare double ((x Nat)) Nat)
+;;; file code.canon
+(import "SPEC.canon")
+(defun double ((x Int)) Int (+ x x))
+
+;;;; case code-may-not-redefine-spec-type
+;; feature: project
+;; todo
+;; $ canon check code.canon
+;; expect: (error Color ...)
+;;; file SPEC.canon
+(deftype Color red green)
+;;; file code.canon
+(import "SPEC.canon")
+(deftype Color red green blue)
+
+;;;; case three-file-project-proven
+;; feature: project
+;; todo
+;; $ canon check PROOF.canon
+;; expect: (proven double-def ...)
+;; expect: (gate PROOF.canon ... SPEC-PROVEN)
+;;; file SPEC.canon
+(declare double ((x Nat)) Nat)
+(defprop double-def ((x Nat)) (= (double x) (+ x x)))
+;;; file code.canon
+(import "SPEC.canon")
+(defun double ((x Nat)) Nat (* 2 x))
+;;; file PROOF.canon
+(import "SPEC.canon")
+(import "code.canon")
+(defproof double-def)
+
+;;;; case undefined-declare-is-open
+;; feature: project
+;; todo
+;; $ canon check PROOF.canon
+;; expect: (gate PROOF.canon ... SPEC-OPEN)
+;; expect-not: (proven double-def ...)
+;;; file SPEC.canon
+(declare double ((x Nat)) Nat)
+(defprop double-def ((x Nat)) (= (double x) (+ x x)))
+;;; file PROOF.canon
+(import "SPEC.canon")
+(defproof double-def)
+
+;;;; case gate-proven-lists-uses
+;; feature: gate
+;; todo
+;; $ canon check main.canon
+;; expect: (proven twice :uses (app-ln))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defprop app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+(defproof app-ln (induct))
+
+(defprop twice ((xs (List A)))
+  (= (ln (app xs xs)) (* 2 (ln xs))))
+(defproof twice (use (app-ln xs xs)))
+
+;;;; case gate-every-status
+;; feature: gate
+;; todo
+;; The guide's gate example, one item of each status.
+;; $ canon check main.canon
+;; expect: (gate main.canon ... (proven ok ...) ... SPEC-OPEN)
+;; expect: (open range.measure.1 :code E030 ...)
+;; expect: (blocked range-len :waits-on (range.measure.1) ...)
+;; expect: (false rev-app :counterexample ((xs (list 0)) (ys (list 1))))
+;; expect: (open no-proof ...)
+;; expect: (vacuous-risk le-self ...)
+(defun range ((lo Nat) (hi Nat)) (List Nat)
+  :measure (* (- hi lo) (- hi lo))
+  (if (>= lo hi) nil (cons lo (range (+ lo 1) hi))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rev t) (list h)))))
+(definterface (Pre T)
+  (le ((a T) (b T)) Bool)
+  (defprop refl ((a T)) (le a a)))
+
+(defprop ok ((x Nat)) (= (+ x 0) x))
+(defproof ok)
+
+(defprop range-len ((lo Nat) (hi Nat)) (= (ln (range lo hi)) (- hi lo)))
+(defproof range-len (induct (range lo hi)))
+
+(defprop rev-app ((xs (List Nat)) (ys (List Nat)))
+  (= (rev (app xs ys)) (app (rev xs) (rev ys))))
+(defproof rev-app (induct))
+
+(defprop no-proof ((x Nat)) (= x x))
+
+(defprop le-self ((O (Pre T)) (a T)) (O.le a a))
+(defproof le-self (use (O.refl a)))
+
+;;;; case circular-citation-rejected
+;; feature: gate
+;; todo
+;; $ canon check main.canon
+;; expect: (error ... (p q p) ...)
+;; expect-not: (proven p ...)
+(defprop p ((x Nat)) (= (+ x 0) x))
+(defprop q ((x Nat)) (= (+ 0 x) x))
+(defproof p (use (q x)))
+(defproof q (use (p x)))
+
+;;;; case no-axioms
+;; feature: gate
+;; todo
+;; $ canon check main.canon
+;; expect: (error anything ...)
+;; expect-not: (proven anything ...)
+(defaxiom anything ((x Nat)) (= x 0))
+
+;;;; case io-not-in-properties
+;; feature: IO
+;; todo
+;; $ canon check main.canon
+;; expect: (error prints ...)
+(defun main () (IO Unit) (print "hi"))
+(defprop prints () (= (main) (main)))
+
+;;;; case verdict
+;; feature: --verdict
+;; todo
+;; The second check is by the kernel; here that is mm0-c on the generated proof.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon ... (proven app-ln ...) ... SPEC-PROVEN)
+;; expect: (verdict main.canon ... SPEC-PROVEN)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defprop app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+(defproof app-ln (induct))
+
+;;;; case certificate-written
+;; feature: --verdict
+;; todo
+;; $ canon check main.canon --verdict -o PROOF.cert
+;; expect: (gate main.canon ... SPEC-PROVEN)
+;; creates: PROOF.cert
+(defprop ok ((x Nat)) (= (+ x 0) x))
+(defproof ok)

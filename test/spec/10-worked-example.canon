@@ -1,0 +1,134 @@
+; The guide's worked example: generic insertion sort, as written there.
+
+;;;; case isort-spec-proven
+;; feature: worked example
+;; todo
+;; $ canon check PROOF.canon
+;; expect: (proven isort-sorted :uses (sorted-insert))
+;; expect: (proven isort-count :uses (count-insert))
+;; expect: (proven sorted-insert ...)
+;; expect: (proven count-insert ...)
+;; expect: (gate PROOF.canon ... SPEC-PROVEN)
+;;; file SPEC.canon
+(declare isort ((O (Order T)) (xs (List T))) (List T))
+
+(defun sorted ((O (Order T)) (xs (List T))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
+    (_ true)))
+
+(defun count ((x T) (xs (List T))) Nat
+  (match xs
+    (nil 0)
+    ((cons h t) (+ (if (= h x) 1 0) (count x t)))))
+
+(defprop isort-sorted ((O (Order T)) (xs (List T)))
+  (sorted O (isort O xs)))
+
+(defprop isort-count ((O (Order T)) (x T) (xs (List T)))
+  (= (count x (isort O xs)) (count x xs)))
+;;; file sort.canon
+(import "SPEC.canon")
+
+(defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
+  (match xs
+    (nil (list x))
+    ((cons h t) (if (O.le x h) (cons x xs) (cons h (insert O x t))))))
+
+(defun isort ((O (Order T)) (xs (List T))) (List T)
+  (match xs
+    (nil nil)
+    ((cons h t) (insert O h (isort O t)))))
+;;; file PROOF.canon
+(import "SPEC.canon")
+(import "sort.canon")
+
+(defprop count-insert ((O (Order T)) (x T) (y T) (xs (List T)))
+  (= (count x (insert O y xs)) (count x (cons y xs))))
+(defproof count-insert (induct))
+
+(defprop sorted-insert ((O (Order T)) (x T) (xs (List T)))
+  (implies (sorted O xs) (sorted O (insert O x xs))))
+(defproof sorted-insert
+  (induct (insert O x xs)
+    (case (cons h t) :if (not (O.le x h))
+      (have (O.le h x) (use (O.total x h)))
+      (cases t))))
+
+(defproof isort-sorted (use sorted-insert) (induct))
+(defproof isort-count (use count-insert) (induct))
+
+;;;; case isort-at-natorder
+;; feature: worked example
+;; todo
+;; "Nothing mentions a concrete ordering, so (isort NatOrder xs) gets both
+;; properties for free."
+;; $ canon check NAT.canon
+;; expect: (proven nat-sorted ...)
+;; expect: (gate NAT.canon ... SPEC-PROVEN)
+;;; file SPEC.canon
+(declare isort ((O (Order T)) (xs (List T))) (List T))
+
+(defun sorted ((O (Order T)) (xs (List T))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
+    (_ true)))
+
+(defprop isort-sorted ((O (Order T)) (xs (List T)))
+  (sorted O (isort O xs)))
+;;; file sort.canon
+(import "SPEC.canon")
+
+(defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
+  (match xs
+    (nil (list x))
+    ((cons h t) (if (O.le x h) (cons x xs) (cons h (insert O x t))))))
+
+(defun isort ((O (Order T)) (xs (List T))) (List T)
+  (match xs
+    (nil nil)
+    ((cons h t) (insert O h (isort O t)))))
+;;; file PROOF.canon
+(import "SPEC.canon")
+(import "sort.canon")
+
+(defprop sorted-insert ((O (Order T)) (x T) (xs (List T)))
+  (implies (sorted O xs) (sorted O (insert O x xs))))
+(defproof sorted-insert
+  (induct (insert O x xs)
+    (case (cons h t) :if (not (O.le x h))
+      (have (O.le h x) (use (O.total x h)))
+      (cases t))))
+
+(defproof isort-sorted (use sorted-insert) (induct))
+;;; file NAT.canon
+(import "PROOF.canon")
+
+(defprop nat-sorted ((xs (List Nat)))
+  (sorted NatOrder (isort NatOrder xs)))
+(defproof nat-sorted (use (isort-sorted NatOrder xs)))
+
+;;;; case isort-runs
+;; feature: worked example
+;; todo
+;; $ canon run main.canon
+;; output: (list 1 2 3)
+;;; file SPEC.canon
+(declare isort ((O (Order T)) (xs (List T))) (List T))
+;;; file sort.canon
+(import "SPEC.canon")
+
+(defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
+  (match xs
+    (nil (list x))
+    ((cons h t) (if (O.le x h) (cons x xs) (cons h (insert O x t))))))
+
+(defun isort ((O (Order T)) (xs (List T))) (List T)
+  (match xs
+    (nil nil)
+    ((cons h t) (insert O h (isort O t)))))
+;;; file main.canon
+(import "sort.canon")
+
+(defun main () (IO Unit)
+  (print (isort NatOrder (list 3 1 2))))

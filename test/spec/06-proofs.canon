@@ -1,0 +1,330 @@
+; Proofs: the steps (use, induct, cases, case, have, auto, ?, todo), ih,
+; and what auto does by itself.
+
+;;;; case induct-one-line
+;; feature: induct
+;; todo
+;; $ canon check main.canon
+;; expect: (proven app-ln ...)
+;; expect: (gate main.canon ... SPEC-PROVEN)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defprop app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+(defproof app-ln (induct))
+
+;;;; case bare-defproof-does-not-induct
+;; feature: auto
+;; todo
+;; $ canon check main.canon
+;; expect: (stuck app-ln ...)
+;; expect: (open app-ln ...)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defprop app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+(defproof app-ln)
+
+;;;; case induct-on-variable
+;; feature: induct
+;; todo
+;; $ canon check main.canon
+;; expect: (proven app-nil-right ...)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+
+(defprop app-nil-right ((xs (List A)) (ys (List A)))
+  (implies (= ys nil) (= (app xs ys) xs)))
+(defproof app-nil-right (induct xs))
+
+;;;; case induct-following-a-call
+;; feature: induct
+;; todo
+;; $ canon check main.canon
+;; expect: (proven at-app ...)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun at ((xs (List Nat)) (i Nat)) Nat
+  (match xs (nil 0) ((cons h t) (if (= i 0) h (at t (- i 1))))))
+
+(defprop at-app ((xs (List Nat)) (ys (List Nat)) (i Nat))
+  (implies (< i (ln xs)) (= (at (app xs ys) i) (at xs i))))
+(defproof at-app (induct (at xs i)))
+
+;;;; case tree-induction-two-ihs
+;; feature: induct
+;; todo
+;; $ canon check main.canon
+;; expect: (proven mirror-mirror ...)
+(deftype (Tree A)
+  leaf
+  (node (left (Tree A)) (val A) (right (Tree A))))
+(defun mirror ((t (Tree A))) (Tree A)
+  (match t (leaf leaf) ((node l v r) (node (mirror r) v (mirror l)))))
+
+(defprop mirror-mirror ((t (Tree A))) (= (mirror (mirror t)) t))
+(defproof mirror-mirror (induct t))
+
+;;;; case cite-ih-explicitly
+;; feature: ih
+;; todo
+;; $ canon check main.canon
+;; expect: (proven mirror-mirror ...)
+(deftype (Tree A)
+  leaf
+  (node (left (Tree A)) (val A) (right (Tree A))))
+(defun mirror ((t (Tree A))) (Tree A)
+  (match t (leaf leaf) ((node l v r) (node (mirror r) v (mirror l)))))
+
+(defprop mirror-mirror ((t (Tree A))) (= (mirror (mirror t)) t))
+(defproof mirror-mirror
+  (induct t
+    (case (node l v r) (use (ih l)) (use (ih r)))))
+
+;;;; case ih-with-changed-accumulator
+;; feature: ih
+;; todo
+;; $ canon check main.canon
+;; expect: (proven sum-acc-sum ...)
+(defun sum ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons h t) (+ h (sum t)))))
+(defun sum-acc ((xs (List Nat)) (acc Nat)) Nat
+  (match xs (nil acc) ((cons h t) (sum-acc t (+ acc h)))))
+
+(defprop sum-acc-sum ((xs (List Nat)) (acc Nat))
+  (= (sum-acc xs acc) (+ acc (sum xs))))
+(defproof sum-acc-sum
+  (induct xs
+    (case (cons h t) (use (ih t (+ acc h))))))
+
+;;;; case ih-at-larger-argument-rejected
+;; feature: ih
+;; todo
+;; $ canon check main.canon
+;; expect: (error sum-acc-sum ...)
+;; expect-not: (proven sum-acc-sum ...)
+(defun sum ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons h t) (+ h (sum t)))))
+(defun sum-acc ((xs (List Nat)) (acc Nat)) Nat
+  (match xs (nil acc) ((cons h t) (sum-acc t (+ acc h)))))
+
+(defprop sum-acc-sum ((xs (List Nat)) (acc Nat))
+  (= (sum-acc xs acc) (+ acc (sum xs))))
+(defproof sum-acc-sum
+  (induct xs
+    (case (cons h t) (use (ih (cons h xs) acc)))))
+
+;;;; case cases-on-datatype
+;; feature: cases
+;; todo
+;; $ canon check main.canon
+;; expect: (proven ln-zero-nil ...)
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defprop ln-zero-nil ((xs (List A)))
+  (implies (= (ln xs) 0) (= xs nil)))
+(defproof ln-zero-nil (cases xs))
+
+;;;; case cases-on-bool
+;; feature: cases
+;; todo
+;; $ canon check main.canon
+;; expect: (proven pick-le ...)
+(defun pick ((b Bool) (x Nat) (y Nat)) Nat (if b x y))
+
+(defprop pick-le ((b Bool) (x Nat) (y Nat))
+  (<= (pick b x y) (+ x y)))
+(defproof pick-le (cases b))
+
+;;;; case have-step
+;; feature: have
+;; todo
+;; $ canon check main.canon
+;; expect: (proven ln-app-3 ...)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defprop ln-app-3 ((xs (List A)) (ys (List A)) (zs (List A)))
+  (= (ln (app (app xs ys) zs)) (+ (ln xs) (ln ys) (ln zs))))
+(defproof ln-app-3
+  (have (= (ln (app xs ys)) (+ (ln xs) (ln ys))) (induct xs))
+  (have (= (ln (app (app xs ys) zs)) (+ (ln (app xs ys)) (ln zs))) (induct (app xs ys))))
+
+;;;; case use-instance-as-hypothesis
+;; feature: use
+;; todo
+;; $ canon check main.canon
+;; expect: (proven twice ...)
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+
+(defprop app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+(defproof app-ln (induct))
+
+(defprop twice ((xs (List A)))
+  (= (ln (app xs xs)) (* 2 (ln xs))))
+(defproof twice (use (app-ln xs xs)))
+
+;;;; case auto-step-with-hints
+;; feature: auto
+;; todo
+;; $ canon check main.canon
+;; expect: (proven twice ...)
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+
+(defprop app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+(defproof app-ln (induct))
+
+(defprop twice ((xs (List A)))
+  (= (ln (app xs xs)) (* 2 (ln xs))))
+(defproof twice (auto app-ln))
+
+;;;; case question-mark-leaves-open
+;; feature: ?
+;; todo
+;; $ canon check main.canon
+;; expect: (open app-ln ...)
+;; expect: (gate main.canon ... SPEC-OPEN)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defprop app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+(defproof app-ln (induct) ?)
+
+;;;; case todo-leaves-open
+;; feature: todo
+;; todo
+;; $ canon check main.canon
+;; expect: (open trivial ...)
+(defprop trivial ((x Nat)) (= x x))
+(defproof trivial todo)
+
+;;;; case auto-unfolds-constructor-calls-only
+;; feature: auto
+;; todo
+;; $ canon ask main.canon '(simp (ln (cons h (cons h2 t))))'
+;; expect: (+ 2 (ln t))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+;;;; case auto-constructor-facts
+;; feature: auto
+;; todo
+;; $ canon check main.canon
+;; expect: (proven cons-inj ...)
+;; expect: (proven cons-not-nil ...)
+(defprop cons-inj ((a Nat) (b (List Nat)) (c Nat) (d (List Nat)))
+  (implies (= (cons a b) (cons c d)) (and (= a c) (= b d))))
+(defproof cons-inj)
+
+(defprop cons-not-nil ((a Nat) (b (List Nat)))
+  (not (= (cons a b) nil)))
+(defproof cons-not-nil)
+
+;;;; case auto-linear-nat
+;; feature: arithmetic
+;; todo
+;; $ canon check main.canon
+;; expect: (proven lin ...)
+(defprop lin ((a Nat) (b Nat) (c Nat))
+  (implies (and (< a b) (< b c)) (< (+ a 1) c)))
+(defproof lin)
+
+;;;; case auto-linear-int
+;; feature: arithmetic
+;; todo
+;; $ canon check main.canon
+;; expect: (proven lin-int ...)
+(defprop lin-int ((x Int) (y Int))
+  (implies (< (+ x 2) y) (< (- x 1) y)))
+(defproof lin-int)
+
+;;;; case auto-nat-subtraction
+;; feature: arithmetic
+;; todo
+;; $ canon check main.canon
+;; expect: (proven sub-add ...)
+(defprop sub-add ((lo Nat) (hi Nat))
+  (implies (>= hi lo) (= (+ (- hi lo) lo) hi)))
+(defproof sub-add)
+
+;;;; case auto-multiplication-by-constant
+;; feature: arithmetic
+;; todo
+;; $ canon check main.canon
+;; expect: (proven double ...)
+(defprop double ((x Nat)) (= (* 2 x) (+ x x)))
+(defproof double)
+
+;;;; case auto-multiplication-opaque
+;; feature: arithmetic
+;; todo
+;; $ canon check main.canon
+;; expect: (stuck mul-ge ...)
+;; expect-not: (proven mul-ge ...)
+(defprop mul-ge ((x Nat) (y Nat))
+  (implies (> x 0) (>= (* x y) y)))
+(defproof mul-ge)
+
+;;;; case auto-splits-if-and-match
+;; feature: auto
+;; todo
+;; $ canon check main.canon
+;; expect: (proven split ...)
+(defprop split ((b Bool) (xs (List Nat)))
+  (<= (+ (if b 1 2) (match xs (nil 0) ((cons _ _) 1))) 3))
+(defproof split)
+
+;;;; case auto-permutative-rule-terminates
+;; feature: auto
+;; todo
+;; $ canon check main.canon
+;; expect: (proven use-comm ...)
+(defun plus ((a Nat) (b Nat)) Nat (+ a b))
+
+(defprop plus-comm ((a Nat) (b Nat)) (= (plus a b) (plus b a)) :simp)
+(defproof plus-comm)
+
+(defprop use-comm ((x Nat) (y Nat) (z Nat))
+  (= (plus (plus x y) z) (plus z (plus y x))))
+(defproof use-comm)
+
+;;;; case auto-reports-loop
+;; feature: auto
+;; todo
+;; $ canon check main.canon
+;; expect: (stuck p ...)
+;; expect: :looped
+;; expect: f-g
+;; expect: g-f
+(defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (f t)))))
+(defun g ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (g t)))))
+
+(defprop f-g ((xs (List Nat))) (= (f xs) (g xs)) :simp)
+(defproof f-g todo)
+(defprop g-f ((xs (List Nat))) (= (g xs) (f xs)) :simp)
+(defproof g-f todo)
+
+(defprop p ((xs (List Nat))) (= (f xs) 0))
+(defproof p)

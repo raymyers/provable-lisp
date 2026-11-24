@@ -1,0 +1,234 @@
+; Feedback: stuck reports (:blocked, :near-misses, :counterexample,
+; :suggest), the queries of `canon ask`, codes and gate warnings.
+
+;;;; case stuck-report-blocked
+;; feature: stuck reports
+;; todo
+;; The case of the guide's "Stuck reports" section.
+;; $ canon check main.canon
+;; expect: (stuck sorted-insert :code E021 ...)
+;; expect: ((sorted O (cons h (insert O x t)))
+;;          :waits-on (insert O x t) :because (variable t))
+;; expect: (stuck sorted-insert ... :counterexample (none :tested 2000) ...)
+(defun sorted ((O (Order T)) (xs (List T))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
+    (_ true)))
+
+(defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
+  (match xs
+    (nil (list x))
+    ((cons h t) (if (O.le x h) (cons x xs) (cons h (insert O x t))))))
+
+(defprop sorted-insert ((O (Order T)) (x T) (xs (List T)))
+  (implies (sorted O xs) (sorted O (insert O x xs))))
+(defproof sorted-insert (induct (insert O x xs)))
+
+;;;; case stuck-report-suggests-cases
+;; feature: stuck reports
+;; todo
+;; $ canon check main.canon
+;; expect: (stuck sorted-insert ... :suggest (... (cases t) ...))
+(defun sorted ((O (Order T)) (xs (List T))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
+    (_ true)))
+
+(defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
+  (match xs
+    (nil (list x))
+    ((cons h t) (if (O.le x h) (cons x xs) (cons h (insert O x t))))))
+
+(defprop sorted-insert ((O (Order T)) (x T) (xs (List T)))
+  (implies (sorted O xs) (sorted O (insert O x xs))))
+(defproof sorted-insert (induct (insert O x xs)))
+
+;;;; case stuck-report-suggests-fact
+;; feature: stuck reports
+;; todo
+;; After (cases t), both cases need (O.le h x), which follows from O.total.
+;; $ canon check main.canon
+;; expect: (stuck sorted-insert ... :suggest (... (O.le h x) ...))
+(defun sorted ((O (Order T)) (xs (List T))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
+    (_ true)))
+
+(defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
+  (match xs
+    (nil (list x))
+    ((cons h t) (if (O.le x h) (cons x xs) (cons h (insert O x t))))))
+
+(defprop sorted-insert ((O (Order T)) (x T) (xs (List T)))
+  (implies (sorted O xs) (sorted O (insert O x xs))))
+(defproof sorted-insert
+  (induct (insert O x xs)
+    (case (cons h t) :if (not (O.le x h))
+      (cases t))))
+
+;;;; case stuck-report-suggests-lemma
+;; feature: stuck reports
+;; todo
+;; $ canon check main.canon
+;; expect: (stuck isort-sorted ... :suggest (... (lemma _ :tested 2000) ...))
+(defun sorted ((O (Order T)) (xs (List T))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
+    (_ true)))
+
+(defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
+  (match xs
+    (nil (list x))
+    ((cons h t) (if (O.le x h) (cons x xs) (cons h (insert O x t))))))
+
+(defun isort ((O (Order T)) (xs (List T))) (List T)
+  (match xs
+    (nil nil)
+    ((cons h t) (insert O h (isort O t)))))
+
+(defprop isort-sorted ((O (Order T)) (xs (List T)))
+  (sorted O (isort O xs)))
+(defproof isort-sorted (induct))
+
+;;;; case stuck-report-near-miss
+;; feature: stuck reports
+;; todo
+;; at-app matches (at (app xs ys) i), but its condition is not known.
+;; $ canon check main.canon
+;; expect: (stuck use-at-app ... :near-misses (... (at-app ... (< i (ln xs)) ...) ...) ...)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun at ((xs (List Nat)) (i Nat)) Nat
+  (match xs (nil 0) ((cons h t) (if (= i 0) h (at t (- i 1))))))
+
+(defprop at-app ((xs (List Nat)) (ys (List Nat)) (i Nat))
+  (implies (< i (ln xs)) (= (at (app xs ys) i) (at xs i)))
+  :simp)
+(defproof at-app (induct (at xs i)))
+
+(defprop use-at-app ((xs (List Nat)) (i Nat))
+  (= (at (app xs (list 7)) i) (at xs i)))
+(defproof use-at-app)
+
+;;;; case stuck-report-counterexample-found
+;; feature: stuck reports
+;; todo
+;; The property is false, so the stuck goal has a counterexample.
+;; $ canon check main.canon
+;; expect: (stuck ln-pos ... :counterexample ((xs nil)) ...)
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defprop ln-pos ((xs (List Nat))) (> (ln xs) 0))
+(defproof ln-pos (cases xs))
+
+;;;; case ask-eval
+;; feature: queries
+;; todo
+;; $ canon ask main.canon '(eval (ln (list 1 2 3)))'
+;; output: 3
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+;;;; case ask-simp-lists-rules
+;; feature: queries
+;; todo
+;; $ canon ask main.canon '(simp (ln (app (list 1) ys)))'
+;; expect: (+ 1 (ln ys))
+;; expect: app
+;; expect: ln
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+;;;; case ask-test-pass
+;; feature: queries
+;; todo
+;; $ canon ask main.canon '(test app-ln)'
+;; expect: (pass app-ln ...)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defprop app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+
+;;;; case ask-test-shrunk-counterexample
+;; feature: queries
+;; todo
+;; $ canon ask main.canon '(test rev-app)'
+;; expect: ((xs (list 0)) (ys (list 1)))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rev t) (list h)))))
+
+(defprop rev-app ((xs (List Nat)) (ys (List Nat)))
+  (= (rev (app xs ys)) (app (rev xs) (rev ys))))
+
+;;;; case ask-test-term
+;; feature: queries
+;; todo
+;; $ canon ask main.canon '(test (= (rev (rev xs)) xs))'
+;; expect: (pass ...)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rev t) (list h)))))
+
+;;;; case ask-plan
+;; feature: queries
+;; todo
+;; $ canon ask main.canon '(plan app-ln)'
+;; expect: (induct ...)
+;; expect: (case nil ...)
+;; expect: (case (cons ...) ...)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defprop app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+
+;;;; case ask-rules
+;; feature: queries
+;; todo
+;; $ canon ask main.canon '(rules ln)'
+;; expect: app-ln
+;; expect: ln-map2
+;; expect-not: unrelated
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun map2 ((f (-> A B)) (xs (List A))) (List B)
+  (match xs (nil nil) ((cons h t) (cons (f h) (map2 f t)))))
+
+(defprop app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+(defprop ln-map2 ((f (-> A B)) (xs (List A)))
+  (= (ln (map2 f xs)) (ln xs)))
+(defprop unrelated ((xs (List A))) (= (app xs nil) xs))
+
+;;;; case explain-has-example
+;; feature: codes
+;; todo
+;; $ canon explain E030
+;; contains: :measure
+
+;;;; case warn-unused-hint
+;; feature: gate warnings
+;; todo
+;; $ canon check main.canon
+;; expect: (proven trivial ...)
+;; expect: (warning trivial ... unneeded ...)
+(defprop unneeded ((x Nat)) (= (+ x 0) x))
+(defproof unneeded)
+
+(defprop trivial ((x Nat)) (= x x))
+(defproof trivial (use unneeded))

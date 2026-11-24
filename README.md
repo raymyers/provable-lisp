@@ -11,6 +11,11 @@ can diverge from those. The verifier itself is still `../mm0-c`, compiled
 to WebAssembly by `build.sh`. The implementation language can change,
 but whatever replaces it must build to wasm and emit `.mmb` for `mm0-c`.
 
+`test/spec/` has a feature test for each part of the Canon guide, run by
+`node test/spec.mjs` against the `canon` command (`src/canon.js`, a stub
+for now). `npm run spec` prints the checklist of what passes. See
+`test/spec/README.md`.
+
 The rest of this README is the inherited `nqthm-repl` documentation and
 describes the code as copied.
 
