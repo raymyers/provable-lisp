@@ -1,0 +1,546 @@
+// Proof steps (defproof) to prover hints and lemmas, and stuck reports.
+//
+//   (use h ...)       an instance (name args) becomes a :use hint; a bare
+//                     name enables that property as a rewrite rule
+//   (induct [x|call]) an :induct hint (a variable inducts on its type)
+//   (cases e)         one lemma per constructor (or Bool value), then the goal
+//   (case pat :if g step ...)  extra steps for one case
+//   (have term step ...)       a lemma under the current case, used as a hint
+//   (auto h ...)      hints, then close the goal
+//   ?  todo           leave the goal open (? prints it)
+// Whatever goal is left is closed by auto: simplification, no induction.
+
+import { ProverError } from '../prover.js';
+import { CanonError, show } from './reader.js';
+import { prune, subst, meta, NAT, unify } from './types.js';
+import { decodeTerm, decode } from './decode.js';
+import { Tester, TESTS } from './testing.js';
+import { freeTermVars } from './ask.js';
+import { mangle, Blocked, Scope } from './prover.js';
+
+export class ProofPlan {
+  constructor(prover, prop, st, steps) {
+    this.prover = prover;
+    this.prog = prover.prog;
+    this.prop = prop;
+    this.st = st;
+    this.steps = steps;
+    this.uses = new Set();
+    this.lemmaCount = 0;
+  }
+
+  /** Canon types of the property's value parameters. */
+  varTypes() {
+    return new Map(this.prop.params.map((q) => [q.name, q.type]));
+  }
+
+  /** Translate a Canon term written in a proof, in the scope of the property (plus case bindings). */
+  canonTerm(x, binds = new Map()) {
+    const vars = this.varTypes();
+    for (const [n, b] of binds) vars.set(n, b.type);
+    const e = this.prog.term(x, vars, this.prop.name);
+    let scope = this.st.scope;
+    for (const [n, b] of binds) scope = scope.bind(n, b.acl2);
+    return { core: e, acl2: this.prover.term(e, scope, this.st.cx) };
+  }
+
+  run(thm, goal) {
+    const hints = { use: [], enable: [], induct: null, doNotInduct: true, cases: null, assume: [] };
+    try {
+      const r = this.steps1(this.steps, hints, { binds: new Map(), tests: [] }, thm);
+      if (r) return r;
+    } catch (e) {
+      if (e instanceof OpenProof) return e.result;
+      throw e;
+    }
+    return this.prove(thm, goal, hints);
+  }
+
+  /** Process steps into hints; returns a status object when the proof is left open. */
+  steps1(steps, hints, ctx, thm) {
+    for (const s of steps) {
+      if (s === 'todo') return { status: 'open', code: 'E033' };
+      if (s === '?') {
+        this.prover.reports.push(['goal', this.prop.name, ':hyps', ctx.tests.map((t) => t.canon ?? t), ':goal', this.goalCanon()]);
+        return { status: 'open', code: 'E033' };
+      }
+      if (!Array.isArray(s) || typeof s[0] !== 'string') throw new CanonError(this.prop.name, 'E020', `bad proof step ${show(s)}`);
+      const [k, ...a] = s;
+      switch (k) {
+        case 'use': case 'auto':
+          for (const h of a) this.hint(h, hints, ctx);
+          break;
+        case 'induct': {
+          let rest = a;
+          if (a.length && !(Array.isArray(a[0]) && a[0][0] === 'case')) { hints.inductArg = a[0]; rest = a.slice(1); }
+          hints.induct = true;
+          hints.doNotInduct = false;
+          hints.inductCases = rest;
+          this.inductTerm(hints);
+          for (const c of rest) this.caseSteps(c, hints, ctx, thm);
+          break;
+        }
+        case 'cases': {
+          hints.cases = { on: a[0], steps: a.slice(1) };
+          break;
+        }
+        case 'have': {
+          const [term, ...sub] = a;
+          this.have(term, sub, hints, ctx, thm);
+          break;
+        }
+        case 'case':
+          throw new CanonError(this.prop.name, 'E020', '(case ...) goes inside (induct ...) or (cases ...)');
+        default:
+          throw new CanonError(this.prop.name, 'E020', `unknown proof step ${k}`);
+      }
+    }
+    return null;
+  }
+
+  goalCanon() {
+    return this.prop.src[3];
+  }
+
+  /** A hint: a bare name enables a rule, (name args) is an instance. */
+  hint(h, hints, ctx) {
+    const P = this.prover;
+    if (typeof h === 'string') {
+      const info = P.thmOf.get(h);
+      if (!info) throw new CanonError(this.prop.name, 'E020', `(use ${h}): ${h} is not a proven property`);
+      hints.enable.push(info.thm);
+      this.uses.add(h);
+      return;
+    }
+    if (!Array.isArray(h) || typeof h[0] !== 'string') throw new CanonError(this.prop.name, 'E020', `bad hint ${show(h)}`);
+    const [name, ...args] = h;
+    if (name === 'ih') { this.ih(args, hints, ctx); return; }
+    const dot = name.lastIndexOf('.');
+    const ip = dot > 0 ? this.prop.params.find((q) => q.name === name.slice(0, dot) && q.type.k === 'iface') : null;
+    if (ip) { this.ifaceHyp(ip, name.slice(dot + 1), args, hints, ctx); return; }
+    const q = this.prog.props.get(name) ?? this.implProp(name);
+    if (!q) throw new CanonError(this.prop.name, 'E020', `(use ${show(h)}): unknown property ${name}`);
+    if (args.length !== q.params.length) throw new CanonError(this.prop.name, 'E020', `(use ${show(h)}): ${name} has ${q.params.length} parameters`);
+    // template arguments select an instance of the property; value arguments instantiate it
+    const tenv = new Map();
+    const inst = [];
+    q.params.forEach((p, k) => {
+      if (p.type.k === 'iface') {
+        const a = args[k];
+        if (this.prog.impls.has(a)) tenv.set(p.name, { k: 'impl', name: a, key: a });
+        else if (this.st.tenv.has(a)) tenv.set(p.name, this.st.tenv.get(a));
+        else throw new CanonError(this.prop.name, 'E020', `(use ${show(h)}): ${a} is not an impl`);
+      } else if (p.type.k === 'fn') {
+        const a = args[k];
+        if (this.st.tenv.has(a)) tenv.set(p.name, this.st.tenv.get(a));
+        else if (this.prog.defs.has(a)) tenv.set(p.name, { k: 'def', name: a, key: a });
+        else throw new CanonError(this.prop.name, 'E020', `(use ${show(h)}): ${a} is not a function`);
+      } else inst.push([`v-${mangle(p.name)}`, this.canonTerm(args[k], ctx.binds).acl2]);
+    });
+    const thm = P.instanceTheorem(q, tenv);
+    if (!thm) throw new Blocked([name]);
+    this.uses.add(name);
+    hints.use.push([':instance', thm, ...inst]);
+  }
+
+  implProp(name) {
+    const dot = name.lastIndexOf('.');
+    if (dot < 0) return null;
+    const impl = this.prog.impls.get(name.slice(0, dot));
+    if (!impl) return null;
+    const I = this.prog.ifaces.get(impl.iface);
+    const p = I.props.find((x) => x.short === name.slice(dot + 1));
+    return p ? this.prover.implObligation(impl, p.name) : null;
+  }
+
+  /** (use (O.total x h)) in a generic proof: the interface property at those arguments is a hypothesis. */
+  ifaceHyp(ip, short, args, hints, ctx) {
+    const P = this.prover;
+    const binding = this.st.tenv.get(ip.name);
+    const I = this.prog.ifaces.get(ip.type.name);
+    const p = I.props.find((x) => x.short === short);
+    if (!p) throw new CanonError(this.prop.name, 'E020', `${ip.type.name} has no property ${short}`);
+    if (binding.k === 'impl') {
+      // a replay at an impl: the impl's obligation is a theorem
+      const impl = this.prog.impls.get(binding.name);
+      const q = P.implObligation(impl, p.name);
+      const thm = P.instanceTheorem(q, new Map());
+      if (!thm) throw new Blocked([q.name]);
+      hints.use.push([':instance', thm, ...q.params.map((x, k) => [`v-${mangle(x.name)}`, this.canonTerm(args[k], ctx.binds).acl2])]);
+      return;
+    }
+    // generic: the instance, translated with this property's stubs, is assumed
+    const scopeVals = new Map();
+    p.params.forEach((x, k) => scopeVals.set(x.name, this.canonTerm(args[k], ctx.binds).acl2));
+    const sc = new Scope(P, [], scopeVals);
+    const tenv = new Map([['$self', binding]]);
+    const t = P.term(p.body, sc, { tenv, self: null });
+    hints.assume.push(t);
+  }
+
+  ih(args, hints, ctx) {
+    // ih at smaller arguments: the prover's induction provides it (generalizing
+    // other arguments); check that the induction variable's position shrinks
+    if (!hints.induct) throw new CanonError(this.prop.name, 'E022', '(ih ...) is only available inside (induct ...)');
+    const vals = this.prop.params.filter((q) => q.type.k !== 'fn' && q.type.k !== 'iface');
+    const v = hints.inductVar;
+    if (!v) return;
+    const k = vals.findIndex((q) => q.name === v);
+    if (k < 0) return;
+    const a = args[k];
+    const sub = ctx.subterms ?? new Set();
+    if (!(typeof a === 'string' && sub.has(a))) throw new CanonError(this.prop.name, 'E022', `(ih ${args.map(show).join(' ')}): ${show(a)} is not a strict subterm of ${v}`);
+  }
+
+  /** The :induct term of (induct), (induct x) or (induct (f ...)). */
+  inductTerm(hints) {
+    const P = this.prover;
+    const a = hints.inductArg;
+    if (a === undefined) return;
+    if (typeof a === 'string') {
+      const q = this.prop.params.find((p) => p.name === a);
+      if (!q) throw new CanonError(this.prop.name, 'E020', `(induct ${a}): ${a} is not a parameter`);
+      hints.inductTermAcl2 = [P.inductionFn(q.type), `v-${mangle(a)}`];
+      hints.inductVar = a;
+      hints.inductOn = { var: a, type: q.type };
+      return;
+    }
+    const { core, acl2 } = this.canonTerm(a);
+    if (core.k !== 'call') throw new CanonError(this.prop.name, 'E020', `(induct ${show(a)}): expected a call of a recursive def`);
+    hints.inductTermAcl2 = acl2;
+    // the variable the followed def matches on
+    const d = this.prog.defs.get(core.name);
+    const sv = scrutParam(d);
+    if (sv !== null) {
+      const vals = d.params.filter((p) => p.type.k !== 'fn' && p.type.k !== 'iface');
+      const arg = core.args[vals.findIndex((p) => p.name === sv)];
+      if (arg?.k === 'var') { hints.inductVar = arg.name; hints.inductOn = { var: arg.name, type: arg.ty, def: d }; }
+    }
+  }
+
+  /** (case pattern [:if guard] step ...) inside an induction. */
+  caseSteps(c, hints, ctx, thm) {
+    if (!Array.isArray(c) || c[0] !== 'case') throw new CanonError(this.prop.name, 'E020', `expected (case pattern step ...), got ${show(c)}`);
+    let [, pat, ...rest] = c;
+    let guard = null;
+    if (rest[0] === ':if') { guard = rest[1]; rest = rest.slice(2); }
+    const on = hints.inductOn;
+    if (!on) throw new CanonError(this.prop.name, 'E020', '(case ...) needs an induction on a variable or a call that matches on one');
+    const binds = new Map(ctx.binds);
+    const tests = [...ctx.tests];
+    const subterms = new Set(ctx.subterms ?? []);
+    const x = `v-${mangle(on.var)}`;
+    const tests1 = this.patBind(pat, x, on.type, binds, subterms);
+    tests.push(...tests1);
+    if (guard !== null) tests.push(this.canonTerm(guard, binds).acl2);
+    const ctx2 = { binds, tests, subterms };
+    const r = this.steps1(rest, hints, ctx2, thm);
+    if (r) throw new OpenProof(r);
+  }
+
+  /** Bind a pattern's variables to accessors of x; returns the tests. */
+  patBind(pat, x, type, binds, subterms) {
+    const P = this.prover;
+    const tests = [];
+    const go = (p, y, t) => {
+      t = prune(t);
+      if (p === '_') return;
+      if (typeof p === 'string' && !this.prog.ctors.has(p)) { binds.set(p, { type: t, acl2: y }); subterms.add(p); return; }
+      const [cn, ...ps] = Array.isArray(p) ? p : [p];
+      const c = this.prog.ctors.get(cn);
+      if (!c) throw new CanonError(this.prop.name, 'E020', `unknown constructor ${cn} in a case`);
+      const { result, fields } = this.prog.ctorType(c);
+      unify(result, t);
+      tests.push(P.ctorTest(cn, y));
+      ps.forEach((q, k) => go(q, P.field(cn, k, y), fields[k]));
+    };
+    go(pat, x, type);
+    return tests;
+  }
+
+  /** (have term step ...): a lemma under the case's tests, then a hint. */
+  have(term, sub, hints, ctx, thm) {
+    const P = this.prover;
+    const { acl2 } = this.canonTerm(term, ctx.binds);
+    const name = `${thm}$have${++this.lemmaCount}`;
+    const hyps = [...this.st.hyps, ...ctx.tests];
+    const goal = hyps.length ? ['implies', hyps.length === 1 ? hyps[0] : ['and', ...hyps], acl2] : acl2;
+    const h2 = { use: [], enable: [...hints.enable], induct: null, doNotInduct: true, cases: null, assume: [...(hints.assume ?? [])] };
+    const r = this.steps1(sub, h2, ctx, name);
+    if (r) throw new OpenProof(r);
+    const res = this.prove(name, goal, h2, { lemma: true });
+    if (res.status !== 'proven') throw new OpenProof(res);
+    hints.use.push([':instance', name, ...this.st.formals.map((f) => [f, f])]);
+  }
+
+  /** (cases e): one lemma per case, then the goal from them. */
+  casesLemmas(thm, goal, hints) {
+    const P = this.prover;
+    const { on, steps } = hints.cases;
+    let splits;
+    if (typeof on === 'string' && this.prop.params.some((q) => q.name === on)) {
+      const q = this.prop.params.find((p) => p.name === on);
+      const t = prune(q.type);
+      if (t.k === 'con' && t.name === 'Bool') splits = [{ pat: 'true', test: `v-${mangle(on)}` }, { pat: 'false', test: ['not', `v-${mangle(on)}`] }];
+      else {
+        const D = this.prog.types.get(t.name);
+        if (!D || D.opaque) throw new CanonError(this.prop.name, 'E020', `(cases ${on}): ${on} is not of a datatype or Bool`);
+        splits = D.ctors.map((c) => ({ pat: c.fields.length ? [c.name, ...c.fields.map((f, k) => `$${on}${k}`)] : c.name, test: P.ctorTest(c.name, `v-${mangle(on)}`), ctor: c }));
+      }
+    } else {
+      const { core, acl2 } = this.canonTerm(on);
+      if (prune(core.ty).name !== 'Bool') throw new CanonError(this.prop.name, 'E020', `(cases ${show(on)}): only variables of a datatype and Bool terms can be split`);
+      splits = [{ pat: 'true', test: acl2 }, { pat: 'false', test: ['not', acl2] }];
+    }
+    const uses = [];
+    splits.forEach((sp, k) => {
+      const name = `${thm}$case${k + 1}`;
+      const extra = steps.filter((s) => Array.isArray(s) && s[0] === 'case' && sameCase(s[1], sp.pat, this.prog));
+      const ctx = { binds: new Map(), tests: [sp.test] };
+      if (sp.ctor && extra.length) {
+        const pat = extra[0][1];
+        this.patBind(pat, `v-${mangle(on)}`, this.prop.params.find((p) => p.name === on).type, ctx.binds, new Set());
+      }
+      const h2 = { use: [...hints.use], enable: [...hints.enable], induct: null, doNotInduct: true, cases: null, assume: [...(hints.assume ?? [])] };
+      for (const s of extra) { const r = this.steps1(s.slice(2).filter((x) => x !== ':if'), h2, ctx, name); if (r) throw new OpenProof(r); }
+      const hyps = [...this.st.hyps, sp.test];
+      const g = ['implies', hyps.length === 1 ? hyps[0] : ['and', ...hyps], this.st.body];
+      const res = this.prove(name, g, h2, { lemma: true });
+      if (res.status !== 'proven') throw new OpenProof(res, k);
+      uses.push([':instance', name, ...this.st.formals.map((f) => [f, f])]);
+    });
+    return uses;
+  }
+
+  /** Run the prover on `goal` with the hints; the result status. */
+  prove(thm, goal, hints, { lemma = false } = {}) {
+    const P = this.prover;
+    if (hints.cases && !lemma) {
+      try { hints.use.push(...this.casesLemmas(thm, goal, hints)); } catch (e) {
+        if (e instanceof OpenProof) return e.result;
+        throw e;
+      }
+      hints.cases = null;
+    }
+    if (hints.assume?.length) goal = ['implies', hints.assume.length === 1 ? hints.assume[0] : ['and', ...hints.assume], goal];
+    const h = [];
+    if (hints.induct && hints.inductTermAcl2) h.push(':induct', hints.inductTermAcl2);
+    if (hints.doNotInduct) h.push(':do-not-induct', 't');
+    if (hints.use.length) h.push(':use', hints.use);
+    if (hints.enable.length) h.push(':in-theory', ['enable', ...hints.enable]);
+    P.theoryFor(this.prop);
+    P.session.disabled.delete(thm.toUpperCase());
+    const ev = ['defthm', thm, goal, ...(h.length ? [':hints', [[{ str: 'Goal' }, ...h]]] : [])];
+    P.session.lastFailure = null;
+    try {
+      P.run(ev);
+    } catch (e) {
+      if (!(e instanceof ProverError)) throw e;
+      return this.stuck(e, hints, lemma);
+    }
+    return { status: 'proven', uses: [...this.uses].filter((u) => u !== this.prop.name) };
+  }
+
+  /** A stuck report for a failed proof. */
+  stuck(e, hints, lemma) {
+    const P = this.prover;
+    const f = P.session.lastFailure;
+    const msg = e.message;
+    if (/rewriting ran too deep|looping|too many rewrites|budget/i.test(msg)) {
+      const rules = [...this.prog.props.values()].filter((q) => q.simp && P.thmOf.has(q.name)).map((q) => q.name);
+      this.report({ looped: rules });
+      return { status: 'open', code: 'E021' };
+    }
+    const cp = f?.checkpoints?.[0];
+    const fields = this.fieldNames(hints);
+    let hyps = [], goal = null;
+    if (cp) {
+      try {
+        hyps = cp.hyps.map((h) => decodeTerm(P, h, fields)).filter((h) => h !== 'true');
+        goal = decodeTerm(P, cp.concl, fields);
+      } catch { goal = { str: cp.concl }; }
+    }
+    const near = (f?.unfired ?? []).map((u) => [canonRule(P, u.rule), decodeSafe(P, u.needs, fields)]);
+    this.report({ hyps, goal, near, message: cp ? null : msg, hints });
+    return { status: 'open', code: 'E021' };
+  }
+
+  fieldNames(hints) {
+    const m = new Map();
+    const on = hints.inductOn;
+    if (!on?.def) return m;
+    // name the fields of the induction variable as the followed def's first matching pattern does
+    const d = on.def;
+    const cl = d.body?.k === 'match' ? d.body.clauses.find((c) => c.pat.k === 'pctor' && c.pat.args.length) : null;
+    if (!cl) return m;
+    const x = `V-${mangle(on.var)}`.toUpperCase();
+    const go = (p, path) => {
+      if (p.k === 'pvar') m.set(path, p.name);
+      if (p.k === 'pctor') p.args.forEach((q, k) => go(q, showField(this.prover, p.name, k, path)));
+    };
+    go(cl.pat, x);
+    return m;
+  }
+
+  report({ hyps = [], goal = null, near = [], looped = null, message = null, hints = {} }) {
+    const P = this.prover;
+    const r = ['stuck', this.prop.name, ':code', 'E021'];
+    if (looped) {
+      r.push(':looped', looped);
+      P.reports.push(r);
+      return;
+    }
+    if (hyps.length) r.push(':hyps', hyps);
+    if (goal !== null) r.push(':goal', goal);
+    else if (message) r.push(':message', { str: message.split('\n')[0] });
+    const blocked = goal ? blockedCalls(this.prog, goal) : [];
+    r.push(':blocked', blocked.map((b) => [b.term, ':waits-on', b.waitsOn, ':because', b.because]));
+    r.push(':near-misses', near);
+    // a counterexample search on the stuck goal with its hypotheses
+    let cex = ['none', ':tested', BigInt(TESTS)];
+    if (goal) {
+      try {
+        const term = hyps.length ? ['implies', hyps.length === 1 ? hyps[0] : ['and', ...hyps], goal] : goal;
+        const vars = freeTermVars(this.prog, term);
+        for (const q of this.prop.params) if (vars.has(q.name)) vars.set(q.name, q.type);
+        const body = this.prog.term(term, vars, this.prop.name);
+        const params = [...vars].map(([name, type]) => ({ name, type }));
+        const t = new Tester(this.prog).test(params, body);
+        if (!t.ok) cex = t.counterexample;
+        else cex = ['none', ':tested', BigInt(t.tested)];
+      } catch { /* the goal is not a Canon term we can test */ }
+    }
+    r.push(':counterexample', cex);
+    r.push(':suggest', this.suggest(goal, hyps, blocked, near));
+    P.reports.push(r);
+  }
+
+  suggest(goal, hyps, blocked, near) {
+    const out = [];
+    const seen = new Set();
+    for (const b of blocked) {
+      if (b.because[0] === 'variable' && !seen.has(b.because[1])) { seen.add(b.because[1]); out.push(['cases', b.because[1]]); }
+    }
+    for (const [, cond] of near) out.push(cond);
+    // a fact that would close the goal: an argument of a comparison or test that a hypothesis implies (ordering facts)
+    if (goal) {
+      for (const f of this.orderFacts(goal, hyps)) out.push(f);
+      const lemma = this.candidateLemma(goal, hyps, blocked);
+      if (lemma) out.push(['lemma', lemma, ':tested', BigInt(TESTS)]);
+    }
+    return out;
+  }
+
+  /** (O.le h x) when (not (O.le x h)) is a hypothesis: by totality. */
+  orderFacts(goal, hyps) {
+    const out = [];
+    for (const h of hyps) {
+      if (Array.isArray(h) && h[0] === 'not' && Array.isArray(h[1]) && /\.le$/.test(h[1][0]) && h[1].length === 3) out.push([h[1][0], h[1][2], h[1][1]]);
+    }
+    return out;
+  }
+
+  /** Generalize the blocked non-variable arguments of the goal, and keep the result if testing does not refute it. */
+  candidateLemma(goal, hyps, blocked) {
+    const gens = blocked.filter((b) => Array.isArray(b.waitsOn) && b.because[0] !== 'variable').map((b) => b.waitsOn);
+    const terms = gens.length ? gens : blocked.map((b) => b.waitsOn).filter((w) => Array.isArray(w));
+    if (!terms.length) return null;
+    const t = terms[0];
+    const fresh = 'xs';
+    const rep = (x) => (show(x) === show(t) ? fresh : Array.isArray(x) ? x.map(rep) : x);
+    const g = rep(goal);
+    const hs = hyps.map(rep).filter((h) => show(h).includes(fresh) && !show(h).includes(show(t)));
+    const cand = hs.length ? ['implies', hs.length === 1 ? hs[0] : ['and', ...hs], g] : g;
+    try {
+      const vars = freeTermVars(this.prog, cand);
+      for (const q of this.prop.params) if (vars.has(q.name)) vars.set(q.name, q.type);
+      const body = this.prog.term(cand, vars, this.prop.name);
+      const params = [...vars].map(([name, type]) => ({ name, type }));
+      const r = new Tester(this.prog).test(params, body);
+      return r.ok ? cand : null;
+    } catch { return null; }
+  }
+}
+
+export class OpenProof extends Error {
+  constructor(result, k) { super('open'); this.result = result; this.k = k; }
+}
+
+function decodeSafe(P, text, fields) { try { return decodeTerm(P, text, fields); } catch { return { str: text }; } }
+function canonRule(P, rule) {
+  for (const [name, info] of P.thmOf) if (info.thm.toUpperCase() === rule.toUpperCase()) return name;
+  return rule;
+}
+function showField(P, cname, k, path) {
+  const f = P.field(cname, k, path);
+  const sh = (x) => (Array.isArray(x) ? `(${x.map(sh).join(' ')})` : String(x).toUpperCase());
+  return sh(f);
+}
+
+function sameCase(pat, want, prog) {
+  const head = (p) => (Array.isArray(p) ? p[0] : p);
+  return head(pat) === head(want);
+}
+
+/** The variable a def matches on at its top. */
+export function scrutParam(d) {
+  let b = d?.body;
+  while (b && b.k === 'let') b = b.body;
+  if (b?.k === 'match' && b.scrut.k === 'var') return b.scrut.name;
+  if (b?.k === 'if') {
+    // (if (... x ...) ...): the first parameter compared or matched
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Calls in `goal` (Canon syntax) of recursive defs that cannot open: each
+ * with the subterm its match waits on and why.
+ */
+export function blockedCalls(prog, goal) {
+  const out = [];
+  const seen = new Set();
+  const visit = (x) => {
+    if (!Array.isArray(x)) return;
+    x.slice(1).forEach(visit);
+    const d = prog.defs.get(x[0]);
+    if (!d || !d.selfCalls?.length) return;
+    const why = waitOn(prog, x);
+    if (why && !seen.has(show(x))) { seen.add(show(x)); out.push({ term: x, ...why }); }
+  };
+  visit(goal);
+  // innermost first in the source order: report outer calls (the goal's), as the guide's example does
+  out.sort((a, b) => show(b.term).length - show(a.term).length);
+  return out.filter((b, i) => !out.slice(0, i).some((o) => show(o.waitsOn) === show(b.term) && show(o.because) === show(b.because)));
+}
+
+function waitOn(prog, call) {
+  const d = prog.defs.get(call[0]);
+  const sv = scrutParam(d);
+  if (sv === null) return null;
+  const k = d.params.findIndex((p) => p.name === sv);
+  const arg = call[k + 1];
+  // the deepest constructor the patterns inspect
+  const depth = patDepth(d.body);
+  let y = arg;
+  for (let i = 0; i < depth; i++) {
+    if (Array.isArray(y) && prog.ctors.has(y[0])) { y = y[y.length - 1]; continue; }
+    if (y === 'nil' || (typeof y === 'string' && prog.ctors.has(y))) return null;
+    break;
+  }
+  if (typeof y === 'string' && !prog.ctors.has(y)) return { waitsOn: y, because: ['variable', y] };
+  if (Array.isArray(y) && prog.defs.has(y[0])) {
+    const inner = waitOn(prog, y);
+    return { waitsOn: y, because: inner ? inner.because : ['call', y[0]] };
+  }
+  return null;
+}
+
+function patDepth(b) {
+  if (b?.k !== 'match') return 1;
+  let m = 1;
+  const go = (p, d) => { if (p.k === 'pctor') { m = Math.max(m, d); p.args.forEach((q) => go(q, d + 1)); } };
+  b.clauses.forEach((c) => go(c.pat, 1));
+  return m;
+}

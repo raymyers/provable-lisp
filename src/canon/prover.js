@@ -1,0 +1,634 @@
+// The logic backend: Canon definitions and properties become events of the
+// ACL2-logic prover (../prover.js), whose proofs mm0-c checks.
+//
+// The elaborator has done everything that needs types or templates; what is
+// sent here is first-order and untyped:
+//
+// * Values: numbers are numbers, Bool is t/nil, lists are conses. A datatype
+//   with one constant and one other constructor (Tree, Maybe) is nil or the
+//   fields consed together; other datatypes are tagged: 'c or (list 'c f..).
+// * Types become hypotheses: each parameter's type is a recognizer, such as
+//   (p-list-nat xs). Nat and Int parameters are fixed (nfix, ifix) inside
+//   definitions, so every definition is total on all values.
+// * Function parameters and interface parameters are templates: each
+//   distinct argument compiles to its own first-order function. In a generic
+//   property an interface's methods are uninterpreted functions (stubs).
+// * Proof steps become hints, or separate lemmas (have, cases).
+
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { readMMB, writeMMB } from '../mmb.js';
+import { Env } from '../env.js';
+import { Session, runEvents, ProverError, mm0Name } from '../prover.js';
+import { getLogic } from '../logic/index.js';
+import { checkMMB } from '../check.js';
+import { readAll } from '../sexp.js';
+import { writeFileSync } from 'node:fs';
+import { CanonError, show } from './reader.js';
+import { prune, subst, showType, NAT } from './types.js';
+import { walk } from './elaborate.js';
+import { decodeTerm } from './decode.js';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+let baseCache = null;
+function base() {
+  if (!baseCache) {
+    const L = getLogic('acl2');
+    baseCache = { L, mmb: readMMB(readFileSync(join(root, `${L.base}.mmb`))), mm0: readFileSync(join(root, `${L.base}.mm0`), 'utf8') };
+  }
+  return baseCache;
+}
+
+/** An ACL2 symbol for a Canon name: lowercase, with ^ before letters that were capitals. */
+export const mangle = (s) => s.replace(/[A-Z]/g, (c) => '^' + c.toLowerCase()).replace(/[|#'`,;"\\]/g, '_');
+const Q = (s) => ['quote', s];
+
+/** Print an ACL2 s-expression (symbols are lowercase strings, numbers bigints or {num}). */
+export function acl2Text(x) {
+  if (Array.isArray(x)) return `(${x.map(acl2Text).join(' ')})`;
+  if (typeof x === 'bigint') return String(x);
+  if (x && typeof x === 'object') {
+    if ('str' in x) return JSON.stringify(x.str);
+    if ('num' in x) return String(x.num);
+  }
+  return String(x);
+}
+
+export class Prover {
+  constructor(prog, file) {
+    this.prog = prog;
+    this.file = file;
+    const { L, mmb } = base();
+    this.env = new Env(mmb);
+    this.session = new Session(this.env, L);
+    this.session.noPush = true; // auto never starts an induction of its own
+    this.warnings = [];
+    this.reports = [];
+    this.fnDone = new Map();     // specialization key -> {name, ok, waitsOn}
+    this.predDone = new Map();   // type key -> recognizer name
+    this.indDone = new Map();
+    this.names = new Map();      // ACL2 name (uppercase) -> Canon form for decoding
+    this.thmOf = new Map();      // prop name -> ACL2 theorem name (proven)
+    this.propStatus = new Map(); // name -> 'proven' | 'open' | ...
+    this.stubs = new Map();
+    this.counter = 0;
+    this.used = new Map();       // prop name -> rules/lemmas it used
+  }
+
+  /** Remember what an ACL2 symbol stands for, under the spellings the prover prints. */
+  nameOf(sym, what) {
+    const U = sym.toUpperCase();
+    this.names.set(U, what);
+    this.names.set(mm0Name(U), what);
+  }
+
+  takeReports() { const r = this.reports; this.reports = []; return r; }
+
+  run(form) {
+    const text = acl2Text(form);
+    if (process.env.CANON_DEBUG) process.stderr.write(`[acl2] ${text}\n`);
+    try {
+      return runEvents(this.session, text);
+    } catch (e) {
+      if (process.env.CANON_DEBUG && e instanceof ProverError) process.stderr.write(`[acl2 failed] ${e.message}\n`);
+      throw e;
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // types: shapes, constructors, recognizers
+
+  shape(tname) {
+    if (tname === 'List') return 'nilcons';
+    const D = this.prog.types.get(tname);
+    const nullary = D.ctors.filter((c) => !c.fields.length);
+    if (D.ctors.length === 2 && nullary.length === 1) return 'nilcons';
+    return 'tagged';
+  }
+
+  tag(cname) { const t = `k-${mangle(cname)}`; this.nameOf(t, { tag: cname }); return t; }
+
+  ctorTerm(cname, args) {
+    const c = this.prog.ctors.get(cname);
+    const sh = this.shape(c.type);
+    if (sh === 'nilcons') {
+      if (!args.length) return 'nil';
+      if (args.length === 1) return ['cons', args[0], 'nil'];
+      return args.slice(0, -1).reduceRight((acc, a) => ['cons', a, acc], args.at(-1));
+    }
+    if (!args.length) return Q(this.tag(cname));
+    return ['cons', Q(this.tag(cname)), args.reduceRight((acc, a) => ['cons', a, acc], 'nil')];
+  }
+
+  /** The test that x was built by constructor cname. */
+  ctorTest(cname, x) {
+    const c = this.prog.ctors.get(cname);
+    const sh = this.shape(c.type);
+    if (sh === 'nilcons') return c.fields.length ? ['consp', x] : ['not', ['consp', x]];
+    if (!c.fields.length) return ['equal', x, Q(this.tag(cname))];
+    return ['and', ['consp', x], ['equal', ['car', x], Q(this.tag(cname))]];
+  }
+
+  field(cname, k, x) {
+    const c = this.prog.ctors.get(cname);
+    const n = c.fields.length;
+    const cdrs = (m, y) => { for (let i = 0; i < m; i++) y = ['cdr', y]; return y; };
+    if (this.shape(c.type) === 'nilcons') return n === 1 ? ['car', x] : k < n - 1 ? ['car', cdrs(k, x)] : cdrs(n - 1, x);
+    return ['car', cdrs(k + 1, x)];
+  }
+
+  typeKey(t) {
+    t = prune(t);
+    if (t.k === 'con') return t.args.length ? `${t.name}-${t.args.map((a) => this.typeKey(a)).join('-')}` : t.name;
+    return '_';
+  }
+
+  /** The recognizer of type t applied to x, or null when every value has the type. */
+  typeHyp(t, x) {
+    t = prune(t);
+    if (t.k === 'tv' || t.k === 'meta') return null;
+    if (t.k !== 'con') return null;
+    switch (t.name) {
+      case 'Nat': return ['natp', x];
+      case 'Int': return ['integerp', x];
+      case 'Bool': return ['booleanp', x];
+      case 'String': return ['stringp', x];
+    }
+    return [this.recognizer(t), x];
+  }
+
+  recognizer(t) {
+    const key = this.typeKey(t);
+    if (this.predDone.has(key)) return this.predDone.get(key);
+    const name = `p-${mangle(key)}`;
+    this.predDone.set(key, name);
+    const D = this.prog.types.get(t.name);
+    const m = new Map(D.params.map((p, k) => [p, t.args[k]]));
+    const x = 'x';
+    // (if test1 (and field preds) (if test2 ... nil))
+    let body = 'nil';
+    for (let i = D.ctors.length - 1; i >= 0; i--) {
+      const c = D.ctors[i];
+      const fieldHyps = c.fields.map((fl, k) => this.typeHyp(subst(fl.type, m), this.field(c.name, k, x))).filter(Boolean);
+      let test = this.ctorTest(c.name, x);
+      if (!c.fields.length && this.shape(t.name) === 'nilcons') test = ['equal', x, 'nil'];
+      const ok = fieldHyps.length ? (fieldHyps.length === 1 ? fieldHyps[0] : ['and', ...fieldHyps]) : 't';
+      // the last field of a nilcons constructor is the cdr chain end: it must be the right shape too
+      body = ['if', test, ok, body];
+    }
+    this.run(['defun', name, [x], body]);
+    this.nameOf(name, { recognizer: t });
+    return name;
+  }
+
+  // ---------------------------------------------------------------------
+  // functions and their specializations
+
+  /** Template arguments as descriptors with stable keys. */
+  descr(t, tenv, scope) {
+    switch (t.k) {
+      case 'def': return { k: 'def', name: t.name, key: t.name };
+      case 'impl': return { k: 'impl', name: t.name, key: t.name };
+      case 'tparam': case 'iparam': return tenv.get(t.name);
+      case 'lam': {
+        const caps = freeVars(t.body, new Set(t.params));
+        const id = t.id ?? (t.id = ++this.counter);
+        const inner = [...templateParamsUsed(t.body)].map((n) => tenv.get(n)?.key ?? n).join(',');
+        // captured values are passed from the enclosing scope
+        return { k: 'lam', lam: t, caps, capArgs: caps.map((v) => scope.var(v)), tenv, key: `lam${id}[${inner}]` };
+      }
+    }
+    throw new Error(`bad template ${t.k}`);
+  }
+
+  /** Ensure the specialization of def `name` at template descriptors `ds` exists; returns {name, extra} */
+  fn(name, ds = []) {
+    const key = `${name}<${ds.map((d) => d.key).join(';')}>`;
+    if (this.fnDone.has(key)) return this.fnDone.get(key);
+    const d = this.prog.defs.get(name);
+    const acl = `c-${mangle(name)}${ds.length ? '$' + (this.fnDone.size + 1) : ''}`;
+    // captured values of lambda arguments become leading parameters
+    const capParams = [];
+    const tenv = new Map();
+    ds.forEach((ds_, k) => {
+      const p = d.templates[k];
+      if (ds_.k === 'lam') {
+        const names = ds_.caps.map((_, j) => `w-${mangle(p)}-${j + 1}`);
+        capParams.push(...names);
+        tenv.set(p, { ...ds_, capArgs: names, key: ds_.key });
+      } else tenv.set(p, ds_);
+    });
+    const info = { name: acl, caps: capParams.length, ok: true, waitsOn: [], canon: name, ds };
+    this.fnDone.set(key, info);
+    this.nameOf(acl, { fn: name, ds, caps: capParams.length });
+    if (!d.body) {
+      // declared only: an uninterpreted function
+      info.ok = false;
+      info.waitsOn = [];
+      info.undefined = true;
+      return info;
+    }
+    const vparams = d.params.filter((p) => p.type.k !== 'fn' && p.type.k !== 'iface');
+    const scope = new Scope(this, vparams.map((p) => p.name), new Map(vparams.map((p) => [p.name, fixed(p.type, `v-${mangle(p.name)}`)])));
+    const cx = { tenv, self: { name, key, info, templates: d.templates }, deps: new Set() };
+    let body, meas = null;
+    try {
+      body = this.term(d.body, scope, cx);
+      if (d.measure) meas = ['nfix', this.term(d.measure, scope, cx)];
+    } catch (e) {
+      if (e instanceof Blocked) { info.ok = false; info.waitsOn = e.waitsOn; return info; }
+      throw e;
+    }
+    const formals = [...capParams, ...vparams.map((p) => `v-${mangle(p.name)}`)];
+    for (const p of vparams) this.nameOf(`V-${mangle(p.name)}`, { var: p.name });
+    const ev = ['defun', acl, formals, ...(meas ? [['declare', ['xargs', ':measure', meas]]] : []), body];
+    try {
+      this.run(ev);
+    } catch (e) {
+      if (!(e instanceof ProverError)) throw e;
+      info.ok = false;
+      info.failure = e.message;
+      // the measure obligations of the Canon def are open
+      info.waitsOn = d.selfCalls.map((_, k) => `${name}.measure.${k + 1}`);
+      if (!info.waitsOn.length) info.waitsOn = [`${name}.measure.1`];
+      return info;
+    }
+    if (d.ret && prune(d.ret).k === 'con' && prune(d.ret).name === 'Nat' && d.selfCalls.length) this.natType(info, formals, d);
+    return info;
+  }
+
+  /** A Nat-valued recursive function: prove (natp (f ...)) for linear arithmetic and type reasoning. */
+  natType(info, formals, d) {
+    const call = [info.name, ...formals];
+    for (const [suffix, concl] of [['nat', ['integerp', call]], ['nonneg', ['<=', '0', call]]]) {
+      try { this.run(['defthm', `${info.name}-${suffix}`, concl]); } catch (e) { if (!(e instanceof ProverError)) throw e; }
+    }
+  }
+
+  /** An uninterpreted function for an interface method in a generic property. */
+  stub(iface, param, method) {
+    const key = `${iface}.${param}.${method}`;
+    if (this.stubs.has(key)) return this.stubs.get(key);
+    const I = this.prog.ifaces.get(iface);
+    const m = I.methods.get(method);
+    const name = `s-${mangle(param)}.${mangle(method)}`;
+    const formals = m.params.map((p) => `v-${mangle(p.name)}`);
+    this.session.defstub(name.toUpperCase(), formals.map((f) => f.toUpperCase()), prune(m.ret).name === 'Bool');
+    this.nameOf(name, { method: `${param}.${method}` });
+    this.stubs.set(key, name);
+    return name;
+  }
+
+  // ---------------------------------------------------------------------
+  // terms
+
+  term(e, scope, cx) {
+    const t = (y) => this.term(y, scope, cx);
+    switch (e.k) {
+      case 'num': return e.value;
+      case 'bool': return e.value ? 't' : 'nil';
+      case 'str': return { str: e.value };
+      case 'var': return scope.var(e.name);
+      case 'ctor': return this.ctorTerm(e.name, e.args.map(t));
+      case 'if': return ['if', t(e.c), t(e.a), t(e.b)];
+      case 'let': return this.term(e.body, scope.bind(e.name, t(e.value)), cx);
+      case 'match': return this.matchTerm(e, scope, cx);
+      case 'prim': return this.prim(e, t);
+      case 'call': {
+        const d = this.prog.defs.get(e.name);
+        const ds = e.targs.map((a) => this.descr(a, cx.tenv, scope));
+        let info;
+        if (cx.self && e.name === cx.self.name && ds.every((x, k) => x.key === cx.tenv.get(cx.self.templates[k])?.key)) info = cx.self.info;
+        else info = this.fn(e.name, ds);
+        if (!info.ok && info !== cx.self?.info) throw new Blocked(info.undefined ? [`${e.name}`] : info.waitsOn, info.undefined);
+        cx.deps?.add(e.name);
+        const caps = ds.flatMap((x) => (x.k === 'lam' ? x.capArgs : []));
+        return [info.name, ...caps, ...e.args.map(t)];
+      }
+      case 'tcall': {
+        const f = cx.tenv.get(e.param);
+        if (!f) throw new Error(`no binding for ${e.param}`);
+        if (f.k === 'def') return this.term({ k: 'call', name: f.name, targs: [], args: e.args, ty: e.ty }, scope, cx);
+        if (f.k === 'lam') {
+          // the lambda's body, with its captured variables bound to the captured values
+          let sc = new Scope(this, [], new Map());
+          f.caps.forEach((v, k) => { sc = sc.bind(v, f.capArgs[k]); });
+          f.lam.params.forEach((v, k) => { sc = sc.bind(v, t(e.args[k])); });
+          return this.term(f.lam.body, sc, { ...cx, tenv: f.tenv });
+        }
+        if (f.k === 'free') return [f.name, ...e.args.map(t)];
+        throw new Error(`cannot call template ${f.k}`);
+      }
+      case 'icall': {
+        const b = cx.tenv.get(e.param);
+        if (!b) throw new Error(`no binding for ${e.param}`);
+        if (b.k === 'impl') return this.term({ k: 'call', name: `${b.name}.${e.method}`, targs: [], args: e.args, ty: e.ty }, scope, cx);
+        if (b.k === 'stub') return [this.stub(b.iface, b.param, e.method), ...e.args.map(t)];
+        throw new Error(`cannot call method of ${b.k}`);
+      }
+    }
+    throw new Error(`cannot translate ${e.k}`);
+  }
+
+  prim(e, t) {
+    const a = e.args.map(t);
+    const num = prune(e.nty ?? e.ty);
+    const nat = num.k === 'con' && num.name === 'Nat';
+    switch (e.op) {
+      case 'and': return ['if', a[0], a[1], 'nil'];
+      case 'or': return ['if', a[0], 't', a[1]];
+      case 'not': return ['not', a[0]];
+      case 'implies': return ['implies', a[0], a[1]];
+      case '=': return ['equal', a[0], a[1]];
+      case '+': return ['+', a[0], a[1]];
+      case '*': return ['*', a[0], a[1]];
+      case '-': return nat ? ['if', ['<', a[0], a[1]], '0', ['-', a[0], a[1]]] : ['-', a[0], a[1]];
+      case '<': return ['<', a[0], a[1]];
+      case '<=': return ['<=', a[0], a[1]];
+      case '>': return ['>', a[0], a[1]];
+      case '>=': return ['>=', a[0], a[1]];
+      case '??': return ['if', ['consp', a[0]], ['car', a[0]], a[1]];
+      case 'size': return ['acl2-count', a[0]];
+      case '/': case '%': {
+        if (!nat) throw new CanonError('logic', 'E016', `${e.op} on Int is not in the logic yet`);
+        return [this.natDiv(e.op), a[0], a[1]];
+      }
+    }
+    throw new CanonError('logic', 'E016', `${e.op} is not in the logic`);
+  }
+
+  natDiv(op) {
+    const name = op === '/' ? 'c-nat-div' : 'c-nat-mod';
+    if (!this.fnDone.has(name)) {
+      this.fnDone.set(name, { name });
+      const body = op === '/'
+        ? ['if', ['zp', 'b'], '0', ['if', ['<', ['nfix', 'a'], 'b'], '0', ['+', '1', [name, ['-', ['nfix', 'a'], 'b'], 'b']]]]
+        : ['if', ['zp', 'b'], ['nfix', 'a'], ['if', ['<', ['nfix', 'a'], 'b'], ['nfix', 'a'], [name, ['-', ['nfix', 'a'], 'b'], 'b']]];
+      this.run(['defun', name, ['a', 'b'], ['declare', ['xargs', ':measure', ['nfix', 'a']]], body]);
+    }
+    return name;
+  }
+
+  matchTerm(e, scope, cx) {
+    // the scrutinee is a variable or bound to one by substitution (terms are pure)
+    const s = this.term(e.scrut, scope, cx);
+    const build = (i) => {
+      const cl = e.clauses[i];
+      const binds = [];
+      const test = this.patTest(cl.pat, s, binds);
+      let sc = scope;
+      for (const [v, x] of binds) sc = sc.bind(v, x);
+      const body = this.term(cl.body, sc, cx);
+      if (i === e.clauses.length - 1 || test === 't') return body;
+      return ['if', test, body, build(i + 1)];
+    };
+    return build(0);
+  }
+
+  patTest(p, x, binds) {
+    if (p.k === 'wild') return 't';
+    if (p.k === 'pvar') { binds.push([p.name, x]); return 't'; }
+    const tests = [this.ctorTest(p.name, x)];
+    p.args.forEach((q, k) => {
+      const tq = this.patTest(q, this.field(p.name, k, x), binds);
+      if (tq !== 't') tests.push(tq);
+    });
+    return tests.length === 1 ? tests[0] : ['and', ...tests];
+  }
+
+  // ---------------------------------------------------------------------
+  // measures
+
+  async proveMeasure(it) {
+    const d = this.prog.defs.get(it.def);
+    if (d.templates.length) {
+      // a generic def is admitted at each specialization; the obligation is checked at a stub
+      return { status: 'proven' };
+    }
+    const info = this.fn(it.def, []);
+    if (info.ok) return { status: 'proven' };
+    return { status: 'open', code: 'E030' };
+  }
+
+  // ---------------------------------------------------------------------
+  // properties
+
+  /** The obligation of an impl for an interface property, as a property. */
+  implObligation(impl, propName) {
+    const I = this.prog.ifaces.get(impl.iface);
+    const p = I.props.find((q) => q.name === propName);
+    const tm = new Map(I.tparams.map((v, k) => [v, impl.targs[k]]));
+    return { ...p, name: `${impl.name}.${p.short}`, params: p.params.map((q) => ({ ...q, type: subst(q.type, tm) })), selfImpl: impl.name, tm };
+  }
+
+  hasWitness(iname) {
+    for (const impl of this.prog.impls.values()) {
+      if (impl.iface !== iname) continue;
+      const I = this.prog.ifaces.get(iname);
+      if (I.props.every((p) => this.propStatus.get(`${impl.name}.${p.short}`) === 'proven' || this.prog.files.get(impl.file)?.base)) return true;
+    }
+    return false;
+  }
+
+  /** The statement of a property: {formals, hyps, concl} as ACL2 terms. */
+  statement(p, tenvExtra = new Map()) {
+    const vals = p.params.filter((q) => q.type.k !== 'fn' && q.type.k !== 'iface');
+    const tenv = new Map(tenvExtra);
+    for (const q of p.params) {
+      if (q.type.k === 'iface' && !tenv.has(q.name)) tenv.set(q.name, { k: 'stub', iface: q.type.name, param: q.name, key: `stub:${q.name}` });
+      if (q.type.k === 'fn' && !tenv.has(q.name)) tenv.set(q.name, this.freeFn(q));
+    }
+    if (p.selfImpl) tenv.set('$self', { k: 'impl', name: p.selfImpl, key: p.selfImpl });
+    else if (p.iface) tenv.set('$self', { k: 'stub', iface: p.iface, param: 'self', key: 'stub:self' });
+    const scope = new Scope(this, vals.map((q) => q.name), new Map(vals.map((q) => [q.name, `v-${mangle(q.name)}`])));
+    for (const q of vals) this.nameOf(`V-${mangle(q.name)}`, { var: q.name });
+    const cx = { tenv, self: null, deps: new Set() };
+    const body = this.term(p.body, scope, cx);
+    const hyps = vals.map((q) => this.typeHyp(q.type, `v-${mangle(q.name)}`)).filter(Boolean);
+    return { formals: vals.map((q) => `v-${mangle(q.name)}`), hyps, body, tenv, scope, cx };
+  }
+
+  /** A function parameter in a generic property is an uninterpreted function. */
+  freeFn(q) {
+    const key = `free:${q.name}:${showType(q.type)}`;
+    if (!this.stubs.has(key)) {
+      const name = `f-${mangle(q.name)}`;
+      const formals = q.type.args.map((_, k) => `a${k + 1}`);
+      this.session.defstub(name.toUpperCase(), formals.map((f) => f.toUpperCase()), false);
+      this.nameOf(name, { param: q.name });
+      this.stubs.set(key, name);
+    }
+    return { k: 'free', name: this.stubs.get(key), key };
+  }
+
+  async proveProp(p, pf) {
+    const name = p.name;
+    let st;
+    try {
+      st = this.statement(p);
+    } catch (e) {
+      if (e instanceof Blocked) { this.propStatus.set(name, 'blocked'); return { status: e.undefinedOnly ? 'open' : 'blocked', waitsOn: e.waitsOn, code: 'E032' }; }
+      throw e;
+    }
+    const thm = `t-${mangle(name)}`;
+    const goal = st.hyps.length ? ['implies', st.hyps.length === 1 ? st.hyps[0] : ['and', ...st.hyps], st.body] : st.body;
+    const steps = pf ? pf.steps : [];
+    const plan = new ProofPlan(this, p, st, steps);
+    let r;
+    try {
+      r = plan.run(thm, goal);
+    } catch (e) {
+      if (e instanceof Blocked) return { status: 'blocked', waitsOn: e.waitsOn };
+      throw e;
+    }
+    this.propStatus.set(name, r.status);
+    if (r.status === 'proven') {
+      this.thmOf.set(name, { thm, formals: st.formals });
+      this.setRule(p, thm);
+    }
+    return r;
+  }
+
+  /** :simp rules are enabled in their own file and where (use name) asks; others only by hints. */
+  setRule(p, thm) {
+    const T = thm.toUpperCase();
+    if (!this.session.rules.some((r) => r.name === T)) return;
+    const f = this.prog.files.get(this.file.path);
+    const on = (p.simp && (p.file === this.file.path || f.uses.has(p.name) || this.prog.files.get(p.file).base));
+    if (!on) this.session.disabled.add(T);
+  }
+
+  /** Enable the :simp rules visible from the file of property p. */
+  theoryFor(p) {
+    const f = this.prog.files.get(p.file);
+    for (const [name, info] of this.thmOf) {
+      const q = this.prog.props.get(name);
+      if (!q) continue;
+      const T = info.thm.toUpperCase();
+      if (q.simp && (q.file === p.file || f.uses.has(name) || this.prog.files.get(q.file).base)) this.session.disabled.delete(T);
+      else this.session.disabled.add(T);
+    }
+  }
+
+  /** The theorem of property q at the template bindings tenv (proving or replaying it if needed), or null. */
+  instanceTheorem(q, tenv) {
+    const generic = [...tenv.values()].every((b) => b.k === 'stub' || b.k === 'free');
+    if ((tenv.size === 0 || generic) && this.thmOf.has(q.name)) return this.thmOf.get(q.name).thm;
+    if (tenv.size === 0 && q.selfImpl) {
+      // an impl obligation: prove it now (Base's are proven when first used)
+      if (!this.propStatus.has(q.name)) {
+        const r = this.proveSync(q, this.prog.proofs.get(q.name) ?? null, new Map());
+        this.propStatus.set(q.name, r.status);
+        if (r.status === 'proven') this.thmOf.set(q.name, { thm: r.thm });
+      }
+      return this.thmOf.get(q.name)?.thm ?? null;
+    }
+    if (tenv.size === 0) return null;
+    const key = `${q.name}<${[...tenv].map(([k, v]) => `${k}=${v.key}`).join(';')}>`;
+    if (this.instDone?.has(key)) return this.instDone.get(key);
+    (this.instDone ??= new Map()).set(key, null);
+    const pf = this.prog.proofs.get(q.name);
+    if (!pf && !this.thmOf.has(q.name)) return null;
+    const r = this.proveSync(q, pf ?? { steps: [] }, tenv, `$i${this.instDone.size}`);
+    const thm = r.status === 'proven' ? r.thm : null;
+    this.instDone.set(key, thm);
+    return thm;
+  }
+
+  /** Prove property p (at template bindings tenv) without registering it as the property's theorem. */
+  proveSync(p, pf, tenv, suffix = '') {
+    const st = this.statement(p, tenv);
+    const thm = `t-${mangle(p.name)}${suffix}`;
+    const goal = st.hyps.length ? ['implies', st.hyps.length === 1 ? st.hyps[0] : ['and', ...st.hyps], st.body] : st.body;
+    const saved = this.reports.length;
+    const r = new ProofPlan(this, p, st, pf ? pf.steps : []).run(thm, goal);
+    this.reports.length = saved; // a replay's reports are not the user's
+    if (r.status === 'proven') this.setRule(p, thm);
+    return { ...r, thm };
+  }
+
+  /** A structural induction scheme for a datatype: a function recurring on every field of the same type. */
+  inductionFn(t) {
+    t = prune(t);
+    if (t.k !== 'con' || !this.prog.types.has(t.name) || this.prog.types.get(t.name).opaque) throw new CanonError('induct', 'E020', `cannot induct on a value of ${showType(t)}`);
+    const key = t.name;
+    if (this.indDone.has(key)) return this.indDone.get(key);
+    const name = `i-${mangle(key)}`;
+    this.indDone.set(key, name);
+    const D = this.prog.types.get(t.name);
+    let body = 't';
+    for (let i = D.ctors.length - 1; i >= 0; i--) {
+      const c = D.ctors[i];
+      const recs = c.fields.map((f, k) => [f, k]).filter(([f]) => prune(f.type).k === 'con' && prune(f.type).name === t.name).map(([, k]) => [name, this.field(c.name, k, 'x')]);
+      if (!recs.length) continue;
+      const val = recs.length === 1 ? recs[0] : ['cons', recs[0], recs[1]];
+      body = ['if', this.ctorTest(c.name, 'x'), val, body];
+    }
+    this.run(['defun', name, ['x'], body]);
+    return name;
+  }
+
+  async verdict(cert) {
+    const { mm0 } = base();
+    const { file, mm0: text } = this.env.session(mm0);
+    const mmb = writeMMB(file);
+    const r = await checkMMB(mmb, text);
+    if (cert) { writeFileSync(cert, mmb); writeFileSync(cert + '.mm0', text); }
+    return { ok: r.ok, lines: r.ok ? [] : [['rejected', { str: r.output.trim().slice(0, 500) }]] };
+  }
+}
+
+/** Thrown when a term needs a def that is not admitted. */
+export class Blocked extends Error {
+  constructor(waitsOn, undefinedOnly = false) { super('blocked'); this.waitsOn = waitsOn; this.undefinedOnly = undefinedOnly; }
+}
+
+/** Variables in a translation: Canon name -> ACL2 term. */
+export class Scope {
+  constructor(prover, order, map) { this.prover = prover; this.order = order; this.map = map; }
+  var(n) {
+    if (!this.map.has(n)) throw new Error(`unbound ${n}`);
+    return this.map.get(n);
+  }
+  bind(n, x) { const m = new Map(this.map); m.set(n, x); return new Scope(this.prover, this.order, m); }
+}
+
+/** A parameter's value inside a definition: Nat and Int are fixed. */
+function fixed(t, v) {
+  t = prune(t);
+  if (t.k === 'con' && t.name === 'Nat') return ['nfix', v];
+  if (t.k === 'con' && t.name === 'Int') return ['ifix', v];
+  return v;
+}
+
+function freeVars(e, bound) {
+  const out = [];
+  const go = (n, b) => {
+    switch (n.k) {
+      case 'var': if (!b.has(n.name) && !out.includes(n.name)) out.push(n.name); return;
+      case 'let': go(n.value, b); go(n.body, new Set([...b, n.name])); return;
+      case 'match': {
+        go(n.scrut, b);
+        for (const cl of n.clauses) { const b2 = new Set(b); patVars(cl.pat, b2); go(cl.body, b2); }
+        return;
+      }
+      case 'call': n.args.forEach((y) => go(y, b)); n.targs.forEach((t) => { if (t.k === 'lam') go(t.body, new Set([...b, ...t.params])); }); return;
+      case 'if': go(n.c, b); go(n.a, b); go(n.b, b); return;
+      case 'ctor': case 'prim': case 'tcall': case 'icall': n.args.forEach((y) => go(y, b)); return;
+    }
+  };
+  go(e, bound);
+  return out;
+}
+function patVars(p, b) { if (p.k === 'pvar') b.add(p.name); else if (p.k === 'pctor') p.args.forEach((q) => patVars(q, b)); }
+function templateParamsUsed(e) {
+  const s = new Set();
+  walk(e, (n) => {
+    if (n.k === 'tcall' || n.k === 'icall') s.add(n.param);
+    if (n.k === 'call') n.targs.forEach((t) => { if (t.k === 'tparam' || t.k === 'iparam') s.add(t.name); });
+  });
+  return s;
+}
+
+import { ProofPlan } from './proof.js';

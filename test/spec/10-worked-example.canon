@@ -110,7 +110,6 @@
 
 ;;;; case isort-runs
 ;; feature: worked example
-;; todo
 ;; $ canon run main.canon
 ;; output: (list 1 2 3)
 ;;; file SPEC.canon

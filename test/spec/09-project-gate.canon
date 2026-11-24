@@ -14,7 +14,6 @@
 
 ;;;; case declared-signature-must-match
 ;; feature: project
-;; todo
 ;; $ canon check code.canon
 ;; expect: (error double ...)
 ;;; file SPEC.canon
@@ -25,7 +24,6 @@
 
 ;;;; case code-may-not-redefine-spec-type
 ;; feature: project
-;; todo
 ;; $ canon check code.canon
 ;; expect: (error Color ...)
 ;;; file SPEC.canon
@@ -53,7 +51,6 @@
 
 ;;;; case undefined-declare-is-open
 ;; feature: project
-;; todo
 ;; $ canon check PROOF.canon
 ;; expect: (gate PROOF.canon ... SPEC-OPEN)
 ;; expect-not: (proven double-def ...)
@@ -84,7 +81,6 @@
 
 ;;;; case gate-every-status
 ;; feature: gate
-;; todo
 ;; The guide's gate example, one item of each status.
 ;; $ canon check main.canon
 ;; expect: (gate main.canon ... (proven ok ...) ... SPEC-OPEN)
@@ -134,7 +130,6 @@
 
 ;;;; case no-axioms
 ;; feature: gate
-;; todo
 ;; $ canon check main.canon
 ;; expect: (error anything ...)
 ;; expect-not: (proven anything ...)
@@ -142,7 +137,6 @@
 
 ;;;; case io-not-in-properties
 ;; feature: IO
-;; todo
 ;; $ canon check main.canon
 ;; expect: (error prints ...)
 (defun main () (IO Unit) (print "hi"))
@@ -150,7 +144,6 @@
 
 ;;;; case verdict
 ;; feature: --verdict
-;; todo
 ;; The second check is by the kernel; here that is mm0-c on the generated proof.
 ;; $ canon check main.canon --verdict
 ;; expect: (gate main.canon ... (proven app-ln ...) ... SPEC-PROVEN)
@@ -166,7 +159,6 @@
 
 ;;;; case certificate-written
 ;; feature: --verdict
-;; todo
 ;; $ canon check main.canon --verdict -o PROOF.cert
 ;; expect: (gate main.canon ... SPEC-PROVEN)
 ;; creates: PROOF.cert

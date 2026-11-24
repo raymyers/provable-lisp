@@ -2,7 +2,6 @@
 
 ;;;; case hello-world
 ;; feature: run
-;; todo
 ;; $ canon run main.canon
 ;; output: Hello, world!
 (defun main () (IO Unit)
@@ -10,50 +9,42 @@
 
 ;;;; case check-empty-is-proven
 ;; feature: check/gate
-;; todo
 ;; $ canon check main.canon
 ;; expect: (gate main.canon ... SPEC-PROVEN)
 (defun id ((x Nat)) Nat x)
 
 ;;;; case check-ends-open
 ;; feature: check/gate
-;; todo
 ;; $ canon check main.canon
 ;; expect: (gate main.canon ... SPEC-OPEN)
 (defprop no-proof ((x Nat)) (= x x))
 
 ;;;; case explain-code
 ;; feature: explain
-;; todo
 ;; $ canon explain E021
 ;; contains: E021
 
 ;;;; case guide-io
 ;; feature: guide
-;; todo
 ;; $ canon guide io
 ;; contains: extern
 
 ;;;; case guide-arrays
 ;; feature: guide
-;; todo
 ;; $ canon guide arrays
 ;; contains: array
 
 ;;;; case guide-par
 ;; feature: guide
-;; todo
 ;; $ canon guide par
 ;; contains: (par
 
 ;;;; case guide-ints
 ;; feature: guide
-;; todo
 ;; $ canon guide ints
 ;; contains: U64
 
 ;;;; case guide-base
 ;; feature: guide
-;; todo
 ;; $ canon guide base
 ;; contains: NatOrder

@@ -126,7 +126,6 @@
 
 ;;;; case ask-eval
 ;; feature: queries
-;; todo
 ;; $ canon ask main.canon '(eval (ln (list 1 2 3)))'
 ;; output: 3
 (defun ln ((xs (List A))) Nat
@@ -146,7 +145,6 @@
 
 ;;;; case ask-test-pass
 ;; feature: queries
-;; todo
 ;; $ canon ask main.canon '(test app-ln)'
 ;; expect: (pass app-ln ...)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -159,7 +157,6 @@
 
 ;;;; case ask-test-shrunk-counterexample
 ;; feature: queries
-;; todo
 ;; $ canon ask main.canon '(test rev-app)'
 ;; expect: ((xs (list 0)) (ys (list 1)))
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -172,7 +169,6 @@
 
 ;;;; case ask-test-term
 ;; feature: queries
-;; todo
 ;; $ canon ask main.canon '(test (= (rev (rev xs)) xs))'
 ;; expect: (pass ...)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -217,7 +213,6 @@
 
 ;;;; case explain-has-example
 ;; feature: codes
-;; todo
 ;; $ canon explain E030
 ;; contains: :measure
 

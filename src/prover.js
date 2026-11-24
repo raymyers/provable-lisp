@@ -277,6 +277,15 @@ export class Session {
     return { app: name, args: args.map(ex) };
   }
 
+  /** An uninterpreted function (a term with no definition and no axioms), as for a generic proof. */
+  defstub(name, formals) {
+    if (this.fns.has(name) || this.L.builtin[name]) fail(`${name} is already defined`);
+    const mm0 = this.freshName(mm0Name(name), 'term');
+    this.env.addTerm(mm0, formals.length, this.obj);
+    this.fns.set(name, { kind: 'stub', name, mm0, formals: formals.map(mm0Name) });
+    return `${name} declared (uninterpreted).`;
+  }
+
   /** Backquote: `(a ,x ,@y) builds the list structure; ,@ needs a function append. */
   quasi(x, ex) {
     if (!Array.isArray(x)) return this.quote(x);
@@ -1781,7 +1790,7 @@ export class Session {
     // as when ACL2 clausifies an induction hypothesis (IMPLIES h c): split on a
     // conjunct of h that is not decided
     if (this.L.ihSplit) { pf = this.ihSplit(cx, p, steps, 2, stuck); if (pf) return pf; this.lastStuck = stuck; }
-    if (depth >= 2) return null;
+    if (depth >= 2 || this.noPush) return null;
     try {
       return this.pushSubgoal(cx, p, steps, depth);
     } catch (e) {

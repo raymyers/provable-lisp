@@ -393,6 +393,17 @@ export class Env {
     return id;
   }
 
+  /** Add `term name (a1 .. an: sort): sort` with no definition. */
+  addTerm(name, n, sort) {
+    if (this.hasTerm(name)) throw new Error(`${name} is already defined`);
+    const args = Array.from({ length: n }, () => ({ sort, bound: false, depsLo: 0, depsHi: 0 }));
+    const id = this._addTermRaw({ name, args, ret: { sort, bound: false, depsLo: 0, depsHi: 0 }, isDef: false });
+    const s = this.sortNames[sort];
+    const binders = n ? ` (${Array.from({ length: n }, (_, i) => `a${i + 1}`).join(' ')}: ${s})` : '';
+    this.newStmts.push({ cmd: STMT.TERM, body: new Uint8Array(0), mm0: `term ${name}${binders}: ${s};` });
+    return id;
+  }
+
   /** Add `theorem name (vars) (hyps): concl` with proof `pf` built in `ctx`. */
   addThm(name, ctx, pf, { local = false } = {}) {
     if (this.hasThm(name)) throw new Error(`${name} already exists`);

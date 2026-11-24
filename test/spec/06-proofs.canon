@@ -3,7 +3,6 @@
 
 ;;;; case induct-one-line
 ;; feature: induct
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven app-ln ...)
 ;; expect: (gate main.canon ... SPEC-PROVEN)
@@ -18,7 +17,6 @@
 
 ;;;; case bare-defproof-does-not-induct
 ;; feature: auto
-;; todo
 ;; $ canon check main.canon
 ;; expect: (stuck app-ln ...)
 ;; expect: (open app-ln ...)
@@ -107,7 +105,6 @@
 
 ;;;; case ih-at-larger-argument-rejected
 ;; feature: ih
-;; todo
 ;; $ canon check main.canon
 ;; expect: (error sum-acc-sum ...)
 ;; expect-not: (proven sum-acc-sum ...)
@@ -136,7 +133,6 @@
 
 ;;;; case cases-on-bool
 ;; feature: cases
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven pick-le ...)
 (defun pick ((b Bool) (x Nat) (y Nat)) Nat (if b x y))
@@ -199,7 +195,6 @@
 
 ;;;; case question-mark-leaves-open
 ;; feature: ?
-;; todo
 ;; $ canon check main.canon
 ;; expect: (open app-ln ...)
 ;; expect: (gate main.canon ... SPEC-OPEN)
@@ -214,7 +209,6 @@
 
 ;;;; case todo-leaves-open
 ;; feature: todo
-;; todo
 ;; $ canon check main.canon
 ;; expect: (open trivial ...)
 (defprop trivial ((x Nat)) (= x x))
@@ -244,7 +238,6 @@
 
 ;;;; case auto-linear-nat
 ;; feature: arithmetic
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven lin ...)
 (defprop lin ((a Nat) (b Nat) (c Nat))
@@ -253,7 +246,6 @@
 
 ;;;; case auto-linear-int
 ;; feature: arithmetic
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven lin-int ...)
 (defprop lin-int ((x Int) (y Int))
@@ -262,7 +254,6 @@
 
 ;;;; case auto-nat-subtraction
 ;; feature: arithmetic
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven sub-add ...)
 (defprop sub-add ((lo Nat) (hi Nat))
@@ -279,7 +270,6 @@
 
 ;;;; case auto-multiplication-opaque
 ;; feature: arithmetic
-;; todo
 ;; $ canon check main.canon
 ;; expect: (stuck mul-ge ...)
 ;; expect-not: (proven mul-ge ...)
@@ -289,7 +279,6 @@
 
 ;;;; case auto-splits-if-and-match
 ;; feature: auto
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven split ...)
 (defprop split ((b Bool) (xs (List Nat)))
@@ -298,7 +287,6 @@
 
 ;;;; case auto-permutative-rule-terminates
 ;; feature: auto
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven use-comm ...)
 (defun plus ((a Nat) (b Nat)) Nat (+ a b))

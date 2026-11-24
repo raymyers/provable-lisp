@@ -3,7 +3,6 @@
 
 ;;;; case deftype-defun-eval
 ;; feature: deftype/defun
-;; todo
 ;; $ canon ask main.canon '(eval (nodes (node (node leaf 1 leaf) 2 leaf)))'
 ;; output: 2
 (deftype (Tree A)
@@ -17,13 +16,11 @@
 
 ;;;; case lists-print-as-list
 ;; feature: printing
-;; todo
 ;; $ canon ask main.canon '(eval (cons 1 (cons 2 nil)))'
 ;; output: (list 1 2)
 
 ;;;; case template-lambda-capture
 ;; feature: templates
-;; todo
 ;; $ canon ask main.canon '(eval (shift 3 (list 1 2)))'
 ;; output: (list 4 5)
 (defun my-map ((f (-> A B)) (xs (List A))) (List B)
@@ -36,7 +33,6 @@
 
 ;;;; case template-def-name
 ;; feature: templates
-;; todo
 ;; $ canon ask main.canon '(eval (my-map inc (list 1 2)))'
 ;; output: (list 2 3)
 (defun inc ((x Nat)) Nat (+ x 1))
@@ -48,7 +44,6 @@
 
 ;;;; case template-recursion-new-function-rejected
 ;; feature: templates
-;; todo
 ;; $ canon check main.canon
 ;; expect: (error grow ...)
 (defun grow ((f (-> Nat Nat)) (xs (List Nat))) (List Nat)
@@ -58,7 +53,6 @@
 
 ;;;; case template-recursion-closed-argument-allowed
 ;; feature: templates
-;; todo
 ;; $ canon check main.canon
 ;; expect: (gate main.canon ... SPEC-PROVEN)
 ;; expect-not: (error ...)
@@ -69,7 +63,6 @@
 
 ;;;; case nested-patterns-and-wildcard
 ;; feature: match
-;; todo
 ;; $ canon ask main.canon '(eval (pairs-ok (list 1 2 2 5)))'
 ;; output: true
 (defun pairs-ok ((xs (List Nat))) Bool
@@ -79,7 +72,6 @@
 
 ;;;; case match-must-be-exhaustive
 ;; feature: match
-;; todo
 ;; $ canon check main.canon
 ;; expect: (error head ...)
 (defun head ((xs (List Nat))) Nat
@@ -88,26 +80,22 @@
 
 ;;;; case if-let-list-bool
 ;; feature: forms
-;; todo
 ;; $ canon ask main.canon '(eval (let ((x 1) (y 2)) (if (< x y) (list x y) nil)))'
 ;; output: (list 1 2)
 
 ;;;; case bool-values
 ;; feature: forms
-;; todo
 ;; $ canon ask main.canon '(eval (and true (not false)))'
 ;; output: true
 
 ;;;; case uninhabited-type-rejected
 ;; feature: deftype
-;; todo
 ;; $ canon check main.canon
 ;; expect: (error Void ...)
 (deftype Void (loop (v Void)))
 
 ;;;; case size-field-smaller
 ;; feature: size
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven size-left ...)
 (deftype (Tree A)
@@ -136,7 +124,6 @@
 
 ;;;; case structural-equality
 ;; feature: equality
-;; todo
 ;; $ canon ask main.canon '(eval (= (node leaf (list 1) leaf) (node leaf (list 1) leaf)))'
 ;; output: true
 (deftype (Tree A)
@@ -145,19 +132,16 @@
 
 ;;;; case maybe-default
 ;; feature: Maybe
-;; todo
 ;; $ canon ask main.canon '(eval (list (?? (some 3) 0) (?? none 7)))'
 ;; output: (list 3 7)
 
 ;;;; case nat-subtraction-truncates
 ;; feature: arithmetic
-;; todo
 ;; $ canon ask main.canon '(eval (- 2 5))'
 ;; output: 0
 
 ;;;; case divide-by-zero
 ;; feature: arithmetic
-;; todo
 ;; $ canon ask main.canon '(eval (list (/ 7 0) (% 7 0) (/ 7 2) (% 7 2)))'
 ;; output: (list 0 7 3 1)
 
@@ -172,7 +156,6 @@
 
 ;;;; case definitions-before-use
 ;; feature: defun
-;; todo
 ;; $ canon check main.canon
 ;; expect: (error early ...)
 (defun early ((x Nat)) Nat (late x))
@@ -180,7 +163,6 @@
 
 ;;;; case parameter-types-required
 ;; feature: defun
-;; todo
 ;; $ canon check main.canon
 ;; expect: (error untyped ...)
 (defun untyped (x) Nat x)

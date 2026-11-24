@@ -3,7 +3,6 @@
 
 ;;;; case property-without-proof-is-open
 ;; feature: defprop
-;; todo
 ;; $ canon check main.canon
 ;; expect: (open app-nil ...)
 ;; expect: (gate main.canon ... SPEC-OPEN)
@@ -16,7 +15,6 @@
 
 ;;;; case false-property-counterexample
 ;; feature: defprop
-;; todo
 ;; $ canon check main.canon
 ;; expect: (false rev-app :counterexample ((xs (list 0)) (ys (list 1))))
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -131,7 +129,6 @@
 
 ;;;; case no-exists
 ;; feature: defprop
-;; todo
 ;; $ canon check main.canon
 ;; expect: (error has-zero ...)
 (defprop has-zero ((xs (List Nat)))
@@ -139,7 +136,6 @@
 
 ;;;; case existence-by-witness-function
 ;; feature: defprop
-;; todo
 ;; $ canon ask main.canon '(test index-of-found)'
 ;; expect: (pass index-of-found ...)
 (defun index-of ((x Nat) (xs (List Nat))) (Maybe Nat)

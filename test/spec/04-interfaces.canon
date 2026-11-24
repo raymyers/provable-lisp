@@ -3,7 +3,6 @@
 
 ;;;; case impl-obligations-proven
 ;; feature: defimpl
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven NatPre.refl ...)
 ;; expect: (proven NatPre.trans ...)
@@ -19,7 +18,6 @@
 
 ;;;; case impl-obligation-false
 ;; feature: defimpl
-;; todo
 ;; $ canon check main.canon
 ;; expect: (false LtPre.refl :counterexample ...)
 ;; expect: (gate main.canon ... SPEC-OPEN)
@@ -32,7 +30,6 @@
 
 ;;;; case interface-parameter-runs
 ;; feature: interface parameters
-;; todo
 ;; $ canon ask main.canon '(eval (isort NatOrder (list 3 1 2)))'
 ;; output: (list 1 2 3)
 (defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
@@ -67,7 +64,6 @@
 
 ;;;; case generic-proof-needs-its-hypotheses
 ;; feature: generic proofs
-;; todo
 ;; O.le is unknown in a generic proof: nothing makes it reflexive here.
 ;; $ canon check main.canon
 ;; expect: (open le-self ...)
@@ -84,7 +80,6 @@
 
 ;;;; case concrete-use-replayed
 ;; feature: generic proofs
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven nat-le-self ...)
 (definterface (Pre T)
@@ -102,7 +97,6 @@
 
 ;;;; case no-witness-is-vacuous-risk
 ;; feature: witnesses
-;; todo
 ;; $ canon check main.canon
 ;; expect: (vacuous-risk le-self ...)
 ;; expect: (gate main.canon ... SPEC-OPEN)
