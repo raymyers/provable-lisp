@@ -63,6 +63,8 @@ export class Prover {
     this.env = new Env(mmb);
     this.session = new Session(this.env, L);
     this.session.noPush = true; // auto never starts an induction of its own
+    // the one fact about conses the encoding needs that the prover does not build in
+    this.run(['defthm', 'cons-car-cdr', ['implies', ['consp', 'x'], ['equal', ['cons', ['car', 'x'], ['cdr', 'x']], 'x']]]);
     this.warnings = [];
     this.reports = [];
     this.fnDone = new Map();     // specialization key -> {name, ok, waitsOn}
@@ -155,6 +157,8 @@ export class Prover {
       case 'Bool': return ['booleanp', x];
       case 'String': return ['stringp', x];
     }
+    // a type nested in one whose recognizer is being built (Sexp in (List Sexp)): no recognizer, as recognizers cannot be mutually recursive
+    if (this.building?.size && !this.building.has(this.typeKey(t)) && mentionsBuilding(this, t)) return null;
     return [this.recognizer(t), x];
   }
 
@@ -163,22 +167,44 @@ export class Prover {
     if (this.predDone.has(key)) return this.predDone.get(key);
     const name = `p-${mangle(key)}`;
     this.predDone.set(key, name);
+    (this.building ??= new Set()).add(key);
     const D = this.prog.types.get(t.name);
     const m = new Map(D.params.map((p, k) => [p, t.args[k]]));
     const x = 'x';
-    // (if test1 (and field preds) (if test2 ... nil))
-    let body = 'nil';
-    for (let i = D.ctors.length - 1; i >= 0; i--) {
-      const c = D.ctors[i];
-      const fieldHyps = c.fields.map((fl, k) => this.typeHyp(subst(fl.type, m), this.field(c.name, k, x))).filter(Boolean);
-      let test = this.ctorTest(c.name, x);
-      if (!c.fields.length && this.shape(t.name) === 'nilcons') test = ['equal', x, 'nil'];
-      const ok = fieldHyps.length ? (fieldHyps.length === 1 ? fieldHyps[0] : ['and', ...fieldHyps]) : 't';
-      // the last field of a nilcons constructor is the cdr chain end: it must be the right shape too
-      body = ['if', test, ok, body];
+    const ok = (c) => {
+      const hs = c.fields.map((fl, k) => this.typeHyp(subst(fl.type, m), this.field(c.name, k, x))).filter(Boolean);
+      // the exact shape: a one-field nilcons value and tagged values end in nil
+      const n = c.fields.length;
+      let end = null;
+      if (this.shape(t.name) === 'nilcons' && n === 1) end = ['equal', ['cdr', x], 'nil'];
+      // the inner cells of a nilcons value with three or more fields are conses
+      if (this.shape(t.name) === 'nilcons') { let y = x; for (let i = 1; i <= n - 2; i++) { y = ['cdr', y]; hs.unshift(['consp', y]); } }
+      if (this.shape(t.name) === 'tagged' && n) { let y = x; for (let i = 0; i <= n; i++) y = ['cdr', y]; end = ['equal', y, 'nil']; }
+      if (end) hs.push(end);
+      return hs.length ? (hs.length === 1 ? hs[0] : ['and', ...hs]) : 't';
+    };
+    // test consp first, so that the recognizer opens when the shape is known
+    let body;
+    if (this.shape(t.name) === 'nilcons') {
+      const c1 = D.ctors.find((c) => c.fields.length);
+      body = ['if', ['consp', x], ok(c1), ['equal', x, 'nil']];
+    } else {
+      let pairs = 'nil', atoms = 'nil';
+      for (const c of [...D.ctors].reverse()) {
+        if (c.fields.length) pairs = ['if', ['equal', ['car', x], Q(this.tag(c.name))], ok(c), pairs];
+        else atoms = ['if', ['equal', x, Q(this.tag(c.name))], 't', atoms];
+      }
+      body = ['if', ['consp', x], pairs, atoms];
     }
+    this.building.delete(key);
     this.run(['defun', name, [x], body]);
     this.nameOf(name, { recognizer: t });
+    // a value of (List Nat) is a value of (List A): the recognizer implies the one with its arguments erased
+    const erased = { ...t, args: t.args.map(() => ({ k: 'tv', name: '_' })) };
+    if (t.args.length && this.typeKey(erased) !== key) {
+      const gen = this.recognizer(erased);
+      try { this.run(['defthm', `${name}-sub`, ['implies', [name, 'x'], [gen, 'x']]]); } catch (e) { if (!(e instanceof ProverError)) throw e; }
+    }
     return name;
   }
 
@@ -230,7 +256,9 @@ export class Prover {
       return info;
     }
     const vparams = d.params.filter((p) => p.type.k !== 'fn' && p.type.k !== 'iface');
-    const scope = new Scope(this, vparams.map((p) => p.name), new Map(vparams.map((p) => [p.name, fixed(p.type, `v-${mangle(p.name)}`)])));
+    // with an explicit :measure, Nat and Int parameters are fixed so the measure conjectures hold for all values
+    const fix = d.measure ? fixed : (_, v) => v;
+    const scope = new Scope(this, vparams.map((p) => p.name), new Map(vparams.map((p) => [p.name, fix(p.type, `v-${mangle(p.name)}`)])));
     const cx = { tenv, self: { name, key, info, templates: d.templates }, deps: new Set() };
     let body, meas = null;
     try {
@@ -342,7 +370,18 @@ export class Prover {
       case 'implies': return ['implies', a[0], a[1]];
       case '=': return ['equal', a[0], a[1]];
       case '+': return ['+', a[0], a[1]];
-      case '*': return ['*', a[0], a[1]];
+      case '*': {
+        // multiplication by a small constant is repeated addition (linear arithmetic sees it)
+        const k = typeof a[0] === 'bigint' ? 0 : typeof a[1] === 'bigint' ? 1 : -1;
+        if (k >= 0 && a[k] >= 0n && a[k] <= 16n) {
+          const n = Number(a[k]), x = a[1 - k];
+          if (n === 0) return '0';
+          let r = x;
+          for (let i = 1; i < n; i++) r = ['+', x, r];
+          return r;
+        }
+        return ['*', a[0], a[1]];
+      }
       case '-': return nat ? ['if', ['<', a[0], a[1]], '0', ['-', a[0], a[1]]] : ['-', a[0], a[1]];
       case '<': return ['<', a[0], a[1]];
       case '<=': return ['<=', a[0], a[1]];
@@ -462,7 +501,33 @@ export class Prover {
     return { k: 'free', name: this.stubs.get(key), key };
   }
 
-  async proveProp(p, pf) {
+  /** The result for a property, proving it now if it has not been tried (citations may come before the cited proof). */
+  ensure(name) {
+    if (this.results?.has(name)) return this.results.get(name);
+    const p = this.prog.props.get(name);
+    if (!p) return null;
+    const pf = this.prog.proofs.get(name);
+    if (!pf) return { status: 'open' };
+    return this.proveProp(p, pf);
+  }
+
+  proveProp(p, pf) {
+    const name = p.name;
+    if (this.results?.has(name)) return this.results.get(name);
+    (this.stack ??= []);
+    if (this.stack.includes(name)) {
+      const cycle = [...this.stack.slice(this.stack.indexOf(name)), name];
+      throw new CanonError(cycle[0], 'E013', `circular citation: ${cycle.join(' -> ')}`, [':cycle', cycle]);
+    }
+    this.stack.push(name);
+    try {
+      const r = this.proveProp1(p, pf);
+      (this.results ??= new Map()).set(name, r);
+      return r;
+    } finally { this.stack.pop(); }
+  }
+
+  proveProp1(p, pf) {
     const name = p.name;
     let st;
     try {
@@ -499,8 +564,40 @@ export class Prover {
     if (!on) this.session.disabled.add(T);
   }
 
+  /**
+   * A :simp rule that is generic over a function parameter is a rule about an
+   * uninterpreted function; for each specialization of a def it mentions
+   * (with that parameter as the template argument), replay it as an instance.
+   */
+  instantiateGenericRules(p) {
+    const f = this.prog.files.get(p.file);
+    for (const [name] of [...this.thmOf]) {
+      const R = this.prog.props.get(name);
+      if (!R || !R.simp || name === p.name) continue;
+      if (!(R.file === p.file || f.uses.has(name) || this.prog.files.get(R.file).base)) continue;
+      const tps = R.params.filter((q) => q.type.k === 'fn' || q.type.k === 'iface').map((q) => q.name);
+      if (!tps.length) continue;
+      // calls in R of defs whose template arguments are R's template parameters
+      const pos = [];
+      walk(R.body, (n) => {
+        if (n.k !== 'call' || !n.targs.length) return;
+        n.targs.forEach((t, k) => { if ((t.k === 'tparam' || t.k === 'iparam') && tps.includes(t.name)) pos.push({ def: n.name, k, param: t.name }); });
+      });
+      for (const info of [...this.fnDone.values()]) {
+        if (!info.canon || !info.ds?.length) continue;
+        const matches = pos.filter((x) => x.def === info.canon);
+        if (!matches.length) continue;
+        const tenv = new Map();
+        for (const x of matches) tenv.set(x.param, info.ds[x.k]);
+        if (tps.some((t) => !tenv.has(t)) || [...tenv.values()].some((b) => b.k === 'free' || b.k === 'stub')) continue;
+        this.instanceTheorem(R, tenv);
+      }
+    }
+  }
+
   /** Enable the :simp rules visible from the file of property p. */
   theoryFor(p) {
+    if (this.prog.props.has(p.name)) this.instantiateGenericRules(p);
     const f = this.prog.files.get(p.file);
     for (const [name, info] of this.thmOf) {
       const q = this.prog.props.get(name);
@@ -513,6 +610,7 @@ export class Prover {
 
   /** The theorem of property q at the template bindings tenv (proving or replaying it if needed), or null. */
   instanceTheorem(q, tenv) {
+    if (!q.selfImpl && this.prog.props.has(q.name) && !this.thmOf.has(q.name)) this.ensure(q.name);
     const generic = [...tenv.values()].every((b) => b.k === 'stub' || b.k === 'free');
     if ((tenv.size === 0 || generic) && this.thmOf.has(q.name)) return this.thmOf.get(q.name).thm;
     if (tenv.size === 0 && q.selfImpl) {
@@ -592,6 +690,13 @@ export class Scope {
     return this.map.get(n);
   }
   bind(n, x) { const m = new Map(this.map); m.set(n, x); return new Scope(this.prover, this.order, m); }
+}
+
+function mentionsBuilding(P, t) {
+  t = prune(t);
+  if (t.k !== 'con') return false;
+  if (P.building.has(P.typeKey(t))) return true;
+  return t.args.some((a) => mentionsBuilding(P, a)) || (P.prog.types.get(t.name)?.ctors ?? []).some(() => false);
 }
 
 /** A parameter's value inside a definition: Nat and Int are fixed. */

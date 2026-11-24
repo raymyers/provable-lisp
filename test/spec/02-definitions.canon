@@ -108,7 +108,6 @@
 
 ;;;; case size-through-list-field
 ;; feature: size
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven member-smaller ...)
 (deftype Sexp (atom (n Nat)) (seq (items (List Sexp))))

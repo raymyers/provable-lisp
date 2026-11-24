@@ -60,7 +60,6 @@
 
 ;;;; case simp-rule-applies-in-its-file
 ;; feature: :simp
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven ln-map2 ...)
 ;; expect: (proven ln-shift ...)
@@ -81,7 +80,6 @@
 
 ;;;; case simp-rule-not-in-other-files
 ;; feature: :simp
-;; todo
 ;; $ canon check B.canon
 ;; expect: (open ln-shift ...)
 ;; expect-not: (proven ln-shift ...)
@@ -105,7 +103,6 @@
 
 ;;;; case use-opts-in-across-files
 ;; feature: :simp
-;; todo
 ;; $ canon check B.canon
 ;; expect: (proven ln-shift ...)
 ;;; file A.canon
@@ -159,7 +156,6 @@
 
 ;;;; case forall-as-predicate
 ;; feature: defprop
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven all-positive ...)
 (defprop all-positive ((xs (List Nat)))

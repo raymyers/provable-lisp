@@ -3,7 +3,6 @@
 
 ;;;; case spec-checks-before-code-exists
 ;; feature: project
-;; todo
 ;; $ canon check SPEC.canon
 ;; expect: (open double-def ...)
 ;; expect: (gate SPEC.canon ... SPEC-OPEN)
@@ -34,7 +33,6 @@
 
 ;;;; case three-file-project-proven
 ;; feature: project
-;; todo
 ;; $ canon check PROOF.canon
 ;; expect: (proven double-def ...)
 ;; expect: (gate PROOF.canon ... SPEC-PROVEN)
@@ -63,7 +61,6 @@
 
 ;;;; case gate-proven-lists-uses
 ;; feature: gate
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven twice :uses (app-ln))
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -119,7 +116,6 @@
 
 ;;;; case circular-citation-rejected
 ;; feature: gate
-;; todo
 ;; $ canon check main.canon
 ;; expect: (error ... (p q p) ...)
 ;; expect-not: (proven p ...)

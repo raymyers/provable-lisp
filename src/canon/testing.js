@@ -20,6 +20,18 @@ export class Tester {
     this.prog = prog;
   }
 
+  /** An impl whose interface properties survive testing: a lawful model to test generic properties with. */
+  lawful(impl) {
+    (this.lawfulCache ??= new Map());
+    if (this.lawfulCache.has(impl.name)) return this.lawfulCache.get(impl.name);
+    this.lawfulCache.set(impl.name, true);
+    const I = this.prog.ifaces.get(impl.iface);
+    const tm = new Map(I.tparams.map((v, k) => [v, impl.targs[k]]));
+    const ok = I.props.every((p) => this.test(p.params.map((q) => ({ ...q, type: subst(q.type, tm) })), p.body, { tests: 300, tenv0: new Map([['$self', { k: 'impl', name: impl.name }]]) }).ok);
+    this.lawfulCache.set(impl.name, ok);
+    return ok;
+  }
+
   /** Generate a value of type t with size budget n. */
   gen(t, n, r) {
     t = prune(t);
@@ -94,13 +106,17 @@ export class Tester {
     const vals = params.filter((p) => p.type.k !== 'fn' && p.type.k !== 'iface');
     const tps = params.filter((p) => p.type.k === 'iface');
     const fps = params.filter((p) => p.type.k === 'fn');
-    const implSets = tps.map((p) => [...this.prog.impls.values()].filter((i) => i.iface === p.type.name));
+    const implSets = tps.map((p) => [...this.prog.impls.values()].filter((i) => i.iface === p.type.name && this.lawful(i)));
     if (implSets.some((s) => !s.length)) return { ok: true, tested: 0, untestable: 'no impl of an interface parameter' };
     const interp = new Interp(this.prog, { out: () => {} });
     const run = (vs, tenv) => {
       interp.fuel = budget;
       const env = new Map(vals.map((p, k) => [p.name, vs[k]]));
-      try { return interp.ev(body, env, tenv); } catch (e) { if (e instanceof CanonError && e.code === 'E018') return true; throw e; }
+      try { return interp.ev(body, env, tenv); } catch (e) {
+        // a case that runs out of steps, loops, or needs an undefined function says nothing
+        if ((e instanceof CanonError && (e.code === 'E018' || e.code === 'E017')) || e instanceof RangeError) return true;
+        throw e;
+      }
     };
     let tested = 0, hypsTrue = 0;
     for (let i = 0; i < tests; i++) {

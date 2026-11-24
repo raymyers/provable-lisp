@@ -31,7 +31,6 @@
 
 ;;;; case induct-on-variable
 ;; feature: induct
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven app-nil-right ...)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -59,7 +58,6 @@
 
 ;;;; case tree-induction-two-ihs
 ;; feature: induct
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven mirror-mirror ...)
 (deftype (Tree A)
@@ -73,7 +71,6 @@
 
 ;;;; case cite-ih-explicitly
 ;; feature: ih
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven mirror-mirror ...)
 (deftype (Tree A)
@@ -159,7 +156,6 @@
 
 ;;;; case use-instance-as-hypothesis
 ;; feature: use
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven twice ...)
 (defun ln ((xs (List A))) Nat
@@ -177,7 +173,6 @@
 
 ;;;; case auto-step-with-hints
 ;; feature: auto
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven twice ...)
 (defun ln ((xs (List A))) Nat
@@ -224,7 +219,6 @@
 
 ;;;; case auto-constructor-facts
 ;; feature: auto
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven cons-inj ...)
 ;; expect: (proven cons-not-nil ...)
@@ -262,7 +256,6 @@
 
 ;;;; case auto-multiplication-by-constant
 ;; feature: arithmetic
-;; todo
 ;; $ canon check main.canon
 ;; expect: (proven double ...)
 (defprop double ((x Nat)) (= (* 2 x) (+ x x)))

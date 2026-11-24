@@ -2,7 +2,6 @@
 
 ;;;; case audit-mutation-survivor
 ;; feature: audit/mutation
-;; todo
 ;; The guide's example: with only isort-sorted, a sort returning nil survives.
 ;; $ canon audit SPEC.canon
 ;; expect: (survivor isort :code A003 ... :passes (isort-sorted))
@@ -32,7 +31,6 @@
 
 ;;;; case audit-no-survivor
 ;; feature: audit/mutation
-;; todo
 ;; With isort-count as well, the nil mutant is killed.
 ;; $ canon audit SPEC.canon
 ;; expect-not: (survivor isort ... :mutant (replace-branch (cons h t) nil) ...)
@@ -70,7 +68,6 @@
 
 ;;;; case audit-vacuity
 ;; feature: audit/vacuity
-;; todo
 ;; $ canon audit SPEC.canon
 ;; expect: (vacuous never ...)
 ;;; file SPEC.canon
@@ -84,7 +81,6 @@
 
 ;;;; case audit-vacuity-no-witness
 ;; feature: audit/vacuity
-;; todo
 ;; $ canon audit SPEC.canon
 ;; expect: (vacuous le-self ...)
 ;;; file SPEC.canon
@@ -96,7 +92,6 @@
 
 ;;;; case audit-independence
 ;; feature: audit/independence
-;; todo
 ;; double-eq holds whatever double does.
 ;; $ canon audit SPEC.canon
 ;; expect: (independent double-eq ...)
@@ -111,7 +106,6 @@
 
 ;;;; case audit-coverage
 ;; feature: audit/coverage
-;; todo
 ;; helper is reachable from main, and no property mentions it.
 ;; $ canon audit SPEC.canon
 ;; expect: (uncovered helper ...)
@@ -128,7 +122,6 @@
 
 ;;;; case audit-unverified-io
 ;; feature: audit/IO
-;; todo
 ;; $ canon audit SPEC.canon
 ;; expect: (unverified-io main ...)
 ;;; file SPEC.canon

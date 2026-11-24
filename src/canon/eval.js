@@ -15,6 +15,7 @@ export class Interp {
   call(name, args, targs = new Map()) {
     const d = this.prog.defs.get(name);
     if (!d || !d.body) throw new CanonError(name, 'E017', `${name} is declared but has no definition yet`);
+    if (d.body.k === 'native') return d.body.f(args.slice());
     const env = new Map();
     let vi = 0;
     const tenv = new Map();

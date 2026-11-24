@@ -106,6 +106,7 @@ export class ProofPlan {
   hint(h, hints, ctx) {
     const P = this.prover;
     if (typeof h === 'string') {
+      if (!P.thmOf.has(h)) P.ensure(h);
       const info = P.thmOf.get(h);
       if (!info) throw new CanonError(this.prop.name, 'E020', `(use ${h}): ${h} is not a proven property`);
       hints.enable.push(info.thm);
@@ -263,7 +264,7 @@ export class ProofPlan {
     const P = this.prover;
     const { acl2 } = this.canonTerm(term, ctx.binds);
     const name = `${thm}$have${++this.lemmaCount}`;
-    const hyps = [...this.st.hyps, ...ctx.tests];
+    const hyps = [...ctx.tests, ...this.st.hyps];
     const goal = hyps.length ? ['implies', hyps.length === 1 ? hyps[0] : ['and', ...hyps], acl2] : acl2;
     const h2 = { use: [], enable: [...hints.enable], induct: null, doNotInduct: true, cases: null, assume: [...(hints.assume ?? [])] };
     const r = this.steps1(sub, h2, ctx, name);
@@ -303,7 +304,7 @@ export class ProofPlan {
       }
       const h2 = { use: [...hints.use], enable: [...hints.enable], induct: null, doNotInduct: true, cases: null, assume: [...(hints.assume ?? [])] };
       for (const s of extra) { const r = this.steps1(s.slice(2).filter((x) => x !== ':if'), h2, ctx, name); if (r) throw new OpenProof(r); }
-      const hyps = [...this.st.hyps, sp.test];
+      const hyps = [sp.test, ...this.st.hyps];
       const g = ['implies', hyps.length === 1 ? hyps[0] : ['and', ...hyps], this.st.body];
       const res = this.prove(name, g, h2, { lemma: true });
       if (res.status !== 'proven') throw new OpenProof(res, k);

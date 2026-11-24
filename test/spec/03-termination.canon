@@ -72,7 +72,6 @@
 
 ;;;; case non-terminating-def-gives-no-equation
 ;; feature: admission
-;; todo
 ;; $ canon check main.canon
 ;; expect: (open bad.measure.1 ...)
 ;; expect: (blocked bad-eq ...)

@@ -251,10 +251,13 @@ export function linear(s, cx, e, want, opts = {}) {
   const nonneg = (q) => {
     for (const r of q.m.values()) {
       const n = tn(r.atom);
-      if ((n !== 'ACL2_COUNT' && !(n === 'LEN' && s.env.hasThm('LEN_nonneg'))) || seen.has(r.atom)) continue;
+      const user = s.nonnegRules?.get(n);
+      if ((n !== 'ACL2_COUNT' && !user && !(n === 'LEN' && s.env.hasThm('LEN_nonneg'))) || seen.has(r.atom)) continue;
       seen.add(r.atom);
       const x = r.atom, y = L.ZERO;
-      const pf = n === 'LEN' ? () => s.use('NOT_holds', [s.a1i(s.use('LEN_nonneg', [], { a: x.args[0] }), cx2.G)])
+      // a proved theorem (<= 0 (f v1 .. vn)) is a linear fact about each call of f
+      const pf = user ? () => s.use('NOT_holds', [s.a1i(s.use(user.thm, [], Object.fromEntries(user.vars.map((v, i) => [v, x.args[i]]))), cx2.G)])
+        : n === 'LEN' ? () => s.use('NOT_holds', [s.a1i(s.use('LEN_nonneg', [], { a: x.args[0] }), cx2.G)])
         : () => s.a1i(s.use('ACL2_COUNT_nonneg', [], { a: x.args[0] }), cx2.G);
       facts.push({ x, y, kind: 'le', m: L.poly(y, -1, L.poly(x)), pf });
     }

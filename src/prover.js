@@ -280,9 +280,15 @@ export class Session {
   /** An uninterpreted function (a term with no definition and no axioms), as for a generic proof. */
   defstub(name, formals) {
     if (this.fns.has(name) || this.L.builtin[name]) fail(`${name} is already defined`);
+    // f(x1 .. xn) = app F (x1, .., xn) for a new constant F: fun, so f has congruence like any def
     const mm0 = this.freshName(mm0Name(name), 'term');
-    this.env.addTerm(mm0, formals.length, this.obj);
-    this.fns.set(name, { kind: 'stub', name, mm0, formals: formals.map(mm0Name) });
+    const k = this.freshName(`${mm0}_F`, 'term');
+    this.env.addTerm(k, 0, this.env.sortId('fun'));
+    const fv = formals.map(mm0Name);
+    const c = (this.c = new Ctx(this.env, fv.map((v) => ({ name: v, sort: this.obj }))));
+    this.env.addDef(mm0, c, c.app('app', c.app(k), fv.length ? this.tuple(c.vars) : c.app('NIL')));
+    this.addEqd(mm0, fv.length);
+    this.fns.set(name, { kind: 'stub', name, mm0, formals: fv });
     return `${name} declared (uninterpreted).`;
   }
 
@@ -740,6 +746,15 @@ export class Session {
           if (isConst(a) && !isConst(b)) { if (!occurs(b, a)) derived.push(this.use('eqcomd', [eqp])); }
           else if (!occurs(a, b)) derived.push(eqp); // left to right
           else if (!occurs(b, a)) derived.push(this.use('eqcomd', [eqp]));
+        }
+        // conses are equal exactly when their cars and their cdrs are
+        if (this.tname(a) === 'CONS' && this.tname(b) === 'CONS' && this.env.hasThm('CAR_CONSe')) {
+          for (const [acc, ax, i] of [['CAReqd', 'CAR_CONSe', 0], ['CDReqd', 'CDR_CONSe', 1]]) {
+            const e1 = this.use(acc, [eqp]);
+            const l = this.a1i(this.use(ax, [], { a: a.args[0], b: a.args[1] }), cx.G);
+            const r = this.a1i(this.use(ax, [], { a: b.args[0], b: b.args[1] }), cx.G);
+            if (a.args[i] !== b.args[i]) derived.push(this.use('eq_holds', [this.use('eqtr3d', [l, this.use('eqtrd', [e1, r])])]));
+          }
         }
       }
       for (const g of cx.facts) {
@@ -1666,6 +1681,16 @@ export class Session {
     if (pf.concl !== goal) fail('internal: proved the wrong statement');
     this.env.addThm(thmName, c, pf, { local });
     if (!local) (this.thmOf ??= new Map()).set(name, { thm: thmName, fv: fv.map(mm0Name) });
+    // (<= 0 (f v1 .. vn)) over distinct variables: a fact for linear arithmetic
+    if (!local) {
+      const t = this.env.thms[this.env.thmId(thmName)].concl.args[0];
+      const tn = (x) => ('t' in x ? this.env.terms[x.t].name : null);
+      if (tn(t) === 'NOT' && tn(t.args[0]) === 'LT' && this.constStr(t.args[0].args[1]) === '0') {
+        const call = t.args[0].args[0];
+        if ('t' in call && call.args.length && call.args.every((a) => a.k === 'v') && new Set(call.args).size === call.args.length)
+          (this.nonnegRules ??= new Map()).set(tn(call), { thm: thmName, vars: call.args.map((a) => a.name) });
+      }
+    }
     // register as a (conditional) rewrite rule: (IMPLIES h1 (IMPLIES h2 .. (EQUAL l r)))
     if (!local && rule) {
       const thm = this.env.thms[this.env.thmId(thmName)];
