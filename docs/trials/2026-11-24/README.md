@@ -39,31 +39,52 @@ Status: `[ ]` open, `[x]` fixed (with the case that tests it).
 
 ### 2. Stuck reports
 
-- [ ] **They show the wrong case.**
+- [x] **They show the wrong case.**
   - `bst` saw one goal, `(member x l)`, for about 15 checks, with the IH's hypotheses present. The real failure was another subcase, where a lemma wasn't firing.
   - Several reports show the goal from before the case split next to that case's hypotheses.
-- [ ] **Output is in the internal encoding:**
+
+  *Fixed. The report listed every unproved leaf of the first simplification, including leaves the IH closes in a later stage; each leaf is now tried on its own and only failing ones are shown. `?` shows the case as `:where` patterns and its guards. Cases: `stuck-report-shows-failing-case`, `question-mark-shows-case`.*
+- [x] **Output is in the internal encoding:**
   - `(car (cdr (car rs)))` instead of field names;
   - `(cons run (cons ... nil))` for a constructor;
   - `(consp t)`, and `(not (< x 0))` as a `Nat` fact;
   - `v-xs` and `c-dp` in `?` output and in errors.
 
   The guide's "copy a stuck term straight into a lemma" is false until this is fixed.
-- [ ] **`:suggest` was usually wrong or empty,** often `(cases X)` for a split already done. `:near-misses` was the useful field.
-- [ ] **A near-miss and a suggestion showed garbage:** `(in-member (and (and true (not (< x 0))) true))`.
-- [ ] **Some reports list the hypothesis `(not true)`** and still don't close.
+
+  *Fixed. A value taken apart is shown once as a pattern, `:where ((rs (cons (run count item) tail)))`, and the hypotheses and goal use the field names. Constructors print as constructors, the constructor tests and `Nat` facts this implies are dropped, and prover messages use Canon names. `(induct (f ...))` on a non-recursive `f` is now E020 with advice. Cases: `stuck-report-names-fields-of-elements`, `stuck-report-prints-constructors`, `induct-on-non-recursive-def`.*
+- [x] **`:suggest` was usually wrong or empty,** often `(cases X)` for a split already done. `:near-misses` was the useful field.
+
+  *Fixed in part. No `(cases X)` on a value already split; no IH-shaped lemma when the proof doesn't induct; and for a call blocked on an `if`-def, the one-step equation, which here is the agent's `repeat-succ`. Case: `stuck-report-suggests-unfolding-lemma`.*
+- [x] **A near-miss and a suggestion showed garbage:** `(in-member (and (and true (not (< x 0))) true))`.
+
+  *Fixed. The near-miss kept the first failed attempt, made where the type facts were not in scope. It now keeps the attempt that got furthest, so it says `(in-member (and (bst t) (in x t)))`, and `true` and `Nat` facts are tidied out.*
+- [x] **Some reports list the hypothesis `(not true)`** and still don't close. *Not seen since the element-types fix in group 4, which it came from; near-misses now keep their `Nat` conditions so a missing type fact is visible.*
 
 ### 3. Rules from lemmas
 
-- [ ] **Bare-name rules don't fire** when a variable appears only in the hypotheses, or when the conclusion is `(not P)`. The example is `(implies (and (all-lt t b) (>= x b)) (not (in x t)))`. Both agents ended up citing instances. Either make these fire (a free variable bound by matching a hypothesis; `(not P)` rewriting `P` to `false`) or say in the guide how they behave.
-- [ ] **A rule whose left side mentions a non-recursive def never fires,** because the def unfolds first. Say so in the guide, or match rules before unfolding.
-- [ ] **Bare-name citations vs instances.** `member-correct` with `(use in-member member-in)` was stuck, while instances worked.
+- [x] **Bare-name rules don't fire** when a variable appears only in the hypotheses, or when the conclusion is `(not P)`. The example is `(implies (and (all-lt t b) (>= x b)) (not (in x t)))`. Both agents ended up citing instances. Either make these fire (a free variable bound by matching a hypothesis; `(not P)` rewriting `P` to `false`) or say in the guide how they behave.
+
+  *Fixed, both ways round: a rule with such a variable was skipped outright, and now binds it from a fact; `(not P)` now rewrites `P` to `false`. bst's original `(defproof member-correct (use all-lt-not-in all-gt-not-in) (induct))` proves. Case: `rule-binds-hypothesis-only-variable`.*
+- [x] **A rule whose left side mentions a non-recursive def never fires,** because the def unfolds first. Say so in the guide, or match rules before unfolding.
+
+  *Fixed: such a rule is tried before the call's arguments are rewritten. Case: `rule-about-non-recursive-def`.*
+- [x] **Bare-name citations vs instances.** `member-correct` with `(use in-member member-in)` was stuck, while instances worked.
+  - *Found while fixing group 2:* a rule fires on a hypothesis only when its conditions come earlier among the hypotheses. With `member-in`, `(implies (and (member x t) (not (in x t))) false)` proves and `(implies (and (not (in x t)) (member x t)) false)` doesn't.
+
+  *Fixed: when a case is otherwise stuck, each hypothesis that a rule could rewrite is rewritten without itself, with the goal's negation assumed, as ACL2 rewrites a clause's literals; a contradiction closes the case. With the free-variable fix, `(use in-member member-in)` with `(cases (in x t))` also proves `member-correct`. Case: `rule-fires-on-earlier-hypothesis`.*
 
 ### 4. Types and values
 
-- [ ] **Fields of list elements aren't known to have their types.** In `(List Run)`, a run's count is not known to be a `Nat`, so a rule with a `Nat` condition never fires. This blocked a whole design.
-- [ ] **`nil` vs `false`:** a def with `(if (= xs nil) ...)` gave the hypothesis `(not (= xs false))`, and the induction failed. The same def written with `match` worked.
-- [ ] **Linear arithmetic:** over `Nat`, `(not (< x v))` and `(not (< v x))` do not give `(= x v)`.
+- [x] **Fields of list elements aren't known to have their types.** In `(List Run)`, a run's count is not known to be a `Nat`, so a rule with a `Nat` condition never fires. This blocked a whole design.
+
+  *Fixed. The type recognizers obeyed Canon's unfolding rule, so `(p-list-run rs)` never opened. They are internal and now open freely. With two more fixes, the agent's first design proves with one-line proofs: a test on a def's own recursive result no longer stops it opening (`encode` over `push`), and a rule like `decode-push` is tried before `push` opens. Cases: `field-of-list-element-has-its-type`, `run-length-encoding-proves`.*
+- [x] **`nil` vs `false`:** a def with `(if (= xs nil) ...)` gave the hypothesis `(not (= xs false))`, and the induction failed. The same def written with `match` worked.
+
+  *The display is fixed: a def's parameter overwrote the property's in the decoder's name table without its type, so `nil` printed as `false`. The failing induction did not reproduce in variants of the trial's def; it was probably the element-type bug.*
+- [x] **Linear arithmetic:** over `Nat`, `(not (< x v))` and `(not (< v x))` do not give `(= x v)`.
+
+  *Fixed. The split into `<`, `>` and `=` existed, but `v` was not known to be an integer: a fact `(and (not a) b)` was never taken apart. Case: `nat-equal-from-both-bounds`.*
 
 ### 5. Audit
 

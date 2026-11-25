@@ -13,7 +13,7 @@
 import { ProverError, mm0Name } from '../prover.js';
 import { CanonError, show } from './reader.js';
 import { prune, subst, meta, NAT, unify } from './types.js';
-import { decodeTerm, decode } from './decode.js';
+import { decodeTerm, decode, shapeNames, decodeMessage, showAcl2 } from './decode.js';
 import { Tester, TESTS } from './testing.js';
 import { freeTermVars } from './ask.js';
 import { mangle, Blocked, Scope } from './prover.js';
@@ -67,7 +67,12 @@ export class ProofPlan {
     for (const s of steps) {
       if (s === 'todo') return { status: 'open', code: 'E033' };
       if (s === '?') {
-        this.prover.reports.push(['goal', this.prop.name, ':hyps', ctx.tests.map((t) => t.canon ?? t), ':goal', this.goalCanon()]);
+        // the case, in the proof's own terms: what was split and how, the guards, and the goal
+        const r = ['goal', this.prop.name];
+        if (ctx.where?.length) r.push(':where', ctx.where);
+        if (ctx.shown?.length) r.push(':hyps', ctx.shown);
+        r.push(':goal', this.goalCanon());
+        this.prover.reports.push(r);
         return { status: 'open', code: 'E033' };
       }
       if (!Array.isArray(s) || typeof s[0] !== 'string') throw new CanonError(this.prop.name, 'E020', `bad proof step ${show(s)}`);
@@ -266,6 +271,8 @@ export class ProofPlan {
     }
     const { core, acl2 } = this.canonTerm(a);
     if (core.k !== 'call') throw new CanonError(this.prop.name, 'E020', `(induct ${show(a)}): expected a call of a recursive def`);
+    const d0 = this.prog.defs.get(core.name);
+    if (d0 && !d0.selfCalls?.length && !d0.templates?.length) throw new CanonError(this.prop.name, 'E020', `(induct ${show(a)}): ${core.name} is not recursive, so it gives no induction; split its cases with (cases ...) instead`);
     hints.inductTermAcl2 = acl2;
     // a def admitted by a lexicographic measure: induct on its arguments packed in one
     const fi = P.fnDone.get(`${core.name}<${(core.targs ?? []).map((t) => t.key ?? '').join(';')}>`) ?? [...P.fnDone.values()].find((f) => f.name === acl2[0]);
@@ -295,10 +302,10 @@ export class ProofPlan {
       acl2 = r.acl2; type = r.core.ty;
     }
     const t = prune(type);
-    if (t.k === 'con' && t.name === 'Bool') return { acl2, type: t, terms: [acl2] };
+    if (t.k === 'con' && t.name === 'Bool') return { acl2, type: t, terms: [acl2], src: on };
     const D = t.k === 'con' ? this.prog.types.get(t.name) : null;
     if (!D || D.opaque) throw new CanonError(this.prop.name, 'E020', `(cases ${show(on)}): only values of a datatype and Bool terms can be split`);
-    return { acl2, type: t, terms: D.ctors.slice(0, -1).map((c) => P.ctorTest(c.name, acl2)) };
+    return { acl2, type: t, terms: D.ctors.slice(0, -1).map((c) => P.ctorTest(c.name, acl2)), src: on };
   }
 
   caseSteps(c, hints, ctx, thm, subj = null) {
@@ -315,7 +322,12 @@ export class ProofPlan {
     const tests1 = (pat === 'true' || pat === 'false') ? [pat === 'true' ? x : ['not', x]] : this.patBind(pat, x, on.type, binds, subterms);
     tests.push(...tests1);
     if (guard !== null) tests.push(this.canonTerm(guard, binds).acl2);
-    const ctx2 = { binds, tests, subterms };
+    const where = [...(ctx.where ?? [])], shown = [...(ctx.shown ?? [])];
+    const subjSrc = subj ? subj.src : hints.inductOn.var;
+    if (pat === 'true' || pat === 'false') shown.push(pat === 'true' ? subjSrc : ['not', subjSrc]);
+    else if (pat !== '_') where.push([subjSrc, pat]);
+    if (guard !== null) shown.push(guard);
+    const ctx2 = { binds, tests, subterms, where, shown };
     const r = this.steps1(rest, hints, ctx2, thm);
     if (r) throw new OpenProof(r);
   }
@@ -422,16 +434,42 @@ export class ProofPlan {
     }
     const cp = f?.checkpoints?.[0];
     const fields = this.fieldNames(hints);
-    let hyps = [], goal = null;
+    let hyps = [], goal = null, where = [];
     if (cp) {
       try {
-        hyps = cp.hyps.map((h) => decodeTerm(P, h, fields)).filter((h) => h !== 'true');
-        goal = decodeTerm(P, cp.concl, fields);
-      } catch { goal = { str: cp.concl }; }
+        const hs = cp.hyps.map((h) => readAll(h)[0]), g = readAll(cp.concl)[0];
+        // the destructured variables as patterns, (t (node l v r)), with their
+        // fields by name; the constructor tests and Nat facts that says are dropped
+        const taken = new Set(this.prop.params.map((q) => q.name));
+        const sh = shapeNames(P, [...hs, g], fields, taken, this.rootTypes());
+        where = sh.where;
+        hyps = hs.filter((h) => !sh.implied.has(showAcl2(h))).map((h) => decode(P, h, fields, 'bool'))
+          .filter((h) => h !== 'true' && !(Array.isArray(h) && h[0] === 'not' && Array.isArray(h[1]) && h[1][0] === '<' && h[1][2] === 0n && sh.nats.has(h[1][1])));
+        goal = decode(P, g, fields, 'bool');
+      } catch (err) { if (process.env.CANON_DEBUG) console.error('[stuck decode]', err.stack); goal = { str: cp.concl }; }
     }
-    const near = (f?.unfired ?? []).map((u) => [canonRule(P, u.rule), decodeSafe(P, u.needs, fields)]);
-    this.report({ hyps, goal, near, message: cp ? null : msg, hints });
+    const nats = new Set([...this.prop.params.filter((q) => prune(q.type).k === 'con' && prune(q.type).name === 'Nat').map((q) => q.name)]);
+    let natsAll = nats;
+    try { natsAll = new Set([...nats, ...(cp ? shapeNames(P, [...cp.hyps, cp.concl].map((h) => readAll(h)[0]), new Map(fields), new Set(), this.rootTypes()).nats : [])]); } catch { /* */ }
+    hyps = hyps.map((h) => tidy(h, natsAll)).filter((h) => h !== 'true');
+    if (goal && typeof goal !== 'object') goal = tidy(goal, natsAll);
+    else if (Array.isArray(goal)) goal = tidy(goal, natsAll);
+    // (a near-miss keeps its Nat facts: one may be the condition that failed)
+    const near = (f?.unfired ?? []).map((u) => [canonRule(P, u.rule), tidy(decodeSafe(P, u.needs, fields))]);
+    this.report({ where, hyps, goal, near, message: cp ? null : decodeMessage(P, msg), hints });
     return { status: 'open', code: 'E021' };
+  }
+
+  /** The property's value parameters by the ACL2 symbols they print as. */
+  rootTypes() {
+    const m = new Map();
+    for (const q of this.prop.params) {
+      if (q.type.k === 'fn' || q.type.k === 'iface') continue;
+      const U = `V-${mangle(q.name)}`.toUpperCase();
+      m.set(U, { var: q.name, type: q.type });
+      m.set(mm0Name(U), { var: q.name, type: q.type });
+    }
+    return m;
   }
 
   fieldNames(hints) {
@@ -451,7 +489,7 @@ export class ProofPlan {
     return m;
   }
 
-  report({ hyps = [], goal = null, near = [], looped = null, message = null, hints = {} }) {
+  report({ where = [], hyps = [], goal = null, near = [], looped = null, message = null, hints = {} }) {
     const P = this.prover;
     const r = ['stuck', this.prop.name, ':code', 'E021'];
     if (looped) {
@@ -459,6 +497,7 @@ export class ProofPlan {
       P.reports.push(r);
       return;
     }
+    if (where.length) r.push(':where', where);
     if (hyps.length) r.push(':hyps', hyps);
     if (goal !== null) r.push(':goal', goal);
     else if (message) r.push(':message', { str: message.split('\n')[0] });
@@ -466,7 +505,12 @@ export class ProofPlan {
     const blocked = goal ? blockedCalls(this.prog, goal === 'false' ? ['and', ...hyps] : goal) : [];
     r.push(':blocked', blocked.map((b) => [b.term, ':waits-on', b.waitsOn, ':because', b.because]));
     r.push(':near-misses', near);
-    // a counterexample search on the stuck goal with its hypotheses
+    // a counterexample search on the stuck goal with its hypotheses (a
+    // variable taken apart is its pattern there)
+    const pats = new Map(where);
+    const atPat = (x) => (typeof x === 'string' && pats.has(x) ? atPat(pats.get(x)) : Array.isArray(x) ? x.map(atPat) : x);
+    hyps = hyps.map(atPat);
+    goal = goal === null ? null : atPat(goal);
     let cex = ['none', ':tested', BigInt(TESTS)];
     if (goal) {
       try {
@@ -481,17 +525,33 @@ export class ProofPlan {
       } catch (e) { if (process.env.CANON_DEBUG) process.stderr.write(`[cex] ${e.stack}\n`); /* the goal is not a Canon term we can test */ }
     }
     r.push(':counterexample', cex);
-    r.push(':suggest', this.suggest(goal, hyps, blocked, near));
+    r.push(':suggest', this.suggest(goal, hyps, blocked, near, { where, hints }));
     P.reports.push(r);
   }
 
-  suggest(goal, hyps, blocked, near) {
+  suggest(goal, hyps, blocked, near, { where = [], hints = {} } = {}) {
     const out = [];
-    const seen = new Set();
+    // a value already split (a case's variable) is not split again
+    const seen = new Set(where.map(([v]) => v));
     for (const b of blocked) {
       if (b.because[0] === 'variable' && !seen.has(b.because[1])) { seen.add(b.because[1]); out.push(['cases', b.because[1]]); }
     }
-    for (const [, cond] of near) out.push(cond);
+    // a near-miss condition: a Bool call in it that no hypothesis decides is a
+    // split to try, (cases (in x t)); the condition itself is a fact to prove
+    const known = new Set(hyps.flatMap((h) => [show(h), Array.isArray(h) && h[0] === 'not' ? show(h[1]) : null]).filter(Boolean));
+    for (const [, cond] of near) {
+      if (cond === 'true') continue;
+      const parts = Array.isArray(cond) && cond[0] === 'and' ? cond.slice(1) : [cond];
+      for (const q of parts) {
+        const d = Array.isArray(q) && this.prog.defs.get(q[0]);
+        const ret = d && prune(d.ret);
+        if (ret?.k === 'con' && ret.name === 'Bool' && !known.has(show(q)) && !out.some((x) => show(x) === show(['cases', q]))) out.push(['cases', q]);
+      }
+      out.push(cond);
+    }
+    // a call of a def that does not match on its argument, blocked on a
+    // non-variable argument: the equation for one step of it, if testing agrees
+    for (const b of blocked) for (const l of this.unfoldLemmas(b.waitsOn)) if (!out.some((x) => show(x) === show(l))) out.push(l);
     // a near-miss condition that a hypothesis states about a different term:
     // the equation between the two terms, as a lemma
     for (const [, cond] of near) for (const b of this.bridgeLemmas(cond, hyps)) {
@@ -500,7 +560,7 @@ export class ProofPlan {
     // a fact that would close the goal: an argument of a comparison or test that a hypothesis implies (ordering facts)
     if (goal) {
       for (const f of this.orderFacts(goal, hyps)) out.push(f);
-      const lemma = this.candidateLemma(goal, hyps, blocked);
+      const lemma = this.candidateLemma(goal, hyps, blocked, hints.induct);
       if (lemma) out.push(['lemma', lemma, ':tested', BigInt(TESTS)]);
     }
     return out;
@@ -540,8 +600,31 @@ export class ProofPlan {
   }
 
   /** Generalize the blocked non-variable arguments of the goal, and keep the result if testing does not refute it. */
-  candidateLemma(goal, hyps, blocked) {
-    return this.ihLemma(goal) ?? this.blockedLemma(goal, hyps, blocked);
+  candidateLemma(goal, hyps, blocked, inducting) {
+    // (an induction hypothesis's form only when the proof inducts)
+    return (inducting ? this.ihLemma(goal) : null) ?? this.blockedLemma(goal, hyps, blocked);
+  }
+
+  /**
+   * For a call (f a ..) of a def whose body is an if: each branch with the
+   * parameters replaced by the arguments, as (lemma (= (f a ..) branch)) when
+   * testing does not refute it. (+ 1 n) - 1 is folded to n.
+   */
+  unfoldLemmas(call) {
+    if (!Array.isArray(call)) return [];
+    const d = this.prog.defs.get(call[0]);
+    const src = d?.srcBody;
+    if (!d || !Array.isArray(src) || src[0] !== 'if' || d.params.some((p) => p.type.k === 'fn' || p.type.k === 'iface')) return [];
+    if (call.slice(1).every((a) => typeof a === 'string')) return [];
+    const m = new Map(d.params.map((p, k) => [p.name, call[k + 1]]));
+    const sub = (x) => (typeof x === 'string' && m.has(x) ? m.get(x) : Array.isArray(x) ? x.map(sub) : x && typeof x === 'object' && 'num' in x ? x.num : x);
+    const out = [];
+    for (const br of [src[2], src[3]]) {
+      const rhs = foldArith(sub(br));
+      const cand = this.testedCandidate(['=', call, rhs]);
+      if (cand) out.push(['lemma', cand, ':tested', BigInt(TESTS)]);
+    }
+    return out;
   }
 
   /** A candidate passes 2000 tests: the candidate, else null. One whose conclusion is trivially true says nothing. */
@@ -607,6 +690,45 @@ export class ProofPlan {
 
 export class OpenProof extends Error {
   constructor(result, k) { super('open'); this.result = result; this.k = k; }
+}
+
+/** (- (+ k a) j) with constants k >= j folded to (+ (k-j) a); nested + flattened. */
+function foldArith(x) {
+  if (!Array.isArray(x)) return x;
+  x = x.map(foldArith);
+  if (x[0] === '-' && x.length === 3 && typeof x[2] === 'bigint' && Array.isArray(x[1]) && x[1][0] === '+') {
+    const k = x[1].find((y) => typeof y === 'bigint');
+    if (k !== undefined && k >= x[2]) {
+      const rest = x[1].slice(1).filter((y) => y !== k);
+      const r = k - x[2];
+      return r === 0n ? (rest.length === 1 ? rest[0] : ['+', ...rest]) : ['+', r, ...rest];
+    }
+  }
+  return x;
+}
+
+/**
+ * A decoded term without the noise of the encoding: true dropped from (and ..),
+ * (and) flattened, and (not (< x 0)) dropped for x a Nat.
+ */
+export function tidy(x, nats = new Set()) {
+  if (!Array.isArray(x)) return x;
+  if (x[0] === 'not' && Array.isArray(x[1]) && x[1][0] === '<' && x[1][2] === 0n && nats.has(x[1][1])) return 'true';
+  const y = x.map((a, i) => (i ? tidy(a, nats) : a));
+  if (y[0] === 'and') {
+    const items = y.slice(1).flatMap((a) => (Array.isArray(a) && a[0] === 'and' ? a.slice(1) : [a])).filter((a) => a !== 'true');
+    if (items.includes('false')) return 'false';
+    return items.length === 0 ? 'true' : items.length === 1 ? items[0] : ['and', ...items];
+  }
+  if (y[0] === 'or') {
+    const items = y.slice(1).filter((a) => a !== 'false');
+    if (items.includes('true')) return 'true';
+    return items.length === 0 ? 'false' : items.length === 1 ? items[0] : ['or', ...items];
+  }
+  if (y[0] === 'implies' && y[1] === 'true') return y[2];
+  // (= false p) and (= p false) for a test p: (not p)
+  if (y[0] === '=' && (y[1] === 'false' || y[2] === 'false')) return ['not', y[1] === 'false' ? y[2] : y[1]];
+  return y;
 }
 
 function decodeSafe(P, text, fields) { try { return decodeTerm(P, text, fields); } catch { return { str: text }; } }

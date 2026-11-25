@@ -258,3 +258,139 @@
 
 (defprop p ((xs (List Nat))) (implies (not (= xs nil)) (>= (ln xs) 1)))
 (defproof p)
+
+;;;; case stuck-report-shows-failing-case
+;; feature: stuck reports
+;; The induction step splits into cases. The ones the induction hypothesis
+;; closes (as x < v with (in x l)) are not reported; the report is a case that
+;; fails on its own: here x < v with x not in l, which needs a lemma about r.
+;; The case's variable is shown as its pattern, with the fields by name.
+;; $ canon check main.canon
+;; expect: (stuck member-correct ... :where ((t (node l v r))) ...)
+;; expect: (stuck member-correct ... :goal (not (in x r)) ...)
+;; expect-not: (stuck member-correct ... :goal (member x l) ...)
+;; expect-not: (consp _)
+;; expect-not: (not (< x 0))
+(deftype Tree leaf (node (left Tree) (val Nat) (right Tree)))
+(defun in ((x Nat) (t Tree)) Bool
+  (match t (leaf false) ((node l v r) (or (= x v) (in x l) (in x r)))))
+(defun all-lt ((t Tree) (b Nat)) Bool
+  (match t (leaf true) ((node l v r) (and (< v b) (all-lt l b) (all-lt r b)))))
+(defun all-gt ((t Tree) (b Nat)) Bool
+  (match t (leaf true) ((node l v r) (and (> v b) (all-gt l b) (all-gt r b)))))
+(defun bst ((t Tree)) Bool
+  (match t (leaf true) ((node l v r) (and (all-lt l v) (all-gt r v) (bst l) (bst r)))))
+(defun member ((x Nat) (t Tree)) Bool
+  (match t
+    (leaf false)
+    ((node l v r) (if (= x v) true (if (< x v) (member x l) (member x r))))))
+(defprop member-correct ((x Nat) (t Tree))
+  (implies (bst t) (= (member x t) (in x t))))
+(defproof member-correct (induct))
+
+;;;; case stuck-report-names-fields-of-elements
+;; feature: stuck reports
+;; A list of records taken apart is shown as a pattern, nested, with each
+;; field by its name: no car/cdr.
+;; $ canon check main.canon
+;; expect: (stuck p ... :where ((rs (cons (run count item) tail))) ...)
+;; expect-not: car
+;; expect-not: cdr
+(deftype Run (run (count Nat) (item Nat)))
+(defun firsts ((rs (List Run))) (List Nat)
+  (match rs (nil nil) ((cons (run n x) t) (cons n (firsts t)))))
+(defprop p ((x Nat) (rs (List Run)))
+  (= (firsts (append rs (list (run x x)))) (append (firsts rs) (list x))))
+(defproof p (cases rs))
+
+;;;; case field-of-list-element-has-its-type
+;; feature: auto
+;; A field of a record in a (List Run) is known to be a Nat, so repeat opens on
+;; (+ 1 count): the case of the cold-start trial that needed a whole redesign.
+;; $ canon check main.canon --verdict
+;; expect: (proven decode-push)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(deftype Run (run (count Nat) (item Nat)))
+(defun repeat ((n Nat) (x Nat)) (List Nat)
+  (if (= n 0) nil (cons x (repeat (- n 1) x))))
+(defun decode ((rs (List Run))) (List Nat)
+  (match rs (nil nil) ((cons (run n x) t) (append (repeat n x) (decode t)))))
+(defun push ((x Nat) (rs (List Run))) (List Run)
+  (match rs
+    ((cons (run n y) t) (if (= x y) (cons (run (+ n 1) y) t) (cons (run 1 x) rs)))
+    (nil (cons (run 1 x) nil))))
+(defprop decode-push ((x Nat) (rs (List Run)))
+  (= (decode (push x rs)) (cons x (decode rs))))
+(defproof decode-push (cases rs))
+
+;;;; case question-mark-shows-case
+;; feature: stuck reports
+;; ? inside a case shows the case's pattern and guard, in the proof's terms.
+;; $ canon check main.canon
+;; expect: (goal ln-app :where ((xs (cons h t))) :hyps ((> (ln t) 0)) :goal (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+;; expect-not: consp
+;; expect-not: v-xs
+(defun app ((xs (List Nat)) (ys (List Nat))) (List Nat)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defprop ln-app ((xs (List Nat)) (ys (List Nat)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+(defproof ln-app (induct xs (case (cons h t) :if (> (ln t) 0) ?)))
+
+;;;; case induct-on-non-recursive-def
+;; feature: stuck reports
+;; $ canon check main.canon
+;; expect: (error p :code E020 _)
+;; contains: push is not recursive
+(defun push ((x Nat) (xs (List Nat))) (List Nat) (cons x xs))
+(defun ln ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defprop p ((x Nat) (xs (List Nat))) (= (ln (push x xs)) (+ 1 (ln xs))))
+(defproof p (induct (push x xs)))
+
+;;;; case stuck-report-prints-constructors
+;; feature: stuck reports
+;; A record built in a goal prints as its constructor, not its encoding.
+;; $ canon check main.canon
+;; expect: (stuck p ... :goal (= (cons count (firsts (append tail (cons (run x x) nil)))) _) ...)
+;; expect-not: (cons run _)
+(deftype Run (run (count Nat) (item Nat)))
+(defun firsts ((rs (List Run))) (List Nat)
+  (match rs (nil nil) ((cons (run n x) t) (cons n (firsts t)))))
+(defprop p ((x Nat) (rs (List Run)))
+  (= (firsts (append rs (list (run x x)))) (append (firsts rs) (list x))))
+(defproof p (cases rs))
+
+;;;; case stuck-report-suggests-split-on-condition
+;; feature: stuck reports
+;; in-member matches (member x t) but needs (in x t), which no hypothesis
+;; decides. Splitting on it is suggested, and with that split the proof closes.
+;; $ canon check main.canon
+;; expect: (stuck member-correct ... :suggest (... (cases (in x t)) ...))
+(deftype Tree leaf (node (left Tree) (val Nat) (right Tree)))
+(defun in ((x Nat) (t Tree)) Bool
+  (match t (leaf false) ((node l v r) (or (= x v) (in x l) (in x r)))))
+(defun all-lt ((t Tree) (b Nat)) Bool
+  (match t (leaf true) ((node l v r) (and (< v b) (all-lt l b) (all-lt r b)))))
+(defun all-gt ((t Tree) (b Nat)) Bool
+  (match t (leaf true) ((node l v r) (and (> v b) (all-gt l b) (all-gt r b)))))
+(defun bst ((t Tree)) Bool
+  (match t (leaf true) ((node l v r) (and (all-lt l v) (all-gt r v) (bst l) (bst r)))))
+(defun member ((x Nat) (t Tree)) Bool
+  (match t
+    (leaf false)
+    ((node l v r) (if (= x v) true (if (< x v) (member x l) (member x r))))))
+(defprop all-lt-not-in ((x Nat) (b Nat) (t Tree))
+  (implies (and (all-lt t b) (>= x b)) (not (in x t))))
+(defproof all-lt-not-in (induct))
+(defprop all-gt-not-in ((x Nat) (b Nat) (t Tree))
+  (implies (and (all-gt t b) (<= x b)) (not (in x t))))
+(defproof all-gt-not-in (induct))
+(defprop in-member ((x Nat) (t Tree)) (implies (and (bst t) (in x t)) (member x t)))
+(defproof in-member (use all-lt-not-in all-gt-not-in) (induct t))
+(defprop member-in ((x Nat) (t Tree)) (implies (member x t) (in x t)))
+(defproof member-in (induct (member x t)))
+(defprop member-correct ((x Nat) (t Tree))
+  (implies (bst t) (= (member x t) (in x t))))
+(defproof member-correct (use in-member member-in))

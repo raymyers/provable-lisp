@@ -64,6 +64,7 @@ export class Prover {
     this.session = new Session(this.env, L);
     this.session.noPush = true;
     this.session.strictOpen = true; // the guide's unfolding rule // auto never starts an induction of its own
+    this.session.rulesBeforeOpen = true; // a rule about a non-recursive def is tried before the def opens (unlike ACL2)
     // the one fact about conses the encoding needs that the prover does not build in
     this.run(['defthm', 'cons-car-cdr', ['implies', ['consp', 'x'], ['equal', ['cons', ['car', 'x'], ['cdr', 'x']], 'x']]]);
     this.warnings = [];
@@ -238,6 +239,9 @@ export class Prover {
     this.buildStack.pop();
     this.run(['defun', name, [x], body]);
     this.nameOf(name, { recognizer: t });
+    // a recognizer is not Canon code: it opens whenever its shape test is decided,
+    // so that a fact (p xs) gives the types of the parts of xs
+    (this.session.looseOpen ??= new Set()).add(name.toUpperCase());
     // a value of (List Nat) is a value of (List A): the recognizer implies the one with its arguments erased
     const erased = { ...t, args: t.args.map(() => ({ k: 'tv', name: '_' })) };
     if (t.args.length && this.typeKey(erased) !== key) {
@@ -378,7 +382,7 @@ export class Prover {
       throw e;
     }
     const formals = [...capParams, ...vparams.map((p) => `v-${mangle(p.name)}`)];
-    for (const p of vparams) this.nameOf(`V-${mangle(p.name)}`, { var: p.name });
+    for (const p of vparams) this.nameOf(`V-${mangle(p.name)}`, { var: p.name, type: p.type });
     const ev = ['defun', acl, formals, ...(meas ? [['declare', ['xargs', ':measure', meas]]] : []), body];
     const snap0 = this.session.snapshot();
     try {

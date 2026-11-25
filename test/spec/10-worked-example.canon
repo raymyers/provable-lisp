@@ -129,3 +129,43 @@
 
 (defun main () (IO Unit)
   (print (isort NatOrder (list 3 1 2))))
+
+;;;; case run-length-encoding-proves
+;; feature: worked example
+;; The cold-start trial's run-length spec with its first, natural design, each
+;; proof one line. It needs a list element's fields to have their types,
+;; encode to open though push matches on (encode t), and decode-push to apply
+;; to (decode (push h (encode t))) before push opens.
+;; $ canon check main.canon --verdict
+;; expect: (proven decode-encode :uses (decode-push))
+;; expect: (proven encode-ok :uses (ok-push))
+;; expect: (verdict main.canon SPEC-PROVEN)
+(deftype Run (run (count Nat) (item Nat)))
+(defun repeat ((n Nat) (x Nat)) (List Nat)
+  (if (= n 0) nil (cons x (repeat (- n 1) x))))
+(defun decode ((rs (List Run))) (List Nat)
+  (match rs
+    (nil nil)
+    ((cons (run n x) t) (append (repeat n x) (decode t)))))
+(defun runs-ok ((rs (List Run))) Bool
+  (match rs
+    ((cons (run n x) (cons (run m y) t))
+     (and (> n 0) (not (= x y)) (runs-ok (cons (run m y) t))))
+    ((cons (run n _) nil) (> n 0))
+    (nil true)))
+(defun push ((x Nat) (rs (List Run))) (List Run)
+  (match rs
+    ((cons (run n y) t) (if (= x y) (cons (run (+ n 1) y) t) (cons (run 1 x) rs)))
+    (nil (cons (run 1 x) nil))))
+(defun encode ((xs (List Nat))) (List Run)
+  (match xs (nil nil) ((cons h t) (push h (encode t)))))
+(defprop decode-encode ((xs (List Nat))) (= (decode (encode xs)) xs))
+(defprop encode-ok ((xs (List Nat))) (runs-ok (encode xs)))
+(defprop decode-push ((x Nat) (rs (List Run)))
+  (= (decode (push x rs)) (cons x (decode rs))))
+(defproof decode-push (cases rs))
+(defprop ok-push ((x Nat) (rs (List Run)))
+  (implies (runs-ok rs) (runs-ok (push x rs))))
+(defproof ok-push (cases rs (case (cons r t) (cases t))))
+(defproof decode-encode (use decode-push) (induct))
+(defproof encode-ok (use ok-push) (induct))

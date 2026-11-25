@@ -392,3 +392,76 @@
 (defprop len-small-2 ((x Nat) (xs (List Nat)))
   (< (len (small xs)) (+ 1 (len (cons x xs)))))
 (defproof len-small-2 (use len-small))
+
+;;;; case rule-binds-hypothesis-only-variable
+;; feature: auto
+;; b occurs only in the hypotheses of all-lt-not-in, so matching (in x t)
+;; does not give it: a hypothesis about it, (all-lt t b), is matched against
+;; the facts. And a conclusion (not P) rewrites P to false.
+;; $ canon check main.canon --verdict
+;; expect: (proven above-bound :uses (all-lt-not-in))
+;; expect: (verdict main.canon SPEC-PROVEN)
+(deftype Tree leaf (node (left Tree) (val Nat) (right Tree)))
+(defun in ((x Nat) (t Tree)) Bool
+  (match t (leaf false) ((node l v r) (or (= x v) (in x l) (in x r)))))
+(defun all-lt ((t Tree) (b Nat)) Bool
+  (match t (leaf true) ((node l v r) (and (< v b) (all-lt l b) (all-lt r b)))))
+(defprop all-lt-not-in ((x Nat) (b Nat) (t Tree))
+  (implies (and (all-lt t b) (>= x b)) (not (in x t))))
+(defproof all-lt-not-in (induct))
+(defprop above-bound ((x Nat) (b Nat) (t Tree))
+  (implies (and (in x t) (all-lt t b)) (< x b)))
+(defproof above-bound (use all-lt-not-in))
+
+;;;; case rule-fires-on-earlier-hypothesis
+;; feature: auto
+;; member-in rewrites (in x t) given (member x t). Here (in x t) comes first
+;; among the hypotheses; each hypothesis is rewritten with the others known,
+;; whatever their order.
+;; $ canon check main.canon --verdict
+;; expect: (proven no-member :uses (member-in))
+;; expect: (verdict main.canon SPEC-PROVEN)
+(deftype Tree leaf (node (left Tree) (val Nat) (right Tree)))
+(defun in ((x Nat) (t Tree)) Bool
+  (match t (leaf false) ((node l v r) (or (= x v) (in x l) (in x r)))))
+(defun member ((x Nat) (t Tree)) Bool
+  (match t
+    (leaf false)
+    ((node l v r) (if (= x v) true (if (< x v) (member x l) (member x r))))))
+(defprop member-in ((x Nat) (t Tree)) (implies (member x t) (in x t)))
+(defproof member-in (induct (member x t)))
+(defprop no-member ((x Nat) (t Tree)) (implies (not (in x t)) (not (member x t))))
+(defproof no-member (use member-in))
+
+;;;; case rule-about-non-recursive-def
+;; feature: auto
+;; ln-twice's left side has a call of twice, which is not recursive and would
+;; open before the rule could match. Such a rule is tried before the call's
+;; arguments are rewritten.
+;; $ canon check main.canon --verdict
+;; expect: (proven use-it :uses (ln-twice))
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun app ((xs (List Nat)) (ys (List Nat))) (List Nat)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun twice ((xs (List Nat))) (List Nat) (app xs xs))
+(defprop ln-app ((xs (List Nat)) (ys (List Nat))) (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+(defproof ln-app (induct))
+(defprop ln-twice ((xs (List Nat))) (= (ln (twice xs)) (+ (ln xs) (ln xs))))
+(defproof ln-twice (use ln-app))
+(defprop use-it ((xs (List Nat))) (= (ln (twice (cons 1 xs))) (+ 2 (ln (twice xs)))))
+(defproof use-it (use ln-twice))
+
+;;;; case nat-equal-from-both-bounds
+;; feature: auto
+;; Over Nat and Int, x >= v and v >= x give x = v; the type facts of both
+;; parameters are taken apart, so the arithmetic knows both are integers.
+;; $ canon check main.canon --verdict
+;; expect: (proven both-bounds)
+;; expect: (proven both-bounds-int)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defprop both-bounds ((x Nat) (v Nat)) (implies (and (>= x v) (>= v x)) (= x v)))
+(defproof both-bounds)
+(defprop both-bounds-int ((x Int) (v Int)) (implies (and (<= x v) (<= v x)) (= x v)))
+(defproof both-bounds-int)

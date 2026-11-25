@@ -122,6 +122,7 @@ export class Session {
     this.wff = env.sortId('wff');
     this.fns = new Map(); // surface name -> {kind: 'def'|'rec', mm0, formals, ...}
     this.rules = []; // user rewrite lemmas: {thm, name, lhs template}
+    this.skipCount = 0; // (refuteByHyps: a fresh simplifier option per attempt)
     this.disabled = new Set(); // rules and definitions turned off by IN-THEORY
     // the logic's built-in rewrite rules (permutative ones are used for ordered rewriting)
     for (const [rn, name] of Object.entries(logic.builtinRules ?? {})) {
@@ -832,6 +833,20 @@ export class Session {
       // (if a F T), i.e. (not a): a does not hold
       if (tn === 'IF' && this.isF(t.args[1]) && this.isT(t.args[2]))
         derived.push(this.env.conv(c.app('im', cx.G, c.app('not', c.app('holds', t.args[0]))), this.use('NOT_hd', [this.env.conv(c.app('im', cx.G, c.app('holds', c.app('NOT', t.args[0]))), fact.pf)])));
+      // (if a nil b), i.e. (and (not a) b): a does not hold, and b does
+      if (tn === 'IF' && this.L.andElim && this.isF(t.args[1]) && !this.isT(t.args[2]) && !this.isF(t.args[2])) {
+        const [a, , b] = t.args, ha = c.app('holds', a), nha = c.app('not', ha);
+        const G = cx.G, Ga = c.app('an', G, ha);
+        // assuming a: the IF is nil, and nil does not hold
+        const eq = this.use('IF_hd', [this.use('anr', [], { a: G, b: ha })], { b: this.F, c: b });
+        const hN = this.use('mpbid', [this.use('holdseqd', [eq]), this.use('anwl', [fact.pf], { b: ha })]);
+        const NN = c.app('eq', this.F, this.F);
+        const notNN = this.env.conv(c.app('im', Ga, c.app('not', NN)), hN);
+        const no = this.use('sylc', [this.use('absurd', [], { a: NN, b: nha }), notNN, this.a1i(this.use('eqid', [], { a: this.F }), Ga)]);
+        const pNa = this.use('casesd', [this.use('exp', [no]), this.use('exp', [this.use('anr', [], { a: G, b: nha })])]);
+        const pb = this.use('IF_nmp', [fact.pf, pNa]);
+        derived.push(pNa, pb); structural.add(pNa); structural.add(pb);
+      }
       // (if a b nil), i.e. (and a b): both a and b hold
       if (tn === 'IF' && this.L.andElim && this.isF(t.args[2])) {
         // (splitting a conjunction does not count toward the depth: a long AND chain
@@ -972,6 +987,31 @@ export class Session {
         return { to: r2 ? r2.to : body, pf: this.eqtrd(this.a1i(eqn, cx.G), r2?.pf) };
       }
     }
+    // a rule whose left side has a call of a non-recursive def in an argument
+    // is tried before the arguments are rewritten, since rewriting opens that call
+    if (this.rulesBeforeOpen && !opts.projOnly && name !== 'IF') {
+      const outer = this.rulesFor(e.t).filter((rule) => rule.outer && !(rule.name && this.disabled.has(rule.name)));
+      for (const rule of outer) {
+        const r0 = this.applyRule(cx, e, rule, opts);
+        if (r0) { const r2 = this.simp(cx, r0.to, opts, depth + 1); return { to: r2 ? r2.to : r0.to, pf: this.eqtrd(r0.pf, r2?.pf) }; }
+      }
+      // the arguments rewritten with those defs kept closed, then the rules again:
+      // (decode (encode xs)) becomes (decode (push h (encode t))), where
+      // decode-push applies, rather than push opened
+      const keep = [...new Set(outer.flatMap((rule) => rule.outerDefs))].filter((n) => !opts.keep?.includes(n)).sort();
+      if (keep.length) {
+        const o2 = { ...opts, keep: [...(opts.keep ?? []), ...keep].sort() };
+        const subs = e.args.map((a) => (a.sort === this.obj ? this.simp(cx, a, o2, depth + 1) : null));
+        if (subs.some((x) => x)) {
+          const e2 = this.c.app(e.t, ...e.args.map((a, i) => subs[i]?.to ?? a));
+          const pa = this.use(`${name}eqd`, e.args.map((a, i) => subs[i]?.pf ?? this.refl(cx.G, a)));
+          for (const rule of outer) {
+            const r0 = this.applyRule(cx, e2, rule, opts);
+            if (r0) { const r2 = this.simp(cx, r0.to, opts, depth + 1); return { to: r2 ? r2.to : r0.to, pf: this.eqtrd(this.eqtrd(pa, r0.pf), r2?.pf) }; }
+          }
+        }
+      }
+    }
     if (name === 'IF' && !opts.projOnly) r = this.simpIf(cx, e, opts, depth);
     else {
       const subs = e.args.map((a) => (a.sort === this.obj ? this.simp(cx, a, opts, depth + 1) : null));
@@ -996,7 +1036,7 @@ export class Session {
     const res = { to: step2 ? step2.to : step.to, pf: this.eqtrd(this.eqtrd(r?.pf, step.pf), step2?.pf) };
     // Canon's rule: a def unfolds only when its match picks a single branch, so
     // not when an undecided constructor test still guards one of its own calls
-    if (step.opened && this.strictOpen && this.matchOverCall(res.to, this.fns.get(step.opened)?.mm0)) { if (process.env.CANON_DEBUG) console.error("[no-open]", this.nq(cur).slice(0, 200), "=>", this.nq(res.to).slice(0, 400)); this.openBudget = budget0; return r; }
+    if (step.opened && this.strictOpen && !this.looseOpen?.has(step.opened) && this.matchOverCall(res.to, this.fns.get(step.opened)?.mm0)) { if (process.env.CANON_DEBUG) console.error("[no-open]", this.nq(cur).slice(0, 200), "=>", this.nq(res.to).slice(0, 400)); this.openBudget = budget0; return r; }
     // ground evaluation: a recursive call on constants, evaluated, is its own lemma
     // (f consts) = value, so that a long computation is a chain of small theorems
     // rather than one proof too big for the checker
@@ -1109,7 +1149,9 @@ export class Session {
       if (n === 'CONSP') return true;
       return n === 'EQUAL' && t.args.some((a) => this.tname(a) === 'QUOTE' || (a.k === 'a' && this.constStr(a) !== null && this.tname(a) !== 'ZERO' && this.tname(a) !== 'ONE' && this.tname(a) !== 'BINARY_PLUS'));
     };
-    const go = (y) => y.k === 'a' && ((this.tname(y) === 'IF' && ctorTest(y.args[0]) && (calls(y.args[1]) || calls(y.args[2]))) || y.args.some(go));
+    // (a test of the call's own result, as push's match on (encode t) in the body
+    // of encode, is no test of a variable: the opening was decided)
+    const go = (y) => y.k === 'a' && ((this.tname(y) === 'IF' && ctorTest(y.args[0]) && !calls(y.args[0]) && (calls(y.args[1]) || calls(y.args[2]))) || y.args.some(go));
     return go(x);
   }
 
@@ -1130,22 +1172,129 @@ export class Session {
     const env = this.env;
     for (const rule of this.rulesFor(t.t)) {
       if (!rule.iff || (rule.name && this.disabled.has(rule.name))) continue;
-      const subst = [];
-      if (!matchE(rule.lhs, t, subst)) continue;
+      const subst0 = [];
+      if (!matchE(rule.lhs, t, subst0)) continue;
       const thm = env.thms[env.thmId(rule.thm)];
-      this.lawBinders(thm, subst);
-      if (subst.length < thm.args.length || subst.includes(undefined)) continue;
+      this.lawBinders(thm, subst0);
+      for (const subst of this.freeBindings(rule, thm, subst0, cx)) {
       let p = this.a1i(this.use(rule.thm, [], {}, this.c.inst(thm.concl, subst)), cx.G), ok = true;
-      for (const h of rule.hyps) {
+      for (const [hk, h] of rule.hyps.entries()) {
         const hi = this.c.inst(h, subst);
         const hp = this.discharge(cx, hi, opts, 0);
-        if (!hp) { ok = false; this.noteUnfired(rule, rule.iff ? t : e, hi); break; }
+        if (!hp) { ok = false; this.noteUnfired(rule, rule.iff ? t : e, hi, hk); break; }
         const ante = p.concl.args[1].args[0].args[0];
         p = this.use('IMPLIES_mp', [p, env.conv(this.c.app('im', cx.G, this.c.app('holds', ante)), hp)]);
       }
       if (ok) return { to: this.c.inst(rule.rhs, subst), pf: p };
+      }
     }
     return null;
+  }
+
+  /** A pattern with a call of a non-recursive def below its head. */
+  hasDefCall(lhs) { return this.defCalls(lhs).length > 0; }
+
+  /** The non-recursive defs called below the head of a pattern (their MM0 names). */
+  defCalls(lhs) {
+    const tn = (x) => ('t' in x ? this.env.terms[x.t].name : null);
+    const out = new Set();
+    const inner = (x) => { if (!('t' in x)) return; if (this.fnOfMM0(tn(x))?.kind === 'def') out.add(tn(x)); (x.args ?? []).forEach(inner); };
+    if ('t' in lhs) (lhs.args ?? []).forEach(inner);
+    return [...out];
+  }
+
+  /** One rewrite rule at the term e: {to, pf: cx.G -> e = to}, or null. */
+  applyRule(cx, e, rule, opts) {
+    const env = this.env, G = cx.G;
+    if (rule.iff || (rule.name && this.disabled.has(rule.name))) return null;
+    // ground arithmetic is evaluated, not reordered
+    if (rule.builtin && isGround(e)) return null;
+    const subst0 = [];
+    if (!matchE(rule.lhs, e, subst0)) return null;
+    const thm = env.thms[env.thmId(rule.thm)];
+    this.lawBinders(thm, subst0);
+    // variables of the hypotheses only are bound by matching facts
+    for (const subst of this.freeBindings(rule, thm, subst0, cx)) {
+      const inst = this.use(rule.thm, [], {}, this.c.inst(thm.concl, subst));
+      let p = this.a1i(inst, G), ok = true;
+      for (const [hk, h] of rule.hyps.entries()) {
+        const hi = this.c.inst(h, subst);
+        const hp = this.discharge(cx, hi, opts, 0);
+        if (!hp) { ok = false; this.noteUnfired(rule, e, hi, hk); break; }
+        // the lemma's hypothesis (with atom definitions) is convertible to the discharged one
+        const ante = p.concl.args[1].args[0].args[0];
+        p = this.use('IMPLIES_mp', [p, env.conv(this.c.app('im', G, this.c.app('holds', ante)), hp)]);
+      }
+      if (!ok) continue;
+      if (rule.neg) {
+        // (not p): p is false
+        this.trace?.add(rule.name);
+        this.noteRewrite(rule.name);
+        const nh = this.use('NOT_hd', [env.conv(this.c.app('im', G, this.c.app('holds', this.c.app('NOT', e))), p)]);
+        return { to: this.F, pf: this.use('nhd_F', [nh]) };
+      }
+      if (!rule.rhs) {
+        const bp = this.boolProof(e);
+        if (!bp) continue;
+        this.trace?.add(rule.name);
+        if (!rule.builtin) this.noteRewrite(rule.name);
+        return { to: this.T, pf: this.use('hd_bool', [bp, env.conv(this.c.app('im', G, this.c.app('holds', e)), p)]) };
+      }
+      const to = this.c.inst(rule.rhs, subst);
+      // ordered rewriting: a permutative rule (such as commutativity) only
+      // rewrites to a smaller term
+      if (rule.perm && termCmp(to, e) >= 0) continue;
+      this.trace?.add(rule.name);
+      if (!rule.builtin) this.noteRewrite(rule.name);
+      return { to, pf: env.conv(this.c.app('im', G, this.c.app('eq', e, to)), this.use('holds_EQUAL', [p])) };
+    }
+    return null;
+  }
+
+  /**
+   * The substitutions completing `subst` (from matching a rule's left side) for
+   * the variables that occur only in its hypotheses, as ACL2 binds free
+   * variables: a hypothesis with such a variable is matched against the facts
+   * of the context, (p x b) against a fact (p x 3), and (not (p ..)) against a
+   * negated one. At most `limit`; none when no fact matches.
+   */
+  freeBindings(rule, thm, subst, cx, limit = 6) {
+    const n = thm.args.length;
+    const unbound = (s) => { for (let i = 0; i < n; i++) if (s[i] === undefined) return true; return false; };
+    if (!unbound(subst)) return [subst];
+    const freeIn = (x, s) => ('v' in x ? s[x.v] === undefined : (x.args ?? []).some((a) => freeIn(a, s)));
+    // (rule patterns have no k: the head by its term id)
+    const tn = (x) => ('t' in x ? this.env.terms[x.t].name : null);
+    const atoms = [];
+    const conj = (x) => {
+      const n = tn(x);
+      if (n === 'AND' || (n === 'IF' && tn(x.args[2]) === this.L.F)) { conj(x.args[0]); conj(x.args[1]); } else atoms.push(x);
+    };
+    rule.hyps.forEach(conj);
+    const out = [];
+    const go = (s, depth) => {
+      if (out.length >= limit || depth > 3) return;
+      if (!unbound(s)) { out.push(s); return; }
+      for (const h of atoms) {
+        if (!freeIn(h, s)) continue;
+        const neg = tn(h) === 'NOT';
+        const pat = neg ? h.args[0] : h;
+        if (!('t' in pat) || ['AND', 'IF', 'IMPLIES', 'OR'].includes(tn(pat))) continue;
+        const ms = [];
+        for (const f of cx.facts) {
+          let target = f.concl;
+          if (neg) { if (this.tname(target) !== 'not' || this.tname(target.args[0]) !== 'holds') continue; target = target.args[0].args[0]; }
+          else { if (this.tname(target) !== 'holds') continue; target = target.args[0]; }
+          const s2 = s.slice();
+          if (matchE(pat, target, s2)) ms.push(s2);
+        }
+        if (!ms.length) continue;
+        for (const s2 of ms) go(s2, depth + 1);
+        return;
+      }
+    };
+    go(subst.slice(), 0);
+    return out;
   }
   /** (IMPLIES (IFF P Q) (EQUAL (IF P B C) (IF Q B C))), proved when the first IFF rule is made. */
   iffCong() {
@@ -1204,7 +1353,8 @@ export class Session {
     }
     if (opts.projOnly) return null;
     // 2. facts: recognizer values, equations (e.g. induction hypotheses)
-    const hold = cx.find(this.c.app('holds', e)), nhold = cx.find(this.c.app('not', this.c.app('holds', e)));
+    const skip = this.skipFact === e && opts.skipFact;
+    const hold = !skip && cx.find(this.c.app('holds', e)), nhold = !skip && cx.find(this.c.app('not', this.c.app('holds', e)));
     if (hold && name !== this.L.T && name !== this.L.F) { const bp = this.boolProof(e); if (bp) return { to: this.T, pf: this.use('hd_bool', [bp, hold]) }; }
     if (nhold && name !== this.L.F) return { to: this.F, pf: this.use('nhd_F', [nhold]) };
     // (EQUAL a b) when the context decides (EQUAL b a)
@@ -1305,48 +1455,17 @@ export class Session {
         return { to: a, pf: this.use('eqtrd', [back, elim]) };
       }
     }
-    { const f = cx.eqFact(e); if (f) return { to: f.concl.args[1], pf: f.pf }; }
+    { const f = !skip && cx.eqFact(e); if (f) return { to: f.concl.args[1], pf: f.pf }; }
     // 3. user rewrite lemmas
     for (const rule of this.rulesFor(e.t)) {
-      if (rule.iff || (rule.name && this.disabled.has(rule.name))) continue;
-      // ground arithmetic is evaluated, not reordered
-      if (rule.builtin && isGround(e)) continue;
-      const subst = [];
-      if (!matchE(rule.lhs, e, subst)) continue;
-      const thm = env.thms[env.thmId(rule.thm)];
-      this.lawBinders(thm, subst);
-      if (subst.length < thm.args.length || subst.includes(undefined)) continue;
-      const inst = this.use(rule.thm, [], {}, this.c.inst(thm.concl, subst));
-      let p = this.a1i(inst, G), ok = true;
-      for (const h of rule.hyps) {
-        const hi = this.c.inst(h, subst);
-        const hp = this.discharge(cx, hi, opts, 0);
-        if (!hp) { ok = false; this.noteUnfired(rule, rule.iff ? t : e, hi); break; }
-        // the lemma's hypothesis (with atom definitions) is convertible to the discharged one
-        const ante = p.concl.args[1].args[0].args[0];
-        p = this.use('IMPLIES_mp', [p, env.conv(this.c.app('im', G, this.c.app('holds', ante)), hp)]);
-      }
-      if (!ok) continue;
-      if (!rule.rhs) {
-        const bp = this.boolProof(e);
-        if (!bp) continue;
-        this.trace?.add(rule.name);
-        if (!rule.builtin) this.noteRewrite(rule.name);
-        return { to: this.T, pf: this.use('hd_bool', [bp, env.conv(this.c.app('im', G, this.c.app('holds', e)), p)]) };
-      }
-      const to = this.c.inst(rule.rhs, subst);
-      // ordered rewriting: a permutative rule (such as commutativity) only
-      // rewrites to a smaller term
-      if (rule.perm && termCmp(to, e) >= 0) continue;
-      this.trace?.add(rule.name);
-      if (!rule.builtin) this.noteRewrite(rule.name);
-      return { to, pf: env.conv(this.c.app('im', G, this.c.app('eq', e, to)), this.use('holds_EQUAL', [p])) };
+      const r = this.applyRule(cx, e, rule, opts);
+      if (r) return r;
     }
     // 4. open non-recursive definitions
     const fn = this.fnOfMM0(name);
     // (a disabled definition still runs on constants, like ACL2's executable counterpart)
     const enabled = (f) => !this.disabled.has(f.name) || isGround(e);
-    if (this.L.openable.has(name) || (fn?.kind === 'def' && enabled(fn))) {
+    if (this.L.openable.has(name) || (fn?.kind === 'def' && enabled(fn) && !opts.keep?.includes(name))) {
       if (fn) this.trace?.add(fn.name);
       const u = env.unfold(this.c, e);
       return { to: u, pf: this.a1i(env.conv(this.c.app('eq', e, u), this.use('eqid', [], { a: u })), G) };
@@ -1891,19 +2010,28 @@ export class Session {
       while (tn(t) === 'IMPLIES') { hyps.push(t.args[0]); t = t.args[1]; }
       // patterns are matched with literal atoms expanded (the simplifier opens them)
       const X = (n) => this.expandAtoms(n);
-      if (tn(t) === 'EQUAL' && 't' in t.args[0]) { const lhs = X(t.args[0]), rhs = X(t.args[1]); this.rules.push({ thm: thmName, name, lhs, rhs, hyps: hyps.map(X), perm: isVariant(lhs, rhs) }); }
+      if (tn(t) === 'EQUAL' && 't' in t.args[0]) { const lhs = X(t.args[0]), rhs = X(t.args[1]); this.rules.push({ thm: thmName, name, lhs, rhs, hyps: hyps.map(X), perm: isVariant(lhs, rhs), outer: this.hasDefCall(lhs), outerDefs: this.defCalls(lhs) }); }
       else if (tn(t) === 'IFF' && 't' in t.args[0]) { this.rules.push({ thm: thmName, name, lhs: X(t.args[0]), rhs: X(t.args[1]), hyps: hyps.map(X), iff: true }); this.iffCong(); }
-      else if ('t' in t && tn(t) !== this.L.T) this.rules.push({ thm: thmName, name, lhs: X(t), rhs: null, hyps: hyps.map(X) }); // p -> T for boolean p
+      else if ('t' in t && tn(t) !== this.L.T) this.rules.push({ thm: thmName, name, lhs: X(t), rhs: null, hyps: hyps.map(X), outer: this.hasDefCall(X(t)), outerDefs: this.defCalls(X(t)) }); // p -> T for boolean p
+      // (not p): also p -> NIL, for p a call that is not an equation or comparison of variables
+      if (tn(t) === 'NOT' && 't' in t.args[0]) {
+        const q = t.args[0];
+        const allVars = q.args.every((a) => 'v' in a);
+        if (q.args.length && !(allVars && ['EQUAL', 'LT'].includes(tn(q)))) this.rules.push({ thm: thmName, name, lhs: X(q), rhs: null, neg: true, hyps: hyps.map(X), outer: this.hasDefCall(X(q)), outerDefs: this.defCalls(X(q)) });
+      }
     }
     return `${name} proved${steps.length ? ' (' + steps.join('; ') + ')' : ''}.`;
   }
 
   /** A rule matched the term `e` and its hypothesis `h` was not relieved: kept for the failure report. */
-  noteUnfired(rule, e, h) {
+  noteUnfired(rule, e, h, k = 0) {
     if (!rule.name || rule.builtin || !this.unfired || this.unfired.n >= 2000) return;
     let m = this.unfired.by.get(rule);
     if (!m) this.unfired.by.set(rule, (m = new Map()));
-    if (!m.has(e)) { m.set(e, h); this.unfired.n++; }
+    // of the attempts at e, the one that relieved the most hypotheses: the
+    // hypothesis it stopped at is the one that is missing
+    if (!m.has(e)) { m.set(e, h); (this.unfiredAt ??= new Map()).set(h, k); this.unfired.n++; }
+    else if (k > (this.unfiredAt?.get(m.get(e)) ?? 0)) { m.set(e, h); this.unfiredAt.set(h, k); }
   }
 
   /**
@@ -1912,6 +2040,32 @@ export class Session {
    * clause (IMPLIES (AND tests ..) leaf), under the hypotheses `hyps` of its
    * case (strings).
    */
+  /**
+   * The stuck goal t (a tree of IFs) with each leaf that `prove` closes, as a
+   * clause under its tests, replaced by T. At most `limit` leaves are tried.
+   */
+  refineStuck(t, prove, limit = 8) {
+    const c = this.c;
+    let tried = 0;
+    const go = (t, tests) => {
+      if (this.isT(t)) return t;
+      if (this.tname(t) === 'IF' && tests.length < 40) {
+        const [a, b, e] = t.args;
+        const b2 = go(b, [...tests, a]), e2 = go(e, [...tests, c.app('NOT', a)]);
+        return b2 === b && e2 === e ? t : c.app('IF', a, b2, e2);
+      }
+      if (tried++ >= limit) return t;
+      const q = tests.reduceRight((acc, h) => c.app('IMPLIES', h, acc), t);
+      const st = this.lastStuck;
+      let ok = null;
+      try { ok = prove(q); } catch (err) { if (!(err instanceof ProverError)) throw err; }
+      this.lastStuck = st;
+      return ok ? c.app(this.L.T) : t;
+    };
+    const r = go(t, []);
+    return r;
+  }
+
   checkpoints(items, limit = 8) {
     const out = [], detail = [];
     let more = 0;
@@ -2284,11 +2438,96 @@ export class Session {
     const r = this.simp(cx, p);
     const to = r ? r.to : p;
     if (this.isT(to)) return r ? this.use('holds_eqT', [r.pf]) : this.a1i(this.use('holds_TRUE'), cx.G);
-    const f = this.knownHolds(cx, to) ?? this.L.refute?.(this, cx, to);
+    const f = this.knownHolds(cx, to) ?? this.L.refute?.(this, cx, to) ?? this.refuteByHyps(cx, to) ?? this.proveTreeByHyps(cx, to);
     if (f) return r ? this.use('mpbird', [this.use('holdseqd', [r.pf]), f]) : f;
     if (process.env.CANON_DEBUG) console.error("[leaf]", this.nq(to), "||", cx.facts.map((x) => this.nq(x.concl)).join(" ; ").slice(0, +(process.env.LEAFN ?? 600)));
     this.lastStuck = to;
     return null;
+  }
+
+  /**
+   * `G -> holds p` when a hypothesis of the context, rewritten without using
+   * itself, contradicts itself: a fact (not (holds X)) where X rewrites to T, or
+   * (holds X) where X rewrites to NIL. As ACL2 rewrites each literal of a clause
+   * assuming the others, this lets a rule fire on a hypothesis whose conditions
+   * are hypotheses after it. Only facts about a call that an enabled rule can
+   * rewrite are tried.
+   */
+  refuteByHyps(cx, p) {
+    if (this.skipFact || !this.rules.length) return null;
+    const c = this.c;
+    const candidate = (k) => {
+      const neg = this.tname(k) === 'not' && this.tname(k.args[0]) === 'holds';
+      if (!neg && this.tname(k) !== 'holds') return false;
+      const X = neg ? k.args[0].args[0] : k.args[0];
+      return X.k === 'a' && this.rulesFor(X.t).some((r) => !r.iff && !(r.name && this.disabled.has(r.name)));
+    };
+    if (!cx.facts.some((f) => candidate(f.concl))) return null;
+    const direct = this.refuteByHyps1(cx, p);
+    if (direct || this.isF(p) || this.isT(p)) return direct;
+    // with the goal's negation assumed too, as a clause's literals are: a
+    // contradiction there proves p
+    const np = c.app('not', c.app('holds', p));
+    const cx2 = this.assume(cx, np);
+    const q = this.refuteByHyps1(cx2, p);
+    if (!q) return null;
+    const hp = c.app('holds', p);
+    return this.use('casesd', [this.a1i(this.use('id', [], { a: hp }), cx.G), this.use('exp', [q])]);
+  }
+
+  refuteByHyps1(cx, p) {
+    const c = this.c;
+    let tried = 0;
+    for (const f of cx.facts) {
+      const k = f.concl;
+      const neg = this.tname(k) === 'not' && this.tname(k.args[0]) === 'holds';
+      if (!neg && this.tname(k) !== 'holds') continue;
+      const X = neg ? k.args[0].args[0] : k.args[0];
+      if (X.k !== 'a' || !this.rulesFor(X.t).some((r) => !r.iff && !(r.name && this.disabled.has(r.name)))) continue;
+      if (++tried > 8) break;
+      this.skipFact = X;
+      let r;
+      try { r = this.simp(cx, X, { skipFact: ++this.skipCount }, 0); } finally { this.skipFact = null; }
+      if (!r) continue;
+      const A = c.app('holds', X), B = c.app('holds', p);
+      if (neg && this.isT(r.to)) return this.use('sylc', [this.use('absurd', [], { a: A, b: B }), f.pf, this.use('holds_eqT', [r.pf])]);
+      if (!neg && this.isF(r.to)) {
+        const nA = this.env.conv(c.app('im', cx.G, c.app('not', A)), this.use('syl', [this.use('notnot1', [], { a: c.app('eq', X, this.F) }), r.pf]));
+        return this.use('sylc', [this.use('absurd', [], { a: A, b: B }), nA, f.pf]);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * `G -> holds t` for t a tree of IFs whose leaves are T or closed by
+   * refuteByHyps in their case (the tests on the path assumed); or null. Only
+   * tried when a test of the tree is a call that an enabled rule can rewrite.
+   */
+  proveTreeByHyps(cx, t) {
+    if (this.skipFact || this.tname(t) !== 'IF') return null;
+    const tests = [];
+    let leaves = 0;
+    const scan = (x) => { if (this.tname(x) === 'IF') { tests.push(x.args[0]); scan(x.args[1]); scan(x.args[2]); } else leaves++; };
+    scan(t);
+    if (leaves > 16) return null;
+    const ruled = (x) => x.k === 'a' && this.rulesFor(x.t).some((r) => !r.iff && !(r.name && this.disabled.has(r.name)));
+    if (!tests.some(ruled)) return null;
+    const go = (cx, x) => {
+      if (this.isT(x)) return this.a1i(this.use('holds_TRUE'), cx.G);
+      if (this.tname(x) !== 'IF') return this.knownHolds(cx, x) ?? this.refuteByHyps(cx, x);
+      const [a, b, c] = x.args, ha = this.c.app('holds', a), na = this.c.app('not', ha);
+      const cxT = this.assume(cx, ha);
+      const pb = go(cxT, b);
+      if (!pb) return null;
+      const cxF = this.assume(cx, na);
+      const pc = go(cxF, c);
+      if (!pc) return null;
+      const eT = this.use('IF_hd', [cxT.find(ha)], { b, c }), eF = this.use('IF_nhd', [cxF.find(na)], { b, c });
+      const hT = this.use('mpbird', [this.use('holdseqd', [eT]), pb]), hF = this.use('mpbird', [this.use('holdseqd', [eF]), pc]);
+      return this.use('casesd', [this.use('exp', [hT]), this.use('exp', [hF])]);
+    };
+    return go(cx, t);
   }
 
   induct(p, vm, hint, steps, depth = 0) {
@@ -2479,7 +2718,17 @@ export class Session {
           console.error(top(prof.as, 12).map(([k, v]) => '   ' + v + '  ' + k).join('\n'));
           prof = null;
         }
-        if (!pf) return stuckHere();
+        if (!pf) {
+          // report only the leaves of the stuck goal that fail on their own: a
+          // leaf that the induction hypotheses close by itself is not where the
+          // proof is stuck
+          if (depth === 0 && this.lastStuck) {
+            const st = this.lastStuck;
+            const alone = (q) => this.proveBySimp(cx2, q, steps) ?? (ihList.length ? this.proveBySimp(cx, ihList.reduceRight((acc, ih) => c.app('IMPLIES', ih.concl.args[1].args[0], acc), q), steps) : null);
+            this.lastStuck = this.refineStuck(st, alone);
+          }
+          return stuckHere();
+        }
         return pf;
       }
       const kt = key(next.test);

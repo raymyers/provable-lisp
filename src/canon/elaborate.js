@@ -217,7 +217,7 @@ export class Program {
         showType(prev.ret) === showType(sig.ret);
       if (!same) throw new CanonError(name, 'E010', `${name} must have the declared signature ${sigString(prev)}, not ${sigString(sig)}`);
     }
-    const def = { name, ...sig, body: null, measure: null, file: file.path, io: isIO(sig.ret), selfCalls: [], declaredFile: prev?.file };
+    const def = { name, ...sig, body: null, measure: null, file: file.path, io: isIO(sig.ret), selfCalls: [], declaredFile: prev?.file, srcBody: f[i] };
     this.elabDef(def, f[i], measureS);
     this.defs.set(name, def);
     if (!def.io && def.selfCalls.length && !file.base) {
