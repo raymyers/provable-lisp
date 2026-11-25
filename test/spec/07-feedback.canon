@@ -394,3 +394,29 @@
 (defprop member-correct ((x Nat) (t Tree))
   (implies (bst t) (= (member x t) (in x t))))
 (defproof member-correct (use in-member member-in))
+
+;;;; case ask-plan-follows-real-calls
+;; feature: queries
+;; The induction hypotheses are the property at the def's actual recursive
+;; calls. Here that is (enc ft (dp h t)), inside a nested match on xs, which the
+;; case shows with :where. A _ in a pattern gets a name, so the goal is a term.
+;; $ canon ask main.canon '(plan q1)'
+;; expect: (case (cons x1 ft) :where ((f (cons x1 ft)) (xs (cons h t))) :ih ((<= (ln (enc ft (dp h t))) (ln ft))) :goal _)
+(defun ln ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun dp ((h Nat) (t (List Nat))) (List Nat)
+  (match t (nil nil) ((cons y u) (if (= y h) (dp h u) t))))
+(defun enc ((f (List Nat)) (xs (List Nat))) (List Nat)
+  (match f
+    (nil nil)
+    ((cons _ ft) (match xs (nil nil) ((cons h t) (cons h (enc ft (dp h t))))))))
+(defprop q1 ((f (List Nat)) (xs (List Nat))) (<= (ln (enc f xs)) (ln f)))
+
+;;;; case ask-plan-if-def
+;; feature: queries
+;; A def that recurs under an if has a plan too, with the test that guards
+;; the call.
+;; $ canon ask main.canon '(plan q2)'
+;; expect: (plan q2 (induct (cnt n a)) (case _ :ih ((implies (not (= n 0)) _)) :goal _))
+(defun cnt ((n Nat) (acc Nat)) Nat (if (= n 0) acc (cnt (- n 1) (+ acc 1))))
+(defprop q2 ((n Nat) (a Nat)) (= (cnt n a) (+ n a)))

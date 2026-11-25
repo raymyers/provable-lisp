@@ -388,12 +388,13 @@ export class Prover {
     try {
       try {
         this.run(ev);
+        if (meas) info.meas = { meas, formals };
       } catch (e) {
         if (!(e instanceof ProverError) || d.measure || !d.selfCalls.length) throw e;
         // a Nat parameter counting down, as (f (- n 1)) under (= n 0): the
         // parameter itself as the measure, as if written :measure n
         const nat = this.natAdmit(acl, formals, vparams, d, cx);
-        if (nat) body = nat;
+        if (nat) { body = nat.body; info.meas = { meas: nat.meas, formals }; }
         else {
           // no single parameter's size decreases: a lexicographic order of sizes
           if (vparams.length < 2) throw e;
@@ -431,8 +432,9 @@ export class Prover {
     for (const p of nats) {
       const snap = this.session.snapshot();
       try {
-        this.run(['defun', acl, formals, ['declare', ['xargs', ':measure', ['nfix', `v-${mangle(p.name)}`]]], body]);
-        return body;
+        const meas = ['nfix', `v-${mangle(p.name)}`];
+        this.run(['defun', acl, formals, ['declare', ['xargs', ':measure', meas]], body]);
+        return { body, meas };
       } catch (e) {
         if (!(e instanceof ProverError)) throw e;
         this.session.restore(snap);

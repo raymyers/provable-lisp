@@ -8,7 +8,8 @@
 //   uncovered    a def reachable from main that no property mentions (A004)
 //   unverified-io  every IO def (A005)
 //
-// The code is every .canon file in the spec's directory that imports it.
+// The code is every .canon file in the spec's directory that imports it and
+// has no defproof (a file of proofs, such as PROOF.canon, is not code).
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -29,6 +30,7 @@ export async function audit(prog, specFile) {
     let forms;
     try { forms = read(readFileSync(p, 'utf8'), f); } catch { continue; }
     const imports = forms.filter((x) => Array.isArray(x) && x[0] === 'import').map((x) => resolve(join(dir, x[1]?.str ?? '')));
+    if (forms.some((x) => Array.isArray(x) && x[0] === 'defproof')) continue;
     if (imports.includes(specFile.path)) prog.loadFile(p);
   }
   const out = ['audit', specFile.name];
@@ -72,7 +74,7 @@ export async function audit(prog, specFile) {
       for (const m of mutants(prog, d)) {
         const passing = withOverrides(prog, new Map([[d.name, { ...d, body: m.body }]]), () => passesAll());
         if (!passing) continue;
-        const differs = withOverrides(prog, new Map(), () => findDifference(prog, tester, d, m.body));
+        const differs = withOverrides(prog, new Map(), () => findDifference(prog, tester, d, m.body, inDomain(prog, props, d)));
         if (!differs) continue; // an equivalent mutant
         out.push(['survivor', d.name, ':code', 'A003', ':mutant', m.desc, ':differs-on', differs, ':passes', props.map((p) => p.name)]);
         break; // one survivor per def is enough to report
@@ -140,7 +142,7 @@ function randomDef(prog, tester, name, seed) {
 }
 
 /** An input on which the mutant and the original differ: [[param value]...] with both results. */
-function findDifference(prog, tester, d, body) {
+function findDifference(prog, tester, d, body, domain = () => true) {
   const vals = d.params.filter((p) => p.type.k !== 'fn' && p.type.k !== 'iface');
   const tps = d.params.filter((p) => p.type.k === 'iface' || p.type.k === 'fn');
   const tenv = new Map();
@@ -165,7 +167,7 @@ function findDifference(prog, tester, d, body) {
       interp.fuel = 1e5; a = interp.ev(prog.defs.get(d.name).body, env, tenv);
       interp.fuel = 1e5; b = interp.ev(body, env, tenv);
     } catch { continue; }
-    if (!equal(a, b)) {
+    if (!equal(a, b) && domain(env, interp, tenv)) {
       return [...vals.map((p, k) => [p.name, valueSexp(vs[k])]), ':original', valueSexp(a), ':mutant', valueSexp(b)];
     }
   }
@@ -173,6 +175,38 @@ function findDifference(prog, tester, d, body) {
 }
 
 import { subst as substT } from './types.js';
+
+/**
+ * The inputs of d that some property is about: a property calling d on its own
+ * parameters, (member x t), is about the inputs where its hypothesis holds.
+ * A difference elsewhere, such as on a tree that is not a search tree, is
+ * behaviour the spec leaves open, so a mutant differing only there is no
+ * survivor. Inputs are in the domain when no property says which they are.
+ */
+function inDomain(prog, props, d) {
+  const vals = d.params.filter((p) => p.type.k !== 'fn' && p.type.k !== 'iface');
+  const views = [];
+  for (const p of props) {
+    const hyp = p.body.k === 'prim' && p.body.op === 'implies' ? p.body.args[0] : null;
+    const pvals = new Set(p.params.map((q) => q.name));
+    walk(p.body, (n) => {
+      if (n.k !== 'call' || n.name !== d.name) return;
+      const args = n.args.slice(-vals.length);
+      if (!args.every((a) => a.k === 'var' && pvals.has(a.name))) { views.push(null); return; }
+      if (!hyp) { views.push(null); return; }
+      const free = new Set();
+      walk(hyp, (h) => { if (h.k === 'var') free.add(h.name); });
+      const named = new Set(args.map((a) => a.name));
+      if ([...free].some((v) => pvals.has(v) && !named.has(v))) { views.push(null); return; }
+      views.push({ hyp, args: args.map((a) => a.name) });
+    });
+  }
+  if (!views.length || views.includes(null)) return () => true;
+  return (env, interp, tenv) => views.some((v) => {
+    const e2 = new Map(v.args.map((name, k) => [name, env.get(vals[k].name)]));
+    try { interp.fuel = 1e5; return interp.ev(v.hyp, e2, tenv) === true; } catch { return true; }
+  });
+}
 
 /** Small changes to a def's body, each with a description. */
 function mutants(prog, d) {

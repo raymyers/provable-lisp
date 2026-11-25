@@ -132,3 +132,36 @@
 (defun double ((x Nat)) Nat (+ x x))
 (defun main () (IO Unit)
   (print (double 2)))
+
+;;;; case audit-survivor-only-where-spec-is-silent
+;; feature: audit/mutation
+;; The spec says what f does above 2 only. A mutant that differs at 2 or
+;; below, such as (>= x 2) or 1 in place of 0, is another correct f, not a
+;; survivor.
+;; $ canon audit SPEC.canon
+;; expect: (audit SPEC.canon)
+;;; file SPEC.canon
+(declare f ((x Nat)) Nat)
+(defprop f-above ((x Nat)) (implies (> x 2) (= (f x) x)))
+;;; file f.canon
+(import "SPEC.canon")
+(defun f ((x Nat)) Nat (if (> x 2) x 0))
+
+;;;; case audit-skips-proof-files
+;; feature: audit/mutation
+;; The code is the files that import the spec and hold no defproof: a helper
+;; in PROOF.canon is not code, and is not mutated.
+;; $ canon audit SPEC.canon
+;; expect: (audit SPEC.canon)
+;; expect-not: (survivor twice ...)
+;;; file SPEC.canon
+(declare f ((x Nat)) Nat)
+(defprop f-double ((x Nat)) (= (f x) (+ x x)))
+;;; file f.canon
+(import "SPEC.canon")
+(defun f ((x Nat)) Nat (+ x x))
+;;; file PROOF.canon
+(import "SPEC.canon")
+(import "f.canon")
+(defun twice ((x Nat)) Nat (if (> x 100) (* 2 x) (+ x x)))
+(defproof f-double)

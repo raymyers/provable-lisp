@@ -212,6 +212,7 @@ export class ProofPlan {
   ih(args, hints, ctx) {
     // ih at smaller arguments: the prover's induction provides it (generalizing
     // other arguments); check that the induction variable's position shrinks
+    if (hints.inHave) throw new CanonError(this.prop.name, 'E022', `(ih ...) cannot be cited inside a have: a have is proved on its own, without the induction hypothesis. Cite (use (ih ...)) in the case's own steps instead, or state the fact as a lemma`);
     if (!hints.induct) throw new CanonError(this.prop.name, 'E022', '(ih ...) is only available inside (induct ...)');
     const vals = this.prop.params.filter((q) => q.type.k !== 'fn' && q.type.k !== 'iface');
     const v = hints.inductVar;
@@ -220,9 +221,9 @@ export class ProofPlan {
     if (k < 0) return;
     const a = args[k];
     const sub = ctx.subterms ?? new Set();
-    if (!(typeof a === 'string' && sub.has(a))) throw new CanonError(this.prop.name, 'E022', `(ih ${args.map(show).join(' ')}): ${show(a)} is not a strict subterm of ${v}`);
+    if (!hints.inductMeasured && !(typeof a === 'string' && sub.has(a))) throw new CanonError(this.prop.name, 'E022', `(ih ${args.map(show).join(' ')}): ${show(a)} is not a strict subterm of ${v}`);
     if (args.length !== vals.length) throw new CanonError(this.prop.name, 'E022', `(ih ...) takes ${vals.length} arguments, one per value parameter`);
-    hints.ihCalls?.push({ args: args.map((x) => this.canonTerm(x, ctx.binds).acl2), tests: ctx.tests });
+    hints.ihCalls?.push({ args: args.map((x) => this.canonTerm(x, ctx.binds).acl2), tests: ctx.tests, src: args });
   }
 
   /**
@@ -237,17 +238,29 @@ export class ProofPlan {
     const name = `i$${thm}`;
     const byCase = new Map();
     for (const c of calls) {
-      const key = JSON.stringify(c.tests);
+      const key = JSON.stringify(c.tests, (_, v) => (typeof v === "bigint" ? `${v}n` : v));
       if (!byCase.has(key)) byCase.set(key, { tests: c.tests, recs: [] });
       byCase.get(key).recs.push([name, ...c.args]);
     }
     let body = 't';
     for (const { tests, recs } of [...byCase.values()].reverse()) {
-      const test = tests.length === 1 ? tests[0] : ['and', ...tests];
+      // (with the type hypotheses, so a measure over a Nat is known to decrease)
+      const ts = hints.inductMeasure ? [...tests, ...this.st.hyps] : tests;
       const val = recs.reduceRight((acc, r) => (acc === null ? r : ['cons', r, acc]), null);
-      body = ['if', test, val, body];
+      // the tests nested, not conjoined, so that each base case of the induction
+      // has one test decided, as the def's own cases do
+      const rest = body;
+      body = ts.reduceRight((acc, t) => ['if', t, acc, rest], val);
     }
-    this.prover.run(['defun', name, formals, body]);
+    try {
+      this.prover.run(['defun', name, formals, ...(hints.inductMeasure ? [['declare', ['xargs', ':measure', hints.inductMeasure]]] : []), body]);
+    } catch (e) {
+      if (!(e instanceof ProverError)) throw e;
+      const at = calls.map((c) => show(['ih', ...c.src])).join(' ');
+      throw new CanonError(this.prop.name, 'E022', hints.inductMeasure
+        ? `${at}: the measure of the followed def is not known to be smaller there`
+        : `${at}: the arguments are not known to be smaller than the case's`);
+    }
     hints.inductTermAcl2 = [name, ...formals];
   }
 
@@ -288,6 +301,17 @@ export class ProofPlan {
       const vals = d.params.filter((p) => p.type.k !== 'fn' && p.type.k !== 'iface');
       const arg = core.args[vals.findIndex((p) => p.name === sv)];
       if (arg?.k === 'var') { hints.inductVar = arg.name; hints.inductOn = { var: arg.name, type: arg.ty, def: d }; }
+    }
+    // a def admitted by a measure: ih may be cited wherever the measure is smaller
+    // (auto checks that), not only at subterms of the variable it matches on
+    if (fi?.meas) {
+      hints.inductMeasured = true;
+      // the followed def's measure, at the call's arguments: the measure of an
+      // induction scheme following the ih citations
+      const args = acl2.slice(1);
+      const at = new Map(fi.meas.formals.map((f, k) => [f, args[k]]));
+      const sub = (x) => (typeof x === 'string' && at.has(x) ? at.get(x) : Array.isArray(x) ? (x[0] === 'quote' ? x : x.map(sub)) : x);
+      hints.inductMeasure = sub(fi.meas.meas);
     }
   }
 
@@ -359,7 +383,7 @@ export class ProofPlan {
     const name = `${thm}$have${++this.lemmaCount}`;
     const hyps = [...ctx.tests, ...this.st.hyps];
     const goal = hyps.length ? ['implies', hyps.length === 1 ? hyps[0] : ['and', ...hyps], acl2] : acl2;
-    const h2 = { use: [], enable: [...hints.enable], induct: null, doNotInduct: true, caseTerms: [], assume: [...(hints.assume ?? [])] };
+    const h2 = { use: [], enable: [...hints.enable], induct: null, doNotInduct: true, caseTerms: [], assume: [...(hints.assume ?? [])], inHave: !!hints.induct || !!hints.inHave };
     const r = this.steps1(sub, h2, ctx, name);
     if (r) throw new OpenProof(r);
     const res = this.prove(name, goal, h2, { lemma: true });

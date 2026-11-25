@@ -1,0 +1,26 @@
+(import "SPEC.canon")
+(import "bst.canon")
+
+(defprop all-lt-insert ((x Nat) (t Tree) (b Nat))
+  (implies (and (all-lt t b) (< x b)) (all-lt (insert x t) b))
+  :simp)
+(defproof all-lt-insert (induct))
+
+(defprop all-gt-insert ((x Nat) (t Tree) (b Nat))
+  (implies (and (all-gt t b) (> x b)) (all-gt (insert x t) b))
+  :simp)
+(defproof all-gt-insert (induct))
+
+(defprop all-lt-not-in ((x Nat) (t Tree) (b Nat))
+  (implies (and (all-lt t b) (>= x b)) (not (in x t)))
+  :simp)
+(defproof all-lt-not-in (induct))
+
+(defprop all-gt-not-in ((x Nat) (t Tree) (b Nat))
+  (implies (and (all-gt t b) (<= x b)) (not (in x t)))
+  :simp)
+(defproof all-gt-not-in (induct))
+
+(defproof insert-in (induct))
+(defproof insert-bst (use all-lt-insert all-gt-insert) (induct))
+(defproof member-correct (use all-lt-not-in all-gt-not-in) (induct))

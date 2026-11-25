@@ -1,0 +1,21 @@
+; Merging two ordered lists of natural numbers.
+
+(declare merge ((xs (List Nat)) (ys (List Nat))) (List Nat))
+
+; each element is at most the next
+(defun ordered ((xs (List Nat))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (<= a b) (ordered (cons b t))))
+    (_ true)))
+
+; how many times x occurs in xs
+(defun occ ((x Nat) (xs (List Nat))) Nat
+  (match xs
+    (nil 0)
+    ((cons h t) (if (= h x) (+ 1 (occ x t)) (occ x t)))))
+
+(defprop merge-ordered ((xs (List Nat)) (ys (List Nat)))
+  (implies (and (ordered xs) (ordered ys)) (ordered (merge xs ys))))
+
+(defprop merge-occ ((x Nat) (xs (List Nat)) (ys (List Nat)))
+  (= (occ x (merge xs ys)) (+ (occ x xs) (occ x ys))))

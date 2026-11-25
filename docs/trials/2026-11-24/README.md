@@ -88,19 +88,19 @@ Status: `[ ]` open, `[x]` fixed (with the case that tests it).
 
 ### 5. Audit
 
-- [ ] **A survivor was reported on an input that violates the property's hypothesis** (a tree that is not a search tree). Testing rarely satisfies hypotheses like `bst`.
-- [ ] **It mutates helpers that exist only in `PROOF.canon`.**
-- [ ] **It once failed with `fits is already defined` (E011)** and worked on rerun.
-- [ ] **The guide doesn't say how `canon audit SPEC.canon` finds the code.**
+- [x] **A survivor was reported on an input that violates the property's hypothesis** (a tree that is not a search tree). Testing rarely satisfies hypotheses like `bst`. *Fixed: a survivor's difference must be on an input some property's hypothesis allows. Case: `audit-survivor-only-where-spec-is-silent`. Testing that rarely satisfies a hypothesis is still a weakness of the generator.*
+- [x] **It mutates helpers that exist only in `PROOF.canon`.** *Fixed: a file with a `defproof` is not code. Case: `audit-skips-proof-files`.*
+- [x] **It once failed with `fits is already defined` (E011)** and worked on rerun. *Not reproduced. `fits` was a `PROOF.canon` helper, and proof files are no longer loaded as code, so this most likely went with the previous item.*
+- [x] **The guide doesn't say how `canon audit SPEC.canon` finds the code.** *Fixed in Checking the Spec.*
 
 ### 6. Smaller
 
 - [x] **No `explain` pages for E031, E033 and W001.** *Fixed.*
 - [x] **W001 said a hint was unused** while the gate listed it under `:uses`. *Fixed: `hint-used-in-have-is-not-unused`.*
-- [ ] **`ask (plan ...)` shows the wrong induction hypothesis** for defs with nested matches or measures.
-- [ ] **`(induct (f ...))` on a `:measure n` def** that matches on `xs` gave E022, "not a strict subterm".
-- [ ] **E022 inside an induction case** says "(ih ...) is only available inside (induct ...)", for `(have X (use (ih x l)))`. Either the guide or the error is wrong.
-- [ ] **Guide gaps:**
+- [x] **`ask (plan ...)` shows the wrong induction hypothesis** for defs with nested matches or measures. *Fixed: the IHs come from the def's actual recursive calls, nested matches are cases with `:where`, `_` gets a name, and an `if`-def has a plan. Cases: `ask-plan-follows-real-calls`, `ask-plan-if-def`.*
+- [x] **`(induct (f ...))` on a `:measure n` def** that matches on `xs` gave E022, "not a strict subterm". *Fixed in part: `ih` may be cited where the measure is smaller, and the induction scheme uses the def's measure (and crashed before when it could not be admitted). The scheme's base case can still need a split that plain `(induct (f ...))` does without. Case: `ih-at-measure-smaller-arguments`.*
+- [x] **E022 inside an induction case** says "(ih ...) is only available inside (induct ...)", for `(have X (use (ih x l)))`. Either the guide or the error is wrong. *The error was wrong: a `have` is proved on its own, so `ih` can't be used there, and the message now says that. Case: `ih-in-have-explains`.*
+- [x] **Guide gaps:** *Fixed: "Cases in detail" under Proofs.*
   - how to name variables for nested matches in a `case`;
   - how to write `:if` guards for nested ifs;
   - that non-recursive defs unfold eagerly.
@@ -108,3 +108,30 @@ Status: `[ ]` open, `[x]` fixed (with the case that tests it).
 ## Rerun
 
 After the fixes, rerun both specs with fresh agents and the same prompt, and add a third spec. Compare the number of checks, the workarounds, and the bugs hit.
+
+## Rerun results (after groups 1–6)
+
+Fresh agents, same prompt, same tool frozen at the fixes above. Files are in `rerun/`.
+
+| Spec | Before | After |
+| --- | --- | --- |
+| `bst` | 23 checks, ~8 min | SPEC-PROVEN, verdict too. 3 checks. Plain `(use ...) (induct)` proofs with bare-name rules. |
+| `rle` | ~75 checks, 4 designs | SPEC-PROVEN, verdict too. 5 checks, first (natural) design, one-line proofs. |
+| `merge` (new) | | Stopped after 22 checks and ~50 min. `merge-occ` proved; `merge-ordered` never did. |
+
+### New findings
+
+- **Lexicographic defs are the weak spot.** `merge` recurses on either list, so it is admitted by a lexicographic measure:
+  - `ih` under `(induct (merge xs ys))` gave E022 "not a strict subterm", although `merge`'s order allows it. The measure fix in group 6 covers only `:measure` defs, not lexicographic ones.
+  - `(use (lemma ...))` instances in its cases gave an internal error, `:use: bad substitution ((car p$t-merge-ordered) ...)`. Bare rule names in the main case goal gave the same error.
+  - With an explicit `:measure (+ (len xs) (len ys))`, every `(induct (merge xs ys))` failed with "bad induction hint", and `merge-occ` regressed.
+  - Two checks ran past 5 minutes with no output.
+  - A fuel-style lemma failed with "induction ... did not finish the proof. 0 checkpoints", with no goal shown.
+  - Each check took about 50 s.
+  - Stuck reports showed internal names (`v_p_dollar_t_merge_ordered`, `car`/`cdr`/`consp`) of the packed pair.
+- **`ask (plan ...)` captures a variable:** a property parameter `a` and `merge`'s pattern variable `a` print the same, giving `(ordered (cons a (cons a s)))`.
+- **`have` does not see the property's own hypotheses** (`(ordered xs)` was missing inside a `have`), while the guide says a `have` is proved "under the current case's hypotheses".
+- **A non-recursive def opened over a call's result** (rle: `push` on `(encode t)`) still prints as `car`/`cdr`/`consp` of `(encode t)`. `:where` only names parts of variables, and the guide's "any term in them is valid Canon" is false there. No candidate lemma is offered, since `push` is gone.
+- **`:simp` scope:** `:simp` lemmas in `PROOF.canon` do not apply to proofs of `SPEC.canon` properties. The guide's "every proof in its own file" misled the bst agent, and the stuck report gives no hint that an out-of-scope rule matches.
+- **`:suggest` offered `(cases l)` where a generalized lemma was needed**, both in bst (`(all-lt (insert x l) v)`) and in rle.
+- **A clean audit prints only `(audit SPEC.canon)`.** Two agents could not tell whether the checks ran.

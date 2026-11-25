@@ -1,0 +1,12 @@
+(import "SPEC.canon")
+
+(defun push ((x Nat) (rs (List Run))) (List Run)
+  (match rs
+    (nil (list (run 1 x)))
+    ((cons (run n y) t)
+     (if (= x y) (cons (run (+ n 1) y) t) (cons (run 1 x) rs)))))
+
+(defun encode ((xs (List Nat))) (List Run)
+  (match xs
+    (nil nil)
+    ((cons h t) (push h (encode t)))))

@@ -94,30 +94,70 @@ export function freeTermVars(prog, x, acc = new Map(), bound = new Set()) {
 function plan(prog, p) {
   const src = p.src[3];
   const concl = Array.isArray(src) && src[0] === 'implies' ? src[2] : src;
-  // the first call in the conclusion of a recursive def that matches on a variable
+  const isVar = (x) => typeof x === 'string' && p.params.some((q) => q.name === x);
+  // the first call in the conclusion of a recursive def whose value arguments are variables
   let found = null;
   const visit = (x) => {
     if (found || !Array.isArray(x)) return;
     const d = prog.defs.get(x[0]);
-    if (d?.selfCalls?.length) {
+    if (d?.selfCalls?.length && d.srcBody !== undefined) {
+      const vals = d.params.filter((q) => q.type.k !== 'fn' && q.type.k !== 'iface');
+      const args = x.slice(1).slice(-vals.length);
       const sv = scrutParam(d);
-      const k = d.params.findIndex((q) => q.name === sv);
-      if (k >= 0 && typeof x[k + 1] === 'string') { found = { call: x, d, v: x[k + 1] }; return; }
+      const k = vals.findIndex((q) => q.name === sv);
+      if ((k >= 0 && isVar(args[k])) || (sv === null && args.every(isVar))) { found = { call: x, d, vals, args }; return; }
     }
     x.slice(1).forEach(visit);
   };
   visit(concl);
-  if (!found) return ['plan', p.name, ':no-induction', { str: 'no recursive call on a variable; (defproof name) uses auto' }];
-  const { call, d, v } = found;
-  const rep = (x, from, to) => (x === from ? to : Array.isArray(x) ? x.map((y) => rep(y, from, to)) : x);
-  const cases = d.body.clauses.map((cl) => {
-    const pat = patSexp(cl.pat);
-    const recVars = [];
-    const go = (q) => { if (q.k === 'pvar' && prune(q.ty).name === prune(d.params.find((x) => x.name === scrutParam(d)).type).name) recVars.push(q.name); if (q.k === 'pctor') q.args.forEach(go); };
-    go(cl.pat);
-    const ihs = recVars.map((r) => rep(src, v, r));
-    return ['case', pat, ...(ihs.length ? [':ih', ihs] : []), ':goal', rep(src, v, pat)];
-  });
+  if (!found) return ['plan', p.name, ':no-induction', { str: 'no recursive call on variables; (defproof name) uses auto' }];
+  const { call, d, vals, args } = found;
+  const sub = (x, m) => (typeof x === 'string' && m.has(x) ? m.get(x) : Array.isArray(x) ? x.map((y) => sub(y, m)) : x);
+  // the def's parameters as the call's arguments
+  const toProp = new Map(vals.map((q, k) => [q.name, args[k]]));
+  // the recursive calls of a body, with the if tests that lead to each
+  const recCalls = (x, when, out) => {
+    if (!Array.isArray(x)) return out;
+    if (x[0] === 'if') { recCalls(x[1], when, out); recCalls(x[2], [...when, x[1]], out); recCalls(x[3], [...when, ['not', x[1]]], out); return out; }
+    if (x[0] === d.name) out.push({ call: x, when });
+    x.slice(1).forEach((y) => recCalls(y, when, out));
+    return out;
+  };
+  // the property at a recursive call: each of the call's variables replaced by the argument there
+  const ihAt = (rc, m) => {
+    const ra = rc.call.slice(1).slice(-vals.length).map((y) => sub(y, m));
+    const at = new Map();
+    args.forEach((a, k) => { if (isVar(a)) at.set(a, ra[k]); });
+    const ih = sub(src, at);
+    const when = rc.when.map((w) => sub(w, m));
+    return when.length ? ['implies', when.length === 1 ? when[0] : ['and', ...when], ih] : ih;
+  };
+  // the cases: a match on a parameter splits (nested matches too, each as a
+  // :where binding of the property's variable); _ in a pattern gets a name, so
+  // the goal is a term
+  const used = new Set(p.params.map((q) => q.name));
+  const name_ = () => { let k = 1; while (used.has(`x${k}`)) k++; used.add(`x${k}`); return `x${k}`; };
+  const named = (pat) => (pat === '_' ? name_() : Array.isArray(pat) ? [pat[0], ...pat.slice(1).map(named)] : pat);
+  const walkPat = (pat) => { if (typeof pat === 'string') used.add(pat); else if (Array.isArray(pat)) pat.slice(1).forEach(walkPat); };
+  const cases = [];
+  const split = (x, m, where) => {
+    if (Array.isArray(x) && x[0] === 'match' && typeof x[1] === 'string' && m.has(x[1]) && isVar(m.get(x[1]))) {
+      const pv = m.get(x[1]);
+      for (const [pat0, rhs] of x.slice(2)) {
+        const pat = pat0 === '_' ? pat0 : named(pat0);
+        walkPat(pat);
+        const m2 = new Map(m);
+        if (pat !== '_') m2.set(x[1], pat);
+        split(rhs, m2, pat === '_' ? where : [...where, [pv, pat]]);
+      }
+      return;
+    }
+    const ihs = recCalls(x, [], []).map((rc) => ihAt(rc, m));
+    const at = new Map(where);
+    const label = where.length ? where[0][1] : '_';
+    cases.push(['case', label, ...(where.length > 1 ? [':where', where] : []), ...(ihs.length ? [':ih', ihs] : []), ':goal', sub(src, at)]);
+  };
+  split(d.srcBody, toProp, []);
   return ['plan', p.name, ['induct', call], ...cases];
 }
 

@@ -465,3 +465,51 @@
 (defproof both-bounds)
 (defprop both-bounds-int ((x Int) (v Int)) (implies (and (<= x v) (<= v x)) (= x v)))
 (defproof both-bounds-int)
+
+;;;; case ih-in-have-explains
+;; feature: proofs
+;; A have is proved on its own, without the induction hypothesis, so ih
+;; cannot be cited in it; the error says so.
+;; $ canon check main.canon
+;; expect: (error q :code E022 _)
+;; contains: cannot be cited inside a have
+(defun ln ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defprop q ((xs (List Nat))) (>= (ln xs) 0))
+(defproof q (induct xs (case (cons h t) (have (>= (ln t) 0) (use (ih t))))))
+
+;;;; case ih-at-measure-smaller-arguments
+;; feature: proofs
+;; Under (induct (f ...)) for a def with a :measure, ih may be cited where the
+;; measure is smaller, not only at a subterm of the variable f matches on.
+;; $ canon check main.canon
+;; expect-not: (error enc-short :code E022 _)
+;; expect: (gate main.canon ...)
+(defun ln ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun dp ((h Nat) (t (List Nat))) (List Nat)
+  (match t (nil nil) ((cons y u) (if (= y h) (dp h u) t))))
+(defun enc ((n Nat) (xs (List Nat))) (List Nat) :measure n
+  (match xs
+    (nil nil)
+    ((cons h t) (if (= n 0) nil (cons h (enc (- n 1) (dp h t)))))))
+(defprop enc-short ((n Nat) (xs (List Nat))) (<= (ln (enc n xs)) n))
+(defproof enc-short (induct (enc n xs) (case (cons h t) :if (> n 0) (use (ih (- n 1) (dp h t))))))
+
+;;;; case nested-match-split-inside-case
+;; feature: proofs
+;; enc matches on f, then on xs. The inner match is a split inside the case,
+;; and ih is cited at the def's own call.
+;; $ canon check main.canon --verdict
+;; expect: (proven q1)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun ln ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun dp ((h Nat) (t (List Nat))) (List Nat)
+  (match t (nil nil) ((cons y u) (if (= y h) (dp h u) t))))
+(defun enc ((f (List Nat)) (xs (List Nat))) (List Nat)
+  (match f
+    (nil nil)
+    ((cons _ ft) (match xs (nil nil) ((cons h t) (cons h (enc ft (dp h t))))))))
+(defprop q1 ((f (List Nat)) (xs (List Nat))) (<= (ln (enc f xs)) (ln f)))
+(defproof q1 (induct (enc f xs) (case (cons _ ft) (cases xs (case (cons h t) (use (ih ft (dp h t))))))))

@@ -133,6 +133,8 @@ A proof is `(defproof name step ...)`. The steps run in order, and **whatever go
 | `?` | Prints the case it is in, as `:where` patterns and `:hyps` guards, and the property's goal, and leaves the goal open. |
 | `todo` | Leaves the goal open. |
 
+**Cases in detail.** A case's pattern is the followed def's top-level pattern, and its variables are yours to name: `(case (node l v r) ...)` binds `l`, `v` and `r` for the steps inside, whatever the def calls them. A pattern may nest, as `(case (cons (run n x) t) ...)`. A match on another variable inside the def is a split of its own: write it inside the case, `(case (cons _ ft) (cases xs (case (cons h t) ...)))`, and `ask (plan p)` shows such cases with `:where`. For an `if` in the body, `:if` takes any Bool term in the case's names; for nested ifs, conjoin their tests, `:if (and (> n 0) (not (= x y)))`, or negate one for its else branch. Non-recursive defs open as soon as they are met, so a goal never shows them; a rule whose left side mentions one is still tried first (Properties).
+
 Inside an induction, `ih` is the property itself, citable at smaller arguments. Its parameters are the property's, in order. Under `(induct x)`, any argument whose `x` position is a strict subterm of `x` is allowed, so a tree proof can use both `(use (ih l))` and `(use (ih r))`. Under `(induct (f ...))`, any arguments where `f`'s measure is smaller are allowed, and `auto` checks that. `auto` uses `ih` at the recursive calls' arguments by itself; cite it elsewhere when the other parameters must change, as in `(use (ih t (+ acc h)))` for an accumulator.
 
 **What `auto` does**, deterministically:
@@ -181,7 +183,7 @@ When `auto` cannot close a goal, it prints one case that fails, after simplifica
 | `(eval term)` | The value. |
 | `(simp term)` | The normal form, plus the rules used. |
 | `(test prop-or-term)` | Pass, or a shrunk counterexample. |
-| `(plan prop)` | The induction `(induct)` would choose, and the goals of each case. |
+| `(plan prop)` | The induction `(induct)` would choose, and each case: its pattern (with `:where` for nested matches), the induction hypotheses at the def's actual recursive calls, and the goal. |
 | `(rules f)` | Every definition and property that rewrites calls of `f`. |
 
 ### Codes and the gate
@@ -209,7 +211,9 @@ Suppose `SPEC.canon` stated only `isort-sorted`. The audit would print:
   :passes (isort-sorted))
 ```
 
-That is, a sort that always returns the empty list meets the spec, and `isort-count` is missing. Agents should run the audit too. They may not edit `SPEC.canon`, so they report survivors to the human with a proposed property.
+That is, a sort that always returns the empty list meets the spec, and `isort-count` is missing.
+
+The code the audit checks is every `.canon` file in the spec's directory that imports `SPEC.canon` and holds no `defproof`, so helpers in `PROOF.canon` are not mutated. A mutant counts as a survivor only if it differs from the code on an input the spec is about: when every property calling a def on its own parameters has a hypothesis, such as `(bst t)` for `(member x t)`, a difference on an input that violates all of them is behaviour the spec leaves open. Agents should run the audit too. They may not edit `SPEC.canon`, so they report survivors to the human with a proposed property.
 
 Testing an interface parameter uses every `defimpl` in scope, plus small lawful models: all relations on 2 or 3 elements that satisfy the interface's properties. Random functions would almost never satisfy properties like `total` and `trans`, so testing with them would skip nearly every case.
 

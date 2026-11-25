@@ -44,6 +44,15 @@ export function decode(prover, x, fields = new Map(), want = null) {
       const w = (y) => { const t = ty(y) && prune(ty(y)); return t && t.k === 'con' && t.name !== 'Bool' ? 'list' : null; };
       return ['=', d(a[0], w(a[1])), d(a[1], w(a[0]))];
     }
+    case 'CONSP': {
+      // (consp x) for x of a two-constructor type: x is not its constant one
+      const t = typeof a[0] === 'string' ? prover.names.get(a[0])?.type : null;
+      const T = t && prune(t);
+      const D = T?.k === 'con' ? prog.types.get(T.name) : null;
+      const nul = D && D.ctors.length === 2 && D.ctors.find((c) => !c.fields.length);
+      if (nul && prover.shape(T.name) === 'nilcons') return ['not', ['=', d(a[0]), nul.name]];
+      break;
+    }
     case 'NOT': return ['not', d(a[0], 'bool')];
     case 'IMPLIES': return ['implies', d(a[0], 'bool'), d(a[1], 'bool')];
     case 'IF': {
