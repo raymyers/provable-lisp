@@ -247,6 +247,18 @@ impl Env {
     Ok(env)
   }
 
+  /// The theory only grows, so a snapshot is a set of lengths.
+  pub fn snapshot(&self) -> (usize, usize, usize) { (self.terms.len(), self.thms.len(), self.new.len()) }
+  pub fn restore(&mut self, s: (usize, usize, usize)) {
+    for t in self.terms.drain(s.0..) {
+      self.term_ids.remove(&t.name);
+    }
+    for t in self.thms.drain(s.1..) {
+      self.thm_ids.remove(&t.name);
+    }
+    self.new.truncate(s.2);
+  }
+
   pub fn sort_id(&self, name: &str) -> u8 { self.sort_names.iter().position(|s| s == name).unwrap_or_else(|| panic!("unknown sort {name}")) as u8 }
   pub fn term_id(&self, name: &str) -> u32 { *self.term_ids.get(name).unwrap_or_else(|| panic!("unknown term {name}")) }
   pub fn thm_id(&self, name: &str) -> u32 { *self.thm_ids.get(name).unwrap_or_else(|| panic!("unknown theorem {name}")) }
@@ -292,6 +304,34 @@ impl Env {
     }
     let concl = cx.inst(self, &thm.concl, &full, &[])?;
     Ok(cx.add_proof(PNode::Thm { thm: id, subst: full.into(), hyps: hyps.into(), concl }))
+  }
+
+  /// Apply an implication-form theorem `A1 -> .. -> An -> C` (with no
+  /// hypotheses) to proofs of `A1 .. An`, by modus ponens.
+  pub fn use_mp(&self, cx: &mut Ctx, name: &str, args: &[P]) -> KResult<P> {
+    let id = *self.thm_ids.get(name).ok_or_else(|| KernelError(format!("unknown theorem {name}")))?;
+    let thm = &self.thms[id as usize];
+    let im = self.term_id("im");
+    let mut subst: Vec<Option<E>> = vec![None; thm.args.len()];
+    let mut t = &thm.concl;
+    for &a in args {
+      let Tmpl::App(h, xs) = t else { return kerr(format!("{name}: too many arguments")) };
+      if *h != im {
+        return kerr(format!("{name}: too many arguments"));
+      }
+      let c = cx.concl(a);
+      if !cx.match_tmpl(&xs[0], c, &mut subst) {
+        return kerr(format!("{name}: argument does not match\n  pattern: {}\n  actual:  {}", self.show_tmpl(&xs[0], thm), self.show(cx, c)));
+      }
+      t = &xs[1];
+    }
+    let names: Vec<(String, E)> = subst.iter().enumerate().filter_map(|(i, e)| e.map(|e| (thm.var_names[i].clone(), e))).collect();
+    let sub: Vec<(&str, E)> = names.iter().map(|(n, e)| (n.as_str(), *e)).collect();
+    let mut p = self.use_thm(cx, name, &[], &sub, None)?;
+    for &a in args {
+      p = self.use_thm(cx, "ax_mp", &[p, a], &[], None)?;
+    }
+    Ok(p)
   }
 
   /// A proof of `target` from a proof of a definitionally equal expression.
@@ -351,6 +391,23 @@ impl Env {
       }
     }
   }
+  /** A theorem's statement, for developers: `name {bound} (vars): hyps > concl`. */
+  pub fn describe_thm(&self, name: &str) -> String {
+    let Some(&id) = self.thm_ids.get(name) else { return format!("{name}: no such theorem") };
+    let t = &self.thms[id as usize];
+    let vars: Vec<String> = t.args.iter().enumerate().map(|(i, a)| {
+      let n = t.var_names.get(i).cloned().unwrap_or_default();
+      let s = &self.sort_names[a.sort as usize];
+      if a.bound { format!("{{{n}: {s}}}") } else { format!("({n}: {s})") }
+    }).collect();
+    let mut out = format!("{name} {}:", vars.join(" "));
+    for h in &t.hyps {
+      out += &format!(" $ {} $ >", self.show_tmpl(h, t));
+    }
+    out += &format!(" $ {} $", self.show_tmpl(&t.concl, t));
+    out
+  }
+
   pub fn show_tmpl(&self, t: &Tmpl, decl: &Thm) -> String {
     match t {
       Tmpl::Var(v) => decl.var_names.get(*v as usize).cloned().unwrap_or_else(|| format!("v{v}")),

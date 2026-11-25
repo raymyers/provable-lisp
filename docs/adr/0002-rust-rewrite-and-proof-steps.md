@@ -134,6 +134,13 @@ bugs were.
    5. Reports, gate, audit, `ask`, `explain`, `guide`; the whole suite.
    6. Fuzzer, benchmark and budgets running in CI; then the browser build.
 
+## Trial (2026-11-25)
+
+Design B was emulated in the JS implementation (`CANON_B=1`), with the guide rewritten to match, and fresh agents ran the three trial specs (`docs/trials/2026-11-25-design-b/`). All three were proven, in 2, 3 and 4 checks. Under the current design the counts were 3 and 5, and merge was not proven. Proofs cite more instances, but the guide's exact rules for when a rule fires replaced guessing. None of the three needed one level of rule chaining, so that question stays open. Two gaps are in scope for milestone 4:
+
+- `:suggest` must offer lemmas;
+- reports must be in Canon syntax everywhere, including after a non-recursive def opens on a call's result, and under pair induction.
+
 ## Consequences
 
 - An agent can predict exactly what closes a case from the guide, and the

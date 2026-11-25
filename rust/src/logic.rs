@@ -1,0 +1,1169 @@
+//! The encoding of Canon into the base theory's logic (ACL2 objects, `acl2.mm0`).
+//!
+//! - **Numbers** are ACL2 integers, written as the paper's numerals:
+//!   `'0` is `ZERO`, `'1` is `ONE`, `'(n+1)` is `(BINARY_PLUS ONE 'n)`, and
+//!   `'-n` is `(UNARY_MINUS 'n)`.
+//! - **Bool** is `T` and `NIL`.
+//! - **Constructors** of a type with one nullary and one other constructor
+//!   (as `List`) are `NIL` and conses of the fields: one field `f` is
+//!   `(CONS f NIL)`, more are `(CONS f1 (CONS .. fn))`. Other constructors are
+//!   tagged: a symbol for a nullary one, `(CONS 'tag (CONS f1 .. NIL))` else.
+//! - **Tags** are ACL2 symbols, each a named definition `Q_<name>` so that
+//!   statements stay readable.
+//! - **Defs** are MM0 definitions (`c_<name>`); recursive ones are built with
+//!   well-founded recursion (`wfrec`), and their defining equation is proved.
+//!
+//! See `PORT.md` for what is ported so far.
+
+use crate::elab::{Def, Expr, ExprK, Pat, Prim, Program};
+use crate::kernel::{Ctx, Env, KResult, KernelError, VarInfo, E};
+use crate::syntax::Sym;
+use crate::types::Ty;
+use num_bigint::BigInt;
+use num_traits::{Signed, ToPrimitive, Zero};
+use std::collections::HashMap;
+
+fn kerr<T>(msg: impl Into<String>) -> KResult<T> { Err(KernelError(msg.into())) }
+
+/// An MM0 identifier for a Canon name: letters, digits and `_`, other characters as `_xx_`.
+pub fn mangle(s: &str) -> String {
+  let mut out = String::new();
+  for c in s.chars() {
+    if c.is_ascii_alphanumeric() || c == '_' {
+      out.push(c);
+    } else if c == '-' {
+      out.push('_');
+    } else {
+      out.push_str(&format!("_{:x}_", c as u32));
+    }
+  }
+  out
+}
+
+/// How a datatype's values are represented.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Shape {
+  /// Two constructors, one nullary: `NIL` and conses of the other's fields.
+  NilCons,
+  /// Tags.
+  Tagged,
+}
+
+/// A def as admitted in the logic.
+#[derive(Clone, Debug)]
+pub struct DefInfo {
+  /// The MM0 term.
+  pub term: u32,
+  pub recursive: bool,
+}
+
+/// The logic of a Canon program: the base theory, grown by the program's
+/// tags and definitions.
+pub struct Logic<'p> {
+  pub prog: &'p Program,
+  pub env: Env,
+  tags: HashMap<String, u32>,
+  pub defs: HashMap<Sym, DefInfo>,
+  /// The measured argument of each recursive def (by MM0 term).
+  pub measured: HashMap<u32, usize>,
+  /// Type predicates by type key (None: every value has the type, or none can be built).
+  preds: HashMap<String, Option<u32>>,
+  /// The types whose predicates are being built.
+  building: Vec<String>,
+  /// While translating a recursive def's body: its name, and how a recursive call is written.
+  self_call: Option<(Sym, SelfCall)>,
+}
+
+/// The body of a recursive definition: Canon source, or built directly (type predicates).
+#[derive(Clone)]
+pub enum Body<'a> {
+  Canon(&'a Expr),
+  /// Builds the body from the parameters' expressions; recursive calls through [`Logic::call_self`].
+  Built(std::rc::Rc<dyn Fn(&mut Logic<'_>, &mut Ctx, &[E]) -> KResult<E> + 'a>),
+}
+
+/// How a recursive call is written while the def is being built.
+#[derive(Clone, Copy)]
+enum SelfCall {
+  /// `f @ (tuple of the arguments)`, for a function `f` (a variable or the `_fn` term)
+  App(E),
+  /// The def itself, applied to the arguments.
+  Term(u32),
+}
+
+/// Variables in scope during translation: Canon names to logic expressions.
+pub type Scope = Vec<(Sym, E)>;
+
+fn lookup(sc: &Scope, n: &str) -> Option<E> { sc.iter().rev().find(|(m, _)| &**m == n).map(|(_, e)| *e) }
+
+impl<'p> Logic<'p> {
+  pub fn new(prog: &'p Program) -> KResult<Logic<'p>> {
+    Ok(Logic { prog, env: Env::base()?, tags: HashMap::new(), defs: HashMap::new(), measured: HashMap::new(), self_call: None, preds: HashMap::new(), building: vec![] })
+  }
+
+  pub fn obj(&self) -> u8 { self.env.sort_id("obj") }
+
+  pub fn shape(&self, tname: &str) -> Shape {
+    if tname == "List" {
+      return Shape::NilCons;
+    }
+    let d = &self.prog.types[tname];
+    let nullary = d.ctors.iter().filter(|c| self.prog.ctors[*c].fields.is_empty()).count();
+    if d.ctors.len() == 2 && nullary == 1 { Shape::NilCons } else { Shape::Tagged }
+  }
+
+  // -------------------------------------------------------------------------
+  // constants
+
+  /// The numeral for `n`.
+  pub fn num(&self, cx: &mut Ctx, n: &BigInt) -> KResult<E> {
+    let env = &self.env;
+    if n.is_negative() {
+      let m = self.num(cx, &-n)?;
+      return cx.app_n(env, "UNARY_MINUS", &[m]);
+    }
+    if n.is_zero() {
+      return cx.app_n(env, "ZERO", &[]);
+    }
+    let Some(k) = n.to_u64().filter(|&k| k <= 1 << 20) else { return kerr(format!("the numeral {n} is too large for the logic's unary numerals")) };
+    let one = cx.app_n(env, "ONE", &[])?;
+    let mut e = one;
+    for _ in 1..k {
+      e = cx.app_n(env, "BINARY_PLUS", &[one, e])?;
+    }
+    Ok(e)
+  }
+
+  /// `T` or `NIL`.
+  pub fn bool(&self, cx: &mut Ctx, b: bool) -> KResult<E> { cx.app_n(&self.env, if b { "T" } else { "NIL" }, &[]) }
+
+  /// The tag symbol of a constructor, as its definition `Q_<name>`.
+  pub fn tag(&mut self, cx: &mut Ctx, ctor: &str) -> KResult<E> {
+    let name = format!("K-{ctor}").to_uppercase();
+    let id = match self.tags.get(&name) {
+      Some(&id) => id,
+      None => {
+        let mut c0 = Ctx::new(&self.env, vec![]);
+        let env = &self.env;
+        let mut chars = c0.app_n(env, "NIL", &[])?;
+        for ch in name.chars().rev() {
+          let code = ch as u32;
+          if code > 255 {
+            return kerr(format!("constructor {ctor}: character {ch} is not in the logic's character set"));
+          }
+          let n = self.num(&mut c0, &BigInt::from(code))?;
+          let cc = c0.app_n(&self.env, "CODE_CHAR", &[n])?;
+          chars = c0.app_n(&self.env, "CONS", &[cc, chars])?;
+        }
+        let s = c0.app_n(&self.env, "STR", &[chars])?;
+        let w = c0.app_n(&self.env, "W_ACL2", &[])?;
+        let sym = c0.app_n(&self.env, "INTERN_IN_PACKAGE_OF_SYMBOL", &[s, w])?;
+        let id = self.env.add_def(&format!("Q_{}", mangle(&name)), &mut c0, sym, false)?;
+        self.tags.insert(name, id);
+        id
+      }
+    };
+    cx.app(&self.env, id, &[])
+  }
+
+  // -------------------------------------------------------------------------
+  // constructors and patterns
+
+  pub fn ctor_term(&mut self, cx: &mut Ctx, cname: &str, args: &[E]) -> KResult<E> {
+    let c = &self.prog.ctors[cname];
+    match self.shape(&c.ty_name.clone()) {
+      Shape::NilCons => {
+        if args.is_empty() {
+          return self.bool(cx, false);
+        }
+        let nil = self.bool(cx, false)?;
+        if args.len() == 1 {
+          return cx.app_n(&self.env, "CONS", &[args[0], nil]);
+        }
+        let mut e = *args.last().unwrap();
+        for &a in args[..args.len() - 1].iter().rev() {
+          e = cx.app_n(&self.env, "CONS", &[a, e])?;
+        }
+        Ok(e)
+      }
+      Shape::Tagged => {
+        let t = self.tag(cx, cname)?;
+        if args.is_empty() {
+          return Ok(t);
+        }
+        let mut e = self.bool(cx, false)?;
+        for &a in args.iter().rev() {
+          e = cx.app_n(&self.env, "CONS", &[a, e])?;
+        }
+        cx.app_n(&self.env, "CONS", &[t, e])
+      }
+    }
+  }
+
+  /// The test that `x` was built by constructor `cname`.
+  pub fn ctor_test(&mut self, cx: &mut Ctx, cname: &str, x: E) -> KResult<E> {
+    let c = self.prog.ctors[cname].clone();
+    let env_consp = |s: &Self, cx: &mut Ctx| cx.app_n(&s.env, "CONSP", &[x]);
+    match self.shape(&c.ty_name) {
+      Shape::NilCons => {
+        let p = env_consp(self, cx)?;
+        if c.fields.is_empty() { cx.app_n(&self.env, "NOT", &[p]) } else { Ok(p) }
+      }
+      Shape::Tagged => {
+        let t = self.tag(cx, cname)?;
+        if c.fields.is_empty() {
+          return cx.app_n(&self.env, "EQUAL", &[x, t]);
+        }
+        let p = env_consp(self, cx)?;
+        let car = cx.app_n(&self.env, "CAR", &[x])?;
+        let eq = cx.app_n(&self.env, "EQUAL", &[car, t])?;
+        let nil = self.bool(cx, false)?;
+        cx.app_n(&self.env, "IF", &[p, eq, nil])
+      }
+    }
+  }
+
+  /// Field `k` of a value built by constructor `cname`.
+  pub fn field(&self, cx: &mut Ctx, cname: &str, k: usize, x: E) -> KResult<E> {
+    let c = &self.prog.ctors[cname];
+    let n = c.fields.len();
+    let cdrs = |cx: &mut Ctx, m: usize, mut y: E| -> KResult<E> {
+      for _ in 0..m {
+        y = cx.app_n(&self.env, "CDR", &[y])?;
+      }
+      Ok(y)
+    };
+    match self.shape(&c.ty_name) {
+      Shape::NilCons => {
+        if n == 1 {
+          cx.app_n(&self.env, "CAR", &[x])
+        } else if k < n - 1 {
+          let y = cdrs(cx, k, x)?;
+          cx.app_n(&self.env, "CAR", &[y])
+        } else {
+          cdrs(cx, n - 1, x)
+        }
+      }
+      Shape::Tagged => {
+        let y = cdrs(cx, k + 1, x)?;
+        cx.app_n(&self.env, "CAR", &[y])
+      }
+    }
+  }
+
+  /// The test of a pattern against `x`, binding its variables.
+  fn pat_test(&mut self, cx: &mut Ctx, p: &Pat, x: E, binds: &mut Scope, known: &mut Vec<(E, Sym)>) -> KResult<Option<E>> {
+    match p {
+      Pat::Wild(_) => Ok(None),
+      Pat::Var(n, _) => {
+        binds.push((n.clone(), x));
+        Ok(None)
+      }
+      Pat::Ctor(c, args, _) => {
+        let mut tests = vec![self.ctor_test(cx, c, x)?];
+        if !args.is_empty() {
+          known.push((x, c.clone()));
+        }
+        for (k, q) in args.iter().enumerate() {
+          let f = self.field(cx, c, k, x)?;
+          if let Some(t) = self.pat_test(cx, q, f, binds, known)? {
+            tests.push(t);
+          }
+        }
+        let mut t = tests.pop().unwrap();
+        let nil = self.bool(cx, false)?;
+        while let Some(u) = tests.pop() {
+          t = cx.app_n(&self.env, "IF", &[u, t, nil])?;
+        }
+        Ok(Some(t))
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // terms
+
+  /// Translate a core expression. `known` lists the values a match has taken
+  /// apart, with their constructors: rebuilding one from its fields is that value.
+  pub fn term(&mut self, cx: &mut Ctx, e: &Expr, sc: &Scope, known: &[(E, Sym)]) -> KResult<E> {
+    match &e.k {
+      ExprK::Num(n) => self.num(cx, n),
+      ExprK::Bool(b) => self.bool(cx, *b),
+      ExprK::Str(_) => kerr("strings are not in the logic yet"),
+      ExprK::Var(n) => lookup(sc, n).ok_or_else(|| KernelError(format!("unbound variable {n}"))),
+      ExprK::Ctor { name, args } => {
+        let mut xs = vec![];
+        for a in args {
+          xs.push(self.term(cx, a, sc, known)?);
+        }
+        // a value rebuilt from its own fields is the value
+        for (y, c) in known {
+          if c == name && !xs.is_empty() {
+            let mut same = true;
+            for (k, &a) in xs.iter().enumerate() {
+              if self.field(cx, c, k, *y)? != a {
+                same = false;
+                break;
+              }
+            }
+            if same {
+              return Ok(*y);
+            }
+          }
+        }
+        self.ctor_term(cx, name, &xs)
+      }
+      ExprK::If(c, a, b) => {
+        let (c, a, b) = (self.term(cx, c, sc, known)?, self.term(cx, a, sc, known)?, self.term(cx, b, sc, known)?);
+        cx.app_n(&self.env, "IF", &[c, a, b])
+      }
+      ExprK::Let { name, value, body } => {
+        let v = self.term(cx, value, sc, known)?;
+        let mut sc2 = sc.clone();
+        sc2.push((name.clone(), v));
+        self.term(cx, body, &sc2, known)
+      }
+      ExprK::Match { scrut, clauses } => {
+        let s = self.term(cx, scrut, sc, known)?;
+        self.match_term(cx, s, clauses, 0, sc, known)
+      }
+      ExprK::Prim { op, args, nty } => {
+        let mut xs = vec![];
+        for a in args {
+          xs.push(self.term(cx, a, sc, known)?);
+        }
+        let nat = nty.as_ref().unwrap_or(&e.ty).is_con("Nat");
+        self.prim(cx, *op, &xs, nat)
+      }
+      ExprK::Call { name, targs, args } => {
+        if !targs.is_empty() {
+          return kerr(format!("{name}: function and interface parameters are not in the Rust logic yet"));
+        }
+        let mut xs = vec![];
+        for a in args {
+          xs.push(self.term(cx, a, sc, known)?);
+        }
+        if let Some((sname, mode)) = self.self_call.clone() {
+          if &sname == name {
+            return match mode {
+              SelfCall::App(f) => {
+                let t = self.tuple(cx, &xs)?;
+                cx.app_n(&self.env, "app", &[f, t])
+              }
+              SelfCall::Term(id) => cx.app(&self.env, id, &xs),
+            };
+          }
+        }
+        let Some(info) = self.defs.get(name).cloned() else { return kerr(format!("{name} is not admitted")) };
+        cx.app(&self.env, info.term, &xs)
+      }
+      ExprK::TCall { .. } | ExprK::ICall { .. } => kerr("function and interface parameters are not in the Rust logic yet"),
+    }
+  }
+
+  fn match_term(&mut self, cx: &mut Ctx, s: E, clauses: &[crate::elab::Clause], i: usize, sc: &Scope, known: &[(E, Sym)]) -> KResult<E> {
+    let cl = &clauses[i];
+    let mut binds = sc.clone();
+    let mut kn = known.to_vec();
+    let test = self.pat_test(cx, &cl.pat, s, &mut binds, &mut kn)?;
+    let body = self.term(cx, &cl.body, &binds, &kn)?;
+    match test {
+      Some(t) if i + 1 < clauses.len() => {
+        let rest = self.match_term(cx, s, clauses, i + 1, sc, known)?;
+        cx.app_n(&self.env, "IF", &[t, body, rest])
+      }
+      // the last case of a tagged type is tested too (NIL otherwise, which no
+      // value of the type reaches): its recursive calls are then on the parts
+      // of a cons, as termination needs
+      Some(t) if matches!(&cl.pat, Pat::Ctor(c, args, _) if !args.is_empty() && self.shape(&self.prog.ctors[c].ty_name) == Shape::Tagged) => {
+        let nil = self.bool(cx, false)?;
+        cx.app_n(&self.env, "IF", &[t, body, nil])
+      }
+      _ => Ok(body),
+    }
+  }
+
+  fn prim(&mut self, cx: &mut Ctx, op: Prim, a: &[E], nat: bool) -> KResult<E> {
+    let env = &self.env;
+    let ap = |cx: &mut Ctx, n: &str, xs: &[E]| cx.app_n(env, n, xs);
+    let nil = ap(cx, "NIL", &[])?;
+    let t = ap(cx, "T", &[])?;
+    match op {
+      Prim::And => ap(cx, "IF", &[a[0], a[1], nil]),
+      Prim::Or => ap(cx, "IF", &[a[0], t, a[1]]),
+      Prim::Not => ap(cx, "NOT", &[a[0]]),
+      Prim::Implies => ap(cx, "IMPLIES", &[a[0], a[1]]),
+      Prim::Eq => ap(cx, "EQUAL", &[a[0], a[1]]),
+      Prim::Add => ap(cx, "BINARY_PLUS", &[a[0], a[1]]),
+      Prim::Sub => {
+        let neg = ap(cx, "UNARY_MINUS", &[a[1]])?;
+        let d = ap(cx, "BINARY_PLUS", &[a[0], neg])?;
+        if nat {
+          let lt = ap(cx, "LT", &[a[0], a[1]])?;
+          let z = ap(cx, "ZERO", &[])?;
+          ap(cx, "IF", &[lt, z, d])
+        } else {
+          Ok(d)
+        }
+      }
+      Prim::Mul => ap(cx, "BINARY_STAR", &[a[0], a[1]]),
+      Prim::Lt => ap(cx, "LT", &[a[0], a[1]]),
+      Prim::Gt => ap(cx, "LT", &[a[1], a[0]]),
+      Prim::Le => {
+        let l = ap(cx, "LT", &[a[1], a[0]])?;
+        ap(cx, "NOT", &[l])
+      }
+      Prim::Ge => {
+        let l = ap(cx, "LT", &[a[0], a[1]])?;
+        ap(cx, "NOT", &[l])
+      }
+      Prim::Default => {
+        let p = ap(cx, "CONSP", &[a[0]])?;
+        let car = ap(cx, "CAR", &[a[0]])?;
+        ap(cx, "IF", &[p, car, a[1]])
+      }
+      Prim::Div | Prim::Mod | Prim::Size | Prim::Print => kerr(format!("{} is not in the Rust logic yet", op.name())),
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // types
+
+  /// A key naming a type in the logic: `List_Nat`; type variables are erased (`_`).
+  pub fn type_key(t: &Ty) -> String {
+    match t {
+      Ty::Con(n, a) if a.is_empty() => n.to_string(),
+      Ty::Con(n, a) => format!("{n}_{}", a.iter().map(Logic::type_key).collect::<Vec<_>>().join("_")),
+      _ => "_".into(),
+    }
+  }
+
+  /// The hypothesis that `x` has type `t`, or None when every value has it.
+  pub fn type_hyp(&mut self, cx: &mut Ctx, t: &Ty, x: E) -> KResult<Option<E>> {
+    let env = &self.env;
+    match t {
+      Ty::Con(n, a) if a.is_empty() && &**n == "Nat" => {
+        let i = cx.app_n(env, "INTEGERP", &[x])?;
+        let z = cx.app_n(env, "ZERO", &[])?;
+        let lt = cx.app_n(env, "LT", &[x, z])?;
+        let nlt = cx.app_n(env, "NOT", &[lt])?;
+        Ok(Some(cx.app_n(env, "AND", &[i, nlt])?))
+      }
+      Ty::Con(n, a) if a.is_empty() && &**n == "Int" => Ok(Some(cx.app_n(env, "INTEGERP", &[x])?)),
+      Ty::Con(n, a) if a.is_empty() && &**n == "Bool" => Ok(Some(cx.app_n(env, "BOOLEANP", &[x])?)),
+      Ty::Con(n, a) if a.is_empty() && &**n == "String" => Ok(Some(cx.app_n(env, "STRINGP", &[x])?)),
+      Ty::Con(n, _) if self.prog.types.get(n).is_some_and(|d| !d.opaque) => match self.recognizer(t)? {
+        Some(id) => Ok(Some(cx.app(&self.env, id, &[x])?)),
+        None => Ok(None),
+      },
+      _ => Ok(None),
+    }
+  }
+
+  /// The type predicate of a datatype instance, `p_<key>`, admitted on first use.
+  pub fn recognizer(&mut self, t: &Ty) -> KResult<Option<u32>> {
+    let key = Logic::type_key(t);
+    if let Some(p) = self.preds.get(&key) {
+      return Ok(*p);
+    }
+    // a type nested in one whose predicate is being built (Sexp in (List Sexp)):
+    // no predicate, as predicates cannot be mutually recursive
+    if self.building.iter().any(|b| b != &key) && self.building.iter().any(|b| key.contains(b.as_str())) {
+      return Ok(None);
+    }
+    if self.building.contains(&key) {
+      return Ok(None);
+    }
+    let Ty::Con(tname, targs) = t.clone() else { return Ok(None) };
+    let d = self.prog.types[&tname].clone();
+    let m: HashMap<Sym, Ty> = d.params.iter().cloned().zip(targs.iter().cloned()).collect();
+    let ctors: Vec<crate::elab::Ctor> = d.ctors.iter().map(|c| self.prog.ctors[c].clone()).collect();
+    let recursive = ctors.iter().any(|c| c.fields.iter().any(|f| Logic::type_key(&crate::types::subst(&f.ty, &m)) == key));
+    let shape = self.shape(&tname);
+    let name = format!("p_{}", mangle(&key));
+    self.building.push(key.clone());
+    let key2 = key.clone();
+    let build = move |lg: &mut Logic<'_>, cx: &mut Ctx, xs: &[E]| -> KResult<E> {
+      let x = xs[0];
+      let hyps_of = |lg: &mut Logic<'_>, cx: &mut Ctx, c: &crate::elab::Ctor| -> KResult<E> {
+        let n = c.fields.len();
+        let mut hs = vec![];
+        if shape == Shape::NilCons {
+          // the inner cells of a value with three or more fields are conses
+          let mut y = x;
+          for _ in 1..n.saturating_sub(1) {
+            y = cx.app_n(&lg.env, "CDR", &[y])?;
+            hs.push(cx.app_n(&lg.env, "CONSP", &[y])?);
+          }
+        }
+        for (k, f) in c.fields.iter().enumerate() {
+          let ft = crate::types::subst(&f.ty, &m);
+          let fx = lg.field(cx, &c.name, k, x)?;
+          if Logic::type_key(&ft) == key2 {
+            hs.push(lg.call_self(cx, &[fx])?);
+          } else if let Some(h) = lg.type_hyp(cx, &ft, fx)? {
+            hs.push(h);
+          }
+        }
+        // the exact shape: a one-field nilcons value and tagged values end in nil
+        let end = match shape {
+          Shape::NilCons if n == 1 => {
+            let c1 = cx.app_n(&lg.env, "CDR", &[x])?;
+            Some(c1)
+          }
+          Shape::Tagged if n > 0 => {
+            let mut y = x;
+            for _ in 0..=n {
+              y = cx.app_n(&lg.env, "CDR", &[y])?;
+            }
+            Some(y)
+          }
+          _ => None,
+        };
+        if let Some(y) = end {
+          let nil = lg.bool(cx, false)?;
+          hs.push(cx.app_n(&lg.env, "EQUAL", &[y, nil])?);
+        }
+        let t = lg.bool(cx, true)?;
+        let nil = lg.bool(cx, false)?;
+        let mut acc = match hs.pop() {
+          Some(h) => h,
+          None => return Ok(t),
+        };
+        while let Some(h) = hs.pop() {
+          acc = cx.app_n(&lg.env, "IF", &[h, acc, nil])?;
+        }
+        Ok(acc)
+      };
+      let consp = cx.app_n(&lg.env, "CONSP", &[x])?;
+      let nil = lg.bool(cx, false)?;
+      let t = lg.bool(cx, true)?;
+      match shape {
+        Shape::NilCons => {
+          let c1 = ctors.iter().find(|c| !c.fields.is_empty()).unwrap().clone();
+          let ok = hyps_of(lg, cx, &c1)?;
+          let is_nil = cx.app_n(&lg.env, "EQUAL", &[x, nil])?;
+          cx.app_n(&lg.env, "IF", &[consp, ok, is_nil])
+        }
+        Shape::Tagged => {
+          let mut pairs = nil;
+          let mut atoms = nil;
+          for c in ctors.iter().rev() {
+            let tag = lg.tag(cx, &c.name)?;
+            if c.fields.is_empty() {
+              let eq = cx.app_n(&lg.env, "EQUAL", &[x, tag])?;
+              atoms = cx.app_n(&lg.env, "IF", &[eq, t, atoms])?;
+            } else {
+              let car = cx.app_n(&lg.env, "CAR", &[x])?;
+              let eq = cx.app_n(&lg.env, "EQUAL", &[car, tag])?;
+              let ok = hyps_of(lg, cx, c)?;
+              pairs = cx.app_n(&lg.env, "IF", &[eq, ok, pairs])?;
+            }
+          }
+          cx.app_n(&lg.env, "IF", &[consp, pairs, atoms])
+        }
+      }
+    };
+    let res = if recursive {
+      let body = Body::Built(std::rc::Rc::new(build));
+      self.admit_recursive(&format!("%{key}"), &name, &["x".into()], &body).map(|i| i.term)
+    } else {
+      let obj = self.obj();
+      let mut cx = Ctx::new(&self.env, vec![VarInfo { name: "x".into(), sort: obj, bound: false }]);
+      let x = cx.var(0);
+      build(self, &mut cx, &[x]).and_then(|v| {
+        let id = self.env.add_def(&name, &mut cx, v, false)?;
+        self.add_eqd(id, 1)?;
+        Ok(id)
+      })
+    };
+    self.building.pop();
+    let id = res?;
+    self.preds.insert(key, Some(id));
+    Ok(Some(id))
+  }
+
+  // -------------------------------------------------------------------------
+  // definitions
+
+  /// Admit a def (and, first, what it calls).
+  pub fn admit(&mut self, name: &str) -> KResult<DefInfo> {
+    if let Some(i) = self.defs.get(name) {
+      return Ok(i.clone());
+    }
+    let d: &Def = self.prog.defs.get(name).ok_or_else(|| KernelError(format!("unknown def {name}")))?;
+    let Some(body) = &d.body else { return kerr(format!("{name} has no definition")) };
+    // what it calls first
+    let mut calls = vec![];
+    crate::elab::walk(body, &mut |x| {
+      if let ExprK::Call { name: n, .. } = &x.k {
+        if &**n != name && !calls.contains(n) {
+          calls.push(n.clone());
+        }
+      }
+    });
+    for c in calls {
+      self.admit(&c)?;
+    }
+    if d.params.iter().any(|p| p.ty.is_template()) {
+      return kerr(format!("{name}: function and interface parameters are not in the Rust logic yet"));
+    }
+    if d.self_calls > 0 {
+      return self.admit_rec(name);
+    }
+    let obj = self.obj();
+    let vars: Vec<VarInfo> = d.params.iter().map(|p| VarInfo { name: mangle(&p.name), sort: obj, bound: false }).collect();
+    let mut cx = Ctx::new(&self.env, vars);
+    let sc: Scope = d.params.iter().enumerate().map(|(i, p)| (p.name.clone(), cx.var(i))).collect();
+    let value = self.term(&mut cx, body, &sc, &[])?;
+    let id = self.env.add_def(&format!("c_{}", mangle(name)), &mut cx, value, false)?;
+    self.add_eqd(id, d.params.len())?;
+    let info = DefInfo { term: id, recursive: false };
+    self.defs.insert(name.into(), info.clone());
+    Ok(info)
+  }
+
+  /// The arguments as one object: `(CONS a1 (CONS .. an))`.
+  pub fn tuple(&self, cx: &mut Ctx, es: &[E]) -> KResult<E> {
+    let mut e = *es.last().expect("arguments");
+    for &a in es[..es.len() - 1].iter().rev() {
+      e = cx.app_n(&self.env, "CONS", &[a, e])?;
+    }
+    Ok(e)
+  }
+
+  /// Argument `i` of `n` from a tuple `x`.
+  pub fn proj(&self, cx: &mut Ctx, x: E, i: usize, n: usize) -> KResult<E> {
+    let mut e = x;
+    for _ in 0..i {
+      e = cx.app_n(&self.env, "CDR", &[e])?;
+    }
+    if i < n - 1 { cx.app_n(&self.env, "CAR", &[e]) } else { Ok(e) }
+  }
+
+  /// A recursive def, by well-founded recursion with a structural measure:
+  ///
+  /// ```text
+  /// def F_fn {.g: fun} {.x .v: obj}: fun = wfrec g x (\ v, ACL2_COUNT (proj_k v)) body_g;
+  /// def F (x1 .. xn): obj = F_fn @ (tuple x1 .. xn);
+  /// theorem F_fn_eq {x: obj}: F_fn @ x = body_F_fn(x);      (local)
+  /// theorem F_def (x1 .. xn): F x1 .. xn = body;
+  /// ```
+  ///
+  /// where argument `k` shrinks: every recursive call passes a CAR/CDR chain
+  /// of it, under a test that it is a cons.
+  fn admit_rec(&mut self, name: &str) -> KResult<DefInfo> {
+    let d: &'p Def = &self.prog.defs[name];
+    let body = d.body.as_ref().unwrap();
+    let params: Vec<Sym> = d.params.iter().map(|p| p.name.clone()).collect();
+    let info = self.admit_recursive(name, &format!("c_{}", mangle(name)), &params, &Body::Canon(body))?;
+    self.defs.insert(name.into(), info.clone());
+    Ok(info)
+  }
+
+  /// A recursive definition named `mname`, with parameters `params` and
+  /// `body`; `key` names its recursive calls. The measured argument is the
+  /// first that shrinks in every call.
+  pub fn admit_recursive(&mut self, key: &str, mname: &str, params: &[Sym], body: &Body<'_>) -> KResult<DefInfo> {
+    let n = params.len();
+    let obj = self.obj();
+    let fun = self.env.sort_id("fun");
+    let fn_name = format!("{mname}_fn");
+    let mut last_err = None;
+    for k in 0..n {
+      let snap = self.env.snapshot();
+      let tags = self.tags.clone();
+      match self.try_admit_rec(key, mname, &fn_name, params, k, n, obj, fun, body) {
+        Ok(info) => return Ok(info),
+        Err(e) => {
+          self.env.restore(snap);
+          self.tags = tags;
+          last_err = Some(e);
+        }
+      }
+    }
+    Err(last_err.unwrap_or_else(|| KernelError(format!("{key}: no argument shrinks"))))
+  }
+
+  /// A recursive call of the def being built (for [`Body::Built`]).
+  pub fn call_self(&mut self, cx: &mut Ctx, args: &[E]) -> KResult<E> {
+    match self.self_call.clone() {
+      Some((_, SelfCall::App(f))) => {
+        let t = self.tuple(cx, args)?;
+        cx.app_n(&self.env, "app", &[f, t])
+      }
+      Some((_, SelfCall::Term(id))) => cx.app(&self.env, id, args),
+      None => kerr("no recursive def is being built"),
+    }
+  }
+
+  fn build_body(&mut self, cx: &mut Ctx, body: &Body<'_>, sc: &Scope) -> KResult<E> {
+    match body {
+      Body::Canon(e) => self.term(cx, e, sc, &[]),
+      Body::Built(f) => {
+        let vs: Vec<E> = sc.iter().map(|(_, e)| *e).collect();
+        f(self, cx, &vs)
+      }
+    }
+  }
+
+  #[allow(clippy::too_many_arguments)]
+  fn try_admit_rec(&mut self, name: &str, mname: &str, fn_name: &str, params: &[Sym], k: usize, n: usize, obj: u8, fun: u8, body: &Body<'_>) -> KResult<DefInfo> {
+    // 1. F_fn
+    let mut c0 = Ctx::new(&self.env, vec![]);
+    let g = c0.dummy(fun);
+    let x = c0.dummy(obj);
+    let v = c0.dummy(obj);
+    let mut sc: Scope = vec![];
+    for (i, p) in params.iter().enumerate() {
+      let e = self.proj(&mut c0, x, i, n)?;
+      sc.push((p.clone(), e));
+    }
+    self.self_call = Some((name.into(), SelfCall::App(g)));
+    let body_g = self.build_body(&mut c0, body, &sc);
+    self.self_call = None;
+    let body_g = body_g?;
+    let pv = self.proj(&mut c0, v, k, n)?;
+    let mv = c0.app_n(&self.env, "ACL2_COUNT", &[pv])?;
+    let m0 = c0.app_n(&self.env, "lam", &[v, mv])?;
+    let wf0 = c0.app_n(&self.env, "wfrec", &[g, x, m0, body_g])?;
+    // check the guards before adding anything (try the next argument otherwise)
+    {
+      let mut calls = vec![];
+      collect_calls(&self.env, &c0, body_g, g, &mut vec![], &mut calls);
+      let px = self.proj(&mut c0, x, k, n)?;
+      for (arg, govs) in &calls {
+        let a = self.call_arg(&mut c0, *arg, k, n)?;
+        if accessor_chain(&self.env, &c0, a, px).is_none() {
+          return kerr(format!("{name}: argument {} does not shrink in every recursive call", k + 1));
+        }
+        let _ = govs;
+      }
+    }
+    let fn_id = self.env.add_def(fn_name, &mut c0, wf0, false)?;
+    // 2. F
+    let vars: Vec<VarInfo> = params.iter().map(|p| VarInfo { name: mangle(p), sort: obj, bound: false }).collect();
+    let mut c1 = Ctx::new(&self.env, vars.clone());
+    let vs: Vec<E> = (0..n).map(|i| c1.var(i)).collect();
+    let tup = self.tuple(&mut c1, &vs)?;
+    let r1 = c1.app(&self.env, fn_id, &[])?;
+    let fv = c1.app_n(&self.env, "app", &[r1, tup])?;
+    let f_id = self.env.add_def(mname, &mut c1, fv, false)?;
+    self.add_eqd(f_id, n)?;
+    // 3. F_fn_eq {x}: F_fn @ x = body_R(x)
+    self.fn_eq(name, fn_id, params, k, n, obj, fun, body)?;
+    // 4. F_def (x1 .. xn): F x1 .. xn = body
+    let mut c3 = Ctx::new(&self.env, vars);
+    let xd = c3.dummy(obj);
+    let eqx = self.env.use_thm(&mut c3, &format!("{fn_name}_eq"), &[], &[("x", xd)], None)?;
+    let vs: Vec<E> = (0..n).map(|i| c3.var(i)).collect();
+    let tup = self.tuple(&mut c3, &vs)?;
+    let rhs = rhs_of_eq(&self.env, &c3, c3.concl(eqx))?;
+    let (sub_to, sub_pf) = crate::proofs::subst_eq(&self.env, &mut c3, xd, tup, rhs)?;
+    let inst = self.env.use_thm(&mut c3, "inst_fn", &[eqx, sub_pf], &[], None)?;
+    let tru = c3.app_n(&self.env, "tru", &[])?;
+    let eq2 = match crate::proofs::proj_simp(&self.env, &mut c3, tru, sub_to)? {
+      Some((_, sp)) => {
+        let i1 = crate::proofs::a1i(&self.env, &mut c3, inst, tru)?;
+        let p = crate::proofs::eqtrd(&self.env, &mut c3, Some(i1), Some(sp))?.unwrap();
+        self.env.use_thm(&mut c3, "trud", &[p], &[], None)?
+      }
+      None => inst,
+    };
+    let sc: Scope = params.iter().enumerate().map(|(i, p)| (p.clone(), c3.var(i))).collect();
+    self.self_call = Some((name.into(), SelfCall::Term(f_id)));
+    let user = self.build_body(&mut c3, body, &sc);
+    self.self_call = None;
+    let user = user?;
+    let fx = c3.app(&self.env, f_id, &vs)?;
+    let target = crate::proofs::eq(&self.env, &mut c3, fx, user)?;
+    let fdef = self.env.conv(&mut c3, target, eq2);
+    self.env.add_thm(&format!("{mname}_def"), &mut c3, fdef, false)?;
+    self.measured.insert(f_id, k);
+    Ok(DefInfo { term: f_id, recursive: true })
+  }
+
+  /// The `k`-th argument of a recursive call `g @ tuple`.
+  fn call_arg(&self, cx: &mut Ctx, tuple: E, k: usize, n: usize) -> KResult<E> {
+    let mut e = tuple;
+    for _ in 0..k {
+      let Node::App(_, xs) = cx.node(e).clone() else { return kerr("bad call tuple") };
+      e = xs[1];
+    }
+    if k < n - 1 {
+      let Node::App(_, xs) = cx.node(e).clone() else { return kerr("bad call tuple") };
+      e = xs[0];
+    }
+    Ok(e)
+  }
+
+  #[allow(clippy::too_many_arguments)]
+  fn fn_eq(&mut self, name: &str, fn_id: u32, params: &[Sym], k: usize, n: usize, obj: u8, fun: u8, body: &Body<'_>) -> KResult<()> {
+    let env_name = format!("{}_eq", self.env.terms[fn_id as usize].name);
+    let mut c2 = Ctx::new(&self.env, vec![VarInfo { name: "x".into(), sort: obj, bound: true }]);
+    let xx = c2.var(0);
+    let r = c2.app(&self.env, fn_id, &[])?;
+    let gd = c2.dummy(fun);
+    let vd = c2.dummy(obj);
+    let yd = c2.dummy(obj);
+    let zd = c2.dummy(obj);
+    let mut pv: Scope = vec![];
+    for (i, p) in params.iter().enumerate() {
+      let e = self.proj(&mut c2, xx, i, n)?;
+      pv.push((p.clone(), e));
+    }
+    let pvk = self.proj(&mut c2, vd, k, n)?;
+    let m_body = c2.app_n(&self.env, "ACL2_COUNT", &[pvk])?;
+    let m = c2.app_n(&self.env, "lam", &[vd, m_body])?;
+    self.self_call = Some((name.into(), SelfCall::App(gd)));
+    let b = self.build_body(&mut c2, body, &pv);
+    self.self_call = None;
+    let b = b?;
+    let mut memo = HashMap::new();
+    let c_r = crate::proofs::replace(&self.env, &mut c2, b, gd, r, &mut memo)?;
+    let wf = c2.app_n(&self.env, "wfrec", &[gd, xx, m, b])?;
+    let env = &self.env;
+    // R == wfrec ..: by unfolding R
+    let feq = c2.app_n(env, "feq", &[r, wf])?;
+    let fid = env.use_thm(&mut c2, "feqid", &[], &[("f", r)], None)?;
+    let h_r = env.conv(&mut c2, feq, fid);
+    // beta: m @ t = ACL2_COUNT (proj_k t)
+    let beta = |lg: &Self, cx: &mut Ctx, t: E| -> KResult<P> {
+      let (_, s) = crate::proofs::subst_eq(&lg.env, cx, vd, t, m_body)?;
+      lg.env.use_thm(cx, "lam_betai", &[s], &[], None)
+    };
+    let pxk = self.proj(&mut c2, xx, k, n)?;
+    let ord_mx = self.env.use_thm(&mut c2, "ORDINALP_COUNT", &[], &[("a", pxk)], None)?;
+    let bx = beta(self, &mut c2, xx)?;
+    let e1 = self.env.use_mp(&mut c2, "E0_ORDINALPeq", &[bx])?;
+    let e2 = self.env.use_mp(&mut c2, "holdseq", &[e1])?;
+    let ordx = self.env.use_thm(&mut c2, "mpbir", &[e2, ord_mx], &[], None)?;
+    // H: A. y (g @ y = IF (m @ y < m @ x) (R @ y) NIL)
+    let env = &self.env;
+    let gy = c2.app_n(env, "app", &[gd, yd])?;
+    let my = c2.app_n(env, "app", &[m, yd])?;
+    let mx = c2.app_n(env, "app", &[m, xx])?;
+    let lt = c2.app_n(env, "E0_ORD_LT", &[my, mx])?;
+    let ry = c2.app_n(env, "app", &[r, yd])?;
+    let nil = c2.app_n(env, "NIL", &[])?;
+    let ifx = c2.app_n(env, "IF", &[lt, ry, nil])?;
+    let eqh = c2.app_n(env, "eq", &[gy, ifx])?;
+    let h = c2.app_n(env, "al", &[yd, eqh])?;
+    let cx0 = crate::proofs::Context::of(env, &mut c2, h)?;
+    let st = RecState { gd, r, m, xx, yd, h, k, n, pxk, beta_x: bx, m_body, vd };
+    let h2 = match self.prove_body(&mut c2, &cx0, b, &st, &mut HashMap::new())? {
+      Some(p) => p,
+      None => return kerr(format!("{name}: no recursive call found")),
+    };
+    let fn_eq = self.env.use_thm(&mut c2, "wfrec_eq", &[h_r, ordx, h2], &[("g", gd), ("x", xx), ("y", yd), ("z", zd)], None)?;
+    let _ = c_r;
+    self.env.add_thm(&env_name, &mut c2, fn_eq, true)?;
+    Ok(())
+  }
+
+  /// `G -> b = b[g := R]` for a part `b` of the body, by its structure, with
+  /// each recursive call justified by the measure.
+  fn prove_body(&mut self, cx: &mut Ctx, c: &crate::proofs::Context, b: E, st: &RecState, memo: &mut HashMap<E, E>) -> KResult<Option<P>> {
+    use crate::proofs as pf;
+    if !pf::contains(cx, b, st.gd) {
+      return Ok(None);
+    }
+    let Node::App(t, args) = cx.node(b).clone() else { return Ok(None) };
+    let env_app = self.env.term_id("app");
+    let env_if = self.env.term_id("IF");
+    if t == env_app && args[0] == st.gd {
+      // a recursive call g @ tup
+      let tup = args[1];
+      let arg = self.call_arg(cx, tup, st.k, st.n)?;
+      let Some(chain) = accessor_chain(&self.env, cx, arg, st.pxk) else { return kerr("internal: recursive call argument does not shrink") };
+      // the guard: the innermost accessor's argument is a cons
+      let consp = cx.app_n(&self.env, "CONSP", &[st.pxk])?;
+      let Some(gpf) = c.holds_fact(&self.env, cx, consp)? else { return kerr("the recursive call is not under a test that its argument is a cons") };
+      let (first, rest) = chain.split_first().unwrap();
+      let mut lt = self.env.use_thm(cx, if *first == "CAR" { "lt_CAR" } else { "lt_CDR" }, &[gpf], &[], None)?;
+      for a in rest {
+        lt = self.env.use_thm(cx, if *a == "CAR" { "lt_CAR_trans" } else { "lt_CDR_trans" }, &[lt], &[], None)?;
+      }
+      // m @ tup = ACL2_COUNT arg, and m @ x = ACL2_COUNT (proj_k x)
+      let (_, s) = pf::subst_eq(&self.env, cx, st.vd, tup, st.m_body)?;
+      let bt = self.env.use_thm(cx, "lam_betai", &[s], &[], None)?;
+      let bt_rhs = rhs_of_eq(&self.env, cx, cx.concl(bt))?;
+      let tru = c.g;
+      let bt = pf::a1i(&self.env, cx, bt, tru)?;
+      let h1 = match pf::proj_simp(&self.env, cx, c.g, bt_rhs)? {
+        Some((to, sp)) => {
+          if to != cx.app_n(&self.env, "ACL2_COUNT", &[arg])? {
+            return kerr("internal: measure at the call does not reduce to the argument");
+          }
+          pf::eqtrd(&self.env, cx, Some(bt), Some(sp))?.unwrap()
+        }
+        None => bt,
+      };
+      let h2 = pf::a1i(&self.env, cx, st.beta_x, c.g)?;
+      let ord = self.env.use_thm(cx, "ord_lt_count", &[h1, h2, lt], &[], None)?;
+      let hp = c.find(st.h).ok_or_else(|| KernelError("internal: H not in context".into()))?;
+      let ri = self.env.use_thm(cx, "rec_inst", &[], &[("y", st.yd), ("g", st.gd), ("R", st.r), ("m", st.m), ("x", st.xx), ("t", tup)], None)?;
+      let inst = self.env.use_thm(cx, "rsyl", &[hp, ri], &[], None)?;
+      let rt = cx.app_n(&self.env, "app", &[st.r, tup])?;
+      let nil = cx.app_n(&self.env, "NIL", &[])?;
+      let ifh = self.env.use_thm(cx, "IF_hd", &[ord], &[("b", rt), ("c", nil)], None)?;
+      return Ok(Some(pf::eqtrd(&self.env, cx, Some(inst), Some(ifh))?.unwrap()));
+    }
+    if t == env_if && !pf::contains(cx, args[0], st.gd) {
+      let ht = pf::holds(&self.env, cx, args[0])?;
+      let nht = pf::not(&self.env, cx, ht)?;
+      let ct = c.extend(&self.env, cx, ht)?;
+      let cf = c.extend(&self.env, cx, nht)?;
+      let pb = match self.prove_body(cx, &ct, args[1], st, memo)? {
+        Some(p) => p,
+        None => pf::refl(&self.env, cx, ct.g, args[1])?,
+      };
+      let pc = match self.prove_body(cx, &cf, args[2], st, memo)? {
+        Some(p) => p,
+        None => pf::refl(&self.env, cx, cf.g, args[2])?,
+      };
+      return Ok(Some(self.env.use_thm(cx, "IF_cong", &[pb, pc], &[], None)?));
+    }
+    // any other term: congruence
+    let mut hyps = vec![];
+    for &a in args.iter() {
+      match self.prove_body(cx, c, a, st, memo)? {
+        Some(p) => hyps.push(p),
+        None => hyps.push(pf::refl(&self.env, cx, c.g, a)?),
+      }
+    }
+    let lemma = match self.env.terms[t as usize].name.as_str() {
+      n => format!("{n}eqd"),
+    };
+    Ok(Some(self.env.use_thm(cx, &lemma, &hyps, &[], None)?))
+  }
+
+  /// `F_eqd (G) (a1 b1 .. an bn): (G -> a1 = b1) > .. > G -> F a1 .. an = F b1 .. bn`,
+  /// the congruence lemma of a new term, for rewriting under it.
+  fn add_eqd(&mut self, term: u32, n: usize) -> KResult<()> {
+    let wff = self.env.sort_id("wff");
+    let obj = self.obj();
+    let mut vars = vec![VarInfo { name: "G".into(), sort: wff, bound: false }];
+    for i in 1..=n {
+      vars.push(VarInfo { name: format!("a{i}"), sort: obj, bound: false });
+      vars.push(VarInfo { name: format!("b{i}"), sort: obj, bound: false });
+    }
+    let mut cx = Ctx::new(&self.env, vars);
+    let g = cx.var(0);
+    let a: Vec<E> = (0..n).map(|i| cx.var(1 + 2 * i)).collect();
+    let b: Vec<E> = (0..n).map(|i| cx.var(2 + 2 * i)).collect();
+    let mut hyps = vec![];
+    for i in 0..n {
+      let eq = cx.app_n(&self.env, "eq", &[a[i], b[i]])?;
+      let h = cx.app_n(&self.env, "im", &[g, eq])?;
+      hyps.push(cx.add_hyp(h));
+    }
+    let fa = cx.app(&self.env, term, &a)?;
+    let fb = cx.app(&self.env, term, &b)?;
+    let ua = self.env.unfold(&mut cx, fa, None)?;
+    // congruence through the unfolded body, with a_i rewritten to b_i
+    let rw: HashMap<E, (E, crate::kernel::P)> = (0..n).map(|i| (a[i], (b[i], hyps[i]))).collect();
+    let r = crate::proofs::congr(&self.env, &mut cx, g, ua, &rw)?;
+    let pf = match r {
+      Some((_, pf)) => pf,
+      None => crate::proofs::refl(&self.env, &mut cx, g, ua)?,
+    };
+    let eq = cx.app_n(&self.env, "eq", &[fa, fb])?;
+    let target = cx.app_n(&self.env, "im", &[g, eq])?;
+    let pf = self.env.conv(&mut cx, target, pf);
+    let name = format!("{}eqd", self.env.terms[term as usize].name);
+    self.env.add_thm(&name, &mut cx, pf, true)?;
+    Ok(())
+  }
+}
+
+struct RecState {
+  gd: E,
+  r: E,
+  m: E,
+  xx: E,
+  yd: E,
+  h: E,
+  k: usize,
+  n: usize,
+  pxk: E,
+  beta_x: P,
+  m_body: E,
+  vd: E,
+}
+
+/// The recursive calls `g @ tuple` of a body (as their tuples), with the tests governing them.
+fn collect_calls(env: &Env, cx: &Ctx, e: E, g: E, govs: &mut Vec<(E, bool)>, out: &mut Vec<(E, Vec<(E, bool)>)>) {
+  let Node::App(t, args) = cx.node(e).clone() else { return };
+  if t == env.term_id("app") && args[0] == g {
+    out.push((args[1], govs.clone()));
+    collect_calls(env, cx, args[1], g, govs, out);
+    return;
+  }
+  if t == env.term_id("IF") {
+    collect_calls(env, cx, args[0], g, govs, out);
+    govs.push((args[0], true));
+    collect_calls(env, cx, args[1], g, govs, out);
+    govs.pop();
+    govs.push((args[0], false));
+    collect_calls(env, cx, args[2], g, govs, out);
+    govs.pop();
+    return;
+  }
+  for &a in args.iter() {
+    collect_calls(env, cx, a, g, govs, out);
+  }
+}
+
+/// The CAR/CDR names taking `base` to `e`, innermost first; None if `e` is not such a chain (or is `base`).
+fn accessor_chain(env: &Env, cx: &Ctx, e: E, base: E) -> Option<Vec<&'static str>> {
+  let (car, cdr) = (env.term_id("CAR"), env.term_id("CDR"));
+  let mut out = vec![];
+  let mut cur = e;
+  while cur != base {
+    let Node::App(t, args) = cx.node(cur) else { return None };
+    out.push(if *t == car {
+      "CAR"
+    } else if *t == cdr {
+      "CDR"
+    } else {
+      return None;
+    });
+    cur = args[0];
+  }
+  if out.is_empty() {
+    return None;
+  }
+  out.reverse();
+  Some(out)
+}
+
+fn rhs_of_eq(env: &Env, cx: &Ctx, e: E) -> KResult<E> {
+  match cx.node(e) {
+    Node::App(t, args) if *t == env.term_id("eq") => Ok(args[1]),
+    _ => kerr("expected an equation"),
+  }
+}
+
+use crate::kernel::{Node, P};
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::elab::Source;
+  use std::path::{Path, PathBuf};
+
+  struct Mem(String);
+  impl Source for Mem {
+    fn read(&self, _: &Path) -> Option<String> { Some(self.0.clone()) }
+  }
+
+  fn program(src: &str) -> Program {
+    let mut p = Program::new();
+    p.load_base().unwrap();
+    p.load_file(&PathBuf::from("/t/main.canon"), &Mem(src.into())).unwrap();
+    p
+  }
+
+  #[test]
+  fn nonrecursive_defs_check() {
+    let prog = program(
+      "(deftype Color red green blue)
+       (deftype Run (run (count Nat) (item Nat)))
+       (defun double ((x Nat)) Nat (+ x x))
+       (defun pred ((x Nat)) Nat (- x 1))
+       (defun is-red ((c Color)) Bool (match c (red true) (_ false)))
+       (defun bump ((r Run)) Run (match r ((run n x) (run (+ n 1) x))))
+       (defun head-or ((xs (List Nat)) (d Nat)) Nat (match xs (nil d) ((cons h _) h)))
+       (defun quad ((x Nat)) Nat (double (double x)))",
+    );
+    let mut lg = Logic::new(&prog).unwrap();
+    for n in ["double", "pred", "is-red", "bump", "head-or", "quad"] {
+      lg.admit(n).unwrap();
+    }
+    let dir = std::env::temp_dir().join(format!("canon-logic-test-{}", std::process::id()));
+    let v = crate::verify::check(&lg.env.mmb_bytes(), &lg.env.mm0_text(), &dir).unwrap();
+    assert!(v.ok, "mm0-c rejected: {}", v.output);
+    assert!(lg.env.mm0_text().contains("def c_bump"));
+  }
+}
+
+#[cfg(test)]
+mod rec_tests {
+  use super::*;
+  use crate::elab::Source;
+  use std::path::{Path, PathBuf};
+
+  struct Mem(String);
+  impl Source for Mem {
+    fn read(&self, _: &Path) -> Option<String> { Some(self.0.clone()) }
+  }
+
+  #[test]
+  fn recursive_defs_check() {
+    let mut prog = Program::new();
+    prog.load_base().unwrap();
+    prog
+      .load_file(
+        &PathBuf::from("/t/main.canon"),
+        &Mem("(deftype Tree leaf (node (left Tree) (val Nat) (right Tree)))
+              (defun ln ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+              (defun app ((xs (List Nat)) (ys (List Nat))) (List Nat) (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+              (defun in ((x Nat) (t Tree)) Bool (match t (leaf false) ((node l v r) (or (= x v) (in x l) (in x r)))))
+              (deftype Run (run (count Nat) (item Nat)))
+              (defun firsts ((rs (List Run))) (List Nat) (match rs (nil nil) ((cons (run n x) t) (cons n (firsts t)))))
+              (defun runs-ok ((rs (List Run))) Bool
+                (match rs
+                  ((cons (run n x) (cons (run m y) t)) (and (> n 0) (not (= x y)) (runs-ok (cons (run m y) t))))
+                  ((cons (run n _) nil) (> n 0))
+                  (nil true)))
+              (deftype Ex (lit (n Nat)) (add (a Ex) (b Ex)) (neg (e Ex)))
+              (defun ev ((e Ex)) Nat (match e ((lit n) n) ((add a b) (+ (ev a) (ev b))) ((neg x) (ev x))))
+              (defun nth0 ((xs (List Nat)) (i Nat)) Nat (match xs (nil 0) ((cons h t) (if (= i 0) h (nth0 t (- i 1))))))".into()),
+      )
+      .unwrap();
+    let mut lg = Logic::new(&prog).unwrap();
+    for n in ["ln", "app", "in", "firsts", "runs-ok", "ev", "nth0"] {
+      lg.admit(n).unwrap_or_else(|e| panic!("{n}: {}", e.0));
+    }
+    let dir = std::env::temp_dir().join(format!("canon-rec-test-{}", std::process::id()));
+    let v = crate::verify::check(&lg.env.mmb_bytes(), &lg.env.mm0_text(), &dir).unwrap();
+    assert!(v.ok, "mm0-c rejected: {}", v.output);
+    assert!(lg.env.mm0_text().contains("theorem c_app_def"));
+  }
+}
+
+#[cfg(test)]
+mod pred_tests {
+  use super::*;
+  use crate::elab::Source;
+  use std::path::{Path, PathBuf};
+
+  struct Mem(String);
+  impl Source for Mem {
+    fn read(&self, _: &Path) -> Option<String> { Some(self.0.clone()) }
+  }
+
+  #[test]
+  fn type_predicates_check() {
+    let mut prog = Program::new();
+    prog.load_base().unwrap();
+    prog
+      .load_file(
+        &PathBuf::from("/t/main.canon"),
+        &Mem("(deftype Tree leaf (node (left Tree) (val Nat) (right Tree)))
+              (deftype Run (run (count Nat) (item Nat)))
+              (deftype Ex (lit (n Nat)) (add (a Ex) (b Ex)) (neg (e Ex)))".into()),
+      )
+      .unwrap();
+    let mut lg = Logic::new(&prog).unwrap();
+    use crate::types::*;
+    for t in [list_of(nat()), con("Tree", vec![]), list_of(con("Run", vec![])), con("Ex", vec![]), list_of(tv("A")), maybe_of(int())] {
+      lg.recognizer(&t).unwrap_or_else(|e| panic!("{}: {}", Logic::type_key(&t), e.0)).expect("a predicate");
+    }
+    let dir = std::env::temp_dir().join(format!("canon-pred-test-{}", std::process::id()));
+    let v = crate::verify::check(&lg.env.mmb_bytes(), &lg.env.mm0_text(), &dir).unwrap();
+    assert!(v.ok, "mm0-c rejected: {}", v.output);
+    assert!(lg.env.mm0_text().contains("theorem p_List_Nat_def"));
+  }
+}

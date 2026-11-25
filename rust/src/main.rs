@@ -65,6 +65,21 @@ fn main_inner(args: Vec<String>) -> u8 {
     Some("check") => Ok(check(&args[1..])),
     Some("run") => run(&args[1..]),
     Some("ask") => ask_cmd(&args[1..]),
+    // (developer aid: the statements of base theorems)
+    Some("dev-thm") => {
+      let env = canon::kernel::Env::base().expect("base theory");
+      for n in &args[1..] {
+        println!("{}", env.describe_thm(n));
+      }
+      Ok(0)
+    }
+    Some("dev-term") => {
+      let env = canon::kernel::Env::base().expect("base theory");
+      for n in &args[1..] {
+        println!("{n}: {}", if env.has_term(n) { "yes" } else { "no" });
+      }
+      Ok(0)
+    }
     Some("explain") => Ok(match canon::docs::explain(args.get(1).map(String::as_str).unwrap_or("")) {
       Some(page) => {
         print!("{page}");
