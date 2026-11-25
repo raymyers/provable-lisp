@@ -65,6 +65,10 @@ export class Prover {
     this.session = new Session(this.env, L);
     this.session.noPush = true;
     this.session.strictOpen = true; // the guide's unfolding rule // auto never starts an induction of its own
+    // design B (ADR 0002), on trial: only cited rules, whose conditions close
+    // without other rules; no free-variable search; no rewriting of
+    // hypotheses against each other
+    this.session.designB = process.env.CANON_B === '1';
     this.session.rulesBeforeOpen = true; // a rule about a non-recursive def is tried before the def opens (unlike ACL2)
     // the one fact about conses the encoding needs that the prover does not build in
     this.run(['defthm', 'cons-car-cdr', ['implies', ['consp', 'x'], ['equal', ['cons', ['car', 'x'], ['cdr', 'x']], 'x']]]);
@@ -247,6 +251,7 @@ export class Prover {
     const erased = { ...t, args: t.args.map(() => ({ k: 'tv', name: '_' })) };
     if (t.args.length && this.typeKey(erased) !== key) {
       const gen = this.recognizer(erased);
+      (this.session.typeRules ??= new Set()).add(`${name}-sub`.toUpperCase());
       try { this.run(['defthm', `${name}-sub`, ['implies', [name, 'x'], [gen, 'x']]]); } catch (e) { if (!(e instanceof ProverError)) throw e; }
     }
     return name;
@@ -537,6 +542,7 @@ export class Prover {
    * instance p := (cons a b).
    */
   lexThm(info, name, concl, formals, extra = []) {
+    (this.session.typeRules ??= new Set()).add(name.toUpperCase());
     if (!info.lex) return this.run(['defthm', name, concl, ...extra]);
     const scheme = this.pairScheme(info);
     const sub = (x) => {
@@ -942,7 +948,7 @@ export class Prover {
       const q = this.prog.props.get(name);
       if (!q) continue;
       const T = info.thm.toUpperCase();
-      if (q.simp && (q.file === p.file || f.uses.has(name) || this.prog.files.get(q.file).base)) this.session.disabled.delete(T);
+      if (!this.session.designB && q.simp && (q.file === p.file || f.uses.has(name) || this.prog.files.get(q.file).base)) this.session.disabled.delete(T);
       else this.session.disabled.add(T);
     }
   }

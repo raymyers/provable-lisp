@@ -1,0 +1,26 @@
+(import "SPEC.canon")
+(import "merge.canon")
+
+(defun lb ((a Nat) (xs (List Nat))) Bool
+  (match xs
+    (nil true)
+    ((cons h t) (<= a h))))
+
+(defprop lb-merge ((a Nat) (xs (List Nat)) (ys (List Nat)))
+  (implies (and (lb a xs) (lb a ys)) (lb a (merge xs ys))))
+(defproof lb-merge (cases xs (case (cons h t) (cases ys))))
+
+(defprop ordered-cons ((a Nat) (l (List Nat)))
+  (= (ordered (cons a l)) (and (lb a l) (ordered l))))
+(defproof ordered-cons (cases l))
+
+(defproof merge-occ (induct (merge xs ys)))
+(defproof merge-ordered
+  (use ordered-cons)
+  (induct (merge xs ys)
+    (case (cons x xt)
+      (cases ys
+        (case (cons y yt) :if (<= x y)
+          (use (ordered-cons x xt) (ordered-cons y yt) (lb-merge x xt (cons y yt))))
+        (case (cons y yt) :if (not (<= x y))
+          (use (ordered-cons x xt) (ordered-cons y yt) (lb-merge y (cons x xt) yt)))))))

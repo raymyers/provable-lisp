@@ -1,0 +1,12 @@
+(import "SPEC.canon")
+
+(defun merge ((xs (List Nat)) (ys (List Nat))) (List Nat)
+  (match xs
+    (nil ys)
+    ((cons x xt)
+      (match ys
+        (nil xs)
+        ((cons y yt)
+          (if (<= x y)
+              (cons x (merge xt ys))
+              (cons y (merge xs yt))))))))

@@ -1,0 +1,39 @@
+; Binary search trees of natural numbers.
+
+(deftype Tree
+  leaf
+  (node (left Tree) (val Nat) (right Tree)))
+
+(declare insert ((x Nat) (t Tree)) Tree)
+(declare member ((x Nat) (t Tree)) Bool)
+
+; x occurs somewhere in t (searching the whole tree)
+(defun in ((x Nat) (t Tree)) Bool
+  (match t
+    (leaf false)
+    ((node l v r) (or (= x v) (in x l) (in x r)))))
+
+; every value in t is below b / above b
+(defun all-lt ((t Tree) (b Nat)) Bool
+  (match t
+    (leaf true)
+    ((node l v r) (and (< v b) (all-lt l b) (all-lt r b)))))
+
+(defun all-gt ((t Tree) (b Nat)) Bool
+  (match t
+    (leaf true)
+    ((node l v r) (and (> v b) (all-gt l b) (all-gt r b)))))
+
+(defun bst ((t Tree)) Bool
+  (match t
+    (leaf true)
+    ((node l v r) (and (all-lt l v) (all-gt r v) (bst l) (bst r)))))
+
+(defprop insert-in ((x Nat) (y Nat) (t Tree))
+  (= (in x (insert y t)) (or (= x y) (in x t))))
+
+(defprop insert-bst ((x Nat) (t Tree))
+  (implies (bst t) (bst (insert x t))))
+
+(defprop member-correct ((x Nat) (t Tree))
+  (implies (bst t) (= (member x t) (in x t))))

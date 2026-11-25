@@ -919,7 +919,7 @@ export class Session {
     if (f) return f;
     // (three levels: a rule's condition may need a rule whose condition needs another)
     if ((opts.discharge ?? 0) >= 3) return null;
-    const o2 = { ...opts, discharge: (opts.discharge ?? 0) + 1 };
+    const o2 = { ...opts, discharge: (opts.discharge ?? 0) + 1, ...(this.designB ? { noUserRules: true } : {}) };
     const r = this.simp(cx, h, o2, depth + 1);
     if (r && this.isT(r.to)) return this.use('holds_eqT', [r.pf]);
     // simplified to a fact of the context, as (first-ge a ys) opens to the
@@ -1241,6 +1241,7 @@ export class Session {
     const env = this.env;
     for (const rule of this.rulesFor(t.t)) {
       if (!rule.iff || (rule.name && this.disabled.has(rule.name))) continue;
+      if (opts.noUserRules && !rule.builtin && !this.typeRules?.has(rule.name)) continue;
       const subst0 = [];
       if (!matchE(rule.lhs, t, subst0)) continue;
       const thm = env.thms[env.thmId(rule.thm)];
@@ -1288,6 +1289,8 @@ export class Session {
   applyRule(cx, e, rule, opts) {
     const env = this.env, G = cx.G;
     if (rule.iff || (rule.name && this.disabled.has(rule.name))) return null;
+    // (a type lemma of a def or a recognizer is part of the type system, not a user rule)
+    if (opts.noUserRules && !rule.builtin && !this.typeRules?.has(rule.name)) return null;
     // ground arithmetic is evaluated, not reordered
     if (rule.builtin && isGround(e)) return null;
     const subst0 = [];
@@ -1343,6 +1346,7 @@ export class Session {
     const n = thm.args.length;
     const unbound = (s) => { for (let i = 0; i < n; i++) if (s[i] === undefined) return true; return false; };
     if (!unbound(subst)) return [subst];
+    if (this.designB) return [];
     const freeIn = (x, s) => ('v' in x ? s[x.v] === undefined : (x.args ?? []).some((a) => freeIn(a, s)));
     // (rule patterns have no k: the head by its term id)
     const tn = (x) => ('t' in x ? this.env.terms[x.t].name : null);
@@ -2546,7 +2550,7 @@ export class Session {
    * rewrite are tried.
    */
   refuteByHyps(cx, p) {
-    if (this.skipFact || !this.rules.length) return null;
+    if (this.designB || this.skipFact || !this.rules.length) return null;
     const c = this.c;
     const candidate = (k) => {
       const neg = this.tname(k) === 'not' && this.tname(k.args[0]) === 'holds';
@@ -2597,7 +2601,7 @@ export class Session {
    * tried when a test of the tree is a call that an enabled rule can rewrite.
    */
   proveTreeByHyps(cx, t) {
-    if (this.skipFact || this.tname(t) !== 'IF') return null;
+    if (this.designB || this.skipFact || this.tname(t) !== 'IF') return null;
     const tests = [];
     let leaves = 0;
     const scan = (x) => { if (this.tname(x) === 'IF') { tests.push(x.args[0]); scan(x.args[1]); scan(x.args[2]); } else leaves++; };
