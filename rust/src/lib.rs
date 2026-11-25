@@ -1,0 +1,14 @@
+//! Canon: a typed Lisp whose programs are proved against a spec. Every proof
+//! is checked by Metamath Zero (mm0-c). See
+//! `docs/adr/0002-rust-rewrite-and-proof-steps.md`.
+
+pub mod ask;
+pub mod docs;
+pub mod elab;
+pub mod eval;
+pub mod gate;
+pub mod kernel;
+pub mod syntax;
+pub mod testing;
+pub mod types;
+pub mod verify;

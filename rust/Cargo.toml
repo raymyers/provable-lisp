@@ -1,0 +1,26 @@
+[package]
+name = "canon"
+version = "0.1.0"
+edition = "2024"
+description = "Canon: a typed Lisp whose programs are proved against a spec, checked by Metamath Zero"
+license = "CC0-1.0"
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "canon"
+path = "src/main.rs"
+
+[dependencies]
+mm0b_parser = { path = "../../mm0-rs/components/mm0b_parser" }
+# (lined_string: mm0_util does not build for wasm32 without it)
+mm0_util = { path = "../../mm0-rs/components/mm0_util", default-features = false, features = ["lined_string"] }
+num-bigint = "0.4"
+num-traits = "0.2"
+num-integer = "0.1"
+
+[profile.release]
+opt-level = 3
+debug = 1
