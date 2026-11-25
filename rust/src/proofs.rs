@@ -41,8 +41,15 @@ pub fn congr(env: &Env, cx: &mut Ctx, g: E, e: E, rw: &HashMap<E, (E, P)>) -> KR
     return Ok(None);
   }
   let term = &env.terms[t as usize];
+  if term.name == "al" {
+    // A. x body: congruence under the binder (G and the rewrites do not mention x)
+    let Some((b2, p)) = congr(env, cx, g, args[1], rw)? else { return Ok(None) };
+    let e2 = cx.app(env, t, &[args[0], b2])?;
+    let pf = env.use_thm(cx, "aleqd", &[p], &[("x", args[0])], None)?;
+    return Ok(Some((e2, pf)));
+  }
   if term.args.iter().any(|a| a.bound) {
-    return Ok(None); // (binders: not needed by the encoding yet)
+    return Ok(None); // (other binders: not needed by the encoding)
   }
   let mut subs = vec![];
   let mut any = false;

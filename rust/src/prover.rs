@@ -14,7 +14,8 @@
 //! An `IF` whose test is undecided is split: each branch is simplified with
 //! the test assumed. A goal is closed when it simplifies to `T`, or to a fact.
 
-use crate::kernel::{Ctx, KResult, KernelError, Node, Tmpl, E, P};
+use crate::kernel::{Ctx, Env, KResult, KernelError, Node, Tmpl, VarInfo, E, P};
+use crate::linear::{Kind, Lin, Oracle};
 use crate::logic::Logic;
 use crate::proofs::{self as pf, Context};
 use std::collections::HashMap;
@@ -49,6 +50,271 @@ pub struct Prover<'a, 'p> {
   num_thms: HashMap<u32, u32>,
   /// Defs whose type has been inferred (or tried).
   typed: std::collections::HashSet<u32>,
+  /// The rules cited by the proof (step 2 of the closing step).
+  pub rules: Vec<Rule>,
+  /// Generated type lemmas: always on, also when relieving conditions.
+  pub type_rules: Vec<Rule>,
+  /// Relieving a rule's condition: cited rules are off.
+  relieving: usize,
+  /// Cited instances (theorem, arguments): hypotheses of every leaf goal.
+  pub insts: Vec<(u32, Vec<E>)>,
+  /// Terms to split on (`cases`) in every leaf goal.
+  pub splits: Vec<E>,
+  /// In an induction on `v`: the generic value `x` that stands for it in the
+  /// cases (and the generic values of generalized arguments).
+  subst_var: Vec<(E, E)>,
+  /// The innermost goal a failed proof stopped at.
+  last_stuck: Option<E>,
+  /// Facts (the induction hypotheses) to simplify once a case's hypotheses are assumed.
+  pending: Vec<E>,
+  /// `(ih ..)` citations, as values of `ih_vars` (the statement's variables).
+  pub ih_cites: Vec<Vec<E>>,
+  pub ih_vars: Vec<E>,
+}
+
+/// A theorem `holds (IMPLIES h1 .. (IMPLIES hn c))` as a rule: when `c` is
+/// `(EQUAL l r)`, it rewrites `l` to `r`; otherwise it proves a test `c`.
+#[derive(Clone, Debug)]
+pub struct Rule {
+  pub thm: u32,
+  pub hyps: Vec<Tmpl>,
+  pub concl: Tmpl,
+  /// The rewrite `l = r`, for an equation.
+  pub eq: Option<(Tmpl, Tmpl)>,
+  /// The property it came from (for reports).
+  pub name: String,
+}
+
+/// Integer and Nat facts for the arithmetic: the context's, the structure of
+/// a term, and the generated type lemmas whose conditions are facts.
+struct Known<'x> {
+  env: &'x Env,
+  type_rules: &'x [Rule],
+  /// The cited rules (inequalities among them are linear facts).
+  rules: &'x [Rule],
+}
+
+impl Known<'_> {
+  /// `G -> holds c` for a type lemma whose conclusion is about `t` (as `(INTEGERP t)`
+  /// or `(AND (INTEGERP t) ..)`), its conditions facts of the context: (proof, conclusion).
+  fn rule_about(&self, cx: &mut Ctx, c: &Context, t: E) -> KResult<Option<(P, E)>> {
+    let env = self.env;
+    let (and, int) = (env.term_id("AND"), env.term_id("INTEGERP"));
+    for r in self.type_rules {
+      let pat = match &r.concl {
+        Tmpl::App(h, xs) if *h == int => xs[0].clone(),
+        Tmpl::App(h, xs) if *h == and => match &xs[0] {
+          Tmpl::App(h2, ys) if *h2 == int => ys[0].clone(),
+          _ => continue,
+        },
+        _ => continue,
+      };
+      let n = env.thms[r.thm as usize].args.len();
+      let mut sub = vec![None; n];
+      if !cx.match_tmpl(&pat, t, &mut sub) || sub.iter().any(Option::is_none) {
+        continue;
+      }
+      let sub: Vec<E> = sub.into_iter().map(Option::unwrap).collect();
+      let mut hps = vec![];
+      for h in &r.hyps {
+        let hi = cx.inst(env, h, &sub, &[])?;
+        match c.holds_fact(env, cx, hi)? {
+          Some(p) => hps.push(p),
+          None => break,
+        }
+      }
+      if hps.len() < r.hyps.len() {
+        continue;
+      }
+      let th = &env.thms[r.thm as usize];
+      let pairs: Vec<(String, E)> = th.var_names.iter().cloned().zip(sub.iter().copied()).collect();
+      let pairs: Vec<(&str, E)> = pairs.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+      let mut p = env.use_thm(cx, &th.name.clone(), &[], &pairs, None)?;
+      p = pf::a1i(env, cx, p, c.g)?;
+      for hp in hps {
+        p = env.use_thm(cx, "IMPLIES_mp", &[p, hp], &[], None)?;
+      }
+      let concl = cx.inst(env, &r.concl, &sub, &[])?;
+      return Ok(Some((p, concl)));
+    }
+    Ok(None)
+  }
+
+  /// The two parts of `G -> holds (AND a b)`, as `G -> holds a` and `G -> holds b`.
+  fn and_parts(&self, cx: &mut Ctx, c: &Context, p: P, concl: E) -> KResult<(P, P)> {
+    let env = self.env;
+    let Node::App(_, xs) = cx.node(concl).clone() else { unreachable!() };
+    let nil = cx.app_n(env, "NIL", &[])?;
+    let ite = cx.app_n(env, "IF", &[xs[0], xs[1], nil])?;
+    let h = pf::holds(env, cx, ite)?;
+    let target = pf::im(env, cx, c.g, h)?;
+    let p = env.conv(cx, target, p);
+    Ok((env.use_thm(cx, "IF_and_l", &[p], &[], None)?, env.use_thm(cx, "IF_and_r", &[p], &[], None)?))
+  }
+}
+
+impl Known<'_> {
+  /// `G -> holds c` for rule r at sub, its conditions facts of the context; or None.
+  fn by_facts(&self, cx: &mut Ctx, c: &Context, r: &Rule, sub: &[E]) -> KResult<Option<P>> {
+    let env = self.env;
+    let mut hps = vec![];
+    for h in &r.hyps {
+      let hi = cx.inst(env, h, sub, &[])?;
+      match c.holds_fact(env, cx, hi)? {
+        Some(p) => hps.push(p),
+        None => return Ok(None),
+      }
+    }
+    let th = &env.thms[r.thm as usize];
+    let pairs: Vec<(String, E)> = th.var_names.iter().cloned().zip(sub.iter().copied()).collect();
+    let pairs: Vec<(&str, E)> = pairs.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+    let mut p = env.use_thm(cx, &th.name.clone(), &[], &pairs, None)?;
+    p = pf::a1i(env, cx, p, c.g)?;
+    for hp in hps {
+      p = env.use_thm(cx, "IMPLIES_mp", &[p, hp], &[], None)?;
+    }
+    Ok(Some(p))
+  }
+}
+
+impl Oracle for Known<'_> {
+  fn linear_facts(&mut self, cx: &mut Ctx, c: &Context, t: E) -> KResult<Vec<(E, E, Kind, P)>> {
+    let env = self.env;
+    let (lt, not) = (env.term_id("LT"), env.term_id("NOT"));
+    let mut out = vec![];
+    for r in self.rules {
+      let (kind, a, b) = match &r.concl {
+        Tmpl::App(h, xs) if *h == lt => (Kind::Lt, xs[0].clone(), xs[1].clone()),
+        Tmpl::App(h, xs) if *h == not => match &xs[0] {
+          Tmpl::App(h2, ys) if *h2 == lt => (Kind::Le, ys[0].clone(), ys[1].clone()),
+          _ => continue,
+        },
+        _ => continue,
+      };
+      let n = env.thms[r.thm as usize].args.len();
+      for side in [&a, &b] {
+        let mut sub = vec![None; n];
+        if !cx.match_tmpl(side, t, &mut sub) || sub.iter().any(Option::is_none) {
+          continue;
+        }
+        let sub: Vec<E> = sub.into_iter().map(Option::unwrap).collect();
+        if let Some(p) = self.by_facts(cx, c, r, &sub)? {
+          let x = cx.inst(env, &a, &sub, &[])?;
+          let y = cx.inst(env, &b, &sub, &[])?;
+          out.push((x, y, kind, p));
+          break;
+        }
+      }
+    }
+    Ok(out)
+  }
+
+  fn int_proof(&mut self, cx: &mut Ctx, c: &Context, t: E) -> KResult<Option<P>> { int_proof(self, cx, c, t, 0) }
+
+  fn nonneg(&mut self, cx: &mut Ctx, c: &Context, t: E) -> KResult<Option<P>> {
+    let env = self.env;
+    let zero = cx.app_n(env, "ZERO", &[])?;
+    let lt = cx.app_n(env, "LT", &[t, zero])?;
+    let nl = cx.app_n(env, "NOT", &[lt])?;
+    let hn = pf::holds(env, cx, nl)?;
+    if let Some(p) = c.find(hn) {
+      return Ok(Some(p));
+    }
+    match self.rule_about(cx, c, t)? {
+      Some((p, concl)) if matches!(cx.node(concl), Node::App(h, _) if *h == env.term_id("AND")) => Ok(Some(self.and_parts(cx, c, p, concl)?.1)),
+      _ => Ok(None),
+    }
+  }
+}
+
+/// `G -> holds (INTEGERP t)`: facts, numerals, + * - of integers, ACL2_COUNT, type lemmas.
+fn int_proof(k: &mut Known<'_>, cx: &mut Ctx, c: &Context, t: E, depth: usize) -> KResult<Option<P>> {
+  let env = k.env;
+  let int = cx.app_n(env, "INTEGERP", &[t])?;
+  let hi = pf::holds(env, cx, int)?;
+  if let Some(p) = c.find(hi) {
+    return Ok(Some(p));
+  }
+  if depth > 30 {
+    return Ok(None);
+  }
+  let Node::App(h, xs) = cx.node(t).clone() else { return Ok(None) };
+  let closed = |cx: &mut Ctx, name: &str, sub: &[(&str, E)]| -> KResult<P> {
+    let p = env.use_thm(cx, name, &[], sub, None)?;
+    pf::a1i(env, cx, p, c.g)
+  };
+  match env.terms[h as usize].name.as_str() {
+    "ZERO" => Ok(Some(closed(cx, "INTEGERP_0", &[])?)),
+    "ONE" => Ok(Some(closed(cx, "INTEGERP_1", &[])?)),
+    n @ ("BINARY_PLUS" | "BINARY_STAR") => {
+      let Some(p) = int_proof(k, cx, c, xs[0], depth + 1)? else { return Ok(None) };
+      let Some(q) = int_proof(k, cx, c, xs[1], depth + 1)? else { return Ok(None) };
+      let ax = closed(cx, if n == "BINARY_PLUS" { "INTEGERP_PLUS" } else { "INTEGERP_STAR" }, &[("a", xs[0]), ("b", xs[1])])?;
+      let both = env.use_thm(cx, "AND_i", &[p, q], &[], None)?;
+      Ok(Some(env.use_thm(cx, "IMPLIES_mp", &[ax, both], &[], None)?))
+    }
+    "UNARY_MINUS" => {
+      let Some(p) = int_proof(k, cx, c, xs[0], depth + 1)? else { return Ok(None) };
+      let ax = closed(cx, "INTEGERP_MINUS", &[("a", xs[0])])?;
+      Ok(Some(env.use_thm(cx, "IMPLIES_mp", &[ax, p], &[], None)?))
+    }
+    "ACL2_COUNT" => Ok(Some(closed(cx, "INTEGERP_ACL2_COUNT", &[("a", xs[0])])?)),
+    _ => match k.rule_about(cx, c, t)? {
+      Some((p, concl)) if matches!(cx.node(concl), Node::App(h, _) if *h == env.term_id("AND")) => Ok(Some(k.and_parts(cx, c, p, concl)?.0)),
+      Some((p, _)) => Ok(Some(p)),
+      None => Ok(None),
+    },
+  }
+}
+
+fn tmpl_vars(t: &Tmpl, out: &mut Vec<u32>) {
+  match t {
+    Tmpl::Var(i) => {
+      if !out.contains(i) {
+        out.push(*i)
+      }
+    }
+    Tmpl::Dummy(..) => {}
+    Tmpl::App(_, xs) => xs.iter().for_each(|x| tmpl_vars(x, out)),
+  }
+}
+
+/// The rule of theorem `thm`, or None if it is not of that form or its
+/// pattern does not bind every variable (no free-variable search in design B).
+pub fn rule_of(env: &crate::kernel::Env, thm: u32, name: &str) -> Option<Rule> {
+  let th = &env.thms[thm as usize];
+  if !th.hyps.is_empty() {
+    return None;
+  }
+  let Tmpl::App(h, xs) = &th.concl else { return None };
+  if *h != env.term_id("holds") {
+    return None;
+  }
+  let imp = env.term_id("IMPLIES");
+  let mut hyps = vec![];
+  let mut c = xs[0].clone();
+  while let Tmpl::App(t, ys) = &c {
+    if *t != imp {
+      break;
+    }
+    hyps.push(ys[0].clone());
+    let next = ys[1].clone();
+    c = next;
+  }
+  let eq = match &c {
+    Tmpl::App(t, ys) if *t == env.term_id("EQUAL") && matches!(ys[0], Tmpl::App(..)) => Some((ys[0].clone(), ys[1].clone())),
+    _ => None,
+  };
+  let key = eq.as_ref().map_or(&c, |e| &e.0);
+  if !matches!(key, Tmpl::App(..)) {
+    return None;
+  }
+  let mut vs = vec![];
+  tmpl_vars(key, &mut vs);
+  if (0..th.args.len() as u32).any(|i| !vs.contains(&i)) {
+    return None;
+  }
+  Some(Rule { thm, hyps, concl: c, eq, name: name.into() })
 }
 
 impl<'a, 'p> Prover<'a, 'p> {
@@ -72,7 +338,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
       }
     }
-    let mut p = Prover { lg, shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), typed: Default::default() };
+    let mut p = Prover { lg, shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), typed: Default::default(), rules: vec![], type_rules: vec![], relieving: 0, insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, pending: vec![], ih_cites: vec![], ih_vars: vec![] };
     p.refresh_defs();
     p
   }
@@ -80,17 +346,151 @@ impl<'a, 'p> Prover<'a, 'p> {
   /// Learn the recursive defs admitted so far (their `_def` equations), and
   /// infer which of them return numbers.
   pub fn refresh_defs(&mut self) {
+    let new = self.learn_defs();
+    if new.is_empty() {
+      return;
+    }
+    let saved = (std::mem::take(&mut self.rules), std::mem::take(&mut self.insts), std::mem::take(&mut self.splits), std::mem::take(&mut self.subst_var), std::mem::take(&mut self.pending), std::mem::take(&mut self.ih_cites));
+    for t in new {
+      self.infer_num(t);
+      self.infer_type(t);
+    }
+    (self.rules, self.insts, self.splits, self.subst_var, self.pending, self.ih_cites) = saved;
+  }
+
+  /// Register the recursive defs admitted since the last call; the new ones.
+  fn learn_defs(&mut self) -> Vec<u32> {
     let mut new = vec![];
     for (i, t) in self.lg.env.terms.iter().enumerate() {
+      if self.rec_defs.contains_key(&(i as u32)) {
+        continue;
+      }
       let d = format!("{}_def", t.name);
-      if self.lg.env.has_thm(&d) && !self.rec_defs.contains_key(&(i as u32)) {
+      if self.lg.env.has_thm(&d) {
         self.rec_defs.insert(i as u32, self.lg.env.thm_id(&d));
         new.push(i as u32);
       }
     }
-    for t in new {
+    new
+  }
+
+  /// For a recursive def returning a datatype, the type lemma
+  /// `(IMPLIES (p1 x1) .. (p (f x1 ..)))`, proved by induction following `f`.
+  fn infer_type(&mut self, f: u32) {
+    let Some(&k) = self.lg.measured.get(&f) else { return };
+    let Some(cname) = self.lg.defs.iter().find(|(_, d)| d.term == f).map(|(n, _)| n.clone()) else { return };
+    let d = &self.lg.prog.defs[&cname];
+    let ret = d.ret.clone();
+    let ptys: Vec<_> = d.params.iter().map(|q| q.ty.clone()).collect();
+    if !matches!(&ret, crate::types::Ty::Con(n, _) if self.lg.prog.types.contains_key(n) && !["Bool", "String", "Unit"].contains(&&**n)) {
+      return;
+    }
+    let def_thm = self.rec_defs[&f];
+    let obj = self.lg.obj();
+    let names = self.lg.env.thms[def_thm as usize].var_names.clone();
+    let vars: Vec<crate::kernel::VarInfo> = names.iter().map(|n| crate::kernel::VarInfo { name: n.clone(), sort: obj, bound: false }).collect();
+    let mut cx = Ctx::new(&self.lg.env, vars);
+    let args: Vec<E> = (0..names.len()).map(|i| cx.var(i)).collect();
+    // (the predicates first: they are defs of their own)
+    let goal = (|| -> KResult<Option<E>> {
+      let call = cx.app(&self.lg.env, f, &args)?;
+      let Some(concl) = self.lg.type_hyp(&mut cx, &ret, call)? else { return Ok(None) };
+      let mut hyps = vec![];
+      for (i, t) in ptys.iter().enumerate() {
+        if let Some(h) = self.lg.type_hyp(&mut cx, t, args[i])? {
+          hyps.push(h);
+        }
+      }
+      let mut g = concl;
+      for &h in hyps.iter().rev() {
+        g = cx.app_n(&self.lg.env, "IMPLIES", &[h, g])?;
+      }
+      Ok(Some(g))
+    })();
+    let Ok(Some(goal)) = goal else { return };
+    for t in self.learn_defs() {
       self.infer_num(t);
     }
+    let snap = self.lg.env.snapshot();
+    let saved_budget = std::mem::replace(&mut self.budget, 50_000);
+    let r = (|| -> KResult<Option<u32>> {
+      match self.induct(&mut cx, goal, args[k], f, &args, k)? {
+        Ok(p) => {
+          let name = format!("{}_type", self.lg.env.terms[f as usize].name);
+          Ok(Some(self.lg.env.add_thm(&name, &mut cx, p, false)?))
+        }
+        Err(_) => Ok(None),
+      }
+    })();
+    self.budget = saved_budget;
+    match r {
+      Ok(Some(id)) => {
+        if let Some(rule) = rule_of(&self.lg.env, id, &format!("{cname}-type")) {
+          self.type_rules.push(rule);
+        }
+      }
+      _ => self.lg.env.restore(snap),
+    }
+  }
+
+  /// `G -> holds c` by the rule at the substitution `sub`, its conditions relieved; or None.
+  fn apply_rule(&mut self, cx: &mut Ctx, c: &Context, r: &Rule, sub: &[E]) -> KResult<Option<P>> {
+    if self.relieving > 4 {
+      return Ok(None);
+    }
+    let th = &self.lg.env.thms[r.thm as usize];
+    let name = th.name.clone();
+    let pairs: Vec<(String, E)> = th.var_names.iter().cloned().zip(sub.iter().copied()).collect();
+    let pairs: Vec<(&str, E)> = pairs.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+    let mut hps = vec![];
+    for h in &r.hyps {
+      let hi = cx.inst(&self.lg.env, h, sub, &[])?;
+      self.relieving += 1;
+      let saved = self.budget;
+      let res = self.prove(cx, c, hi);
+      self.relieving -= 1;
+      match res {
+        Ok(Ok(p)) => hps.push(p),
+        Ok(Err(_)) => return Ok(None),
+        Err(e) if e.0.contains("too many steps") => {
+          self.budget = saved / 2;
+          return Ok(None);
+        }
+        Err(e) => return Err(e),
+      }
+    }
+    let env = &self.lg.env;
+    let mut p = env.use_thm(cx, &name, &[], &pairs, None)?;
+    p = pf::a1i(env, cx, p, c.g)?;
+    for hp in hps {
+      p = env.use_thm(cx, "IMPLIES_mp", &[p, hp], &[], None)?;
+    }
+    Ok(Some(p))
+  }
+
+  /// `G -> holds a` by a rule whose conclusion is `a` (type lemmas always;
+  /// cited rules unless relieving a condition).
+  fn by_rule(&mut self, cx: &mut Ctx, c: &Context, a: E) -> KResult<Option<P>> {
+    let Node::App(h, _) = cx.node(a).clone() else { return Ok(None) };
+    let mut cands: Vec<Rule> = self.type_rules.clone();
+    if self.relieving == 0 {
+      cands.extend(self.rules.iter().cloned());
+    }
+    for r in cands {
+      if r.eq.is_some() || !matches!(&r.concl, Tmpl::App(t, _) if *t == h) {
+        continue;
+      }
+      let n = self.lg.env.thms[r.thm as usize].args.len();
+      let mut sub = vec![None; n];
+      if !cx.match_tmpl(&r.concl, a, &mut sub) || sub.iter().any(Option::is_none) {
+        continue;
+      }
+      let sub: Vec<E> = sub.into_iter().map(Option::unwrap).collect();
+      if let Some(p) = self.apply_rule(cx, c, &r, &sub)? {
+        return Ok(Some(p));
+      }
+    }
+    Ok(None)
   }
 
   /// Prove `holds (ACL2_NUMBERP (f xs))` by induction, when every value `f`'s
@@ -219,7 +619,7 @@ impl<'a, 'p> Prover<'a, 'p> {
   }
 
   fn saturate(&mut self, cx: &mut Ctx, c: &mut Context, f: E, p: P, depth: usize) -> KResult<()> {
-    if depth > 8 {
+    if depth > 64 {
       return Ok(());
     }
     let env = &self.lg.env;
@@ -283,7 +683,30 @@ impl<'a, 'p> Prover<'a, 'p> {
       self.add_fact(cx, c, fq, q, depth)?;
     }
     let env = &self.lg.env;
+    if h == env.term_id("eq") {
+      return self.cons_facts(cx, c, xs[0], xs[1], p, depth);
+    }
     if h == env.term_id("holds") {
+      // (AND a b), (OR a b), (IMPLIES a b) facts as the IFs they are
+      if let Node::App(t, ys) = cx.node(xs[0]).clone() {
+        let tn = env.terms[t as usize].name.as_str();
+        if matches!(tn, "AND" | "OR" | "IMPLIES") {
+          let (tru, nil) = (cx.app_n(env, "T", &[])?, cx.app_n(env, "NIL", &[])?);
+          let ite = match tn {
+            "AND" => cx.app_n(env, "IF", &[ys[0], ys[1], nil])?,
+            "OR" => cx.app_n(env, "IF", &[ys[0], ys[0], ys[1]])?,
+            _ => {
+              let inner = cx.app_n(env, "IF", &[ys[1], tru, nil])?;
+              cx.app_n(env, "IF", &[ys[0], inner, tru])?
+            }
+          };
+          let hi = pf::holds(env, cx, ite)?;
+          let target = pf::im(env, cx, c.g, hi)?;
+          let q = env.conv(cx, target, p);
+          return self.add_fact(cx, c, hi, q, depth);
+        }
+      }
+      let env = &self.lg.env;
       let x = xs[0];
       if let Node::App(t, ys) = cx.node(x).clone() {
         if t == env.term_id("IF") && self.is(cx, ys[2], "NIL") {
@@ -292,16 +715,77 @@ impl<'a, 'p> Prover<'a, 'p> {
           let (fl, fr) = (consequent(cx, l), consequent(cx, r));
           self.add_fact(cx, c, fl, l, depth)?;
           self.add_fact(cx, c, fr, r, depth)?;
+        } else if t == env.term_id("IF") && self.is(cx, ys[1], "NIL") && self.is(cx, ys[2], "T") {
+          // (IF a NIL T) is (NOT a)
+          let na = cx.app_n(env, "NOT", &[ys[0]])?;
+          let hn = pf::holds(env, cx, na)?;
+          let target = pf::im(env, cx, c.g, hn)?;
+          let pn = env.conv(cx, target, p);
+          let q = env.use_thm(cx, "NOT_hd", &[pn], &[], None)?;
+          let fq = consequent(cx, q);
+          self.add_fact(cx, c, fq, q, depth)?;
         } else if t == env.term_id("NOT") {
           let q = env.use_thm(cx, "NOT_hd", &[p], &[], None)?;
           let fq = consequent(cx, q);
           self.add_fact(cx, c, fq, q, depth)?;
         } else if t == env.term_id("EQUAL") && !pf::contains(cx, ys[1], ys[0]) && !matches!(cx.node(ys[0]), Node::App(_, a) if a.is_empty()) {
           let q = env.use_thm(cx, "holds_EQUAL", &[p], &[], None)?;
-          c.facts.push((consequent(cx, q), q));
+          let fq = consequent(cx, q);
+          self.add_fact(cx, c, fq, q, depth)?;
         }
       }
     }
+    Ok(())
+  }
+
+  /// From `p: G -> l = r`: for conses on both sides, their parts are equal; a
+  /// cons equal to NIL (or the other way round) gives `T = NIL`.
+  fn cons_facts(&mut self, cx: &mut Ctx, c: &mut Context, l: E, r: E, p: P, depth: usize) -> KResult<()> {
+    let env = &self.lg.env;
+    let cons = env.term_id("CONS");
+    let is_cons = |cx: &Ctx, y: E| matches!(cx.node(y), Node::App(t, _) if *t == cons);
+    if is_cons(cx, l) && is_cons(cx, r) {
+      let (Node::App(_, a), Node::App(_, b)) = (cx.node(l).clone(), cx.node(r).clone()) else { unreachable!() };
+      for (k, (lemma, ax)) in [("CAReqd", "CAR_CONSe"), ("CDReqd", "CDR_CONSe")].into_iter().enumerate() {
+        if a[k] == b[k] {
+          continue;
+        }
+        let env = &self.lg.env;
+        let q = env.use_thm(cx, lemma, &[p], &[], None)?;
+        let la = env.use_thm(cx, ax, &[], &[("a", a[0]), ("b", a[1])], None)?;
+        let la = pf::a1i(env, cx, la, c.g)?;
+        let la = env.use_thm(cx, "eqcomd", &[la], &[], None)?;
+        let lb = env.use_thm(cx, ax, &[], &[("a", b[0]), ("b", b[1])], None)?;
+        let lb = pf::a1i(env, cx, lb, c.g)?;
+        let q = pf::eqtrd(env, cx, Some(la), Some(q))?;
+        let q = pf::eqtrd(env, cx, q, Some(lb))?.unwrap();
+        let fq = consequent(cx, q);
+        self.add_fact(cx, c, fq, q, depth + 1)?;
+      }
+      return Ok(());
+    }
+    let (cons_side, nil_side) = if is_cons(cx, l) && self.is(cx, r, "NIL") {
+      (l, true)
+    } else if is_cons(cx, r) && self.is(cx, l, "NIL") {
+      (r, false)
+    } else {
+      return Ok(());
+    };
+    // CONSP of both sides: T = NIL
+    let env = &self.lg.env;
+    let Node::App(_, a) = cx.node(cons_side).clone() else { unreachable!() };
+    let q = env.use_thm(cx, "CONSPeqd", &[p], &[], None)?;
+    let q = if nil_side { q } else { env.use_thm(cx, "eqcomd", &[q], &[], None)? };
+    // q: CONSP (CONS ..) = CONSP NIL
+    let ct = env.use_thm(cx, "CONSP_CONSe", &[], &[("a", a[0]), ("b", a[1])], None)?;
+    let ct = pf::a1i(env, cx, ct, c.g)?;
+    let ct = env.use_thm(cx, "eqcomd", &[ct], &[], None)?;
+    let cn = env.use_thm(cx, "CONSP_NIL", &[], &[], None)?;
+    let cn = pf::a1i(env, cx, cn, c.g)?;
+    let q = pf::eqtrd(env, cx, Some(ct), Some(q))?;
+    let q = pf::eqtrd(env, cx, q, Some(cn))?.unwrap();
+    let fq = consequent(cx, q);
+    c.facts.push((fq, q));
     Ok(())
   }
 
@@ -323,6 +807,9 @@ impl<'a, 'p> Prover<'a, 'p> {
     let nha = pf::not(env, cx, ha)?;
     if let Some(p) = c.find(nha) {
       return Ok(Some((false, p)));
+    }
+    if let Some(p) = self.by_rule(cx, c, a)? {
+      return Ok(Some((true, p)));
     }
     Ok(None)
   }
@@ -370,6 +857,12 @@ impl<'a, 'p> Prover<'a, 'p> {
       Node::App(t, args) => {
         if t == self.tid("IF") {
           return self.simp_if(cx, c, e, args[0], args[1], args[2]);
+        }
+        // a cited equation at the term as written (before a def in it opens)
+        if !self.rules.is_empty() {
+          if let Some((e2, p)) = self.cited_eq(cx, c, e, t)? {
+            return self.then(cx, c, e2, p);
+          }
         }
         // the arguments first
         let mut any = false;
@@ -531,6 +1024,11 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
       }
     }
+    // 3. cited equations, their conditions relieved
+    if let Some(r) = self.cited_eq(cx, c, e, t)? {
+      return Ok(Some(r));
+    }
+    let env = &self.lg.env;
     // (CONS (CAR y) (CDR y)) is y, for y a cons
     if t == env.term_id("CONS") {
       let Node::App(_, xs) = cx.node(e).clone() else { unreachable!() };
@@ -563,6 +1061,10 @@ impl<'a, 'p> Prover<'a, 'p> {
         return Ok(Some((tru, q)));
       }
     }
+    // arithmetic: LT by linear arithmetic, EQUAL of sums by their normal forms, INTEGERP of integers
+    if let Some(r) = self.arith(cx, c, e, &tn)? {
+      return Ok(Some(r));
+    }
     let env = &self.lg.env;
     // 4. definitions
     let name = env.terms[t as usize].name.clone();
@@ -584,6 +1086,165 @@ impl<'a, 'p> Prover<'a, 'p> {
     Ok(None)
   }
 
+  /// A cited equation at `e` (head `t`), its conditions relieved.
+  fn cited_eq(&mut self, cx: &mut Ctx, c: &Context, e: E, t: u32) -> KResult<Option<(E, P)>> {
+    if self.relieving > 0 {
+      return Ok(None);
+    }
+    let rules: Vec<Rule> = self.rules.iter().filter(|r| matches!(&r.eq, Some((Tmpl::App(h, _), _)) if *h == t)).cloned().collect();
+    for r in rules {
+      let (lhs, rhs) = r.eq.clone().unwrap();
+      let n = self.lg.env.thms[r.thm as usize].args.len();
+      let mut sub = vec![None; n];
+      if !cx.match_tmpl(&lhs, e, &mut sub) || sub.iter().any(Option::is_none) {
+        continue;
+      }
+      let sub: Vec<E> = sub.into_iter().map(Option::unwrap).collect();
+      if let Some(p) = self.apply_rule(cx, c, &r, &sub)? {
+        let env = &self.lg.env;
+        let to = cx.inst(env, &rhs, &sub, &[])?;
+        let q = env.use_thm(cx, "holds_EQUAL", &[p], &[], None)?;
+        return Ok(Some((to, q)));
+      }
+    }
+    Ok(None)
+  }
+
+  fn arith(&mut self, cx: &mut Ctx, c: &Context, e: E, tn: &str) -> KResult<Option<(E, P)>> {
+    let Node::App(_, xs) = cx.node(e).clone() else { return Ok(None) };
+    match tn {
+      "LT" => {
+        let lin = Lin { env: &self.lg.env };
+        let mut k = Known { env: &self.lg.env, type_rules: &self.type_rules, rules: if self.relieving == 0 { &self.rules } else { &[] } };
+        for want in [true, false] {
+          if let Some(p) = lin.prove_lt(cx, c, e, want, &mut k, true)? {
+            let to = cx.app_n(&self.lg.env, if want { "T" } else { "NIL" }, &[])?;
+            return Ok(Some((to, p)));
+          }
+        }
+        // with a disequality among the facts: by cases on it
+        let env = &self.lg.env;
+        let has_ne = c.facts.iter().any(|&(f, _)| match cx.node(f) {
+          Node::App(h, xs) if *h == env.term_id("not") => matches!(cx.node(xs[0]), Node::App(h2, ys) if *h2 == env.term_id("holds") && matches!(cx.node(ys[0]), Node::App(h3, _) if *h3 == env.term_id("EQUAL"))),
+          _ => false,
+        });
+        if has_ne {
+          for want in [true, false] {
+            let goal = if want { e } else { cx.app_n(env, "NOT", &[e])? };
+            if let Some(pg) = lin.refute_ctx(cx, c, goal, &mut k)? {
+              let p = if want {
+                let b = env.use_thm(cx, "LT_bool", &[], &[("a", xs[0]), ("b", xs[1])], None)?;
+                env.use_thm(cx, "hd_bool", &[b, pg], &[], None)?
+              } else {
+                env.use_thm(cx, "NOT_e", &[pg], &[], None)?
+              };
+              let to = cx.app_n(env, if want { "T" } else { "NIL" }, &[])?;
+              return Ok(Some((to, p)));
+            }
+          }
+        }
+        Ok(None)
+      }
+      "EQUAL" => {
+        let arith = |cx: &Ctx, y: E| matches!(cx.node(y), Node::App(h, _) if ["BINARY_PLUS", "UNARY_MINUS", "BINARY_STAR"].contains(&self.lg.env.terms[*h as usize].name.as_str()));
+        if xs[0] == xs[1] {
+          return Ok(None);
+        }
+        if !(arith(cx, xs[0]) || arith(cx, xs[1])) || !(Lin { env: &self.lg.env }).same_poly(cx, xs[0], xs[1]) {
+          return self.equal_by_bounds(cx, c, xs[0], xs[1]);
+        }
+        let Some(nx) = self.num_proof(cx, c, xs[0])? else { return Ok(None) };
+        let Some(ny) = self.num_proof(cx, c, xs[1])? else { return Ok(None) };
+        let lin = Lin { env: &self.lg.env };
+        match lin.arith_equal(cx, c.g, xs[0], xs[1], nx, ny)? {
+          Some(p) => Ok(Some((cx.app_n(&self.lg.env, "T", &[])?, p))),
+          None => Ok(None),
+        }
+      }
+      "BINARY_STAR" => self.star_numeral(cx, c, xs[0], xs[1]),
+      "INTEGERP" => {
+        let mut k = Known { env: &self.lg.env, type_rules: &self.type_rules, rules: if self.relieving == 0 { &self.rules } else { &[] } };
+        let Some(p) = int_proof(&mut k, cx, c, xs[0], 0)? else { return Ok(None) };
+        let env = &self.lg.env;
+        let b = env.use_thm(cx, "INTEGERP_bool", &[], &[("a", xs[0])], None)?;
+        let q = env.use_thm(cx, "hd_bool", &[b, p], &[], None)?;
+        Ok(Some((cx.app_n(env, "T", &[])?, q)))
+      }
+      _ => Ok(None),
+    }
+  }
+
+  /// `G -> (EQUAL a b) = T` for numbers with `~(a < b)` and `~(b < a)` (trichotomy); or None.
+  fn equal_by_bounds(&mut self, cx: &mut Ctx, c: &Context, a: E, b: E) -> KResult<Option<(E, P)>> {
+    let Some(na) = self.num_proof(cx, c, a)? else { return Ok(None) };
+    let Some(nb) = self.num_proof(cx, c, b)? else { return Ok(None) };
+    let lin = Lin { env: &self.lg.env };
+    let mut k = Known { env: &self.lg.env, type_rules: &self.type_rules, rules: if self.relieving == 0 { &self.rules } else { &[] } };
+    let env = &self.lg.env;
+    let mut hs = vec![];
+    for (x, y) in [(a, b), (b, a)] {
+      let lt = cx.app_n(env, "LT", &[x, y])?;
+      let Some(p) = lin.prove_lt(cx, c, lt, false, &mut k, true)? else { return Ok(None) };
+      let n = env.use_thm(cx, "NOT_holds", &[p], &[], None)?;
+      hs.push(env.use_thm(cx, "NOT_hd", &[n], &[], None)?);
+    }
+    let e = crate::linear::trich_eq(env, cx, c.g, a, b, na, nb, hs[0], hs[1])?;
+    let h = env.use_thm(cx, "eq_holds", &[e], &[], None)?;
+    let bl = env.use_thm(cx, "bool_EQUAL", &[], &[("a", a), ("b", b)], None)?;
+    let q = env.use_thm(cx, "hd_bool", &[bl, h], &[], None)?;
+    Ok(Some((cx.app_n(env, "T", &[])?, q)))
+  }
+
+  /// Is `e` a positive numeral (ONE or (BINARY_PLUS ONE n))?
+  fn numeral(&self, cx: &Ctx, e: E) -> bool {
+    match cx.node(e) {
+      Node::App(t, xs) if *t == self.tid("ONE") => xs.is_empty(),
+      Node::App(t, xs) if *t == self.tid("BINARY_PLUS") => self.is(cx, xs[0], "ONE") && self.numeral(cx, xs[1]),
+      _ => false,
+    }
+  }
+
+  /// `G -> (* k x) = (+ (FIX x) (* n x))` for k = (+ 1 n), or `(FIX x)` for k = 1
+  /// (also with the numeral second): multiplication by a constant as a sum.
+  fn star_numeral(&mut self, cx: &mut Ctx, c: &Context, a: E, b: E) -> KResult<Option<(E, P)>> {
+    let env = &self.lg.env;
+    let g = c.g;
+    // `G -> eq` from a closed theorem `holds (EQUAL l r)`
+    let eqn = |cx: &mut Ctx, name: &str, sub: &[(&str, E)]| -> KResult<P> {
+      let p = env.use_thm(cx, name, &[], sub, None)?;
+      let p = pf::a1i(env, cx, p, g)?;
+      env.use_thm(cx, "holds_EQUAL", &[p], &[], None)
+    };
+    let (k, x, pre) = if self.numeral(cx, a) {
+      (a, b, None)
+    } else if self.numeral(cx, b) {
+      (b, a, Some(eqn(cx, "STAR_comm", &[("a", a), ("b", b)])?))
+    } else {
+      return Ok(None);
+    };
+    let (to, p) = if self.is(cx, k, "ONE") {
+      let p = eqn(cx, "STAR_1", &[("a", x)])?;
+      (cx.app_n(env, "FIX", &[x])?, p)
+    } else {
+      let Node::App(_, ks) = cx.node(k).clone() else { unreachable!() };
+      let (one, n) = (ks[0], ks[1]);
+      let p1 = eqn(cx, "STAR_comm", &[("a", k), ("b", x)])?;
+      let p2 = eqn(cx, "STAR_PLUS", &[("a", x), ("b", one), ("c", n)])?;
+      let p3 = eqn(cx, "STAR_comm", &[("a", x), ("b", one)])?;
+      let p4 = eqn(cx, "STAR_1", &[("a", x)])?;
+      let p34 = pf::eqtrd(env, cx, Some(p3), Some(p4))?.unwrap();
+      let p5 = eqn(cx, "STAR_comm", &[("a", x), ("b", n)])?;
+      let sum = env.use_thm(cx, "BINARY_PLUSeqd", &[p34, p5], &[], None)?;
+      let p = pf::eqtrd(env, cx, Some(p1), Some(p2))?;
+      let p = pf::eqtrd(env, cx, p, Some(sum))?.unwrap();
+      let fx = cx.app_n(env, "FIX", &[x])?;
+      let nx = cx.app_n(env, "BINARY_STAR", &[n, x])?;
+      (cx.app_n(env, "BINARY_PLUS", &[fx, nx])?, p)
+    };
+    let p = pf::eqtrd(env, cx, pre, Some(p))?.unwrap();
+    Ok(Some((to, p)))
+  }
+
   /// Open a recursive def by its `_def` equation, when Canon's rule allows:
   /// every constructor test guarding one of its own calls must be decided.
   fn open_rec(&mut self, cx: &mut Ctx, c: &Context, e: E, t: u32, def_thm: u32) -> KResult<Option<(E, P)>> {
@@ -602,6 +1263,10 @@ impl<'a, 'p> Prover<'a, 'p> {
     // constructor test guarding one of its calls is
     let pred = env.terms[t as usize].name.starts_with("p_");
     let blocked = if pred { self.top_undecided(cx, c, body)? } else { self.undecided_guard(cx, c, body, t)? };
+    if std::env::var("CANON_DEBUG_OPEN").is_ok() {
+      let env = &self.lg.env;
+      eprintln!("[open] blocked={blocked} {} => {}", env.show(cx, e), env.show(cx, body).chars().take(400).collect::<String>());
+    }
     if blocked {
       return Ok(None);
     }
@@ -648,7 +1313,20 @@ impl<'a, 'p> Prover<'a, 'p> {
     match v {
       Some(true) => self.undecided_guard(cx, c, b, f),
       Some(false) => self.undecided_guard(cx, c, d, f),
-      None => Ok(calls(cx, b) || calls(cx, d)),
+      // (only a match's constructor tests guard: an `if` in the body does not)
+      None => Ok(self.shape_test(cx, test) && (calls(cx, b) || calls(cx, d))),
+    }
+  }
+
+  /// Is `t` a constructor test: CONSP, a tag comparison, and their combinations?
+  fn shape_test(&self, cx: &Ctx, t: E) -> bool {
+    let Node::App(h, xs) = cx.node(t) else { return false };
+    match self.lg.env.terms[*h as usize].name.as_str() {
+      "CONSP" | "T" | "NIL" => true,
+      "NOT" => self.shape_test(cx, xs[0]),
+      "IF" | "AND" | "OR" => xs.iter().all(|&a| self.shape_test(cx, a)),
+      "EQUAL" => xs.iter().any(|&a| matches!(cx.node(a), Node::App(g, ys) if ys.is_empty() && (self.lg.env.terms[*g as usize].name.starts_with("Q_") || *g == self.tid("NIL")))),
+      _ => false,
     }
   }
 
@@ -665,6 +1343,10 @@ impl<'a, 'p> Prover<'a, 'p> {
 
   /// `G -> holds goal`, by simplifying it to `T` or to a fact; or the stuck form.
   pub fn prove(&mut self, cx: &mut Ctx, c: &Context, goal: E) -> KResult<Result<P, E>> {
+    let hg = pf::holds(&self.lg.env, cx, goal)?;
+    if let Some(p) = self.contradiction(cx, c, hg)? {
+      return Ok(Ok(p));
+    }
     let r = self.simp(cx, c, goal)?;
     let (g2, p) = match r {
       Some((g2, p)) => (g2, Some(p)),
@@ -679,20 +1361,371 @@ impl<'a, 'p> Prover<'a, 'p> {
       return Ok(Ok(env.use_thm(cx, "holds_eqT", &[p], &[], None)?));
     }
     let hg = pf::holds(env, cx, g2)?;
-    if let Some(f) = c.find(hg) {
-      return Ok(Ok(match p {
-        Some(p) => {
-          let iff = env.use_thm(cx, "holdseqd", &[p], &[], None)?;
-          env.use_thm(cx, "mpbird", &[iff, f], &[], None)?
+    let found = match c.find(hg) {
+      Some(f) => Some(f),
+      None => self.by_rule(cx, c, g2)?,
+    };
+    let found = match found {
+      Some(f) => Some(f),
+      None => self.prove_stuck(cx, c, g2)?,
+    };
+    let found = match found {
+      Some(f) => f,
+      None => return Ok(Err(self.last_stuck.take().unwrap_or(g2))),
+    };
+    let env = &self.lg.env;
+    Ok(Ok(match p {
+      Some(p) => {
+        let iff = env.use_thm(cx, "holdseqd", &[p], &[], None)?;
+        env.use_thm(cx, "mpbird", &[iff, found], &[], None)?
+      }
+      None => found,
+    }))
+  }
+
+  /// `G -> b` when the facts contradict: `holds NIL`, `~ holds T`, or both `holds a` and `~ holds a`.
+  pub fn contradiction(&mut self, cx: &mut Ctx, c: &Context, b: E) -> KResult<Option<P>> {
+    let env = &self.lg.env;
+    let (holds_t, not_t) = (env.term_id("holds"), env.term_id("not"));
+    let nil = cx.app_n(env, "NIL", &[])?;
+    let tru = cx.app_n(env, "T", &[])?;
+    let h_nil = pf::holds(env, cx, nil)?;
+    let h_t = pf::holds(env, cx, tru)?;
+    // (a, ~a) as proofs of G -> a and G -> ~a
+    let mut pair: Option<(E, P, P)> = None;
+    let t_nil = pf::eq(env, cx, tru, nil)?;
+    if let Some(p) = c.find(t_nil) {
+      // T = NIL, against T_ne_NIL
+      let ne = env.use_thm(cx, "T_ne_NIL", &[], &[], None)?;
+      let nt = pf::not(env, cx, t_nil)?;
+      let ne = env.conv(cx, nt, ne);
+      let ne = pf::a1i(env, cx, ne, c.g)?;
+      pair = Some((t_nil, p, ne));
+    } else if let Some(p) = c.find(h_nil) {
+      // holds NIL is NIL != NIL
+      let e = pf::eq(env, cx, nil, nil)?;
+      let ne = pf::not(env, cx, e)?;
+      let target = pf::im(env, cx, c.g, ne)?;
+      let pn = env.conv(cx, target, p);
+      let pe = env.use_thm(cx, "eqid", &[], &[("a", nil)], None)?;
+      let pe = pf::a1i(env, cx, pe, c.g)?;
+      pair = Some((e, pe, pn));
+    } else {
+      let nht = pf::not(env, cx, h_t)?;
+      if let Some(p) = c.find(nht) {
+        let tn = env.use_thm(cx, "T_ne_NIL", &[], &[], None)?;
+        let pt = env.conv(cx, h_t, tn);
+        let pt = pf::a1i(env, cx, pt, c.g)?;
+        pair = Some((h_t, pt, p));
+      } else {
+        for &(f, p) in &c.facts {
+          if let Node::App(h, xs) = cx.node(f) {
+            if *h == not_t && matches!(cx.node(xs[0]), Node::App(h2, _) if *h2 == holds_t) {
+              if let Some(q) = c.find(xs[0]) {
+                pair = Some((xs[0], q, p));
+                break;
+              }
+            }
+          }
         }
-        None => f,
-      }));
+      }
     }
-    Ok(Err(g2))
+    let Some((a, pa, pna)) = pair else { return Ok(None) };
+    let abs = env.use_thm(cx, "absurd", &[], &[("a", a), ("b", b)], None)?;
+    let abs = pf::a1i(env, cx, abs, c.g)?;
+    let r = env.use_thm(cx, "mpd", &[pna, abs], &[], None)?;
+    Ok(Some(env.use_thm(cx, "mpd", &[pa, r], &[], None)?))
+  }
+
+  /// `G -> holds g` for a simplified goal that is not T: an `IF` branch by
+  /// branch, or a context whose arithmetic facts contradict. None, with the
+  /// failing branch in `last_stuck`.
+  fn prove_stuck(&mut self, cx: &mut Ctx, c: &Context, g: E) -> KResult<Option<P>> {
+    {
+      let lin = Lin { env: &self.lg.env };
+      let mut k = Known { env: &self.lg.env, type_rules: &self.type_rules, rules: if self.relieving == 0 { &self.rules } else { &[] } };
+      if let Some(p) = lin.refute_ctx(cx, c, g, &mut k)? {
+        return Ok(Some(p));
+      }
+    }
+    let Node::App(t, xs) = cx.node(g).clone() else { return Ok(None) };
+    {
+      // an IF inside the goal: split on its test (step 3 of the closing step)
+      if let Some(test) = self.inner_test(cx, c, g)? {
+        if self.depth < 1500 {
+          self.depth += 1;
+          let r = self.prove_split_on(cx, c, g, test);
+          self.depth -= 1;
+          match r? {
+            Ok(p) => return Ok(Some(p)),
+            Err(s) => {
+              self.last_stuck = Some(s);
+              return Ok(None);
+            }
+          }
+        }
+      }
+    }
+    if t != self.tid("IF") {
+      if std::env::var("CANON_DEBUG").is_ok() {
+        let env = &self.lg.env;
+        let fs: Vec<String> = c.facts.iter().map(|(f, _)| env.show(cx, *f)).filter(|s| s.len() < 4000).collect();
+        eprintln!("[stuck] {}\n  facts:\n    {}", env.show(cx, g), fs.join("\n    "));
+      }
+      self.last_stuck = Some(g);
+      return Ok(None);
+    }
+    let (a, b, d) = (xs[0], xs[1], xs[2]);
+    let ha = pf::holds(&self.lg.env, cx, a)?;
+    let nha = pf::not(&self.lg.env, cx, ha)?;
+    if self.is(cx, d, "NIL") {
+      // (IF a b NIL) is (AND a b): prove a, then b with a assumed
+      let pa = match self.prove(cx, c, a)? {
+        Ok(p) => p,
+        Err(s) => {
+          self.last_stuck = Some(s);
+          return Ok(None);
+        }
+      };
+      let pb = if self.is(cx, b, "T") {
+        let env = &self.lg.env;
+        let t = env.use_thm(cx, "holds_T", &[], &[], None)?;
+        pf::a1i(env, cx, t, c.g)?
+      } else {
+        let ct = self.assume(cx, c, ha)?;
+        let pb = match self.prove(cx, &ct, b)? {
+          Ok(p) => p,
+          Err(s) => {
+            self.last_stuck = Some(s);
+            return Ok(None);
+          }
+        };
+        let env = &self.lg.env;
+        let e = env.use_thm(cx, "exp", &[pb], &[], None)?;
+        env.use_thm(cx, "mpd", &[pa, e], &[], None)?
+      };
+      let env = &self.lg.env;
+      let both = env.use_thm(cx, "AND_i", &[pa, pb], &[], None)?;
+      let h = pf::holds(env, cx, g)?;
+      let target = pf::im(env, cx, c.g, h)?;
+      return Ok(Some(env.conv(cx, target, both)));
+    }
+    let ct = self.assume(cx, c, ha)?;
+    let pb = match self.prove(cx, &ct, b)? {
+      Ok(p) => p,
+      Err(s) => {
+        self.last_stuck = Some(s);
+        return Ok(None);
+      }
+    };
+    let cf = self.assume(cx, c, nha)?;
+    let pd = match self.prove(cx, &cf, d)? {
+      Ok(p) => p,
+      Err(s) => {
+        self.last_stuck = Some(s);
+        return Ok(None);
+      }
+    };
+    // (IF a b d) is b where a holds, d where it does not
+    let env = &self.lg.env;
+    let fa = ct.find(ha).unwrap();
+    let ea = env.use_thm(cx, "IF_hd", &[fa], &[("b", b), ("c", d)], None)?;
+    let ia = env.use_thm(cx, "holdseqd", &[ea], &[], None)?;
+    let pt = env.use_thm(cx, "mpbird", &[ia, pb], &[], None)?;
+    let fna = cf.find(nha).unwrap();
+    let eb = env.use_thm(cx, "IF_nhd", &[fna], &[("b", b), ("c", d)], None)?;
+    let ib = env.use_thm(cx, "holdseqd", &[eb], &[], None)?;
+    let pfp = env.use_thm(cx, "mpbird", &[ib, pd], &[], None)?;
+    let et = env.use_thm(cx, "exp", &[pt], &[], None)?;
+    let ef = env.use_thm(cx, "exp", &[pfp], &[], None)?;
+    Ok(Some(env.use_thm(cx, "casesd", &[et, ef], &[], None)?))
   }
 }
 
 impl Prover<'_, '_> {
+  /// A term of the proof at the current case: in an induction on `v`, with `v := x`.
+  fn here(&mut self, cx: &mut Ctx, mut e: E) -> KResult<E> {
+    for (v, x) in self.subst_var.clone() {
+      e = pf::replace(&self.lg.env, cx, e, v, x, &mut HashMap::new())?;
+    }
+    Ok(e)
+  }
+
+  /// `G -> holds goal` for a goal of the proof: its hypotheses (an
+  /// `IMPLIES` chain) assumed, then the cited instances as facts, the `cases`
+  /// splits, and the closing step.
+  pub fn prove_leaf(&mut self, cx: &mut Ctx, c: &Context, goal: E) -> KResult<Result<P, E>> {
+    let mut splits = vec![];
+    for t in self.splits.clone() {
+      splits.push(self.here(cx, t)?);
+    }
+    self.prove_split(cx, c, goal, &splits)
+  }
+
+  /// A case of the proof: the hypotheses assumed, the instances as facts, then the closing step.
+  fn prove_case(&mut self, cx: &mut Ctx, c: &Context, goal: E) -> KResult<Result<P, E>> {
+    if let Node::App(t, xs) = cx.node(goal).clone() {
+      if t == self.tid("IMPLIES") {
+        let (a, b) = (xs[0], xs[1]);
+        let ha = pf::holds(&self.lg.env, cx, a)?;
+        // (simplified before it is assumed: its own equations would rewrite it to T)
+        let sa = self.simp(cx, c, a)?;
+        let mut ct = self.assume(cx, c, ha)?;
+        if let Some((a2, eqp)) = sa {
+          let pa = ct.find(ha).unwrap();
+          let env = &self.lg.env;
+          let eqp = env.use_thm(cx, "anwl", &[eqp], &[("b", ha)], None)?;
+          let iff = env.use_thm(cx, "holdseqd", &[eqp], &[], None)?;
+          let p2 = env.use_thm(cx, "mpbid", &[iff, pa], &[], None)?;
+          let h2 = pf::holds(env, cx, a2)?;
+          self.add_fact(cx, &mut ct, h2, p2, 0)?;
+        }
+        let pb = match self.prove_case(cx, &ct, b)? {
+          Ok(p) => p,
+          Err(e) => return Ok(Err(e)),
+        };
+        return Ok(Ok(self.implies_intro(cx, c, a, b, pb)?));
+      }
+    }
+    let mut c2 = c.clone();
+    for x in self.pending.clone() {
+      let h = pf::holds(&self.lg.env, cx, x)?;
+      if let Some(p) = c2.find(h) {
+        self.add_simplified(cx, &mut c2, x, p)?;
+      }
+    }
+    for (thm, args) in self.insts.clone() {
+      let mut a2 = vec![];
+      for a in args {
+        a2.push(self.here(cx, a)?);
+      }
+      let th = &self.lg.env.thms[thm as usize];
+      let name = th.name.clone();
+      let sub: Vec<(String, E)> = th.var_names.iter().cloned().zip(a2.iter().copied()).collect();
+      let sub: Vec<(&str, E)> = sub.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+      let p = self.lg.env.use_thm(cx, &name, &[], &sub, None)?;
+      let hx = cx.concl(p);
+      let x = match cx.node(hx) {
+        Node::App(_, xs) => xs[0],
+        _ => unreachable!(),
+      };
+      let p = pf::a1i(&self.lg.env, cx, p, c.g)?;
+      self.add_fact(cx, &mut c2, hx, p, 0)?;
+      self.add_simplified(cx, &mut c2, x, p)?;
+    }
+    self.prove(cx, &c2, goal)
+  }
+
+  /// With `p: G -> holds a`, also the fact `holds a'` for a' the simplified a.
+  fn add_simplified(&mut self, cx: &mut Ctx, c: &mut Context, a: E, p: P) -> KResult<()> {
+    if let Some((a2, eqp)) = self.simp(cx, c, a)? {
+      let env = &self.lg.env;
+      let iff = env.use_thm(cx, "holdseqd", &[eqp], &[], None)?;
+      let p2 = env.use_thm(cx, "mpbid", &[iff, p], &[], None)?;
+      let h2 = pf::holds(env, cx, a2)?;
+      self.add_fact(cx, c, h2, p2, 0)?;
+    }
+    Ok(())
+  }
+
+  /// `G -> holds (IMPLIES a b)` from `pb: G /\ holds a -> holds b`.
+  fn implies_intro(&mut self, cx: &mut Ctx, c: &Context, a: E, b: E, pb: P) -> KResult<P> {
+    let env = &self.lg.env;
+    let (tru, nil) = (cx.app_n(env, "T", &[])?, cx.app_n(env, "NIL", &[])?);
+    let x = cx.app_n(env, "IF", &[b, tru, nil])?;
+    let ha = pf::holds(env, cx, a)?;
+    let nha = pf::not(env, cx, ha)?;
+    // where a holds: (IF a X T) = X = T
+    let ga = pf::an(env, cx, c.g, ha)?;
+    let fa = env.use_thm(cx, "anr", &[], &[("a", c.g), ("b", ha)], None)?;
+    let e1 = env.use_thm(cx, "IF_hd", &[pb], &[("b", tru), ("c", nil)], None)?;
+    let e2 = env.use_thm(cx, "IF_hd", &[fa], &[("b", x), ("c", tru)], None)?;
+    let e = pf::eqtrd(env, cx, Some(e2), Some(e1))?.unwrap();
+    let h1 = env.use_thm(cx, "holds_eqT", &[e], &[], None)?;
+    let _ = ga;
+    // where it does not: (IF a X T) = T
+    let fna = env.use_thm(cx, "anr", &[], &[("a", c.g), ("b", nha)], None)?;
+    let e3 = env.use_thm(cx, "IF_nhd", &[fna], &[("b", x), ("c", tru)], None)?;
+    let h2 = env.use_thm(cx, "holds_eqT", &[e3], &[], None)?;
+    let et = env.use_thm(cx, "exp", &[h1], &[], None)?;
+    let ef = env.use_thm(cx, "exp", &[h2], &[], None)?;
+    let r = env.use_thm(cx, "casesd", &[et, ef], &[], None)?;
+    let imp = cx.app_n(env, "IMPLIES", &[a, b])?;
+    let h = pf::holds(env, cx, imp)?;
+    let target = pf::im(env, cx, c.g, h)?;
+    Ok(env.conv(cx, target, r))
+  }
+
+  /// The test of an IF inside `g` (not at its top) that the facts do not decide.
+  fn inner_test(&mut self, cx: &mut Ctx, c: &Context, g: E) -> KResult<Option<E>> {
+    fn find(cx: &Ctx, e: E, if_t: u32, out: &mut Vec<E>) {
+      if let Node::App(t, xs) = cx.node(e) {
+        for &a in xs.iter() {
+          find(cx, a, if_t, out);
+        }
+        if *t == if_t && !out.contains(&xs[0]) {
+          out.push(xs[0]);
+        }
+      }
+    }
+    let mut tests = vec![];
+    let if_t = self.tid("IF");
+    if let Node::App(t, xs) = cx.node(g).clone() {
+      // (of an IF, only inside its test: its branches are cases already)
+      let n = if t == if_t { 1 } else { xs.len() };
+      for &a in xs[..n].iter() {
+        find(cx, a, if_t, &mut tests);
+      }
+    }
+    for t in tests {
+      if self.decided(cx, c, t)?.is_none() {
+        return Ok(Some(t));
+      }
+    }
+    Ok(None)
+  }
+
+  /// `G -> holds goal` by cases on `holds t`.
+  fn prove_split_on(&mut self, cx: &mut Ctx, c: &Context, goal: E, t: E) -> KResult<Result<P, E>> {
+    let ht = pf::holds(&self.lg.env, cx, t)?;
+    let nht = pf::not(&self.lg.env, cx, ht)?;
+    let ct = self.assume(cx, c, ht)?;
+    let pt = match self.prove(cx, &ct, goal)? {
+      Ok(p) => p,
+      Err(e) => return Ok(Err(e)),
+    };
+    let cf = self.assume(cx, c, nht)?;
+    let pfp = match self.prove(cx, &cf, goal)? {
+      Ok(p) => p,
+      Err(e) => return Ok(Err(e)),
+    };
+    let env = &self.lg.env;
+    let et = env.use_thm(cx, "exp", &[pt], &[], None)?;
+    let ef = env.use_thm(cx, "exp", &[pfp], &[], None)?;
+    Ok(Ok(env.use_thm(cx, "casesd", &[et, ef], &[], None)?))
+  }
+
+  /// `G -> holds goal`, splitting on each term of `splits` in turn.
+  fn prove_split(&mut self, cx: &mut Ctx, c: &Context, goal: E, splits: &[E]) -> KResult<Result<P, E>> {
+    let Some((&t, rest)) = splits.split_first() else { return self.prove_case(cx, c, goal) };
+    let ht = pf::holds(&self.lg.env, cx, t)?;
+    let nht = pf::not(&self.lg.env, cx, ht)?;
+    let ct = self.assume(cx, c, ht)?;
+    let pt = match self.prove_split(cx, &ct, goal, rest)? {
+      Ok(p) => p,
+      Err(e) => return Ok(Err(e)),
+    };
+    let cf = self.assume(cx, c, nht)?;
+    let pfp = match self.prove_split(cx, &cf, goal, rest)? {
+      Ok(p) => p,
+      Err(e) => return Ok(Err(e)),
+    };
+    let env = &self.lg.env;
+    let et = env.use_thm(cx, "exp", &[pt], &[], None)?;
+    let ef = env.use_thm(cx, "exp", &[pfp], &[], None)?;
+    Ok(Ok(env.use_thm(cx, "casesd", &[et, ef], &[], None)?))
+  }
+
   // -------------------------------------------------------------------------
   // induction
 
@@ -703,42 +1736,163 @@ impl Prover<'_, '_> {
   /// hypotheses of the goal. Err with the stuck goal of a case.
   pub fn induct(&mut self, cx: &mut Ctx, p: E, v: E, f: u32, args: &[E], k: usize) -> KResult<Result<P, E>> {
     let obj = self.lg.obj();
+    let def_thm = *self.rec_defs.get(&f).ok_or_else(|| KernelError("induction on a def that is not recursive".into()))?;
     let x = cx.dummy(obj);
     let y = cx.dummy(obj);
-    let mut memo = HashMap::new();
-    let px = pf::replace(&self.lg.env, cx, p, v, x, &mut memo)?;
+    // the other arguments that change in the recursive calls (an accumulator, a
+    // counter) are generalized: P(x) = A. T1 .. Tn (holds p[v := x, u_i := T_i]),
+    // with the case's generic value S_i for u_i
+    let gens = self.generalized(cx, def_thm, f, args, v, k)?;
+    let mut gs = vec![];
+    for &(i, u) in &gens {
+      gs.push(Gen { i: Some(i), u, s: cx.dummy(obj), t: cx.dummy(obj) });
+    }
+    // a variable a cited (ih ..) changes is generalized too; the case's
+    // induction hypotheses are then the cited ones
+    let cites = self.ih_cites.clone();
+    let changing = cites.iter().any(|c| c.iter().zip(&self.ih_vars).any(|(a, w)| a != w && *w != v));
+    if changing {
+      for (j, &w) in self.ih_vars.clone().iter().enumerate() {
+        if w != v && cites.iter().any(|c| c[j] != w) && !gs.iter().any(|g| g.u == w) {
+          gs.push(Gen { i: None, u: w, s: cx.dummy(obj), t: cx.dummy(obj) });
+        }
+      }
+    }
     let env = &self.lg.env;
-    let (_, sa) = pf::subst_eq(env, cx, x, v, px)?;
-    let ha = env.use_thm(cx, "holdseqd", &[sa], &[], None)?;
-    let (_, sy) = pf::subst_eq(env, cx, x, y, px)?;
-    let hy = env.use_thm(cx, "holdseqd", &[sy], &[], None)?;
-    // IH: A. y (count y < count x -> holds p[y])
+    let mut pg = p;
+    let mut pt = p;
+    for g in &gs {
+      pg = pf::replace(env, cx, pg, g.u, g.s, &mut HashMap::new())?;
+      pt = pf::replace(env, cx, pt, g.u, g.t, &mut HashMap::new())?;
+    }
+    let px = pf::replace(env, cx, pg, v, x, &mut HashMap::new())?;
+    let ptx = pf::replace(env, cx, pt, v, x, &mut HashMap::new())?;
+    // F(t) = A. T1 .. Tn holds pT[v := t]
+    let f_of = |cx: &mut Ctx, body: E| -> KResult<E> {
+      let mut w = pf::holds(env, cx, body)?;
+      for g in gs.iter().rev() {
+        w = cx.app_n(env, "al", &[g.t, w])?;
+      }
+      Ok(w)
+    };
+    let fx = f_of(cx, ptx)?;
+    let (ha, hy) = if gs.is_empty() {
+      let (_, sa) = pf::subst_eq(env, cx, x, v, px)?;
+      let (_, sy) = pf::subst_eq(env, cx, x, y, px)?;
+      (env.use_thm(cx, "holdseqd", &[sa], &[], None)?, env.use_thm(cx, "holdseqd", &[sy], &[], None)?)
+    } else {
+      (pf::subst_eq(env, cx, x, v, fx)?.1, pf::subst_eq(env, cx, x, y, fx)?.1)
+    };
+    // IH: A. y (count y < count x -> F(y))
     let cy = cx.app_n(env, "ACL2_COUNT", &[y])?;
     let cxx = cx.app_n(env, "ACL2_COUNT", &[x])?;
     let lt = cx.app_n(env, "LT", &[cy, cxx])?;
     let ly = pf::holds(env, cx, lt)?;
-    let py = pf::replace(env, cx, px, x, y, &mut HashMap::new())?;
-    let fy = pf::holds(env, cx, py)?;
+    let pty = pf::replace(env, cx, ptx, x, y, &mut HashMap::new())?;
+    let fy = f_of(cx, pty)?;
     let imy = pf::im(env, cx, ly, fy)?;
     let ih = cx.app_n(env, "al", &[y, imy])?;
     let c0 = Context::of(env, cx, ih)?;
-    // the defining equation of f at the call, with v := x
+    // the defining equation of f at the call, with v := x and u_i := S_i
     let mut args_x = vec![];
-    for &a in args {
-      args_x.push(pf::replace(&self.lg.env, cx, a, v, x, &mut HashMap::new())?);
+    for (i, &a) in args.iter().enumerate() {
+      match gs.iter().find(|g| g.i == Some(i)) {
+        Some(g) => args_x.push(g.s),
+        None => args_x.push(pf::replace(&self.lg.env, cx, a, v, x, &mut HashMap::new())?),
+      }
     }
-    let def_thm = *self.rec_defs.get(&f).ok_or_else(|| KernelError("induction on a def that is not recursive".into()))?;
     let thm = &self.lg.env.thms[def_thm as usize];
     let sub: Vec<(String, E)> = thm.var_names.iter().cloned().zip(args_x.iter().copied()).collect();
     let sub: Vec<(&str, E)> = sub.iter().map(|(a, b)| (a.as_str(), *b)).collect();
     let eqn = self.lg.env.use_thm(cx, &thm.name.clone(), &[], &sub, None)?;
     let body = cx.concl_rhs(eqn, &self.lg.env);
-    let st = IndState { x, y, ly, fy, ih, f, k, px };
-    let hh = match self.ind_split(cx, &c0, body, &st)? {
+    let st = IndState { x, y, ly, fy, ih, f, k, px, gens: gs.clone(), cites: if changing { cites } else { vec![] }, v };
+    let mut subst = vec![(v, x)];
+    subst.extend(gs.iter().map(|g| (g.u, g.s)));
+    let saved = std::mem::replace(&mut self.subst_var, subst);
+    let hh = self.ind_split(cx, &c0, body, &st);
+    self.subst_var = saved;
+    let mut hh = match hh? {
       Ok(p) => p,
       Err(e) => return Ok(Err(e)),
     };
-    Ok(Ok(self.lg.env.use_thm(cx, "count_ind", &[ha, hy, hh], &[], None)?))
+    let env = &self.lg.env;
+    if !gs.is_empty() {
+      // IH -> A. S1 .. Sn holds pG[x], then the binders renamed to T1 .. Tn
+      for g in gs.iter().rev() {
+        hh = env.use_thm(cx, "iald", &[hh], &[("x", g.s)], None)?;
+      }
+      let q = consequent(cx, hh);
+      let mut imp = env.use_thm(cx, "id", &[], &[("a", q)], None)?;
+      for g in &gs {
+        let cur = consequent(cx, imp);
+        let inner = match cx.node(cur) {
+          Node::App(_, xs) => xs[1],
+          _ => unreachable!(),
+        };
+        let (_, s1) = pf::subst_eq(env, cx, g.s, g.t, inner)?;
+        let e1 = env.use_thm(cx, "eale", &[s1], &[], None)?;
+        imp = env.use_thm(cx, "rsyl", &[imp, e1], &[], None)?;
+      }
+      for g in gs.iter().rev() {
+        imp = env.use_thm(cx, "iald", &[imp], &[("x", g.t)], None)?;
+      }
+      hh = env.use_thm(cx, "syl", &[imp, hh], &[], None)?;
+    }
+    let mut res = env.use_thm(cx, "count_ind", &[ha, hy, hh], &[], None)?;
+    for g in &gs {
+      let cur = cx.concl(res);
+      let inner = match cx.node(cur) {
+        Node::App(_, xs) => xs[1],
+        _ => unreachable!(),
+      };
+      let (_, s1) = pf::subst_eq(env, cx, g.t, g.u, inner)?;
+      let e1 = env.use_thm(cx, "eale", &[s1], &[], None)?;
+      res = env.use_thm(cx, "ax_mp", &[e1, res], &[], None)?;
+    }
+    Ok(Ok(res))
+  }
+
+  /// The arguments to generalize in an induction following f at `args`: a
+  /// variable (not v, not in another argument) whose position changes in
+  /// some recursive call of f.
+  fn generalized(&mut self, cx: &mut Ctx, def_thm: u32, f: u32, args: &[E], v: E, k: usize) -> KResult<Vec<(usize, E)>> {
+    let env = &self.lg.env;
+    let thm = &env.thms[def_thm as usize];
+    let n = thm.var_names.len();
+    let vars: Vec<VarInfo> = thm.var_names.iter().map(|nm| VarInfo { name: nm.clone(), sort: self.lg.obj(), bound: false }).collect();
+    // the equation over fresh variables: which positions change in its calls
+    let mut cx2 = Ctx::new(env, vars);
+    let formals: Vec<E> = (0..n).map(|i| cx2.var(i)).collect();
+    let sub: Vec<(&str, E)> = thm.var_names.iter().map(|s| s.as_str()).zip(formals.iter().copied()).collect();
+    let eqn = env.use_thm(&mut cx2, &thm.name.clone(), &[], &sub, None)?;
+    let body = cx2.concl_rhs(eqn, env);
+    let mut calls = vec![];
+    fn collect(cx: &Ctx, e: E, f: u32, out: &mut Vec<Vec<E>>) {
+      if let Node::App(t, xs) = cx.node(e) {
+        if *t == f {
+          out.push(xs.to_vec());
+        }
+        for &a in xs.iter() {
+          collect(cx, a, f, out);
+        }
+      }
+    }
+    collect(&cx2, body, f, &mut calls);
+    let mut out = vec![];
+    for (i, &u) in args.iter().enumerate() {
+      if i == k || u == v || !matches!(cx.node(u), Node::Var(_)) || out.iter().any(|&(_, w)| w == u) {
+        continue;
+      }
+      if args.iter().enumerate().any(|(j, &a)| j != i && pf::contains(cx, a, u)) {
+        continue;
+      }
+      if calls.iter().all(|c| c[i] == formals[i]) {
+        continue;
+      }
+      out.push((i, u));
+    }
+    Ok(out)
   }
 
   /// `G -> holds p[x]` in the part `b` of the defining equation: split on its
@@ -781,9 +1935,28 @@ impl Prover<'_, '_> {
     }
     collect(cx, b, f, &mut calls);
     let mut ihs = vec![];
-    for call in calls {
-      let Node::App(_, cargs) = cx.node(call).clone() else { unreachable!() };
-      let a = cargs[st.k];
+    // each IH: the argument at v, and the values of the generalized binders
+    let mut sources: Vec<(E, Vec<E>)> = vec![];
+    if st.cites.is_empty() {
+      for call in calls {
+        let Node::App(_, cargs) = cx.node(call).clone() else { unreachable!() };
+        let vals = st.gens.iter().map(|g| g.i.map_or(g.s, |i| cargs[i])).collect();
+        sources.push((cargs[st.k], vals));
+      }
+    } else if !calls.is_empty() {
+      let vpos = self.ih_vars.iter().position(|w| *w == st.v);
+      for cite in st.cites.clone() {
+        let Some(vp) = vpos else { continue };
+        let a = self.here(cx, cite[vp])?;
+        let mut vals = vec![];
+        for g in &st.gens {
+          let j = self.ih_vars.iter().position(|w| *w == g.u).unwrap();
+          vals.push(self.here(cx, cite[j])?);
+        }
+        sources.push((a, vals));
+      }
+    }
+    for (a, vals) in sources {
       let Some(chain) = accessor_chain(&self.lg.env, cx, a, st.x) else { continue };
       let env = &self.lg.env;
       let consp = cx.app_n(env, "CONSP", &[st.x])?;
@@ -798,32 +1971,35 @@ impl Prover<'_, '_> {
       let e1 = env.use_thm(cx, "eale", &[s], &[], None)?;
       let hp = c.find(st.ih).ok_or_else(|| KernelError("internal: IH not in context".into()))?;
       let r = env.use_thm(cx, "rsyl", &[hp, e1], &[], None)?;
-      let ihp = env.use_thm(cx, "mpd", &[lt, r], &[], None)?;
+      let mut ihp = env.use_thm(cx, "mpd", &[lt, r], &[], None)?;
+      // the generalized binders at the call's arguments
+      for g in &st.gens {
+        let cur = consequent(cx, ihp);
+        let inner = match cx.node(cur) {
+          Node::App(_, xs) => xs[1],
+          _ => unreachable!(),
+        };
+        let gi = st.gens.iter().position(|h| h.t == g.t).unwrap();
+        let (_, s1) = pf::subst_eq(env, cx, g.t, vals[gi], inner)?;
+        let e1 = env.use_thm(cx, "eale", &[s1], &[], None)?;
+        ihp = env.use_thm(cx, "rsyl", &[ihp, e1], &[], None)?;
+      }
       ihs.push(ihp);
     }
-    // the goal, with the induction hypotheses as its hypotheses
-    let env = &self.lg.env;
-    let mut q = st.px;
-    for &ihp in ihs.iter().rev() {
-      let c_ih = cx.concl(ihp);
-      let holds_p = match cx.node(c_ih) {
-        Node::App(_, xs) => xs[1],
-        _ => unreachable!(),
-      };
-      let pa = match cx.node(holds_p) {
-        Node::App(_, xs) => xs[0],
-        _ => unreachable!(),
-      };
-      q = cx.app_n(env, "IMPLIES", &[pa, q])?;
-    }
-    let mut proof = match self.prove(cx, c, q)? {
-      Ok(p) => p,
-      Err(e) => return Ok(Err(e)),
-    };
+    // the induction hypotheses as facts of the case; their simplified forms
+    // once the goal's hypotheses are assumed
+    let mut c2 = c.clone();
+    let n0 = self.pending.len();
     for &ihp in &ihs {
-      proof = self.lg.env.use_thm(cx, "IMPLIES_mp", &[proof, ihp], &[], None)?;
+      let h = consequent(cx, ihp);
+      self.add_fact(cx, &mut c2, h, ihp, 0)?;
+      if let Node::App(_, xs) = cx.node(h) {
+        self.pending.push(xs[0]);
+      }
     }
-    Ok(Ok(proof))
+    let r = self.prove_leaf(cx, &c2, st.px);
+    self.pending.truncate(n0);
+    r
   }
 }
 
@@ -835,7 +2011,20 @@ fn consequent(cx: &Ctx, p: P) -> E {
   }
 }
 
+#[derive(Clone)]
+struct Gen {
+  /// The argument position in the def followed (None: generalized for an (ih ..) citation).
+  i: Option<usize>,
+  u: E,
+  s: E,
+  t: E,
+}
+
 struct IndState {
+  gens: Vec<Gen>,
+  /// The cited (ih ..)'s, when they change other variables: the case's hypotheses instead of its calls'.
+  cites: Vec<Vec<E>>,
+  v: E,
   x: E,
   y: E,
   ly: E,

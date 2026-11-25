@@ -2,6 +2,8 @@
 
 use crate::elab::{ItemKind, Param, Program};
 use crate::eval::Closure;
+use crate::logic::Logic;
+use crate::proof::{Session, Status};
 use crate::syntax::{CanonError, Sexp, Sym};
 use crate::testing::{Options, Tester};
 use crate::types::subst;
@@ -32,10 +34,24 @@ pub fn impl_obligation(prog: &Program, impl_: &str, prop: &str) -> (Vec<Param>, 
   (p.params.iter().map(|q| Param { name: q.name.clone(), ty: subst(&q.ty, &tm) }).collect(), p.name.clone())
 }
 
-pub fn gate(prog: &Program, file: usize, print: &mut dyn FnMut(&Sexp)) -> GateResult {
+/// `--verdict` (mm0-c checks every theorem) and `-o CERT` (write the proof).
+#[derive(Default)]
+pub struct GateOptions {
+  pub verdict: bool,
+  pub cert: Option<String>,
+}
+
+pub fn gate(prog: &Program, file: usize, print: &mut dyn FnMut(&Sexp)) -> GateResult { gate_with(prog, file, &GateOptions::default(), print) }
+
+pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dyn FnMut(&Sexp)) -> GateResult {
   let files = prog.closure(file);
   let tester = Tester::new(prog);
   let mut lines = vec![];
+  let mut lg = match Logic::new(prog) {
+    Ok(l) => l,
+    Err(e) => panic!("the base theory: {}", e.0),
+  };
+  let mut sess = Session::new(&mut lg);
   for it in prog.items.iter().filter(|it| files.contains(&it.file)) {
     let l = match &it.kind {
       ItemKind::Prop => {
@@ -44,8 +60,16 @@ pub fn gate(prog: &Program, file: usize, print: &mut dyn FnMut(&Sexp)) -> GateRe
           Err(e) => error_line(it, e, print),
           Ok(t) if !t.ok => line("false", &it.name, counterexample(&t.counterexample)),
           Ok(_) if !prog.proofs.contains_key(&it.name) => line("open", &it.name, code("E031")),
-          // (milestone 4: proofs)
-          Ok(_) => line("open", &it.name, code("E021")),
+          Ok(_) => {
+            let r = sess.prove_prop(&it.name);
+            for x in sess.take_reports() {
+              print(&x);
+            }
+            match r {
+              Err(e) => error_line(it, e, print),
+              Ok(st) => status_line(&it.name, &st),
+            }
+          }
         }
       }
       ItemKind::Impl { impl_, prop } => {
@@ -86,7 +110,37 @@ pub fn gate(prog: &Program, file: usize, print: &mut dyn FnMut(&Sexp)) -> GateRe
   g.extend(lines);
   g.push(Sexp::sym(if proven { "SPEC-PROVEN" } else { "SPEC-OPEN" }));
   print(&Sexp::list(g));
+  drop(sess);
+  if opts.verdict {
+    let mmb = lg.env.mmb_bytes();
+    let text = lg.env.mm0_text();
+    let dir = std::env::temp_dir().join(format!("canon-verdict-{}", std::process::id()));
+    let (ok, mut v) = match crate::verify::check(&mmb, &text, &dir) {
+      Ok(r) if r.ok => (true, vec![]),
+      Ok(r) => (false, vec![Sexp::list(vec![Sexp::sym("rejected"), Sexp::str(&r.output.trim().chars().take(500).collect::<String>())])]),
+      Err(e) => (false, vec![Sexp::list(vec![Sexp::sym("rejected"), Sexp::str(&format!("could not run mm0-c: {e}"))])]),
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    if let Some(cert) = &opts.cert {
+      let _ = std::fs::write(cert, &mmb);
+      let _ = std::fs::write(format!("{cert}.mm0"), &text);
+    }
+    let mut l = vec![Sexp::sym("verdict"), Sexp::sym(&prog.file(file).name)];
+    l.append(&mut v);
+    l.push(Sexp::sym(if proven && ok { "SPEC-PROVEN" } else { "SPEC-OPEN" }));
+    print(&Sexp::list(l));
+    return GateResult { proven: proven && ok };
+  }
   GateResult { proven }
+}
+
+fn status_line(name: &Sym, st: &Status) -> Sexp {
+  match st {
+    Status::Proven { uses } if uses.is_empty() => line("proven", name, vec![]),
+    Status::Proven { uses } => line("proven", name, vec![Sexp::sym(":uses"), Sexp::list(uses.iter().map(|u| Sexp::Sym(u.clone())).collect())]),
+    Status::Blocked { waits_on } => line("blocked", name, vec![Sexp::sym(":waits-on"), Sexp::list(waits_on.iter().map(|u| Sexp::Sym(u.clone())).collect())]),
+    Status::Open { code: c } => line("open", name, code(c)),
+  }
 }
 
 fn error_line(it: &crate::elab::Item, e: CanonError, print: &mut dyn FnMut(&Sexp)) -> Sexp {

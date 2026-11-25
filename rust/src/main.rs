@@ -32,7 +32,11 @@ fn check(args: &[String]) -> u8 {
       return 1;
     }
   };
-  let r = canon::gate::gate(&prog, id, &mut |x| print(x));
+  let opts = canon::gate::GateOptions {
+    verdict: args.iter().any(|a| a == "--verdict"),
+    cert: args.iter().position(|a| a == "-o").and_then(|i| args.get(i + 1)).cloned(),
+  };
+  let r = canon::gate::gate_with(&prog, id, &opts, &mut |x| print(x));
   if r.proven { 0 } else { 1 }
 }
 

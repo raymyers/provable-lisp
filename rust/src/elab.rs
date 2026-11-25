@@ -390,7 +390,7 @@ impl Source for FsSource {
   fn read(&self, path: &Path) -> Option<String> { std::fs::read_to_string(path).ok() }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Program {
   pub types: HashMap<Sym, TypeDef>,
   pub ctors: HashMap<Sym, Ctor>,

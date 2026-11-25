@@ -37,7 +37,7 @@ impl Ty {
 }
 
 /// The inference variables of an elaboration.
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub struct Metas {
   refs: Vec<Option<Ty>>,
   num: Vec<bool>,
