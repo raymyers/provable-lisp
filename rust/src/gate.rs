@@ -84,11 +84,16 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
         }
       }
       ItemKind::Measure { def, .. } => {
-        // structural termination is not listed unless it fails (milestone 4: termination proofs)
-        if prog.defs[def].measure.is_none() {
-          continue;
+        // (structural termination is not listed unless it fails)
+        let r = sess.prove_measure(def);
+        for x in sess.take_reports() {
+          print(&x);
         }
-        line("open", &it.name, code("E030"))
+        match r {
+          Err(e) => error_line(it, e, print),
+          Ok(None) => continue,
+          Ok(Some(st)) => status_line(&it.name, &st),
+        }
       }
       ItemKind::Type | ItemKind::Iface => continue,
     };

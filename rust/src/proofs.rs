@@ -163,6 +163,33 @@ impl Context {
         }
       }
     }
+    // a conjunction by its parts, a negation by its argument's failing
+    // (`AND a b` or `IF a b NIL`; `NOT b` or `IF b NIL T`)
+    if let Node::App(h, xs) = cx.node(a).clone() {
+      let and_t = env.term_id("AND");
+      let t_t = env.term_id("T");
+      let is_t = |cx: &Ctx, e: E| matches!(cx.node(e), Node::App(n, _) if *n == t_t);
+      let is_nil = |cx: &Ctx, e: E| matches!(cx.node(e), Node::App(n, _) if *n == nil);
+      if h == and_t || (h == ift && is_nil(cx, xs[2])) {
+        if let Some(p) = self.holds_fact(env, cx, xs[0])? {
+          if let Some(q) = self.holds_fact(env, cx, xs[1])? {
+            let r = env.use_thm(cx, "AND_i", &[p, q], &[], None)?;
+            let target = im(env, cx, self.g, ha)?;
+            return Ok(Some(env.conv(cx, target, r)));
+          }
+        }
+      }
+      if h == not_t || (h == ift && is_nil(cx, xs[1]) && is_t(cx, xs[2])) {
+        let hb = holds(env, cx, xs[0])?;
+        let nb = not(env, cx, hb)?;
+        if let Some(p) = self.find(nb) {
+          let f = env.use_thm(cx, "nhd_F", &[p], &[], None)?;
+          let r = env.use_thm(cx, "NOT_holds", &[f], &[], None)?;
+          let target = im(env, cx, self.g, ha)?;
+          return Ok(Some(env.conv(cx, target, r)));
+        }
+      }
+    }
     Ok(None)
   }
 }

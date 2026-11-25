@@ -3127,3 +3127,45 @@ theorem PLUS_cancel2 (a b: obj): $ holds (EQUAL (BINARY_PLUS (UNARY_MINUS a) (BI
 --| Numeral subtraction: `(+ 1 (- (+ 1 b)))` is `(- b)`.
 theorem PLUS_1_neg_succ: $ BINARY_PLUS 1 (UNARY_MINUS (BINARY_PLUS 1 b)) = UNARY_MINUS b $ =
 '(eqtr (BINARY_PLUSeq eqid neg_sum) (lin_cancel ACL2_NUMBERP_MINUS));
+
+----------------------------------------------------------------------
+-- Lexicographic measures
+--
+-- An order of several arguments' sizes c1 .. cn is the ordinal
+-- `(CONS (CONS .. (CONS 1 c1) .. c(n-1)) cn)`, compared component by
+-- component: it decreases when some ci does and the components before it
+-- are unchanged.
+----------------------------------------------------------------------
+
+theorem CONS_ne_0: $ CONS a b != 0 $ =
+'(mt (eqtrd (CONSPeqd id) (a1i @ trud @ num_ncons @ rat_num @ int_rat @ a1i INTEGERP_0)) CONSP_CONS);
+theorem ONE_ne_0: $ 1 != 0 $ = '(necom ZERO_ne_ONE);
+theorem ORDINALP_ONE: $ holds (E0_ORDINALP 1) $ =
+'(trud @ holds_eq (eqtrd (a1i E0_ORDINALP_def) @ syl IF_f @ num_ncons @ rat_num @ int_rat @ a1i INTEGERP_1) @
+  AND_i (a1i INTEGERP_1) (NOT_holds @ a1i LT_ONE_0));
+theorem OR_il (h: $ G -> holds a $): $ G -> holds (OR a b) $ = '(holds_eq (IF_hd h) h);
+--| `(CONS a (ACL2-COUNT c))` is an ordinal for a nonzero ordinal `a`.
+theorem lex_ordp (h1: $ holds (E0_ORDINALP a) $) (h2: $ a != 0 $):
+  $ holds (E0_ORDINALP (CONS a (ACL2_COUNT c))) $ =
+'(trud @ holds_eq (eqtrd (a1i E0_ORDINALP_def) (IF_hd @ a1i CONSP_CONS)) @
+  AND_i (holds_eq (E0_ORDINALPeqd @ a1i CAR_CONSe) (a1i h1)) @
+  AND_i (NOT_holds @ syl EQUAL_f @ mpbird (neeq1d @ a1i CAR_CONSe) (a1i h2)) @
+  AND_i (holds_eq (E0_ORDINALPeqd @ a1i CDR_CONSe) (a1i ORDINALP_COUNT)) @
+  OR_il @ NOT_holds @ eqtrd (CONSPeqd @ a1i CDR_CONSe) (a1i CONSP_ACL2_COUNT));
+theorem E0_ORD_LT_CONS: $ E0_ORD_LT (CONS a b) (CONS c d) =
+  IF (E0_ORD_LT a c) T (IF (EQUAL a c) (E0_ORD_LT b d) NIL) $ =
+'(trud @ eqtrd (a1i E0_ORD_LT_def) @ eqtrd (IF_hd @ a1i CONSP_CONS) @ eqtrd (IF_hd @ a1i CONSP_CONS) @
+  IFeqd (E0_ORD_LTeqd (a1i CAR_CONSe) (a1i CAR_CONSe)) eqidd @
+  IFeqd (EQUALeqd (a1i CAR_CONSe) (a1i CAR_CONSe)) (E0_ORD_LTeqd (a1i CDR_CONSe) (a1i CDR_CONSe)) eqidd);
+--| The first components decrease.
+theorem lex_lt_car (h: $ G -> holds (E0_ORD_LT a c) $): $ G -> holds (E0_ORD_LT (CONS a b) (CONS c d)) $ =
+'(holds_eq (eqtrd (a1i E0_ORD_LT_CONS) (IF_hd h)) (a1i holds_T));
+--| The first components are the same and the sizes decrease.
+theorem lex_lt_cdr (h: $ G -> holds (LT (ACL2_COUNT b) (ACL2_COUNT d)) $):
+  $ G -> holds (E0_ORD_LT (CONS a (ACL2_COUNT b)) (CONS a (ACL2_COUNT d))) $ =
+'(holds_eq (a1i E0_ORD_LT_CONS) @ casesd
+  (exp @ holds_eq (IF_hd anr) (a1i holds_T))
+  (exp @ holds_eq (eqtrd (IF_nhd anr) @ eqtrd (IF_hd @ holds_eqT @ a1i EQUAL_id) (a1i E0_ORD_LT_COUNT)) (anwl h)));
+--| A measure at a call, by the values of `m` at the call and at `x`.
+theorem ord_lt_m (h1: $ G -> m @ t = a $) (h2: $ G -> m @ x = b $) (h3: $ G -> holds (E0_ORD_LT a b) $):
+  $ G -> holds (E0_ORD_LT (m @ t) (m @ x)) $ = '(holds_eq (E0_ORD_LTeqd h1 h2) h3);

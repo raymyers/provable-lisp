@@ -8,6 +8,9 @@
 
 use crate::elab::{Expr, Param, Program};
 use crate::eval::{value_sexp, Closure, Interp, Value, MAX_DEPTH};
+
+/// The tester's recursion limit.
+const TEST_DEPTH: usize = 2_000;
 use crate::syntax::{CanonError, Result, Sexp, Sym};
 use crate::types::{nat, subst, Ty};
 use num_bigint::BigInt;
@@ -203,19 +206,32 @@ impl<'p> Tester<'p> {
       return Ok(TestResult { ok: true, tested: 0, counterexample: vec![], untestable: Some("no impl of an interface parameter") });
     }
     let mut interp = Interp::quiet(self.prog);
+    // (random values are small: a deeper recursion is most likely a loop)
+    interp.max_depth = TEST_DEPTH;
+    let silent = std::cell::Cell::new(0usize);
     let mut run = |vs: &[Value], tenv: &[(Sym, Closure<'p>)]| -> Result<bool> {
       interp.fuel = opts.budget;
       let env: Vec<(Sym, Value)> = vals.iter().map(|p| p.name.clone()).zip(vs.iter().cloned()).collect();
       match interp.ev(body, &Rc::new(env), &Rc::new(tenv.to_vec())) {
-        Ok(v) => Ok(v.as_bool()),
+        Ok(v) => {
+          silent.set(0);
+          Ok(v.as_bool())
+        }
         // a case that runs out of steps, recurses too deeply, or needs an undefined function says nothing
-        Err(e) if e.code == "E018" || e.code == "E017" => Ok(true),
+        Err(e) if e.code == "E018" || e.code == "E017" => {
+          silent.set(silent.get() + 1);
+          Ok(true)
+        }
         Err(e) => Err(e),
       }
     };
     let _ = MAX_DEPTH;
     let mut tested = 0;
     for i in 0..opts.tests {
+      if silent.get() >= 20 {
+        // (every recent case said nothing: the rest would too)
+        break;
+      }
       let n = (1 + i / 50).min(12);
       let mut tenv = opts.tenv0.clone();
       let pick: Vec<Sym> = impl_sets.iter().map(|s| s[i % s.len()].clone()).collect();

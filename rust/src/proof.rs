@@ -51,6 +51,10 @@ pub struct Session<'a, 'p> {
   thm_of: HashMap<Sym, u32>,
   stack: Vec<Sym>,
   reports: Vec<Sexp>,
+  /// Defs being admitted (their measure lemmas being proved).
+  admitting: Vec<Sym>,
+  /// A def's measure: the lemmas its obligations' defproof cites, and those not proven.
+  measure_uses: HashMap<Sym, (Vec<Sym>, Vec<Sym>)>,
 }
 
 /// What a proof's steps ask for.
@@ -92,10 +96,123 @@ fn err(p: &Prop, code: &'static str, msg: impl Into<String>) -> Fail { Fail::Can
 impl<'a, 'p> Session<'a, 'p> {
   pub fn new(lg: &'a mut Logic<'p>) -> Session<'a, 'p> {
     let prog = lg.prog.clone();
-    Session { pr: Prover::new(lg), prog, results: HashMap::new(), thm_of: HashMap::new(), stack: vec![], reports: vec![] }
+    Session { pr: Prover::new(lg), prog, results: HashMap::new(), thm_of: HashMap::new(), stack: vec![], reports: vec![], admitting: vec![], measure_uses: HashMap::new() }
   }
 
   pub fn take_reports(&mut self) -> Vec<Sexp> { std::mem::take(&mut self.reports) }
+
+  /// The measure items of a def: `f.measure.1` ..
+  fn measure_items(&self, def: &str) -> Vec<Sym> {
+    let n = self.prog.defs.get(def).map_or(1, |d| d.self_calls.max(1));
+    (1..=n).map(|k| format!("{def}.measure.{k}").into()).collect()
+  }
+
+  /// Admit a def and what it calls. A def with its own `:measure` first has
+  /// the lemmas cited in its obligations' defproof proved (they are the rules
+  /// for its obligations). Blocked, on its measure items, when it cannot be
+  /// shown to terminate (or on its lemmas, when they are not proven).
+  fn admit(&mut self, name: &str) -> R<crate::logic::DefInfo> {
+    if let Some(i) = self.pr.lg.defs.get(name) {
+      return Ok(i.clone());
+    }
+    let Some(d) = self.prog.defs.get(name).cloned() else { return Ok(self.pr.admit(name)?) };
+    if self.admitting.iter().any(|n| &**n == name) {
+      return Err(Fail::Kernel(KernelError(format!("{name}: its measure cites a lemma that needs {name} itself"))));
+    }
+    self.admitting.push(name.into());
+    let r = self.admit1(name, &d);
+    self.admitting.pop();
+    r
+  }
+
+  fn admit1(&mut self, name: &str, d: &crate::elab::Def) -> R<crate::logic::DefInfo> {
+    for c in crate::prover::callees(d) {
+      self.admit(&c)?;
+    }
+    if d.measure.is_some() && d.self_calls > 0 && !self.measure_uses.contains_key(name) {
+      let names = self.measure_lemmas(name)?;
+      let mut rules = vec![];
+      let mut waits = vec![];
+      for n in &names {
+        match self.prove_prop(n)? {
+          Status::Proven { .. } => {
+            let thm = self.thm_of[n];
+            match rule_of(&self.pr.lg.env, thm, n) {
+              Some(r) => rules.push(r),
+              None => return Err(Fail::Canon(CanonError::new(&*self.measure_items(name)[0], "E020", format!("(use {n}): {n} cannot be a rule (its left side does not mention every variable)")))),
+            }
+          }
+          _ => waits.push(n.clone()),
+        }
+      }
+      self.measure_uses.insert(name.into(), (names, waits.clone()));
+      if !waits.is_empty() {
+        self.pr.unadmitted.insert(name.into(), format!("{name}: its measure waits on {}", waits.iter().map(|w| w.to_string()).collect::<Vec<_>>().join(" ")));
+        return Err(Fail::Blocked(self.measure_items(name)));
+      }
+      self.pr.measure_rules.insert(name.into(), rules);
+    }
+    match self.pr.admit(name) {
+      Ok(i) => Ok(i),
+      Err(_) if self.pr.unadmitted.contains_key(name) => Err(Fail::Blocked(self.measure_items(name))),
+      Err(e) => Err(Fail::Kernel(e)),
+    }
+  }
+
+  /// The lemmas cited by the defproof of one of a def's measure items.
+  fn measure_lemmas(&self, def: &str) -> R<Vec<Sym>> {
+    let items = self.measure_items(def);
+    let mut names = vec![];
+    for it in &items {
+      let Some(pf) = self.prog.proofs.get(it) else { continue };
+      for st in &pf.steps {
+        if st.is_sym("auto") {
+          continue;
+        }
+        let l = st.as_list().filter(|l| l.first().is_some_and(|h| h.is_sym("use") || h.is_sym("auto")) && l[1..].iter().all(|x| x.as_sym().is_some()));
+        let Some(l) = l else {
+          return Err(Fail::Canon(CanonError::new(&**it, "E020", format!("a measure obligation's proof takes (use lemma ...) with lemma names only, got {}", show(st)))));
+        };
+        for x in &l[1..] {
+          let n = x.as_sym().unwrap();
+          if !self.prog.props.contains_key(n) {
+            return Err(Fail::Canon(CanonError::new(&**it, "E020", format!("(use {n}): {n} is not a property"))));
+          }
+          if !names.iter().any(|m: &Sym| &**m == n) {
+            names.push(n.into());
+          }
+        }
+      }
+    }
+    Ok(names)
+  }
+
+  /// The status of a def's measure items: proven when it is admitted (listed
+  /// only for a def with its own `:measure`), blocked on unproven lemmas,
+  /// open when it cannot be shown to terminate.
+  pub fn prove_measure(&mut self, def: &str) -> Result<Option<Status>, CanonError> {
+    let has = self.prog.defs.get(def).is_some_and(|d| d.measure.is_some());
+    let r = self.admit(def);
+    match r {
+      Ok(_) if has => {
+        let uses = self.measure_uses.get(def).map(|u| u.0.clone()).unwrap_or_default();
+        Ok(Some(Status::Proven { uses }))
+      }
+      Ok(_) => Ok(None),
+      Err(Fail::Canon(e)) => Err(e),
+      Err(_) => {
+        if let Some((_, w)) = self.measure_uses.get(def) {
+          if !w.is_empty() {
+            return Ok(Some(Status::Blocked { waits_on: w.clone() }));
+          }
+        }
+        if self.pr.unadmitted.contains_key(def) || has {
+          return Ok(Some(Status::Open { code: "E030" }));
+        }
+        Ok(None)
+      }
+    }
+  }
 
   /// Prove property `name` with its proof (or report why not). Errors in the
   /// proof's text are CanonErrors.
@@ -151,7 +268,7 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     });
     for c in calls {
-      self.pr.admit(&c)?;
+      self.admit(&c)?;
     }
     let obj = self.pr.lg.obj();
     let vinfo: Vec<VarInfo> = prop.params.iter().map(|q| VarInfo { name: format!("v_{}", mangle(&q.name)), sort: obj, bound: false }).collect();
@@ -200,8 +317,8 @@ impl<'a, 'p> Session<'a, 'p> {
     self.pr.budget = 200_000;
     let r = match &h.induct {
       Some(arg) => {
-        let (v, f, args, k) = self.induction(cx, plan, arg.as_ref(), goal)?;
-        match self.pr.induct(cx, goal, v, f, &args, k)? {
+        let (_, f, args, _) = self.induction(cx, plan, arg.as_ref(), goal)?;
+        match self.pr.induct_def(cx, goal, f, &args)? {
           Ok(p) => Ok(p),
           Err(stuck) => Err(stuck),
         }
@@ -372,7 +489,7 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     });
     for c in calls {
-      self.pr.admit(&c)?;
+      self.admit(&c)?;
     }
     self.pr.refresh_defs();
     let mut sc: Vec<(Sym, E)> = plan.vars.iter().map(|(n, v, _)| (n.clone(), *v)).collect();
@@ -496,7 +613,7 @@ impl<'a, 'p> Session<'a, 'p> {
   // induction
 
   /// The first call in the property's conclusion of a recursive def, whose measured argument is a variable.
-  fn default_call(&mut self, plan: &Plan) -> R<Option<(Expr, usize)>> {
+  fn default_call(&mut self, plan: &Plan) -> R<Option<(Expr, Option<usize>)>> {
     let body = match &plan.prop.body.k {
       ExprK::Prim { op: Prim::Implies, args, .. } => &args[1],
       _ => &plan.prop.body,
@@ -512,11 +629,21 @@ impl<'a, 'p> Session<'a, 'p> {
       if d.self_calls == 0 {
         continue;
       }
-      let info = self.pr.admit(&n)?;
+      let info = self.admit(&n)?;
+      if self.pr.lg.lex.contains_key(&info.term) {
+        // (a lexicographic order: on all the arguments, distinct variables)
+        if let ExprK::Call { args, .. } = &x.k {
+          let vs: Vec<&Sym> = args.iter().filter_map(|a| if let ExprK::Var(v) = &a.k { Some(v) } else { None }).collect();
+          if vs.len() == args.len() && vs.iter().enumerate().all(|(i, v)| !vs[..i].contains(v)) {
+            return Ok(Some((x, None)));
+          }
+        }
+        continue;
+      }
       let Some(&k) = self.pr.lg.measured.get(&info.term) else { continue };
       if let ExprK::Call { args, .. } = &x.k {
         if matches!(args.get(k).map(|a| &a.k), Some(ExprK::Var(_))) {
-          return Ok(Some((x, k)));
+          return Ok(Some((x, Some(k))));
         }
       }
     }
@@ -524,7 +651,7 @@ impl<'a, 'p> Session<'a, 'p> {
   }
 
   fn default_var(&mut self, plan: &Plan) -> R<Option<(E, Ty)>> {
-    let Some((x, k)) = self.default_call(plan)? else { return Ok(None) };
+    let Some((x, Some(k))) = self.default_call(plan)? else { return Ok(None) };
     let ExprK::Call { args, .. } = &x.k else { return Ok(None) };
     let ExprK::Var(n) = &args[k].k else { return Ok(None) };
     Ok(plan.vars.iter().find(|(m, _, _)| m == n).map(|(_, v, t)| (*v, t.clone())))
@@ -547,7 +674,7 @@ impl<'a, 'p> Session<'a, 'p> {
       }
       Some(a) => {
         let (t, _) = self.canon_term(cx, plan, a, &At::default())?;
-        if !matches!(cx.node(t), Node::App(f, _) if self.pr.lg.measured.contains_key(f)) {
+        if !matches!(cx.node(t), Node::App(f, _) if self.pr.lg.measured.contains_key(f) || self.pr.lg.lex.contains_key(f)) {
           return Err(err(&plan.prop, "E020", format!("(induct {}): expected a call of a recursive def", show(a))));
         }
         t
@@ -560,6 +687,9 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     };
     let Node::App(f, args) = cx.node(call).clone() else { unreachable!() };
+    if self.pr.lg.lex.contains_key(&f) {
+      return Ok((args[0], f, args.to_vec(), 0));
+    }
     let Some(&k) = self.pr.lg.measured.get(&f) else {
       let what = arg.map_or("(induct)".to_string(), |a| format!("(induct {})", show(a)));
       return Err(err(&plan.prop, "E020", format!("{what}: no recursion to follow")));

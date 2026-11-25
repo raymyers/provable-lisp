@@ -58,6 +58,8 @@ pub struct Interp<'p> {
   pub prog: &'p Program,
   pub fuel: u64,
   depth: usize,
+  /// The deepest recursion allowed (the tester's is lower than [`MAX_DEPTH`]).
+  pub max_depth: usize,
   pub out: RefCell<Box<dyn FnMut(&str) + 'p>>,
   /// Replacement bodies for defs (the audit's mutants and random functions).
   pub overrides: Vec<(Sym, Override<'p>)>,
@@ -71,7 +73,7 @@ pub enum Override<'p> {
 
 impl<'p> Interp<'p> {
   pub fn new(prog: &'p Program) -> Interp<'p> {
-    Interp { prog, fuel: 100_000_000, depth: 0, out: RefCell::new(Box::new(|s| print!("{s}"))), overrides: vec![] }
+    Interp { prog, fuel: 100_000_000, depth: 0, max_depth: MAX_DEPTH, out: RefCell::new(Box::new(|s| print!("{s}"))), overrides: vec![] }
   }
   pub fn quiet(prog: &'p Program) -> Interp<'p> {
     let mut i = Interp::new(prog);
@@ -101,7 +103,7 @@ impl<'p> Interp<'p> {
       }
     }
     self.depth += 1;
-    if self.depth > MAX_DEPTH {
+    if self.depth > self.max_depth {
       self.depth -= 1;
       return Err(CanonError::new("eval", "E018", "evaluation recursed too deeply"));
     }

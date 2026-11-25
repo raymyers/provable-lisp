@@ -66,6 +66,8 @@ pub struct Logic<'p> {
   pub defs: HashMap<Sym, DefInfo>,
   /// The measured argument of each recursive def (by MM0 term).
   pub measured: HashMap<u32, usize>,
+  /// The order of each recursive def admitted by a lexicographic measure (by MM0 term).
+  pub lex: HashMap<u32, Vec<usize>>,
   /// Type predicates by type key (None: every value has the type, or none can be built).
   preds: HashMap<String, Option<u32>>,
   /// The types whose predicates are being built.
@@ -91,15 +93,25 @@ pub enum Measure {
   /// (`nfix`) in the body: the theorems `thms` (statements from
   /// [`Logic::measure_obligations`]) prove it.
   Nat { k: usize, thms: Vec<u32> },
+  /// The arguments' sizes in this order, compared lexicographically: the
+  /// ordinal `(CONS (CONS .. (CONS 1 c1) ..) cn)`; at every call some argument
+  /// shrinks (a CAR/CDR chain under a test) and those before it are the same.
+  Lex(Vec<usize>),
+  /// The def's own `:measure e`: `ACL2_COUNT (nfix e)` decreases at every
+  /// call, every parameter fixed by its type in the body (`(IF (p v) v d)`),
+  /// the theorems `thms` proving it.
+  Expr { def: Sym, thms: Vec<u32> },
 }
 
 impl Measure {
   fn k(&self) -> usize {
     match self {
       Measure::Count(k) | Measure::Nat { k, .. } => *k,
+      Measure::Lex(o) => o[0],
+      Measure::Expr { .. } => 0,
     }
   }
-  fn fixed(&self) -> bool { matches!(self, Measure::Nat { .. }) }
+  fn fixed(&self) -> bool { matches!(self, Measure::Nat { .. } | Measure::Expr { .. }) }
 }
 
 /// How a recursive call is written while the def is being built.
@@ -118,7 +130,7 @@ fn lookup(sc: &Scope, n: &str) -> Option<E> { sc.iter().rev().find(|(m, _)| &**m
 
 impl<'p> Logic<'p> {
   pub fn new(prog: &'p Program) -> KResult<Logic<'p>> {
-    Ok(Logic { prog, env: Env::base()?, tags: HashMap::new(), defs: HashMap::new(), measured: HashMap::new(), self_call: None, preds: HashMap::new(), building: vec![] })
+    Ok(Logic { prog, env: Env::base()?, tags: HashMap::new(), defs: HashMap::new(), measured: HashMap::new(), lex: HashMap::new(), self_call: None, preds: HashMap::new(), building: vec![] })
   }
 
   pub fn obj(&self) -> u8 { self.env.sort_id("obj") }
@@ -690,15 +702,35 @@ impl<'p> Logic<'p> {
     let fun = self.env.sort_id("fun");
     let fn_name = format!("{mname}_fn");
     let mut last_err = None;
-    for k in 0..n {
+    let mut measures: Vec<Measure> = (0..n).map(Measure::Count).collect();
+    // no single argument shrinks: an order of two or three arguments' sizes
+    for a in 0..n {
+      for b in 0..n {
+        if a != b {
+          measures.push(Measure::Lex(vec![a, b]));
+        }
+      }
+    }
+    for a in 0..n {
+      for b in 0..n {
+        for c in 0..n {
+          if a != b && b != c && a != c {
+            measures.push(Measure::Lex(vec![a, b, c]));
+          }
+        }
+      }
+    }
+    for meas in measures.iter().take(n + 30) {
       let snap = self.env.snapshot();
       let tags = self.tags.clone();
-      match self.try_admit_rec(key, mname, &fn_name, params, &Measure::Count(k), &[], n, obj, fun, body) {
+      match self.try_admit_rec(key, mname, &fn_name, params, meas, &[], n, obj, fun, body) {
         Ok(info) => return Ok(info),
         Err(e) => {
           self.env.restore(snap);
           self.tags = tags;
-          last_err = Some(e);
+          if last_err.is_none() || matches!(meas, Measure::Count(_)) {
+            last_err = Some(e);
+          }
         }
       }
     }
@@ -745,9 +777,7 @@ impl<'p> Logic<'p> {
     let body_g = self.build_body(&mut c0, body, &sc);
     self.self_call = None;
     let body_g = body_g?;
-    let pv = self.proj(&mut c0, v, k, n)?;
-    let pv = self.measured_arg(&mut c0, meas, pv)?;
-    let mv = c0.app_n(&self.env, "ACL2_COUNT", &[pv])?;
+    let mv = self.meas_body(&mut c0, meas, v, n)?;
     let m0 = c0.app_n(&self.env, "lam", &[v, mv])?;
     let wf0 = c0.app_n(&self.env, "wfrec", &[g, x, m0, body_g])?;
     // check the guards before adding anything (try the next argument otherwise)
@@ -761,6 +791,17 @@ impl<'p> Logic<'p> {
           return kerr(format!("{name}: argument {} does not shrink in every recursive call", k + 1));
         }
         let _ = govs;
+      }
+    }
+    if let Measure::Lex(o) = meas {
+      let mut calls = vec![];
+      collect_calls(&self.env, &c0, body_g, g, &mut vec![], &mut calls);
+      let xs: Vec<E> = (0..n).map(|i| self.proj(&mut c0, x, i, n)).collect::<KResult<_>>()?;
+      for (tup, _) in &calls {
+        let cs: Vec<E> = (0..n).map(|i| self.call_arg(&mut c0, *tup, i, n)).collect::<KResult<_>>()?;
+        if lex_level(&self.env, &c0, o, &cs, &xs).is_none() {
+          return kerr(format!("{name}: the order {o:?} does not decrease in every recursive call"));
+        }
       }
     }
     let fn_id = self.env.add_def(fn_name, &mut c0, wf0, false)?;
@@ -807,7 +848,15 @@ impl<'p> Logic<'p> {
     let target = crate::proofs::eq(&self.env, &mut c3, fx, user)?;
     let fdef = self.env.conv(&mut c3, target, eq2);
     self.env.add_thm(&format!("{mname}_def"), &mut c3, fdef, false)?;
-    self.measured.insert(f_id, k);
+    match meas {
+      Measure::Lex(o) => {
+        self.lex.insert(f_id, o.clone());
+      }
+      Measure::Expr { .. } => {}
+      _ => {
+        self.measured.insert(f_id, k);
+      }
+    }
     Ok(DefInfo { term: f_id, recursive: true })
   }
 
@@ -842,9 +891,7 @@ impl<'p> Logic<'p> {
       let e = self.fix_param(&mut c2, meas, nats, i, e)?;
       pv.push((p.clone(), e));
     }
-    let pvk = self.proj(&mut c2, vd, k, n)?;
-    let pvk = self.measured_arg(&mut c2, meas, pvk)?;
-    let m_body = c2.app_n(&self.env, "ACL2_COUNT", &[pvk])?;
+    let m_body = self.meas_body(&mut c2, meas, vd, n)?;
     let m = c2.app_n(&self.env, "lam", &[vd, m_body])?;
     self.self_call = Some((name.into(), SelfCall::App(gd)));
     let b = self.build_body(&mut c2, body, &pv);
@@ -864,9 +911,9 @@ impl<'p> Logic<'p> {
       lg.env.use_thm(cx, "lam_betai", &[s], &[], None)
     };
     let pxk = self.proj(&mut c2, xx, k, n)?;
-    let mxk = self.measured_arg(&mut c2, meas, pxk)?;
-    let ord_mx = self.env.use_thm(&mut c2, "ORDINALP_COUNT", &[], &[("a", mxk)], None)?;
     let bx = beta(self, &mut c2, xx)?;
+    let mx_body = rhs_of_eq(&self.env, &c2, c2.concl(bx))?;
+    let ord_mx = self.ordinal_pf(&mut c2, mx_body)?;
     let e1 = self.env.use_mp(&mut c2, "E0_ORDINALPeq", &[bx])?;
     let e2 = self.env.use_mp(&mut c2, "holdseq", &[e1])?;
     let ordx = self.env.use_thm(&mut c2, "mpbir", &[e2, ord_mx], &[], None)?;
@@ -906,8 +953,25 @@ impl<'p> Logic<'p> {
     if t == env_app && args[0] == st.gd {
       // a recursive call g @ tup
       let tup = args[1];
-      if let Measure::Nat { thms, .. } = &st.meas {
+      if let Measure::Nat { thms, .. } | Measure::Expr { thms, .. } = &st.meas {
         return self.measured_call(cx, c, st, tup, thms);
+      }
+      if let Measure::Lex(o) = &st.meas {
+        let n = st.n;
+        let cs: Vec<E> = (0..n).map(|i| self.call_arg(cx, tup, i, n)).collect::<KResult<_>>()?;
+        let xs: Vec<E> = (0..n).map(|i| self.proj(cx, st.xx, i, n)).collect::<KResult<_>>()?;
+        let Some(lt) = self.lex_lt(cx, c, o, &cs, &xs)? else { return kerr("the recursive call is not under a test that its argument is a cons") };
+        let (_, s) = pf::subst_eq(&self.env, cx, st.vd, tup, st.m_body)?;
+        let bt = self.env.use_thm(cx, "lam_betai", &[s], &[], None)?;
+        let bt_rhs = rhs_of_eq(&self.env, cx, cx.concl(bt))?;
+        let bt = pf::a1i(&self.env, cx, bt, c.g)?;
+        let h1 = match pf::proj_simp(&self.env, cx, c.g, bt_rhs)? {
+          Some((_, sp)) => pf::eqtrd(&self.env, cx, Some(bt), Some(sp))?.unwrap(),
+          None => bt,
+        };
+        let h2 = pf::a1i(&self.env, cx, st.beta_x, c.g)?;
+        let ord = self.env.use_thm(cx, "ord_lt_m", &[h1, h2, lt], &[], None)?;
+        return self.rec_call(cx, c, st, tup, ord);
       }
       let arg = self.call_arg(cx, tup, st.k, st.n)?;
       let Some(chain) = accessor_chain(&self.env, cx, arg, st.pxk) else { return kerr("internal: recursive call argument does not shrink") };
@@ -936,13 +1000,7 @@ impl<'p> Logic<'p> {
       };
       let h2 = pf::a1i(&self.env, cx, st.beta_x, c.g)?;
       let ord = self.env.use_thm(cx, "ord_lt_count", &[h1, h2, lt], &[], None)?;
-      let hp = c.find(st.h).ok_or_else(|| KernelError("internal: H not in context".into()))?;
-      let ri = self.env.use_thm(cx, "rec_inst", &[], &[("y", st.yd), ("g", st.gd), ("R", st.r), ("m", st.m), ("x", st.xx), ("t", tup)], None)?;
-      let inst = self.env.use_thm(cx, "rsyl", &[hp, ri], &[], None)?;
-      let rt = cx.app_n(&self.env, "app", &[st.r, tup])?;
-      let nil = cx.app_n(&self.env, "NIL", &[])?;
-      let ifh = self.env.use_thm(cx, "IF_hd", &[ord], &[("b", rt), ("c", nil)], None)?;
-      return Ok(Some(pf::eqtrd(&self.env, cx, Some(inst), Some(ifh))?.unwrap()));
+      return self.rec_call(cx, c, st, tup, ord);
     }
     if t == env_if && !pf::contains(cx, args[0], st.gd) {
       let ht = pf::holds(&self.env, cx, args[0])?;
@@ -973,13 +1031,159 @@ impl<'p> Logic<'p> {
     Ok(Some(self.env.use_thm(cx, &lemma, &hyps, &[], None)?))
   }
 
+  /// `G -> g @ t = R @ t` for a recursive call `g @ t`, given its measure decreases.
+  fn rec_call(&mut self, cx: &mut Ctx, c: &crate::proofs::Context, st: &RecState, tup: E, ord: P) -> KResult<Option<P>> {
+    use crate::proofs as pf;
+    let hp = c.find(st.h).ok_or_else(|| KernelError("internal: H not in context".into()))?;
+    let ri = self.env.use_thm(cx, "rec_inst", &[], &[("y", st.yd), ("g", st.gd), ("R", st.r), ("m", st.m), ("x", st.xx), ("t", tup)], None)?;
+    let inst = self.env.use_thm(cx, "rsyl", &[hp, ri], &[], None)?;
+    let rt = cx.app_n(&self.env, "app", &[st.r, tup])?;
+    let nil = cx.app_n(&self.env, "NIL", &[])?;
+    let ifh = self.env.use_thm(cx, "IF_hd", &[ord], &[("b", rt), ("c", nil)], None)?;
+    Ok(Some(pf::eqtrd(&self.env, cx, Some(inst), Some(ifh))?.unwrap()))
+  }
+
+  /// The measure of a def at the argument tuple `v`.
+  fn meas_body(&mut self, cx: &mut Ctx, meas: &Measure, v: E, n: usize) -> KResult<E> {
+    match meas {
+      Measure::Lex(o) => {
+        let cs: Vec<E> = (0..n).map(|i| self.proj(cx, v, i, n)).collect::<KResult<_>>()?;
+        self.lex_term(cx, o, &cs)
+      }
+      Measure::Expr { def, .. } => {
+        let d: &'p Def = &self.prog.defs[def];
+        let Some(me) = &d.measure else { return kerr(format!("{def} has no :measure")) };
+        let mut sc: Scope = vec![];
+        for (i, p) in d.params.iter().enumerate() {
+          let e = self.proj(cx, v, i, n)?;
+          let e = self.fix_param(cx, meas, &[], i, e)?;
+          sc.push((p.name.clone(), e));
+        }
+        let e = self.term(cx, me, &sc, &[])?;
+        let e = self.nfix(cx, e)?;
+        cx.app_n(&self.env, "ACL2_COUNT", &[e])
+      }
+      _ => {
+        let pv = self.proj(cx, v, meas.k(), n)?;
+        let pv = self.measured_arg(cx, meas, pv)?;
+        cx.app_n(&self.env, "ACL2_COUNT", &[pv])
+      }
+    }
+  }
+
+  /// The lexicographic measure of the arguments `cs` in the order `o`:
+  /// `(CONS (CONS .. (CONS 1 (ACL2_COUNT c_o1)) ..) (ACL2_COUNT c_on))`.
+  pub fn lex_term(&self, cx: &mut Ctx, o: &[usize], cs: &[E]) -> KResult<E> {
+    let mut e = cx.app_n(&self.env, "ONE", &[])?;
+    for &i in o {
+      let ci = cx.app_n(&self.env, "ACL2_COUNT", &[cs[i]])?;
+      e = cx.app_n(&self.env, "CONS", &[e, ci])?;
+    }
+    Ok(e)
+  }
+
+  /// `holds (E0_ORDINALP e)` for a measure: an ACL2_COUNT, or a lexicographic one.
+  pub fn ordinal_pf(&self, cx: &mut Ctx, e: E) -> KResult<P> {
+    let env = &self.env;
+    let Node::App(t, xs) = cx.node(e).clone() else { return kerr("internal: not a measure") };
+    if t == env.term_id("ACL2_COUNT") {
+      return env.use_thm(cx, "ORDINALP_COUNT", &[], &[("a", xs[0])], None);
+    }
+    if t != env.term_id("CONS") {
+      return kerr("internal: not a measure");
+    }
+    let Node::App(tc, cc) = cx.node(xs[1]).clone() else { return kerr("internal: not a measure") };
+    if tc != env.term_id("ACL2_COUNT") {
+      return kerr("internal: not a measure");
+    }
+    let (h1, h2) = match cx.node(xs[0]).clone() {
+      Node::App(t1, _) if t1 == env.term_id("ONE") => (env.use_thm(cx, "ORDINALP_ONE", &[], &[], None)?, env.use_thm(cx, "ONE_ne_0", &[], &[], None)?),
+      Node::App(t1, ys) if t1 == env.term_id("CONS") => (self.ordinal_pf(cx, xs[0])?, env.use_thm(cx, "CONS_ne_0", &[], &[("a", ys[0]), ("b", ys[1])], None)?),
+      _ => return kerr("internal: not a measure"),
+    };
+    env.use_thm(cx, "lex_ordp", &[h1, h2], &[("c", cc[0])], None)
+  }
+
+  /// `G -> holds (LT (ACL2_COUNT a) (ACL2_COUNT base))` for a CAR/CDR chain `a`
+  /// of `base`, under the fact that `base` is a cons.
+  pub fn chain_lt(&self, cx: &mut Ctx, c: &crate::proofs::Context, a: E, base: E) -> KResult<Option<P>> {
+    let env = &self.env;
+    let Some(chain) = accessor_chain(env, cx, a, base) else { return Ok(None) };
+    let consp = cx.app_n(env, "CONSP", &[base])?;
+    let Some(gpf) = c.holds_fact(env, cx, consp)? else { return Ok(None) };
+    let (first, rest) = chain.split_first().unwrap();
+    let mut lt = env.use_thm(cx, if *first == "CAR" { "lt_CAR" } else { "lt_CDR" }, &[gpf], &[], None)?;
+    for r in rest {
+      lt = env.use_thm(cx, if *r == "CAR" { "lt_CAR_trans" } else { "lt_CDR_trans" }, &[lt], &[], None)?;
+    }
+    Ok(Some(lt))
+  }
+
+  /// `G -> holds (E0_ORD_LT M(cs) M(xs))` for the lexicographic measure M in
+  /// the order `o`: the arguments before some position are the same, and the
+  /// one there shrinks.
+  pub fn lex_lt(&self, cx: &mut Ctx, c: &crate::proofs::Context, o: &[usize], cs: &[E], xs: &[E]) -> KResult<Option<P>> {
+    let env = &self.env;
+    let Some(lvl) = lex_level(env, cx, o, cs, xs) else { return Ok(None) };
+    let Some(lt) = self.chain_lt(cx, c, cs[o[lvl]], xs[o[lvl]])? else { return Ok(None) };
+    let a = self.lex_term(cx, &o[..lvl], xs)?;
+    let ca = cx.app_n(env, "ACL2_COUNT", &[cs[o[lvl]]])?;
+    let _ = ca;
+    let mut p = env.use_thm(cx, "lex_lt_cdr", &[lt], &[("a", a)], None)?;
+    for &j in &o[lvl + 1..] {
+      let b = cx.app_n(env, "ACL2_COUNT", &[cs[j]])?;
+      let d = cx.app_n(env, "ACL2_COUNT", &[xs[j]])?;
+      p = env.use_thm(cx, "lex_lt_car", &[p], &[("b", b), ("d", d)], None)?;
+    }
+    Ok(Some(p))
+  }
+
   /// A parameter's value inside a def admitted by a Nat measure: `nfix v` for a
   /// Nat (so that the measure obligations hold for all values), else v.
   fn fix_param(&mut self, cx: &mut Ctx, meas: &Measure, nats: &[bool], i: usize, e: E) -> KResult<E> {
+    if let Measure::Expr { def, .. } = meas {
+      let ty = self.prog.defs[def].params[i].ty.clone();
+      let Some(h) = self.type_hyp(cx, &ty, e)? else { return Ok(e) };
+      let Some(d) = self.inhabitant(cx, &ty, &mut vec![])? else { return Ok(e) };
+      return cx.app_n(&self.env, "IF", &[h, e, d]);
+    }
     if !meas.fixed() || !nats.get(i).copied().unwrap_or(false) {
       return Ok(e);
     }
     self.nfix(cx, e)
+  }
+
+  /// A value of type `t`: the first constructor buildable without the type itself.
+  pub fn inhabitant(&mut self, cx: &mut Ctx, t: &Ty, seen: &mut Vec<String>) -> KResult<Option<E>> {
+    let Ty::Con(n, targs) = t else { return Ok(None) };
+    match &**n {
+      "Nat" | "Int" => return Ok(Some(cx.app_n(&self.env, "ZERO", &[])?)),
+      "Bool" => return Ok(Some(self.bool(cx, false)?)),
+      _ => {}
+    }
+    let key = Logic::type_key(t);
+    let Some(d) = self.prog.types.get(n).cloned() else { return Ok(None) };
+    if d.opaque || seen.contains(&key) {
+      return Ok(None);
+    }
+    let m: HashMap<Sym, Ty> = d.params.iter().cloned().zip(targs.iter().cloned()).collect();
+    seen.push(key);
+    for c in &d.ctors {
+      let ctor = self.prog.ctors[c].clone();
+      let mut args = vec![];
+      for f in &ctor.fields {
+        match self.inhabitant(cx, &crate::types::subst(&f.ty, &m), seen)? {
+          Some(a) => args.push(a),
+          None => break,
+        }
+      }
+      if args.len() == ctor.fields.len() {
+        seen.pop();
+        return Ok(Some(self.ctor_term(cx, c, &args)?));
+      }
+    }
+    seen.pop();
+    Ok(None)
   }
 
   /// `(IF (AND (INTEGERP e) (NOT (LT e 0))) e 0)`.
@@ -1002,7 +1206,7 @@ impl<'p> Logic<'p> {
   /// argument k: in a context over the argument tuple `x`, one statement per
   /// recursive call, `(IMPLIES g1 .. (LT (ACL2_COUNT (nfix a_k)) (ACL2_COUNT (nfix x_k))))`
   /// with the call's governing tests g_i.
-  pub fn measure_obligations(&mut self, name: &str, k: usize) -> KResult<(Ctx, Vec<E>)> {
+  pub fn measure_obligations(&mut self, name: &str, meas: &Measure) -> KResult<(Ctx, Vec<E>)> {
     let d: &'p Def = &self.prog.defs[name];
     let body = d.body.as_ref().unwrap();
     let params: Vec<Sym> = d.params.iter().map(|p| p.name.clone()).collect();
@@ -1010,14 +1214,13 @@ impl<'p> Logic<'p> {
     let n = params.len();
     let obj = self.obj();
     let fun = self.env.sort_id("fun");
-    let meas = Measure::Nat { k, thms: vec![] };
     let mut cx = Ctx::new(&self.env, vec![VarInfo { name: "x".into(), sort: obj, bound: false }]);
     let x = cx.var(0);
     let g = cx.dummy(fun);
     let mut sc: Scope = vec![];
     for (i, p) in params.iter().enumerate() {
       let e = self.proj(&mut cx, x, i, n)?;
-      let e = self.fix_param(&mut cx, &meas, &nats, i, e)?;
+      let e = self.fix_param(&mut cx, meas, &nats, i, e)?;
       sc.push((p.clone(), e));
     }
     self.self_call = Some((name.into(), SelfCall::App(g)));
@@ -1026,15 +1229,11 @@ impl<'p> Logic<'p> {
     let b = b?;
     let mut calls = vec![];
     collect_calls(&self.env, &cx, b, g, &mut vec![], &mut calls);
-    let pxk = self.proj(&mut cx, x, k, n)?;
-    let bx = self.nfix(&mut cx, pxk)?;
-    let bx = cx.app_n(&self.env, "ACL2_COUNT", &[bx])?;
+    let bx = self.meas_body(&mut cx, meas, x, n)?;
     let tru = cx.app_n(&self.env, "tru", &[])?;
     let mut out = vec![];
     for (tup, govs) in calls {
-      let pt = self.proj(&mut cx, tup, k, n)?;
-      let at = self.nfix(&mut cx, pt)?;
-      let at = cx.app_n(&self.env, "ACL2_COUNT", &[at])?;
+      let at = self.meas_body(&mut cx, meas, tup, n)?;
       let at = match crate::proofs::proj_simp(&self.env, &mut cx, tru, at)? {
         Some((to, _)) => to,
         None => at,
@@ -1052,9 +1251,9 @@ impl<'p> Logic<'p> {
     Ok((cx, out))
   }
 
-  /// Admit `name` (recursive, Nat parameters fixed) with the Nat measure on
-  /// argument k, its obligations proved by `thms`.
-  pub fn admit_measured(&mut self, name: &str, k: usize, thms: Vec<u32>) -> KResult<DefInfo> {
+  /// Admit `name` (recursive, parameters fixed) with a Nat or explicit
+  /// measure, its obligations proved by the measure's theorems.
+  pub fn admit_measured(&mut self, name: &str, meas: Measure) -> KResult<DefInfo> {
     let d: &'p Def = &self.prog.defs[name];
     let body = d.body.as_ref().unwrap();
     let params: Vec<Sym> = d.params.iter().map(|p| p.name.clone()).collect();
@@ -1063,7 +1262,7 @@ impl<'p> Logic<'p> {
     let fn_name = format!("{mname}_fn");
     let obj = self.obj();
     let fun = self.env.sort_id("fun");
-    let info = self.try_admit_rec(name, &mname, &fn_name, &params, &Measure::Nat { k, thms }, &nats, params.len(), obj, fun, &Body::Canon(body))?;
+    let info = self.try_admit_rec(name, &mname, &fn_name, &params, &meas, &nats, params.len(), obj, fun, &Body::Canon(body))?;
     self.defs.insert(name.into(), info.clone());
     Ok(info)
   }
@@ -1215,6 +1414,18 @@ fn collect_calls(env: &Env, cx: &Ctx, e: E, g: E, govs: &mut Vec<(E, bool)>, out
   for &a in args.iter() {
     collect_calls(env, cx, a, g, govs, out);
   }
+}
+
+/// The position in the order `o` at which the call's arguments `cs` first
+/// differ from the parameters `xs`, if the one there is a CAR/CDR chain of its parameter.
+fn lex_level(env: &Env, cx: &Ctx, o: &[usize], cs: &[E], xs: &[E]) -> Option<usize> {
+  for (lvl, &i) in o.iter().enumerate() {
+    if cs[i] == xs[i] {
+      continue;
+    }
+    return accessor_chain(env, cx, cs[i], xs[i]).map(|_| lvl);
+  }
+  None
 }
 
 /// The CAR/CDR names taking `base` to `e`, innermost first; None if `e` is not such a chain (or is `base`).
