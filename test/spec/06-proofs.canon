@@ -513,3 +513,23 @@
     ((cons _ ft) (match xs (nil nil) ((cons h t) (cons h (enc ft (dp h t))))))))
 (defprop q1 ((f (List Nat)) (xs (List Nat))) (<= (ln (enc f xs)) (ln f)))
 (defproof q1 (induct (enc f xs) (case (cons _ ft) (cases xs (case (cons h t) (use (ih ft (dp h t))))))))
+
+;;;; case ih-under-order-on-several-arguments
+;; feature: proofs
+;; merge's order is over both arguments; its induction hypotheses are at its
+;; own calls, used by auto, so ih is not cited. A have still works there.
+;; $ canon check main.canon
+;; expect: (error q :code E022 _)
+;; contains: its induction hypotheses are at its own recursive calls
+;; expect: (proven hv)
+(defun merge ((xs (List Nat)) (ys (List Nat))) (List Nat)
+  (match xs
+    (nil ys)
+    ((cons a s)
+      (match ys
+        (nil xs)
+        ((cons b t) (if (<= a b) (cons a (merge s ys)) (cons b (merge xs t))))))))
+(defprop q ((xs (List Nat)) (ys (List Nat))) (>= (len (merge xs ys)) 0))
+(defproof q (induct (merge xs ys) (case (cons c s) (use (ih s ys)))))
+(defprop hv ((xs (List Nat)) (ys (List Nat))) (>= (len (merge xs ys)) 0))
+(defproof hv (induct (merge xs ys) (case (cons c s) (have (>= (len s) 0)))))

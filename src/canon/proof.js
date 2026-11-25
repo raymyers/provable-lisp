@@ -212,6 +212,7 @@ export class ProofPlan {
   ih(args, hints, ctx) {
     // ih at smaller arguments: the prover's induction provides it (generalizing
     // other arguments); check that the induction variable's position shrinks
+    if (hints.pair) throw new CanonError(this.prop.name, 'E022', `(ih ...): the def followed has an order over several arguments, so its induction hypotheses are at its own recursive calls, which auto uses by itself. Cite lemmas with (use ...) instead`);
     if (hints.inHave) throw new CanonError(this.prop.name, 'E022', `(ih ...) cannot be cited inside a have: a have is proved on its own, without the induction hypothesis. Cite (use (ih ...)) in the case's own steps instead, or state the fact as a lemma`);
     if (!hints.induct) throw new CanonError(this.prop.name, 'E022', '(ih ...) is only available inside (induct ...)');
     const vals = this.prop.params.filter((q) => q.type.k !== 'fn' && q.type.k !== 'iface');
@@ -404,7 +405,11 @@ export class ProofPlan {
         return Array.isArray(x) ? (x[0] === 'quote' ? x : x.map(sub)) : x;
       };
       const aux = `${thm}$pair`;
-      const h1 = { ...hints, pair: null, inductTermAcl2: [scheme.name, p], use: hints.use.map(sub), caseTerms: (hints.caseTerms ?? []).map(sub) };
+      // (a stuck report names the projections of p by the arguments they stand for)
+      this.pairNames = args.map((a, k) => [proj[k], a]);
+      // (in a hint (:instance thm (var term) ..), only the terms are the goal's)
+      const subUse = (u) => (Array.isArray(u) && u[0] === ':instance' ? [u[0], u[1], ...u.slice(2).map(([v, t]) => [v, sub(t)])] : Array.isArray(u) && u[0] === ':law' ? [u[0], u[1], ...u.slice(2).map(sub)] : sub(u));
+      const h1 = { ...hints, pair: null, inductTermAcl2: [scheme.name, p], use: hints.use.map(subUse), caseTerms: (hints.caseTerms ?? []).map(sub) };
       const r = this.prove(aux, sub(goal), h1, { lemma: true });
       if (r.status !== 'proven') return r;
       const h2 = { use: [[':instance', aux, [p, scheme.tup(args)]]], enable: hints.enable, induct: null, doNotInduct: true, caseTerms: [], assume: [] };
@@ -498,6 +503,11 @@ export class ProofPlan {
 
   fieldNames(hints) {
     const m = new Map();
+    const sh = (x) => (Array.isArray(x) ? `(${x.map(sh).join(' ')})` : typeof x === 'string' && /^v-/i.test(x) ? mm0Name(x.toUpperCase()) : String(x).toUpperCase());
+    for (const [pr, a] of this.pairNames ?? []) {
+      const q = this.prop.params.find((y) => `v-${mangle(y.name)}` === a);
+      if (q) m.set(sh(pr), q.name);
+    }
     const on = hints.inductOn;
     if (!on?.def) return m;
     // name the fields of the induction variable as the followed def's first matching pattern does

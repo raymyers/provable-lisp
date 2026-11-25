@@ -169,3 +169,88 @@
 (defproof ok-push (cases rs (case (cons r t) (cases t))))
 (defproof decode-encode (use decode-push) (induct))
 (defproof encode-ok (use ok-push) (induct))
+
+;;;; case merge-proves
+;; feature: worked example
+;; Merging two ordered lists: merge recurses on either list, so it is admitted
+;; by a lexicographic order and (induct (merge xs ys)) follows it. The lemmas
+;; are about a cons; (ordered xs) with xs a cons matches them through car and cdr.
+;; $ canon check main.canon --verdict
+;; expect: (proven merge-ordered ...)
+;; expect: (proven merge-occ)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun ordered ((xs (List Nat))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (<= a b) (ordered (cons b t))))
+    (_ true)))
+(defun occ ((x Nat) (xs (List Nat))) Nat
+  (match xs (nil 0) ((cons h t) (if (= h x) (+ 1 (occ x t)) (occ x t)))))
+(defun merge ((xs (List Nat)) (ys (List Nat))) (List Nat)
+  (match xs
+    (nil ys)
+    ((cons a s)
+      (match ys
+        (nil xs)
+        ((cons b t) (if (<= a b) (cons a (merge s ys)) (cons b (merge xs t))))))))
+(defun first-ge ((a Nat) (l (List Nat))) Bool
+  (match l (nil true) ((cons b _) (<= a b))))
+(defprop first-ge-merge ((a Nat) (xs (List Nat)) (ys (List Nat)))
+  (implies (and (first-ge a xs) (first-ge a ys)) (first-ge a (merge xs ys))))
+(defproof first-ge-merge (cases xs (case (cons c s) (cases ys))))
+(defprop ordered-head ((a Nat) (s (List Nat)))
+  (implies (ordered (cons a s)) (first-ge a s)))
+(defproof ordered-head (cases s))
+(defprop ordered-rest ((a Nat) (s (List Nat)))
+  (implies (ordered (cons a s)) (ordered s)))
+(defproof ordered-rest (cases s))
+(defprop cons-ordered ((a Nat) (l (List Nat)))
+  (implies (and (first-ge a l) (ordered l)) (ordered (cons a l))))
+(defproof cons-ordered (cases l))
+(defprop merge-ordered ((xs (List Nat)) (ys (List Nat)))
+  (implies (and (ordered xs) (ordered ys)) (ordered (merge xs ys))))
+(defproof merge-ordered (use cons-ordered first-ge-merge ordered-head ordered-rest) (induct (merge xs ys)))
+(defprop merge-occ ((x Nat) (xs (List Nat)) (ys (List Nat)))
+  (= (occ x (merge xs ys)) (+ (occ x xs) (occ x ys))))
+(defproof merge-occ (induct (merge xs ys)))
+
+;;;; case merge-with-measure-proves
+;; feature: worked example
+;; The same with :measure (+ (len xs) (len ys)), a measure over both
+;; parameters. (induct (merge xs ys)) follows it as for a lexicographic order.
+;; $ canon check main.canon --verdict
+;; expect: (proven merge-ordered ...)
+;; expect: (proven merge-occ)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun ordered ((xs (List Nat))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (<= a b) (ordered (cons b t))))
+    (_ true)))
+(defun occ ((x Nat) (xs (List Nat))) Nat
+  (match xs (nil 0) ((cons h t) (if (= h x) (+ 1 (occ x t)) (occ x t)))))
+(defun merge ((xs (List Nat)) (ys (List Nat))) (List Nat) :measure (+ (len xs) (len ys))
+  (match xs
+    (nil ys)
+    ((cons a s)
+      (match ys
+        (nil xs)
+        ((cons b t) (if (<= a b) (cons a (merge s ys)) (cons b (merge xs t))))))))
+(defun first-ge ((a Nat) (l (List Nat))) Bool
+  (match l (nil true) ((cons b _) (<= a b))))
+(defprop first-ge-merge ((a Nat) (xs (List Nat)) (ys (List Nat)))
+  (implies (and (first-ge a xs) (first-ge a ys)) (first-ge a (merge xs ys))))
+(defproof first-ge-merge (cases xs (case (cons c s) (cases ys))))
+(defprop ordered-head ((a Nat) (s (List Nat)))
+  (implies (ordered (cons a s)) (first-ge a s)))
+(defproof ordered-head (cases s))
+(defprop ordered-rest ((a Nat) (s (List Nat)))
+  (implies (ordered (cons a s)) (ordered s)))
+(defproof ordered-rest (cases s))
+(defprop cons-ordered ((a Nat) (l (List Nat)))
+  (implies (and (first-ge a l) (ordered l)) (ordered (cons a l))))
+(defproof cons-ordered (cases l))
+(defprop merge-ordered ((xs (List Nat)) (ys (List Nat)))
+  (implies (and (ordered xs) (ordered ys)) (ordered (merge xs ys))))
+(defproof merge-ordered (use cons-ordered first-ge-merge ordered-head ordered-rest) (induct (merge xs ys)))
+(defprop merge-occ ((x Nat) (xs (List Nat)) (ys (List Nat)))
+  (= (occ x (merge xs ys)) (+ (occ x xs) (occ x ys))))
+(defproof merge-occ (induct (merge xs ys)))

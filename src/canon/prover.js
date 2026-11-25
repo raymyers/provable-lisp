@@ -1,4 +1,5 @@
 // The logic backend: Canon definitions and properties become events of the
+const T0 = Date.now();
 // ACL2-logic prover (../prover.js), whose proofs mm0-c checks.
 //
 // The elaborator has done everything that needs types or templates; what is
@@ -92,7 +93,7 @@ export class Prover {
 
   run(form) {
     const text = acl2Text(form);
-    if (process.env.CANON_DEBUG) process.stderr.write(`[acl2] ${text}\n`);
+    if (process.env.CANON_DEBUG) process.stderr.write(`[acl2] ${((Date.now() - T0) / 1000).toFixed(1)}s ${text}\n`);
     try {
       return runEvents(this.session, text);
     } catch (e) {
@@ -389,6 +390,25 @@ export class Prover {
       try {
         this.run(ev);
         if (meas) info.meas = { meas, formals };
+        // a measure over several parameters: the prover cannot induct on the def
+        // directly, so (induct (f ..)) and its type lemmas use the pair scheme, as
+        // for a lexicographic order
+        if (meas) {
+          const vs = new Set();
+          const scan = (x) => { if (typeof x === 'string') { if (formals.includes(x)) vs.add(x); } else if (Array.isArray(x) && x[0] !== 'quote') x.forEach(scan); };
+          scan(meas);
+          if (vs.size > 1) {
+            // the scheme follows the body as written (not with its parameters
+            // fixed), under the parameters' types, so that its induction
+            // hypotheses are at the calls a goal shows
+            const scope0 = new Scope(this, vparams.map((p) => p.name), new Map(vparams.map((p) => [p.name, `v-${mangle(p.name)}`])));
+            let raw = null;
+            try { raw = this.term(d.body, scope0, { ...cx, deps: new Set() }); } catch (e) { if (!(e instanceof Blocked)) throw e; }
+            const hyps = vparams.map((p) => this.typeHyp(p.type, `v-${mangle(p.name)}`)).filter(Boolean);
+            const sch = raw && hyps.length ? ['if', hyps.length === 1 ? hyps[0] : ['and', ...hyps], raw, 'nil'] : raw ?? body;
+            info.lex = { meas, formals, body: sch };
+          }
+        }
       } catch (e) {
         if (!(e instanceof ProverError) || d.measure || !d.selfCalls.length) throw e;
         // a Nat parameter counting down, as (f (- n 1)) under (= n 0): the

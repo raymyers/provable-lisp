@@ -223,11 +223,11 @@
 
 ;;;; case measure-obligation-proven-with-lemma
 ;; feature: measure
-;; A measure obligation that auto cannot prove alone is proven by citing a
-;; lemma in its defproof. The obligation sees the parameters' types, so a
-;; lemma about typed values applies.
+;; A measure obligation that needs a lemma is proven with it, cited in its
+;; defproof (or, once the lemma is proven, found by auto's arithmetic). The
+;; obligation sees the parameters' types, so a lemma about typed values applies.
 ;; $ canon check main.canon
-;; expect: (gate main.canon ... (proven encode.measure.1 :uses (len-drop-prefix)) ... SPEC-PROVEN)
+;; expect: (gate main.canon ... (proven encode.measure.1 ...) ... SPEC-PROVEN)
 (deftype Run (run (count Nat) (item Nat)))
 
 (defun drop-prefix ((x Nat) (xs (List Nat))) (List Nat)

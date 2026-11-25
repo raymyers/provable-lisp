@@ -574,6 +574,14 @@ export class Session {
     }
     const fn = this.fnOf(n);
     if (fn?.type === 'bool') return this.use(fn.boolThm, [], Object.fromEntries(fn.formals.map((x, i) => [x, e.args[i]])));
+    // a non-recursive def whose body is Boolean
+    if (fn?.kind === 'def' && !(this._boolDepth > 8)) {
+      this._boolDepth = (this._boolDepth ?? 0) + 1;
+      try {
+        const p = this.boolProof(this.env.unfold(this.c, e));
+        if (p) return this.env.conv(this.c.app('or', this.c.app('eq', e, this.T), this.c.app('eq', e, this.F)), p);
+      } finally { this._boolDepth--; }
+    }
     // a theorem (booleanp (f ..)) of the user's
     const tr = this.env.termIds.has('BOOLEANP') && this.env.hasThm('booleanp_bool') ? this.typeRule('BOOLEANP', e) : null;
     if (tr) return this.use('booleanp_bool', [this.use(tr.thm, [], {}, this.c.app('holds', this.c.app('BOOLEANP', e)))]);
@@ -803,6 +811,17 @@ export class Session {
       derived.push(this.env.conv(c.app('im', cx.G, tgt), fact.pf));
     }
     if (t) {
+      // a type recognizer as a fact: its definition too, so the types of the
+      // parts follow once the shape is known ((p xs) and (consp xs) give (p (cdr xs)))
+      if (this.looseOpen?.size && t.k === 'a') {
+        const rf = this.fnOfMM0(this.tname(t));
+        if (rf?.kind === 'rec' && this.looseOpen.has(rf.name) && rf.defThm) {
+          const sub = {};
+          rf.formals.forEach((x, i) => { sub[x] = t.args[i]; });
+          const eqn = this.use(rf.defThm, [], sub);
+          derived.push(this.use('mpbid', [this.use('holdseqd', [this.a1i(eqn, cx.G)]), fact.pf]));
+        }
+      }
       if (this.tname(t) === 'EQUAL') {
         const [a, b] = t.args;
         const eqp = this.use('holds_EQUAL', [fact.pf]);
@@ -898,10 +917,14 @@ export class Session {
   discharge(cx, h, opts, depth) {
     const f = cx.find(this.c.app('holds', h));
     if (f) return f;
-    if ((opts.discharge ?? 0) >= 2) return null;
+    // (three levels: a rule's condition may need a rule whose condition needs another)
+    if ((opts.discharge ?? 0) >= 3) return null;
     const o2 = { ...opts, discharge: (opts.discharge ?? 0) + 1 };
     const r = this.simp(cx, h, o2, depth + 1);
     if (r && this.isT(r.to)) return this.use('holds_eqT', [r.pf]);
+    // simplified to a fact of the context, as (first-ge a ys) opens to the
+    // hypothesis (if (consp ys) ...) it was assumed as
+    if (r) { const k = this.knownHolds(cx, r.to); if (k) return this.use('mpbird', [this.use('holdseqd', [r.pf]), k]); }
     // a hypothesis is a propositional position: as the test of (IF h T NIL), an
     // IFF rule can rewrite it
     const h2 = r ? r.to : h;
@@ -1032,6 +1055,11 @@ export class Session {
       if (cnt > 3 && !ground(cur)) return r;
       opts2 = { ...opts, open: { ...opts.open, [step.opened]: cnt } };
     }
+    // Canon's unfolding rule, checked cheaply first: a constructor test in the
+    // opened body that guards a recursive call and that the context does not
+    // decide (simplified without opening anything) rejects the opening before
+    // the body is simplified, which would try to open the calls inside it
+    if (step.opened && this.strictOpen && !this.looseOpen?.has(step.opened) && this.undecidedGuard(cx, step.to, this.fns.get(step.opened)?.mm0, opts)) { this.openBudget = budget0; return r; }
     const step2 = this.simp(cx, step.to, opts2, depth + 1);
     const res = { to: step2 ? step2.to : step.to, pf: this.eqtrd(this.eqtrd(r?.pf, step.pf), step2?.pf) };
     // Canon's rule: a def unfolds only when its match picks a single branch, so
@@ -1139,6 +1167,47 @@ export class Session {
   }
 
   /** x has an IF on a constructor test (CONSP y, or y or (CAR y) EQUAL to a quoted symbol) with a call of mm0 in a branch. */
+  /** An IF in x on a constructor test, guarding a call of mm0, whose test cx does not decide. */
+  undecidedGuard(cx, x, mm0, opts) {
+    if (!mm0 || x.k !== 'a') return false;
+    const id = this.env.termIds.get(mm0);
+    const calls = (y) => y.k === 'a' && (y.t === id || y.args.some(calls));
+    const ctorTest = (t) => {
+      const n = this.tname(t);
+      if (n === 'NOT') return ctorTest(t.args[0]);
+      return n === 'CONSP';
+    };
+    // the value of a test in cx: true, false, or null when undecided
+    const value = (t) => {
+      let u = t, neg = false;
+      while (this.tname(u) === 'NOT') { u = u.args[0]; neg = !neg; }
+      let v = null;
+      if (this.knownHolds(cx, u)) v = true;
+      else if (cx.find(this.c.app('not', this.c.app('holds', u)))) v = false;
+      else {
+        const a = u.args?.[0];
+        if (a && this.tname(u) === 'CONSP' && this.tname(a) === 'CONS') v = true;
+        else if (a && this.tname(u) === 'CONSP' && this.isF(a)) v = false;
+        else {
+          const r = this.simp(cx, u, { ...opts, noOpen: true });
+          if (r && this.isT(r.to)) v = true;
+          else if (r && this.isF(r.to)) v = false;
+        }
+      }
+      return v === null ? null : v !== neg;
+    };
+    const go = (y) => {
+      if (y.k !== 'a' || this.tname(y) !== 'IF') return false;
+      const [t, b, c] = y.args;
+      if (calls(t) || !ctorTest(t)) return false;
+      const v = value(t);
+      if (v === null) return calls(b) || calls(c);
+      // a decided test: only the branch taken matters
+      return go(v ? b : c);
+    };
+    return go(x);
+  }
+
   matchOverCall(x, mm0) {
     if (!mm0 || x.k !== 'a') return false;
     const id = this.env.termIds.get(mm0);
@@ -1189,6 +1258,18 @@ export class Session {
       }
     }
     return null;
+  }
+
+  /** matchE, where a CONS in the pattern also matches a term x with (consp x) a fact, as (cons (car x) (cdr x)). */
+  matchCons(cx, tmpl, e, subst, depth = 0) {
+    if ('v' in tmpl) { if (subst[tmpl.v]) return subst[tmpl.v] === e; subst[tmpl.v] = e; return true; }
+    const tn = this.env.terms[tmpl.t]?.name;
+    if (tn === 'CONS' && depth < 3 && !(e.k === 'a' && e.t === tmpl.t) && this.L.consRec && cx.find(this.c.app('holds', this.c.app(this.L.consRec, e)))) {
+      return this.matchCons(cx, tmpl.args[0], this.c.app('CAR', e), subst, depth + 1) && this.matchCons(cx, tmpl.args[1], this.c.app('CDR', e), subst, depth + 1);
+    }
+    if (e.k !== 'a' || e.t !== tmpl.t) return false;
+    for (let i = 0; i < tmpl.args.length; i++) if (!this.matchCons(cx, tmpl.args[i], e.args[i], subst, depth)) return false;
+    return true;
   }
 
   /** A pattern with a call of a non-recursive def below its head. */
@@ -1271,6 +1352,11 @@ export class Session {
       if (n === 'AND' || (n === 'IF' && tn(x.args[2]) === this.L.F)) { conj(x.args[0]); conj(x.args[1]); } else atoms.push(x);
     };
     rule.hyps.forEach(conj);
+    // the hypotheses that say something first: a type fact such as
+    // (integerp a) would bind a free variable to any integer in sight
+    const typeLike = (x) => { const n = tn(x) === 'NOT' ? tn(x.args[0]) : tn(x); return n === 'LT' || /^(INTEGERP|RATIONALP|ACL2_NUMBERP|BOOLEANP|STRINGP|SYMBOLP|CONSP|P-.*|P_.*)$/.test(n ?? ''); };
+    // (they never bind: a type hypothesis only checks a value bound elsewhere)
+    for (let i = atoms.length - 1; i >= 0; i--) if (typeLike(atoms[i])) atoms.splice(i, 1);
     const out = [];
     const go = (s, depth) => {
       if (out.length >= limit || depth > 3) return;
@@ -1287,6 +1373,11 @@ export class Session {
           else { if (this.tname(target) !== 'holds') continue; target = target.args[0]; }
           const s2 = s.slice();
           if (matchE(pat, target, s2)) ms.push(s2);
+          else {
+            // (cons a s) in the pattern against a term known to be a cons: its car and cdr
+            const s3 = s.slice();
+            if (this.matchCons(cx, pat, target, s3)) ms.push(s3);
+          }
         }
         if (!ms.length) continue;
         for (const s2 of ms) go(s2, depth + 1);
@@ -1472,7 +1563,8 @@ export class Session {
     }
     // 5. open recursive functions when the top test of the body is decided
     const prim = this.L.prims[name];
-    if (((fn?.kind === 'rec' && enabled(fn)) || prim) && !opts.noOpen && (this.openBudget ?? 1) > 0) {
+    // (a type recognizer opens even where openings are off: it is no Canon code)
+    if (((fn?.kind === 'rec' && enabled(fn)) || prim) && (!opts.noOpen || this.looseOpen?.has(fn?.name)) && (this.openBudget ?? 1) > 0) {
       const f = fn?.kind === 'rec' ? fn : prim;
       const sub = {};
       f.formals.forEach((x, i) => { sub[x] = e.args[i]; });

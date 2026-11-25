@@ -135,3 +135,21 @@ Fresh agents, same prompt, same tool frozen at the fixes above. Files are in `re
 - **`:simp` scope:** `:simp` lemmas in `PROOF.canon` do not apply to proofs of `SPEC.canon` properties. The guide's "every proof in its own file" misled the bst agent, and the stuck report gives no hint that an out-of-scope rule matches.
 - **`:suggest` offered `(cases l)` where a generalized lemma was needed**, both in bst (`(all-lt (insert x l) v)`) and in rle.
 - **A clean audit prints only `(audit SPEC.canon)`.** Two agents could not tell whether the checks ran.
+
+### Fixed after the rerun
+
+- **Exponential unfolding.** To decide whether a recursive call may open, `auto` simplified the whole opened body, which tried to open the calls inside it, and only then applied Canon's unfolding rule. With two recursive calls (`merge`), that is exponential, and it was the hang. The constructor tests that guard recursive calls are now checked first, cheaply. `merge-occ` went from 41 s to 0.6 s; the transcripts from about 59 s to 42 s.
+- **Pair scheme** (for orders over several arguments):
+  - stuck reports name its projections `xs`, `ys`;
+  - `(:instance ...)` hints and `have`s inside it no longer give "bad substitution";
+  - a `:measure` over several parameters uses it too (it was "bad induction hint");
+  - its body is the def as written, not with parameters fixed, so its induction hypotheses match;
+  - `ih` there is a clear E022.
+- **Types of parts from a type fact:** a recognizer fact such as `(p-list-nat ys)` is unfolded, so `(consp ys)` gives the type of `(cdr ys)`.
+- **Rules:**
+  - A condition that simplifies to a fact of the context is relieved.
+  - A non-recursive Bool def counts as Boolean, so a rule concluding `(first-ge a s)` fires.
+  - Conditions are relieved through three rules in a chain, not two (no measurable cost).
+  - Free variables are no longer bound from type hypotheses.
+  - A `(cons a s)` pattern matches a term known to be a cons.
+- **Result:** the merge spec proves, kernel verified, with or without a `:measure`, from four short lemmas and one-line proofs. Cases: `merge-proves`, `merge-with-measure-proves`, `ih-under-order-on-several-arguments`.
