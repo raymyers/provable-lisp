@@ -151,7 +151,7 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     });
     for c in calls {
-      self.pr.lg.admit(&c)?;
+      self.pr.admit(&c)?;
     }
     let obj = self.pr.lg.obj();
     let vinfo: Vec<VarInfo> = prop.params.iter().map(|q| VarInfo { name: format!("v_{}", mangle(&q.name)), sort: obj, bound: false }).collect();
@@ -192,7 +192,7 @@ impl<'a, 'p> Session<'a, 'p> {
   fn prove_goal(&mut self, cx: &mut Ctx, plan: &mut Plan, goal: E, steps: &[Sexp], at: &At, inherit: &Hints) -> R<P> {
     let mut h = Hints { rules: inherit.rules.clone(), ..Hints::default() };
     self.steps(cx, plan, steps, &mut h, at)?;
-    self.pr.rules = h.rules.clone();
+    self.pr.set_rules(h.rules.clone());
     self.pr.insts = h.insts.clone();
     self.pr.splits = h.splits.clone();
     self.pr.ih_cites = h.ih_cites.clone();
@@ -261,6 +261,12 @@ impl<'a, 'p> Session<'a, 'p> {
           h.induct = Some(arg.clone());
           let on = self.induct_subject(cx, plan, arg.as_ref())?;
           let var = on.as_ref().and_then(|(v, _)| plan.vars.iter().find(|(_, w, _)| w == v)).map(|(n, _, _)| n.clone());
+          // (following a def admitted by a measure, ih may be cited wherever the
+          // measure is smaller, not only at subterms: the prover checks that)
+          let measured = arg.as_ref().and_then(|a| a.as_list()).and_then(|l| l.first()).and_then(Sexp::as_sym).and_then(|f| self.prog.defs.get(f)).is_some_and(|d| {
+            d.measure.is_some() || d.params.iter().any(|p| matches!(&p.ty, Ty::Con(t, a) if a.is_empty() && &**t == "Nat"))
+          });
+          let var = if measured { None } else { var };
           let at2 = At { in_induct: true, induct_var: var, ..at.clone() };
           for c in rest {
             self.case_steps(cx, plan, c, h, &at2, on.clone())?;
@@ -366,7 +372,7 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     });
     for c in calls {
-      self.pr.lg.admit(&c)?;
+      self.pr.admit(&c)?;
     }
     self.pr.refresh_defs();
     let mut sc: Vec<(Sym, E)> = plan.vars.iter().map(|(n, v, _)| (n.clone(), *v)).collect();
@@ -506,7 +512,7 @@ impl<'a, 'p> Session<'a, 'p> {
       if d.self_calls == 0 {
         continue;
       }
-      let info = self.pr.lg.admit(&n)?;
+      let info = self.pr.admit(&n)?;
       let Some(&k) = self.pr.lg.measured.get(&info.term) else { continue };
       if let ExprK::Call { args, .. } = &x.k {
         if matches!(args.get(k).map(|a| &a.k), Some(ExprK::Var(_))) {

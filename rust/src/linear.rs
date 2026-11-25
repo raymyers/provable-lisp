@@ -614,7 +614,31 @@ impl<'e> Lin<'e> {
         nes.push((ab[0], ab[1], fp));
       }
     }
+    // (only disequalities about the atoms of the goal and the arithmetic facts)
+    let mut atoms = std::collections::BTreeSet::new();
+    {
+      let mut m = Poly::new();
+      if matches!(name(env, cx, p), "LT") || (name(env, cx, p) == "NOT" && name(env, cx, args(cx, p)[0]) == "LT") {
+        let t = if name(env, cx, p) == "NOT" { args(cx, p)[0] } else { p };
+        let xy = args(cx, t);
+        self.poly(cx, xy[0], 1, &mut m);
+        self.poly(cx, xy[1], -1, &mut m);
+      }
+      if m.is_empty() {
+        for q in self.facts_of(cx, c) {
+          m.extend(q.m);
+        }
+      }
+      let one = self.one(cx)?;
+      atoms.extend(m.keys().copied().filter(|k| *k != one));
+    }
     for (a, b, fp) in nes {
+      let mut m = Poly::new();
+      self.poly(cx, a, 1, &mut m);
+      self.poly(cx, b, -1, &mut m);
+      if !m.keys().any(|k| atoms.contains(k)) {
+        continue;
+      }
       let Some(ia) = o.int_proof(cx, c, a)? else { continue };
       let Some(ib) = o.int_proof(cx, c, b)? else { continue };
       let lab = cx.app_n(env, "LT", &[a, b])?;
@@ -783,4 +807,44 @@ pub fn trich_eq(env: &Env, cx: &mut Ctx, g: E, a: E, b: E, na: P, nb: P, h1: P, 
   let nn2 = u(cx, "eqcomd", &[nn2], &[])?;
   let iu = u(cx, "inv_uniq", &[nb, d0], &[])?;
   eqtrd(cx, nn2, iu)
+}
+
+impl<'e> Lin<'e> {
+  /// `e = N` (closed) for a sum e whose terms cancel, N its normal form; or None
+  /// if nothing cancels. (The JS `sumCancel`.)
+  pub fn sum_cancel(&self, cx: &mut Ctx, e: E) -> KResult<Option<(E, P)>> {
+    if self.n(cx, e) != "BINARY_PLUS" {
+      return Ok(None);
+    }
+    fn leaves(l: &Lin<'_>, cx: &Ctx, t: E) -> i64 {
+      match l.n(cx, t) {
+        "BINARY_PLUS" => args(cx, t).iter().map(|&a| leaves(l, cx, a)).sum(),
+        "UNARY_MINUS" if matches!(l.n(cx, args(cx, t)[0]), "BINARY_PLUS" | "UNARY_MINUS") => leaves(l, cx, args(cx, t)[0]),
+        "FIX" => leaves(l, cx, args(cx, t)[0]),
+        "ZERO" => 0,
+        _ => 1,
+      }
+    }
+    let mut m = Poly::new();
+    self.poly(cx, e, 1, &mut m);
+    let total: i64 = m.values().map(|n| n.abs()).sum();
+    if total >= leaves(self, cx, e) {
+      return Ok(None);
+    }
+    let zero = self.zero(cx)?;
+    let (to, r) = self.ins(cx, e, zero)?;
+    // FIX e = e (a sum is a number), and (+ e 0) = FIX e
+    let xs = args(cx, e);
+    let env = self.env;
+    let tru = cx.app_n(env, "tru", &[])?;
+    let num = env.use_thm(cx, "ACL2_NUMBERP_PLUS", &[], &[("a", xs[0]), ("b", xs[1])], None)?;
+    let num = pf::a1i(env, cx, num, tru)?;
+    let fix = env.use_thm(cx, "FIX_num", &[num], &[], None)?;
+    let fix = env.use_thm(cx, "trud", &[fix], &[], None)?;
+    let fix = env.use_thm(cx, "eqcomi", &[fix], &[], None)?;
+    let p0 = env.use_thm(cx, "PLUS_0re", &[], &[("a", e)], None)?;
+    let p0 = env.use_thm(cx, "eqcomi", &[p0], &[], None)?;
+    let q = self.eqtr(cx, p0, r)?;
+    Ok(Some((to, self.eqtr(cx, fix, q)?)))
+  }
 }

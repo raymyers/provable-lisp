@@ -82,6 +82,26 @@ pub enum Body<'a> {
   Built(std::rc::Rc<dyn Fn(&mut Logic<'_>, &mut Ctx, &[E]) -> KResult<E> + 'a>),
 }
 
+/// How a recursive def is shown to terminate.
+#[derive(Clone, Debug)]
+pub enum Measure {
+  /// Argument k shrinks: a CAR/CDR chain of it under a test that it is a cons.
+  Count(usize),
+  /// `ACL2_COUNT (nfix arg_k)` decreases at every call, Nat parameters fixed
+  /// (`nfix`) in the body: the theorems `thms` (statements from
+  /// [`Logic::measure_obligations`]) prove it.
+  Nat { k: usize, thms: Vec<u32> },
+}
+
+impl Measure {
+  fn k(&self) -> usize {
+    match self {
+      Measure::Count(k) | Measure::Nat { k, .. } => *k,
+    }
+  }
+  fn fixed(&self) -> bool { matches!(self, Measure::Nat { .. }) }
+}
+
 /// How a recursive call is written while the def is being built.
 #[derive(Clone, Copy)]
 enum SelfCall {
@@ -673,7 +693,7 @@ impl<'p> Logic<'p> {
     for k in 0..n {
       let snap = self.env.snapshot();
       let tags = self.tags.clone();
-      match self.try_admit_rec(key, mname, &fn_name, params, k, n, obj, fun, body) {
+      match self.try_admit_rec(key, mname, &fn_name, params, &Measure::Count(k), &[], n, obj, fun, body) {
         Ok(info) => return Ok(info),
         Err(e) => {
           self.env.restore(snap);
@@ -708,7 +728,8 @@ impl<'p> Logic<'p> {
   }
 
   #[allow(clippy::too_many_arguments)]
-  fn try_admit_rec(&mut self, name: &str, mname: &str, fn_name: &str, params: &[Sym], k: usize, n: usize, obj: u8, fun: u8, body: &Body<'_>) -> KResult<DefInfo> {
+  fn try_admit_rec(&mut self, name: &str, mname: &str, fn_name: &str, params: &[Sym], meas: &Measure, nats: &[bool], n: usize, obj: u8, fun: u8, body: &Body<'_>) -> KResult<DefInfo> {
+    let k = meas.k();
     // 1. F_fn
     let mut c0 = Ctx::new(&self.env, vec![]);
     let g = c0.dummy(fun);
@@ -717,6 +738,7 @@ impl<'p> Logic<'p> {
     let mut sc: Scope = vec![];
     for (i, p) in params.iter().enumerate() {
       let e = self.proj(&mut c0, x, i, n)?;
+      let e = self.fix_param(&mut c0, meas, nats, i, e)?;
       sc.push((p.clone(), e));
     }
     self.self_call = Some((name.into(), SelfCall::App(g)));
@@ -724,11 +746,12 @@ impl<'p> Logic<'p> {
     self.self_call = None;
     let body_g = body_g?;
     let pv = self.proj(&mut c0, v, k, n)?;
+    let pv = self.measured_arg(&mut c0, meas, pv)?;
     let mv = c0.app_n(&self.env, "ACL2_COUNT", &[pv])?;
     let m0 = c0.app_n(&self.env, "lam", &[v, mv])?;
     let wf0 = c0.app_n(&self.env, "wfrec", &[g, x, m0, body_g])?;
     // check the guards before adding anything (try the next argument otherwise)
-    {
+    if let Measure::Count(_) = meas {
       let mut calls = vec![];
       collect_calls(&self.env, &c0, body_g, g, &mut vec![], &mut calls);
       let px = self.proj(&mut c0, x, k, n)?;
@@ -751,7 +774,7 @@ impl<'p> Logic<'p> {
     let f_id = self.env.add_def(mname, &mut c1, fv, false)?;
     self.add_eqd(f_id, n)?;
     // 3. F_fn_eq {x}: F_fn @ x = body_R(x)
-    self.fn_eq(name, fn_id, params, k, n, obj, fun, body)?;
+    self.fn_eq(name, fn_id, params, meas, nats, n, obj, fun, body)?;
     // 4. F_def (x1 .. xn): F x1 .. xn = body
     let mut c3 = Ctx::new(&self.env, vars);
     let xd = c3.dummy(obj);
@@ -770,7 +793,12 @@ impl<'p> Logic<'p> {
       }
       None => inst,
     };
-    let sc: Scope = params.iter().enumerate().map(|(i, p)| (p.clone(), c3.var(i))).collect();
+    let mut sc: Scope = vec![];
+    for (i, p) in params.iter().enumerate() {
+      let e = c3.var(i);
+      let e = self.fix_param(&mut c3, meas, nats, i, e)?;
+      sc.push((p.clone(), e));
+    }
     self.self_call = Some((name.into(), SelfCall::Term(f_id)));
     let user = self.build_body(&mut c3, body, &sc);
     self.self_call = None;
@@ -798,7 +826,8 @@ impl<'p> Logic<'p> {
   }
 
   #[allow(clippy::too_many_arguments)]
-  fn fn_eq(&mut self, name: &str, fn_id: u32, params: &[Sym], k: usize, n: usize, obj: u8, fun: u8, body: &Body<'_>) -> KResult<()> {
+  fn fn_eq(&mut self, name: &str, fn_id: u32, params: &[Sym], meas: &Measure, nats: &[bool], n: usize, obj: u8, fun: u8, body: &Body<'_>) -> KResult<()> {
+    let k = meas.k();
     let env_name = format!("{}_eq", self.env.terms[fn_id as usize].name);
     let mut c2 = Ctx::new(&self.env, vec![VarInfo { name: "x".into(), sort: obj, bound: true }]);
     let xx = c2.var(0);
@@ -810,9 +839,11 @@ impl<'p> Logic<'p> {
     let mut pv: Scope = vec![];
     for (i, p) in params.iter().enumerate() {
       let e = self.proj(&mut c2, xx, i, n)?;
+      let e = self.fix_param(&mut c2, meas, nats, i, e)?;
       pv.push((p.clone(), e));
     }
     let pvk = self.proj(&mut c2, vd, k, n)?;
+    let pvk = self.measured_arg(&mut c2, meas, pvk)?;
     let m_body = c2.app_n(&self.env, "ACL2_COUNT", &[pvk])?;
     let m = c2.app_n(&self.env, "lam", &[vd, m_body])?;
     self.self_call = Some((name.into(), SelfCall::App(gd)));
@@ -833,7 +864,8 @@ impl<'p> Logic<'p> {
       lg.env.use_thm(cx, "lam_betai", &[s], &[], None)
     };
     let pxk = self.proj(&mut c2, xx, k, n)?;
-    let ord_mx = self.env.use_thm(&mut c2, "ORDINALP_COUNT", &[], &[("a", pxk)], None)?;
+    let mxk = self.measured_arg(&mut c2, meas, pxk)?;
+    let ord_mx = self.env.use_thm(&mut c2, "ORDINALP_COUNT", &[], &[("a", mxk)], None)?;
     let bx = beta(self, &mut c2, xx)?;
     let e1 = self.env.use_mp(&mut c2, "E0_ORDINALPeq", &[bx])?;
     let e2 = self.env.use_mp(&mut c2, "holdseq", &[e1])?;
@@ -850,7 +882,7 @@ impl<'p> Logic<'p> {
     let eqh = c2.app_n(env, "eq", &[gy, ifx])?;
     let h = c2.app_n(env, "al", &[yd, eqh])?;
     let cx0 = crate::proofs::Context::of(env, &mut c2, h)?;
-    let st = RecState { gd, r, m, xx, yd, h, k, n, pxk, beta_x: bx, m_body, vd };
+    let st = RecState { gd, r, m, xx, yd, h, k, n, pxk, beta_x: bx, m_body, vd, meas: meas.clone() };
     let h2 = match self.prove_body(&mut c2, &cx0, b, &st, &mut HashMap::new())? {
       Some(p) => p,
       None => return kerr(format!("{name}: no recursive call found")),
@@ -874,6 +906,9 @@ impl<'p> Logic<'p> {
     if t == env_app && args[0] == st.gd {
       // a recursive call g @ tup
       let tup = args[1];
+      if let Measure::Nat { thms, .. } = &st.meas {
+        return self.measured_call(cx, c, st, tup, thms);
+      }
       let arg = self.call_arg(cx, tup, st.k, st.n)?;
       let Some(chain) = accessor_chain(&self.env, cx, arg, st.pxk) else { return kerr("internal: recursive call argument does not shrink") };
       // the guard: the innermost accessor's argument is a cons
@@ -938,6 +973,172 @@ impl<'p> Logic<'p> {
     Ok(Some(self.env.use_thm(cx, &lemma, &hyps, &[], None)?))
   }
 
+  /// A parameter's value inside a def admitted by a Nat measure: `nfix v` for a
+  /// Nat (so that the measure obligations hold for all values), else v.
+  fn fix_param(&mut self, cx: &mut Ctx, meas: &Measure, nats: &[bool], i: usize, e: E) -> KResult<E> {
+    if !meas.fixed() || !nats.get(i).copied().unwrap_or(false) {
+      return Ok(e);
+    }
+    self.nfix(cx, e)
+  }
+
+  /// `(IF (AND (INTEGERP e) (NOT (LT e 0))) e 0)`.
+  pub fn nfix(&mut self, cx: &mut Ctx, e: E) -> KResult<E> {
+    let h = self.type_hyp(cx, &Ty::Con("Nat".into(), Vec::new().into()), e)?.unwrap();
+    let z = cx.app_n(&self.env, "ZERO", &[])?;
+    cx.app_n(&self.env, "IF", &[h, e, z])
+  }
+
+  /// What the measure counts of the measured argument: itself, or its nfix.
+  fn measured_arg(&mut self, cx: &mut Ctx, meas: &Measure, e: E) -> KResult<E> {
+    if meas.fixed() {
+      self.nfix(cx, e)
+    } else {
+      Ok(e)
+    }
+  }
+
+  /// The termination obligations of admitting `name` with the Nat measure on
+  /// argument k: in a context over the argument tuple `x`, one statement per
+  /// recursive call, `(IMPLIES g1 .. (LT (ACL2_COUNT (nfix a_k)) (ACL2_COUNT (nfix x_k))))`
+  /// with the call's governing tests g_i.
+  pub fn measure_obligations(&mut self, name: &str, k: usize) -> KResult<(Ctx, Vec<E>)> {
+    let d: &'p Def = &self.prog.defs[name];
+    let body = d.body.as_ref().unwrap();
+    let params: Vec<Sym> = d.params.iter().map(|p| p.name.clone()).collect();
+    let nats: Vec<bool> = d.params.iter().map(|p| matches!(&p.ty, Ty::Con(t, a) if a.is_empty() && &**t == "Nat")).collect();
+    let n = params.len();
+    let obj = self.obj();
+    let fun = self.env.sort_id("fun");
+    let meas = Measure::Nat { k, thms: vec![] };
+    let mut cx = Ctx::new(&self.env, vec![VarInfo { name: "x".into(), sort: obj, bound: false }]);
+    let x = cx.var(0);
+    let g = cx.dummy(fun);
+    let mut sc: Scope = vec![];
+    for (i, p) in params.iter().enumerate() {
+      let e = self.proj(&mut cx, x, i, n)?;
+      let e = self.fix_param(&mut cx, &meas, &nats, i, e)?;
+      sc.push((p.clone(), e));
+    }
+    self.self_call = Some((name.into(), SelfCall::App(g)));
+    let b = self.build_body(&mut cx, &Body::Canon(body), &sc);
+    self.self_call = None;
+    let b = b?;
+    let mut calls = vec![];
+    collect_calls(&self.env, &cx, b, g, &mut vec![], &mut calls);
+    let pxk = self.proj(&mut cx, x, k, n)?;
+    let bx = self.nfix(&mut cx, pxk)?;
+    let bx = cx.app_n(&self.env, "ACL2_COUNT", &[bx])?;
+    let tru = cx.app_n(&self.env, "tru", &[])?;
+    let mut out = vec![];
+    for (tup, govs) in calls {
+      let pt = self.proj(&mut cx, tup, k, n)?;
+      let at = self.nfix(&mut cx, pt)?;
+      let at = cx.app_n(&self.env, "ACL2_COUNT", &[at])?;
+      let at = match crate::proofs::proj_simp(&self.env, &mut cx, tru, at)? {
+        Some((to, _)) => to,
+        None => at,
+      };
+      let mut s = cx.app_n(&self.env, "LT", &[at, bx])?;
+      for &(t, pos) in govs.iter().rev() {
+        if crate::proofs::contains(&cx, t, g) {
+          return kerr(format!("{name}: a recursive call in a test that governs another"));
+        }
+        let h = if pos { t } else { cx.app_n(&self.env, "NOT", &[t])? };
+        s = cx.app_n(&self.env, "IMPLIES", &[h, s])?;
+      }
+      out.push(s);
+    }
+    Ok((cx, out))
+  }
+
+  /// Admit `name` (recursive, Nat parameters fixed) with the Nat measure on
+  /// argument k, its obligations proved by `thms`.
+  pub fn admit_measured(&mut self, name: &str, k: usize, thms: Vec<u32>) -> KResult<DefInfo> {
+    let d: &'p Def = &self.prog.defs[name];
+    let body = d.body.as_ref().unwrap();
+    let params: Vec<Sym> = d.params.iter().map(|p| p.name.clone()).collect();
+    let nats: Vec<bool> = d.params.iter().map(|p| matches!(&p.ty, Ty::Con(t, a) if a.is_empty() && &**t == "Nat")).collect();
+    let mname = format!("c_{}", mangle(name));
+    let fn_name = format!("{mname}_fn");
+    let obj = self.obj();
+    let fun = self.env.sort_id("fun");
+    let info = self.try_admit_rec(name, &mname, &fn_name, &params, &Measure::Nat { k, thms }, &nats, params.len(), obj, fun, &Body::Canon(body))?;
+    self.defs.insert(name.into(), info.clone());
+    Ok(info)
+  }
+
+  /// A checkpoint of the logic (to undo a failed admission).
+  pub fn checkpoint(&self) -> ((usize, usize, usize), HashMap<String, u32>) { (self.env.snapshot(), self.tags.clone()) }
+  pub fn rollback(&mut self, c: ((usize, usize, usize), HashMap<String, u32>)) {
+    self.env.restore(c.0);
+    self.tags = c.1;
+  }
+
+  /// A recursive call under the Nat measure: `G -> g @ t = R @ t`, its
+  /// decrease by an obligation theorem whose governing tests are facts.
+  fn measured_call(&mut self, cx: &mut Ctx, c: &crate::proofs::Context, st: &RecState, tup: E, thms: &[u32]) -> KResult<Option<P>> {
+    use crate::proofs as pf;
+    let env = &self.env;
+    let (_, s) = pf::subst_eq(env, cx, st.vd, tup, st.m_body)?;
+    let bt = env.use_thm(cx, "lam_betai", &[s], &[], None)?;
+    let bt_rhs = rhs_of_eq(env, cx, cx.concl(bt))?;
+    let bt = pf::a1i(env, cx, bt, c.g)?;
+    let (to, h1) = match pf::proj_simp(env, cx, c.g, bt_rhs)? {
+      Some((to, sp)) => (to, pf::eqtrd(env, cx, Some(bt), Some(sp))?.unwrap()),
+      None => (bt_rhs, bt),
+    };
+    let (imp, lt_t, not_t, nil_t) = (env.term_id("IMPLIES"), env.term_id("LT"), env.term_id("NOT"), env.term_id("NIL"));
+    let _ = nil_t;
+    'thm: for &id in thms {
+      let p0 = env.use_thm(cx, &env.thms[id as usize].name.clone(), &[], &[("x", st.xx)], None)?;
+      let mut p = pf::a1i(env, cx, p0, c.g)?;
+      loop {
+        let hold = match cx.node(cx.concl(p)) {
+          Node::App(_, xs) => xs[1],
+          _ => unreachable!(),
+        };
+        let Node::App(_, hx) = cx.node(hold).clone() else { unreachable!() };
+        let Node::App(t, ys) = cx.node(hx[0]).clone() else { continue 'thm };
+        if t == imp {
+          let a = ys[0];
+          let ha = pf::holds(env, cx, a)?;
+          let pa = match c.find(ha) {
+            Some(q) => q,
+            None => match cx.node(a).clone() {
+              Node::App(nt, zs) if nt == not_t => {
+                let hz = pf::holds(env, cx, zs[0])?;
+                let nhz = pf::not(env, cx, hz)?;
+                match c.find(nhz) {
+                  Some(q) => env.use_thm(cx, "nhd_NOT", &[q], &[], None)?,
+                  None => continue 'thm,
+                }
+              }
+              _ => continue 'thm,
+            },
+          };
+          p = env.use_thm(cx, "IMPLIES_mp", &[p, pa], &[], None)?;
+          continue;
+        }
+        if t != lt_t || ys[0] != to {
+          continue 'thm;
+        }
+        let Node::App(_, ax) = cx.node(to).clone() else { continue 'thm };
+        let _ = ax;
+        let h2 = pf::a1i(env, cx, st.beta_x, c.g)?;
+        let ord = env.use_thm(cx, "ord_lt_count", &[h1, h2, p], &[], None)?;
+        let hp = c.find(st.h).ok_or_else(|| KernelError("internal: H not in context".into()))?;
+        let ri = env.use_thm(cx, "rec_inst", &[], &[("y", st.yd), ("g", st.gd), ("R", st.r), ("m", st.m), ("x", st.xx), ("t", tup)], None)?;
+        let inst = env.use_thm(cx, "rsyl", &[hp, ri], &[], None)?;
+        let rt = cx.app_n(env, "app", &[st.r, tup])?;
+        let nil = cx.app_n(env, "NIL", &[])?;
+        let ifh = env.use_thm(cx, "IF_hd", &[ord], &[("b", rt), ("c", nil)], None)?;
+        return Ok(Some(pf::eqtrd(env, cx, Some(inst), Some(ifh))?.unwrap()));
+      }
+    }
+    kerr("internal: no measure theorem for a recursive call")
+  }
+
   /// `F_eqd (G) (a1 b1 .. an bn): (G -> a1 = b1) > .. > G -> F a1 .. an = F b1 .. bn`,
   /// the congruence lemma of a new term, for rewriting under it.
   fn add_eqd(&mut self, term: u32, n: usize) -> KResult<()> {
@@ -990,6 +1191,7 @@ struct RecState {
   beta_x: P,
   m_body: E,
   vd: E,
+  meas: Measure,
 }
 
 /// The recursive calls `g @ tuple` of a body (as their tuples), with the tests governing them.

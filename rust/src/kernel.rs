@@ -903,11 +903,16 @@ pub struct Ctx {
   ndummies: u32,
   pub hyps: Vec<E>,
   proofs: Vec<(PNode, E)>,
+  /// A number unique to this context (expressions are numbered per context).
+  pub id: u64,
 }
+
+static CTX_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl Ctx {
   pub fn new(env: &Env, vars: Vec<VarInfo>) -> Ctx {
-    let mut cx = Ctx { vars: vec![], nodes: vec![], cons: HashMap::new(), ndummies: 0, hyps: vec![], proofs: vec![] };
+    let id = CTX_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut cx = Ctx { vars: vec![], nodes: vec![], cons: HashMap::new(), ndummies: 0, hyps: vec![], proofs: vec![], id };
     let _ = env;
     for (i, v) in vars.iter().enumerate() {
       let n = Node::Var(i as u32);
