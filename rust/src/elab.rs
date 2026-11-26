@@ -399,7 +399,7 @@ pub struct Program {
   pub impls: HashMap<Sym, Impl>,
   pub props: HashMap<Sym, Prop>,
   pub proofs: HashMap<Sym, Proof>,
-  /// The order defs were defined in.
+  /// The order defs were defined (or first declared) in.
   pub def_order: Vec<Sym>,
   /// The order impls were defined in (testing tries them in this order).
   pub impl_order: Vec<Sym>,
@@ -779,6 +779,9 @@ impl Program {
       templates: vec![],
       impl_of: None,
     };
+    if !self.def_order.contains(&name) {
+      self.def_order.push(name.clone());
+    }
     self.defs.insert(name, d);
     Ok(())
   }
@@ -834,7 +837,10 @@ impl Program {
     let n = def.self_calls;
     let io = def.io;
     self.defs.insert(name.clone(), def);
-    self.def_order.push(name.clone());
+    // (a declared def keeps the declare's place, as in the JS)
+    if !self.def_order.contains(&name) {
+      self.def_order.push(name.clone());
+    }
     if !io && n > 0 && !self.files[file].base {
       for k in 0..n {
         self.items.push(Item { kind: ItemKind::Measure { def: name.clone(), call: k }, name: format!("{name}.measure.{}", k + 1).into(), file });
@@ -1779,7 +1785,7 @@ fn mentions_templates(t: &Targ, names: &[Sym]) -> bool {
   }
 }
 
-fn absolute(p: &Path) -> PathBuf {
+pub fn absolute(p: &Path) -> PathBuf {
   let p = if p.is_absolute() { p.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(p) };
   // normalize . and .. without touching the file system
   let mut out = PathBuf::new();

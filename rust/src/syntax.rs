@@ -14,7 +14,7 @@ use std::rc::Rc;
 /// A symbol: an interned-by-sharing string.
 pub type Sym = Rc<str>;
 
-#[derive(Clone, Debug, Hash)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub enum Sexp {
   Sym(Sym),
   Num(BigInt),
@@ -38,19 +38,6 @@ impl Sexp {
   /// The head symbol of a list, if any.
   pub fn head(&self) -> Option<&str> { self.as_list().and_then(|l| l.first()).and_then(Sexp::as_sym) }
 }
-
-impl PartialEq for Sexp {
-  fn eq(&self, other: &Sexp) -> bool {
-    match (self, other) {
-      (Sexp::Sym(a), Sexp::Sym(b)) => a == b,
-      (Sexp::Num(a), Sexp::Num(b)) => a == b,
-      (Sexp::Str(a), Sexp::Str(b)) => a == b,
-      (Sexp::List(a), Sexp::List(b)) => a == b,
-      _ => false,
-    }
-  }
-}
-impl Eq for Sexp {}
 
 /// A static error: `name` is the definition at fault (printed as
 /// `(error name :code CODE "message" extra...)`), `code` a stable code.

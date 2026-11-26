@@ -3,6 +3,7 @@
 //! `docs/adr/0002-rust-rewrite-and-proof-steps.md`.
 
 pub mod ask;
+pub mod audit;
 pub mod docs;
 pub mod elab;
 pub mod eval;

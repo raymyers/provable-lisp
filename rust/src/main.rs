@@ -69,6 +69,10 @@ fn main_inner(args: Vec<String>) -> u8 {
     Some("check") => Ok(check(&args[1..])),
     Some("run") => run(&args[1..]),
     Some("ask") => ask_cmd(&args[1..]),
+    Some("audit") => load(args.get(1).map(String::as_str).unwrap_or("")).and_then(|(mut prog, id)| {
+      print(&canon::audit::audit(&mut prog, id)?);
+      Ok(0)
+    }),
     // (developer aid: the statements of base theorems)
     Some("dev-thm") => {
       let env = canon::kernel::Env::base().expect("base theory");

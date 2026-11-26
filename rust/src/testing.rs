@@ -50,10 +50,12 @@ pub struct Options<'p> {
   pub seed: u32,
   pub budget: u64,
   pub tenv0: Vec<(Sym, Closure<'p>)>,
+  /// Defs replaced while testing (the audit's mutants and random functions).
+  pub overrides: Vec<(Sym, crate::eval::Override<'p>)>,
 }
 
 impl Default for Options<'_> {
-  fn default() -> Self { Options { tests: TESTS, seed: 1, budget: 1_000_000, tenv0: vec![] } }
+  fn default() -> Self { Options { tests: TESTS, seed: 1, budget: 1_000_000, tenv0: vec![], overrides: vec![] } }
 }
 
 pub struct Tester<'p> {
@@ -206,6 +208,7 @@ impl<'p> Tester<'p> {
       return Ok(TestResult { ok: true, tested: 0, counterexample: vec![], untestable: Some("no impl of an interface parameter") });
     }
     let mut interp = Interp::quiet(self.prog);
+    interp.overrides = opts.overrides.clone();
     // (random values are small: a deeper recursion is most likely a loop)
     interp.max_depth = TEST_DEPTH;
     let silent = std::cell::Cell::new(0usize);
