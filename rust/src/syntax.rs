@@ -14,7 +14,7 @@ use std::rc::Rc;
 /// A symbol: an interned-by-sharing string.
 pub type Sym = Rc<str>;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Hash)]
 pub enum Sexp {
   Sym(Sym),
   Num(BigInt),

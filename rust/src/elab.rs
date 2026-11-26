@@ -1657,10 +1657,13 @@ impl Program {
 
   /// Elaborate a query term whose free variables get inferred types: the
   /// variables (in order of appearance) with their types, and the term.
-  pub fn term_free(&mut self, x: &Sexp, where_: &str) -> Result<(Vec<Param>, Expr)> {
+  pub fn term_free(&mut self, x: &Sexp, where_: &str) -> Result<(Vec<Param>, Expr)> { self.term_typed(x, &[], where_) }
+
+  /// As [`Program::term_free`], the variables in `known` with their given types.
+  pub fn term_typed(&mut self, x: &Sexp, known: &[(Sym, Ty)], where_: &str) -> Result<(Vec<Param>, Expr)> {
     let mut names: Vec<Sym> = vec![];
     self.free_vars(x, &mut vec![], &mut names);
-    let vars: Vec<(Sym, Ty)> = names.iter().map(|n| (n.clone(), self.metas.fresh(false))).collect();
+    let vars: Vec<(Sym, Ty)> = names.iter().map(|n| (n.clone(), known.iter().find(|(m, _)| m == n).map_or_else(|| self.metas.fresh(false), |(_, t)| t.clone()))).collect();
     let e = self.term(x, &vars, where_)?;
     let params = vars.iter().map(|(n, t)| Param { name: n.clone(), ty: self.metas.zonk(t, true) }).collect();
     Ok((params, e))

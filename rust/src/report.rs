@@ -1,0 +1,1040 @@
+//! Stuck reports (milestone 4f): logic terms decoded back to Canon syntax,
+//! the destructured variables shown as patterns (`:where`), the calls that
+//! cannot open (`:blocked`), a counterexample search, and suggestions. The
+//! JS references are `src/canon/decode.js` and `src/canon/proof.js` (`stuck`,
+//! `report`, `suggest`, `blockedCalls`).
+//!
+//! Decoding goes in two steps, as the JS: a logic term is first written as an
+//! s-expression of the logic's own names ([`tree`]: `(CAR v_xs)`, numerals
+//! folded), the variables an induction put in its place renamed back; that is
+//! then decoded to Canon ([`Names::decode`]), with the fields of destructured
+//! values by name. Everything after works on Canon terms.
+
+use crate::elab::{ExprK, Pat, Program};
+use crate::kernel::{Ctx, Env, Node, E};
+use crate::logic::{mangle, Logic, Shape};
+use crate::syntax::{Sexp, Sym};
+use crate::testing::{Options, Tester, TESTS};
+use crate::types::Ty;
+use num_bigint::BigInt;
+use std::collections::{HashMap, HashSet};
+
+/// Text of an s-expression, the key of the maps below.
+fn key(x: &Sexp) -> String { x.to_string() }
+
+fn list(items: Vec<Sexp>) -> Sexp { Sexp::list(items) }
+fn sym(s: &str) -> Sexp { Sexp::sym(s) }
+fn app(h: &str, xs: Vec<Sexp>) -> Sexp {
+  let mut v = vec![sym(h)];
+  v.extend(xs);
+  list(v)
+}
+
+/// How a datatype's values are represented (as [`Logic::shape`]).
+pub fn shape(prog: &Program, tname: &str) -> Shape {
+  if tname == "List" {
+    return Shape::NilCons;
+  }
+  let d = &prog.types[tname];
+  let nullary = d.ctors.iter().filter(|c| prog.ctors[*c].fields.is_empty()).count();
+  if d.ctors.len() == 2 && nullary == 1 { Shape::NilCons } else { Shape::Tagged }
+}
+
+/// The name of a constructor's tag in the logic (as [`Logic::tag`]).
+fn tag_name(ctor: &str) -> String { format!("Q_{}", mangle(&format!("K-{ctor}").to_uppercase())) }
+
+/// A logic term as an s-expression of the logic's names, each term in
+/// `ren` (an induction's generic value, a projection of its tuple) written
+/// as the variable it stands for, numerals folded.
+pub fn tree(env: &Env, cx: &Ctx, e: E, ren: &HashMap<E, E>) -> Sexp {
+  if let Some(&v) = ren.get(&e) {
+    if v != e {
+      return tree(env, cx, v, ren);
+    }
+  }
+  match cx.node(e) {
+    Node::Var(i) => Sexp::Sym(cx.vars[*i as usize].name.as_str().into()),
+    Node::Dummy(i, _) => sym(&format!("_{i}")),
+    Node::App(t, args) => {
+      let name = env.terms[*t as usize].name.as_str();
+      let xs: Vec<Sexp> = args.iter().map(|&a| tree(env, cx, a, ren)).collect();
+      match (name, &xs[..]) {
+        ("ZERO", []) => Sexp::num(0),
+        ("ONE", []) => Sexp::num(1),
+        ("BINARY_PLUS", [Sexp::Num(a), Sexp::Num(b)]) => Sexp::Num(a + b),
+        ("UNARY_MINUS", [Sexp::Num(a)]) => Sexp::Num(-a),
+        (_, []) => sym(name),
+        _ => app(name, xs),
+      }
+    }
+  }
+}
+
+/// A hypothesis of a context (a conjunct of its `G`) as a logic s-expression:
+/// `holds a` is `a`, `~ holds a` is `(NOT a)`; None for the others (the
+/// induction hypotheses, `A. ..`, and the interface laws).
+pub fn hyp_tree(env: &Env, cx: &Ctx, h: E, ren: &HashMap<E, E>) -> Option<Sexp> {
+  let Node::App(t, xs) = cx.node(h) else { return None };
+  match env.terms[*t as usize].name.as_str() {
+    "holds" => Some(tree(env, cx, xs[0], ren)),
+    "not" => {
+      let Node::App(t2, ys) = cx.node(xs[0]) else { return None };
+      if env.terms[*t2 as usize].name != "holds" {
+        return None;
+      }
+      let a = tree(env, cx, ys[0], ren);
+      // (NOT (NOT b)) is b
+      if let Some([h, b]) = a.as_list() {
+        if h.is_sym("NOT") {
+          return Some(b.clone());
+        }
+      }
+      Some(app("NOT", vec![a]))
+    }
+    _ => None,
+  }
+}
+
+/// The conjuncts of a context's hypothesis `G` (`an` nested to the left), in order.
+pub fn conjuncts(env: &Env, cx: &Ctx, g: E, out: &mut Vec<E>) {
+  if let Node::App(t, xs) = cx.node(g) {
+    match env.terms[*t as usize].name.as_str() {
+      "an" => {
+        conjuncts(env, cx, xs[0], out);
+        conjuncts(env, cx, xs[1], out);
+        return;
+      }
+      "tru" => return,
+      _ => {}
+    }
+  }
+  out.push(g);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Want {
+  Any,
+  Bool,
+  List,
+}
+
+fn want_of(t: Option<&Ty>) -> Want {
+  match t {
+    Some(Ty::Con(n, _)) if &**n == "Bool" => Want::Bool,
+    Some(Ty::Con(n, _)) if &**n == "List" => Want::List,
+    _ => Want::Any,
+  }
+}
+
+/// What the logic's names stand for in Canon.
+pub struct Names<'a> {
+  prog: &'a Program,
+  /// Variables (`v_xs`) to the Canon variables and their types.
+  pub vars: HashMap<String, (Sym, Ty)>,
+  /// Function variables (`t_O_le`) to their keys (`O.le`) and arities.
+  pub keys: HashMap<String, (Sym, usize)>,
+  /// Def terms (`c_len`) to the defs, with their numbers of function arguments.
+  defs: HashMap<String, (Sym, usize)>,
+  /// Tags (`Q_K_RUN`) to constructors.
+  tags: HashMap<String, Sym>,
+  /// The types of fields of destructured values (by the text of their logic terms).
+  pub types: HashMap<String, Ty>,
+}
+
+impl<'a> Names<'a> {
+  pub fn new(prog: &'a Program, lg: &Logic<'_>) -> Names<'a> {
+    let mut defs = HashMap::new();
+    for (n, info) in &lg.defs {
+      let tn = lg.env.terms[info.term as usize].name.clone();
+      defs.insert(tn, (n.clone(), lg.nfun.get(&info.term).copied().unwrap_or(0)));
+    }
+    let tags = prog.ctors.keys().map(|c| (tag_name(c), c.clone())).collect();
+    Names { prog, vars: HashMap::new(), keys: HashMap::new(), defs, tags, types: HashMap::new() }
+  }
+
+  /// A variable of the property: its logic name, Canon name and type.
+  pub fn var(&mut self, lname: &str, name: Sym, ty: Ty) { self.vars.insert(lname.into(), (name, ty)); }
+
+  /// The function variables of a property's template parameters.
+  pub fn template_params(&mut self, tparams: &[(Sym, Ty)]) {
+    for (n, t) in tparams {
+      match t {
+        Ty::Fn(ps, _) => {
+          self.keys.insert(Logic::fun_var_name(n), (n.clone(), ps.len()));
+        }
+        Ty::Iface(i, _) => {
+          for m in &self.prog.ifaces[&**i].methods {
+            let k = format!("{n}.{}", m.name);
+            self.keys.insert(Logic::fun_var_name(&k), (k.into(), m.params.len()));
+          }
+        }
+        _ => {}
+      }
+    }
+  }
+
+  fn var_ty(&self, x: &Sexp) -> Option<&Ty> {
+    match x.as_sym().and_then(|s| self.vars.get(s)) {
+      Some((_, t)) => Some(t),
+      None => self.types.get(&key(x)),
+    }
+  }
+
+  /// A logic s-expression in Canon syntax; `fields` names accessor terms
+  /// (by their text): `(CAR v_xs)` is `h` in the case `(cons h t)`.
+  pub fn decode(&self, x: &Sexp, fields: &HashMap<String, Sexp>) -> Sexp { self.dec(x, fields, Want::Bool) }
+
+  fn dec(&self, x: &Sexp, f: &HashMap<String, Sexp>, want: Want) -> Sexp {
+    if let Some(v) = f.get(&key(x)) {
+      return v.clone();
+    }
+    let d = |y: &Sexp, w: Want| self.dec(y, f, w);
+    let l = match x {
+      Sexp::Sym(s) => {
+        return match &**s {
+          "T" => sym("true"),
+          "NIL" => sym(if want == Want::List { "nil" } else { "false" }),
+          _ => {
+            if let Some((n, _)) = self.vars.get(&**s) {
+              Sexp::Sym(n.clone())
+            } else if let Some((k, _)) = self.keys.get(&**s) {
+              Sexp::Sym(k.clone())
+            } else if let Some(c) = self.tags.get(&**s) {
+              Sexp::Sym(c.clone())
+            } else {
+              sym(s.strip_prefix("v_").unwrap_or(s).to_lowercase().as_str())
+            }
+          }
+        };
+      }
+      Sexp::List(l) if !l.is_empty() && l[0].as_sym().is_some() => l,
+      _ => return x.clone(),
+    };
+    let h = l[0].as_sym().unwrap();
+    let a = &l[1..];
+    match (h, a) {
+      ("EQUAL", [p, q]) => {
+        // NIL beside a variable of a datatype is the empty list (or none), not false
+        let w = |y: &Sexp| match self.var_ty(y) {
+          Some(Ty::Con(n, _)) if &**n != "Bool" && &**n != "Nat" && &**n != "Int" => Want::List,
+          _ => Want::Any,
+        };
+        return app("=", vec![d(p, w(q)), d(q, w(p))]);
+      }
+      ("CONSP", [y]) => {
+        // (consp x) for x of a two-constructor type: x is not its constant one
+        if let Some(Ty::Con(n, _)) = self.var_ty(y) {
+          if self.prog.types.get(n).is_some_and(|t| !t.opaque) && shape(self.prog, n) == Shape::NilCons {
+            let td = &self.prog.types[n];
+            if let Some(nul) = td.ctors.iter().find(|c| self.prog.ctors[*c].fields.is_empty()) {
+              return app("not", vec![app("=", vec![d(y, Want::Any), Sexp::Sym(nul.clone())])]);
+            }
+          }
+        }
+      }
+      ("NOT", [y]) => return app("not", vec![d(y, Want::Bool)]),
+      ("IMPLIES", [p, q]) => return app("implies", vec![d(p, Want::Bool), d(q, Want::Bool)]),
+      ("IF", [c, p, q]) => {
+        // Nat subtraction: (IF (LT a b) 0 (a + - b))
+        if let (Some([lt, a1, b1]), Sexp::Num(z)) = (c.as_list(), p) {
+          if lt.is_sym("LT") && z == &BigInt::from(0) {
+            if let Some((a2, b2)) = minus(q) {
+              if &a2 == a1 && &b2 == b1 {
+                return app("-", vec![d(a1, Want::Any), d(b1, Want::Any)]);
+              }
+            }
+          }
+        }
+        // a value fixed by its type: (IF (p v) v d)
+        if type_test_of(c, p) {
+          return d(p, want);
+        }
+        if q.is_sym("NIL") {
+          return app("and", vec![d(c, Want::Bool), d(p, Want::Bool)]);
+        }
+        if p.is_sym("T") {
+          return app("or", vec![d(c, Want::Bool), d(q, Want::Bool)]);
+        }
+        return app("if", vec![d(c, Want::Bool), d(p, want), d(q, want)]);
+      }
+      ("AND", _) => return app("and", a.iter().map(|y| d(y, Want::Bool)).collect()),
+      ("OR", _) => return app("or", a.iter().map(|y| d(y, Want::Bool)).collect()),
+      ("CONS", [t, rest]) => {
+        // a tagged constructor: (CONS tag (CONS f1 .. NIL)) is (ctor f1 ..)
+        if let Some(c) = t.as_sym().and_then(|s| self.tags.get(s)) {
+          let ctor = &self.prog.ctors[c];
+          let mut fs = vec![];
+          let mut y = rest;
+          while fs.len() < ctor.fields.len() {
+            match y.as_list() {
+              Some([h, p, q]) if h.is_sym("CONS") => {
+                fs.push(p);
+                y = q;
+              }
+              _ => break,
+            }
+          }
+          if fs.len() == ctor.fields.len() && y.is_sym("NIL") {
+            let mut out = vec![Sexp::Sym(c.clone())];
+            out.extend(fs.iter().zip(&ctor.fields).map(|(v, fd)| d(v, want_of(Some(&fd.ty)))));
+            return list(out);
+          }
+        }
+        return app("cons", vec![d(t, Want::Any), d(rest, Want::List)]);
+      }
+      ("BINARY_PLUS", [p, q]) => {
+        if let Some((a1, b1)) = minus(x) {
+          return app("-", vec![d(&a1, Want::Any), d(&b1, Want::Any)]);
+        }
+        return flat("+", vec![d(p, Want::Any), d(q, Want::Any)]);
+      }
+      ("BINARY_STAR", [p, q]) => return flat("*", vec![d(p, Want::Any), d(q, Want::Any)]),
+      ("UNARY_MINUS", [p]) => return app("-", vec![Sexp::num(0), d(p, Want::Any)]),
+      ("LT", [p, q]) => return app("<", vec![d(p, Want::Any), d(q, Want::Any)]),
+      ("ACL2_COUNT", [p]) => return app("size", vec![d(p, Want::Any)]),
+      ("NFIX" | "IFIX" | "FIX", [p]) => return d(p, want),
+      ("INTEGERP" | "BOOLEANP" | "natp" | "ACL2_NUMBERP", _) => return sym("true"),
+      ("app", [fv, tup]) => {
+        if let Some((k, n)) = fv.as_sym().and_then(|s| self.keys.get(s)) {
+          let mut out = vec![Sexp::Sym(k.clone())];
+          out.extend(untuple(tup, *n).iter().map(|y| d(y, Want::Any)));
+          return list(out);
+        }
+      }
+      _ => {}
+    }
+    if h.starts_with("p_") {
+      return sym("true");
+    }
+    if h == "c_nat_div" || h == "c_nat_mod" {
+      return app(if h == "c_nat_div" { "/" } else { "%" }, a.iter().map(|y| d(y, Want::Any)).collect());
+    }
+    if h.starts_with("z_") {
+      return app("size", vec![d(a.last().unwrap(), Want::Any)]);
+    }
+    if let Some((dn, nf)) = self.defs.get(h) {
+      let def = &self.prog.defs[dn];
+      let (funs, vals) = a.split_at((*nf).min(a.len()));
+      let vparams: Vec<_> = def.params.iter().filter(|p| !p.ty.is_template()).collect();
+      let vals: Vec<Sexp> = vals.iter().enumerate().map(|(k, y)| d(y, want_of(vparams.get(k).map(|p| &p.ty)))).collect();
+      // template arguments go back to their parameter positions
+      let mut out = vec![Sexp::Sym(dn.clone())];
+      let (mut fi, mut vi) = (0, 0);
+      for p in &def.params {
+        match &p.ty {
+          Ty::Fn(..) | Ty::Iface(..) => {
+            let n = match &p.ty {
+              Ty::Iface(i, _) => self.prog.ifaces[&**i].methods.len(),
+              _ => 1,
+            };
+            out.push(funs.get(fi).map_or(sym("_"), |g| self.fun_name(g)));
+            fi += n;
+          }
+          _ => {
+            if let Some(v) = vals.get(vi) {
+              out.push(v.clone());
+            }
+            vi += 1;
+          }
+        }
+      }
+      return list(out);
+    }
+    let mut out = vec![sym(&h.to_lowercase())];
+    out.extend(a.iter().map(|y| d(y, Want::Any)));
+    list(out)
+  }
+
+  /// A function argument by name: the parameter it is, the def it calls, or the impl whose method it is.
+  fn fun_name(&self, g: &Sexp) -> Sexp {
+    if let Some((k, _)) = g.as_sym().and_then(|s| self.keys.get(s)) {
+      return sym(k.split('.').next().unwrap());
+    }
+    let mut found = None;
+    walk_sexp(g, &mut |y| {
+      if found.is_none() {
+        if let Some((dn, _)) = y.head().and_then(|h| self.defs.get(h)) {
+          let def = &self.prog.defs[dn];
+          found = Some(def.impl_of.clone().unwrap_or_else(|| dn.clone()));
+        }
+      }
+    });
+    found.map_or(sym("(fn ...)"), Sexp::Sym)
+  }
+}
+
+fn walk_sexp(x: &Sexp, f: &mut impl FnMut(&Sexp)) {
+  f(x);
+  if let Some(l) = x.as_list() {
+    l.iter().for_each(|y| walk_sexp(y, f));
+  }
+}
+
+/// `(BINARY_PLUS a (UNARY_MINUS b))` as `(a, b)`.
+fn minus(x: &Sexp) -> Option<(Sexp, Sexp)> {
+  let [h, a, nb] = x.as_list()? else { return None };
+  if !h.is_sym("BINARY_PLUS") {
+    return None;
+  }
+  let [m, b] = nb.as_list()? else { return None };
+  m.is_sym("UNARY_MINUS").then(|| (a.clone(), b.clone()))
+}
+
+/// Whether `c` is a type test of `v`: `(p_T v)`, `(AND (INTEGERP v) ..)`, `(INTEGERP v)`.
+fn type_test_of(c: &Sexp, v: &Sexp) -> bool {
+  let Some(l) = c.as_list() else { return false };
+  match l {
+    [h, y] if h.as_sym().is_some_and(|s| s.starts_with("p_") || s == "INTEGERP" || s == "BOOLEANP" || s == "natp") => y == v,
+    [h, p, _] if h.is_sym("AND") => type_test_of(p, v),
+    _ => false,
+  }
+}
+
+/// The `n` arguments of a tuple `(CONS a1 (CONS .. an))`.
+fn untuple(t: &Sexp, n: usize) -> Vec<Sexp> {
+  if n == 0 {
+    return vec![];
+  }
+  let mut out = vec![];
+  let mut y = t.clone();
+  while out.len() + 1 < n {
+    match y.as_list() {
+      Some([h, a, b]) if h.is_sym("CONS") => {
+        out.push(a.clone());
+        y = b.clone();
+      }
+      _ => break,
+    }
+  }
+  out.push(y);
+  out
+}
+
+/// Nested sums flattened, constants folded and put first, as written in Canon: `(+ 2 (ln t))`.
+fn flat(op: &str, xs: Vec<Sexp>) -> Sexp {
+  let items: Vec<Sexp> = xs.into_iter().flat_map(|y| if y.head() == Some(op) { y.as_list().unwrap()[1..].to_vec() } else { vec![y] }).collect();
+  let nums: Vec<BigInt> = items.iter().filter_map(|y| if let Sexp::Num(n) = y { Some(n.clone()) } else { None }).collect();
+  let rest: Vec<Sexp> = items.iter().filter(|y| !matches!(y, Sexp::Num(_))).cloned().collect();
+  if nums.len() <= 1 {
+    let mut out = vec![sym(op)];
+    out.extend(nums.into_iter().map(Sexp::Num));
+    out.extend(rest);
+    return list(out);
+  }
+  let k = nums.into_iter().reduce(|a, b| if op == "+" { a + b } else { a * b }).unwrap();
+  if rest.is_empty() {
+    return Sexp::Num(k);
+  }
+  let mut out = vec![sym(op), Sexp::Num(k)];
+  out.extend(rest);
+  list(out)
+}
+
+// ---------------------------------------------------------------------------
+// destructured values as patterns
+
+fn subst_ty(t: &Ty, m: &HashMap<Sym, Ty>) -> Ty {
+  match t {
+    Ty::Tv(n) => m.get(n).cloned().unwrap_or_else(|| t.clone()),
+    Ty::Con(n, a) => Ty::Con(n.clone(), a.iter().map(|x| subst_ty(x, m)).collect()),
+    Ty::Fn(a, r) => Ty::Fn(a.iter().map(|x| subst_ty(x, m)).collect(), subst_ty(r, m).into()),
+    Ty::Iface(n, a) => Ty::Iface(n.clone(), a.iter().map(|x| subst_ty(x, m)).collect()),
+    Ty::Meta(_) => t.clone(),
+  }
+}
+
+/// The field types of constructor `c` at the type `t` of its value.
+pub fn field_types(prog: &Program, c: &str, t: &Ty) -> Vec<Ty> {
+  let ctor = &prog.ctors[c];
+  let td = &prog.types[&ctor.ty_name];
+  let args: Vec<Ty> = match t {
+    Ty::Con(_, a) => a.to_vec(),
+    _ => vec![],
+  };
+  let m: HashMap<Sym, Ty> = td.params.iter().cloned().zip(args).collect();
+  ctor.fields.iter().map(|f| subst_ty(&f.ty, &m)).collect()
+}
+
+/// Field `k` of a value `y` built by constructor `c` (as [`Logic::field`]).
+pub fn field_path(prog: &Program, c: &str, k: usize, y: &Sexp) -> Sexp {
+  let n = prog.ctors[c].fields.len();
+  let cdrs = |m: usize, mut z: Sexp| {
+    for _ in 0..m {
+      z = app("CDR", vec![z]);
+    }
+    z
+  };
+  match shape(prog, &prog.ctors[c].ty_name) {
+    Shape::NilCons if n == 1 => app("CAR", vec![y.clone()]),
+    Shape::NilCons if k + 1 < n => app("CAR", vec![cdrs(k, y.clone())]),
+    Shape::NilCons => cdrs(n - 1, y.clone()),
+    Shape::Tagged => app("CAR", vec![cdrs(k + 1, y.clone())]),
+  }
+}
+
+/// The hypotheses that a value `y` was built by constructor `c` says (by their text).
+fn ctor_facts(prog: &Program, c: &str, y: &Sexp, out: &mut HashSet<String>) {
+  let ctor = &prog.ctors[c];
+  let n = ctor.fields.len();
+  let consp = app("CONSP", vec![y.clone()]);
+  let mut add = |e: Sexp| {
+    if let Some([h, p, q]) = e.as_list() {
+      if h.is_sym("EQUAL") {
+        out.insert(key(&app("EQUAL", vec![q.clone(), p.clone()])));
+      }
+    }
+    out.insert(key(&e));
+  };
+  let sh = shape(prog, &ctor.ty_name);
+  match sh {
+    Shape::NilCons => add(consp.clone()),
+    Shape::Tagged => {
+      let eq = app("EQUAL", vec![app("CAR", vec![y.clone()]), sym(&tag_name(c))]);
+      add(app("IF", vec![consp.clone(), eq.clone(), sym("NIL")]));
+      add(consp.clone());
+      add(eq);
+    }
+  }
+  // (and the inner cells of a value with three or more fields)
+  if sh == Shape::NilCons {
+    let mut z = y.clone();
+    for _ in 1..n.saturating_sub(1) {
+      z = app("CDR", vec![z]);
+      add(app("CONSP", vec![z.clone()]));
+    }
+  }
+  // (and the nil at the end of a tagged value, or of a one-field nilcons one)
+  let end_at = if sh == Shape::Tagged { n + 1 } else if n == 1 { 1 } else { 0 };
+  if end_at > 0 {
+    let mut z = y.clone();
+    for _ in 0..end_at {
+      z = app("CDR", vec![z]);
+    }
+    add(app("NOT", vec![z.clone()]));
+    add(app("EQUAL", vec![z.clone(), sym("NIL")]));
+    add(app("NOT", vec![app("CONSP", vec![z])]));
+  }
+}
+
+/// The destructured values of some terms as patterns.
+pub struct Shapes {
+  /// `((t (node l v r)) ..)`
+  pub where_: Vec<(Sym, Sexp)>,
+  /// The hypotheses (by text) that the patterns say: constructor tests.
+  pub implied: HashSet<String>,
+  /// The names of Nat values.
+  pub nats: HashSet<Sym>,
+  /// The types of the fields named (by the text of their logic terms).
+  pub types: HashMap<String, Ty>,
+}
+
+/// For each variable of a datatype whose fields the terms take apart with
+/// CAR/CDR: the constructor it was built by and a name for each field
+/// (`fields`, logic text to Canon, is extended in place, keeping the names
+/// already in it). Fields that are taken apart in turn become nested patterns.
+pub fn shape_names(names: &Names<'_>, terms: &[Sexp], fields: &mut HashMap<String, Sexp>, taken: &HashSet<Sym>) -> Shapes {
+  let prog = names.prog;
+  let mut keys = HashSet::new();
+  let mut eqs = vec![];
+  for t in terms {
+    walk_sexp(t, &mut |x| {
+      if x.as_list().is_some() {
+        keys.insert(key(x));
+        if x.head() == Some("EQUAL") {
+          eqs.push(x.clone());
+        }
+      }
+    });
+  }
+  let mut used: HashSet<Sym> = taken.clone();
+  for v in fields.values() {
+    if let Some(s) = v.as_sym() {
+      used.insert(s.into());
+    }
+  }
+  let mut sh = Shapes { where_: vec![], implied: HashSet::new(), nats: HashSet::new(), types: HashMap::new() };
+  // the variables of the property
+  let mut roots: Vec<String> = vec![];
+  for t in terms {
+    walk_sexp(t, &mut |x| {
+      if let Some(s) = x.as_sym() {
+        if names.vars.contains_key(s) && !roots.iter().any(|r| r == s) {
+          roots.push(s.into());
+        }
+      }
+    });
+  }
+  roots.sort_by_key(|r| names.vars.keys().position(|k| k == r));
+  for r in &roots {
+    let (n, t) = &names.vars[r];
+    used.insert(n.clone());
+    if t.is_con("Nat") {
+      sh.nats.insert(n.clone());
+    }
+  }
+  for r in &roots {
+    let (n, t) = names.vars[r].clone();
+    if let Some(p) = expand(names, &sym(r), &t, 0, &keys, &eqs, fields, &mut used, &mut sh) {
+      sh.where_.push((n, p));
+    }
+  }
+  let _ = prog;
+  sh
+}
+
+#[allow(clippy::too_many_arguments)]
+fn expand(names: &Names<'_>, y: &Sexp, t: &Ty, depth: usize, keys: &HashSet<String>, eqs: &[Sexp], fields: &mut HashMap<String, Sexp>, used: &mut HashSet<Sym>, sh: &mut Shapes) -> Option<Sexp> {
+  let prog = names.prog;
+  let Ty::Con(tn, _) = t else { return None };
+  if depth > 4 {
+    return None;
+  }
+  let td = prog.types.get(tn).filter(|d| !d.opaque)?;
+  let ky = key(y);
+  if !keys.contains(&format!("(CAR {ky})")) && !keys.contains(&format!("(CDR {ky})")) {
+    return None;
+  }
+  let with_fields: Vec<&Sym> = td.ctors.iter().filter(|c| !prog.ctors[*c].fields.is_empty()).collect();
+  let c: Sym = if with_fields.len() == 1 {
+    with_fields[0].clone()
+  } else {
+    // tagged: a hypothesis (EQUAL (CAR y) tag)
+    let car = format!("(CAR {ky})");
+    let mut hit = None;
+    for e in eqs {
+      if let Some([_, p, q]) = e.as_list() {
+        let tag_of = |z: &Sexp| z.as_sym().and_then(|s| names.tags.get(s)).cloned();
+        let h = if key(p) == car { tag_of(q) } else if key(q) == car { tag_of(p) } else { None };
+        if h.is_some() {
+          hit = h;
+          break;
+        }
+      }
+    }
+    hit?
+  };
+  ctor_facts(prog, &c, y, &mut sh.implied);
+  let fts = field_types(prog, &c, t);
+  let mut pat = vec![Sexp::Sym(c.clone())];
+  for (k, fd) in prog.ctors[&c].fields.clone().iter().enumerate() {
+    let path = field_path(prog, &c, k, y);
+    let kp = key(&path);
+    sh.types.insert(kp.clone(), fts[k].clone());
+    if let Some(sub) = expand(names, &path, &fts[k], depth + 1, keys, eqs, fields, used, sh) {
+      fields.insert(kp, sub.clone());
+      pat.push(sub);
+      continue;
+    }
+    let name = match fields.get(&kp).and_then(Sexp::as_sym) {
+      Some(s) => s.into(),
+      None => {
+        let mut n: Sym = fd.name.clone();
+        let mut i = 1;
+        while used.contains(&n) {
+          i += 1;
+          n = format!("{}{i}", fd.name).into();
+        }
+        used.insert(n.clone());
+        n
+      }
+    };
+    fields.insert(kp, Sexp::Sym(name.clone()));
+    if fts[k].is_con("Nat") {
+      sh.nats.insert(name.clone());
+    }
+    pat.push(Sexp::Sym(name));
+  }
+  Some(list(pat))
+}
+
+// ---------------------------------------------------------------------------
+// Canon terms
+
+/// A decoded term without the noise of the encoding: `true` dropped from
+/// `(and ..)`, nested `and`s flattened, and `(not (< x 0))` dropped for `x` a Nat.
+pub fn tidy(x: &Sexp, nats: &HashSet<Sym>) -> Sexp {
+  let Some(l) = x.as_list().filter(|l| !l.is_empty()) else { return x.clone() };
+  if let [h, inner] = l {
+    if h.is_sym("not") {
+      if let Some([lt, a, z]) = inner.as_list() {
+        if lt.is_sym("<") && matches!(z, Sexp::Num(n) if n == &BigInt::from(0)) && a.as_sym().is_some_and(|s| nats.contains(s)) {
+          return sym("true");
+        }
+      }
+    }
+  }
+  let y: Vec<Sexp> = l.iter().enumerate().map(|(i, a)| if i > 0 { tidy(a, nats) } else { a.clone() }).collect();
+  let head = y[0].as_sym().unwrap_or("");
+  match head {
+    "and" => {
+      let items: Vec<Sexp> = y[1..].iter().flat_map(|a| if a.head() == Some("and") { a.as_list().unwrap()[1..].to_vec() } else { vec![a.clone()] }).filter(|a| !a.is_sym("true")).collect();
+      if items.iter().any(|a| a.is_sym("false")) {
+        return sym("false");
+      }
+      match items.len() {
+        0 => sym("true"),
+        1 => items[0].clone(),
+        _ => app("and", items),
+      }
+    }
+    "or" => {
+      let items: Vec<Sexp> = y[1..].iter().filter(|a| !a.is_sym("false")).cloned().collect();
+      if items.iter().any(|a| a.is_sym("true")) {
+        return sym("true");
+      }
+      match items.len() {
+        0 => sym("false"),
+        1 => items[0].clone(),
+        _ => app("or", items),
+      }
+    }
+    "implies" if y[1].is_sym("true") => y[2].clone(),
+    // (= false p) and (= p false) for a test p: (not p)
+    "=" if y.len() == 3 && (y[1].is_sym("false") || y[2].is_sym("false")) => app("not", vec![if y[1].is_sym("false") { y[2].clone() } else { y[1].clone() }]),
+    "not" if y.len() == 2 && y[1].head() == Some("not") => y[1].as_list().unwrap()[1].clone(),
+    "not" if y.len() == 2 && y[1].is_sym("true") => sym("false"),
+    "not" if y.len() == 2 && y[1].is_sym("false") => sym("true"),
+    _ => list(y),
+  }
+}
+
+/// A call that cannot open: the subterm its match waits on, and why.
+pub struct Blocked {
+  pub term: Sexp,
+  pub waits_on: Sexp,
+  pub because: Sexp,
+}
+
+/// The variable a def matches on at its top.
+pub fn scrut_param(prog: &Program, d: &str) -> Option<Sym> {
+  let mut b = prog.defs.get(d)?.body.as_ref()?;
+  while let ExprK::Let { body, .. } = &b.k {
+    b = body;
+  }
+  match &b.k {
+    ExprK::Match { scrut, .. } => match &scrut.k {
+      ExprK::Var(n) => Some(n.clone()),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+fn pat_depth(prog: &Program, d: &str) -> usize {
+  let Some(b) = prog.defs.get(d).and_then(|d| d.body.as_ref()) else { return 1 };
+  let ExprK::Match { clauses, .. } = &b.k else { return 1 };
+  let mut m = 1;
+  fn go(p: &Pat, d: usize, m: &mut usize) {
+    if let Pat::Ctor(_, args, _) = p {
+      *m = (*m).max(d);
+      args.iter().for_each(|q| go(q, d + 1, m));
+    }
+  }
+  clauses.iter().for_each(|c| go(&c.pat, 1, &mut m));
+  m
+}
+
+fn wait_on(prog: &Program, call: &Sexp) -> Option<(Sexp, Sexp)> {
+  let l = call.as_list()?;
+  let dn = l[0].as_sym()?;
+  let sv = scrut_param(prog, dn)?;
+  let d = &prog.defs[dn];
+  let k = d.params.iter().position(|p| p.name == sv)?;
+  let mut y = l.get(k + 1)?.clone();
+  // the deepest constructor the patterns inspect
+  for _ in 0..pat_depth(prog, dn) {
+    if y.head().is_some_and(|h| prog.ctors.contains_key(h)) {
+      let last = y.as_list().unwrap().last().unwrap().clone();
+      y = last;
+      continue;
+    }
+    if y.is_sym("nil") || y.as_sym().is_some_and(|s| prog.ctors.contains_key(s)) {
+      return None;
+    }
+    break;
+  }
+  if let Some(s) = y.as_sym() {
+    if !prog.ctors.contains_key(s) && s != "true" && s != "false" {
+      return Some((y.clone(), list(vec![sym("variable"), y.clone()])));
+    }
+  }
+  if y.head().is_some_and(|h| prog.defs.contains_key(h)) {
+    let because = match wait_on(prog, &y) {
+      Some((_, b)) => b,
+      None => list(vec![sym("call"), y.as_list().unwrap()[0].clone()]),
+    };
+    return Some((y, because));
+  }
+  None
+}
+
+/// The calls in a goal (Canon syntax) of recursive defs that cannot open.
+pub fn blocked_calls(prog: &Program, goal: &Sexp) -> Vec<Blocked> {
+  let mut out: Vec<Blocked> = vec![];
+  fn visit(prog: &Program, x: &Sexp, out: &mut Vec<Blocked>) {
+    let Some(l) = x.as_list().filter(|l| !l.is_empty()) else { return };
+    l[1..].iter().for_each(|y| visit(prog, y, out));
+    let Some(d) = l[0].as_sym().and_then(|h| prog.defs.get(h)) else { return };
+    if d.self_calls == 0 {
+      return;
+    }
+    if let Some((w, b)) = wait_on(prog, x) {
+      if !out.iter().any(|o| o.term == *x) {
+        out.push(Blocked { term: x.clone(), waits_on: w, because: b });
+      }
+    }
+  }
+  visit(prog, goal, &mut out);
+  // outer calls first (the goal's), as the guide's example
+  out.sort_by_key(|b| std::cmp::Reverse(key(&b.term).len()));
+  let mut kept: Vec<Blocked> = vec![];
+  for b in out {
+    if !kept.iter().any(|o| o.waits_on == b.term && o.because == b.because) {
+      kept.push(b);
+    }
+  }
+  kept
+}
+
+fn replace(x: &Sexp, a: &Sexp, b: &Sexp) -> Sexp {
+  if x == a {
+    return b.clone();
+  }
+  match x.as_list() {
+    Some(l) => list(l.iter().map(|y| replace(y, a, b)).collect()),
+    None => x.clone(),
+  }
+}
+
+/// `(- (+ k a) j)` with constants `k >= j` folded to `(+ (k-j) a)`.
+fn fold_arith(x: &Sexp) -> Sexp {
+  let Some(l) = x.as_list() else { return x.clone() };
+  let y: Vec<Sexp> = l.iter().map(fold_arith).collect();
+  if let [m, p, Sexp::Num(j)] = &y[..] {
+    if m.is_sym("-") && p.head() == Some("+") {
+      let pl = p.as_list().unwrap();
+      if let Some(k) = pl[1..].iter().find_map(|z| if let Sexp::Num(k) = z { Some(k.clone()) } else { None }) {
+        if &k >= j {
+          let rest: Vec<Sexp> = pl[1..].iter().filter(|z| !matches!(z, Sexp::Num(n) if *n == k)).cloned().collect();
+          let r = k - j;
+          if r == BigInt::from(0) {
+            return if rest.len() == 1 { rest[0].clone() } else { app("+", rest) };
+          }
+          let mut out = vec![sym("+"), Sexp::Num(r)];
+          out.extend(rest);
+          return list(out);
+        }
+      }
+    }
+  }
+  list(y)
+}
+
+fn conj(xs: &[Sexp]) -> Sexp { if xs.len() == 1 { xs[0].clone() } else { app("and", xs.to_vec()) } }
+
+/// The property a stuck report is for: what testing a candidate needs.
+pub struct Subject<'a> {
+  pub name: Sym,
+  /// The property's parameters (template ones too), for the types of a term's variables.
+  pub params: &'a [crate::elab::Param],
+  /// The property's statement in source form.
+  pub body: Option<Sexp>,
+}
+
+/// Test a Canon term (2000 cases): the result, or None when it is no term testing can run.
+pub fn test_term(prog: &mut Program, s: &Subject<'_>, term: &Sexp) -> Option<crate::testing::TestResult> {
+  let known: Vec<(Sym, Ty)> = s.params.iter().map(|q| (q.name.clone(), q.ty.clone())).collect();
+  let (params, body) = prog.term_typed(term, &known, &s.name).ok()?;
+  let prog: &Program = prog;
+  Tester::new(prog).test(&params, &body, Options::default()).ok()
+}
+
+/// A candidate lemma that 2000 tests pass (one whose conclusion is trivially true says nothing).
+fn tested(prog: &mut Program, s: &Subject<'_>, cand: Sexp) -> Option<Sexp> {
+  let mut c = &cand;
+  while c.head() == Some("implies") {
+    c = &c.as_list().unwrap()[2];
+  }
+  if c.is_sym("true") {
+    return None;
+  }
+  if let Some([h, a, b]) = c.as_list() {
+    if h.is_sym("=") && a == b {
+      return None;
+    }
+  }
+  let r = test_term(prog, s, &cand)?;
+  (r.ok && r.untestable.is_none()).then_some(cand)
+}
+
+fn lemma(cand: Sexp) -> Sexp { list(vec![sym("lemma"), cand, sym(":tested"), Sexp::num(TESTS as u64)]) }
+
+/// The suggestions of a stuck report.
+pub fn suggest(prog: &mut Program, s: &Subject<'_>, goal: Option<&Sexp>, hyps: &[Sexp], blocked: &[Blocked], where_: &[(Sym, Sexp)], inducting: bool) -> Vec<Sexp> {
+  let mut out: Vec<Sexp> = vec![];
+  let push = |out: &mut Vec<Sexp>, x: Sexp| {
+    if !out.contains(&x) {
+      out.push(x);
+    }
+  };
+  // a value already split (a case's variable) is not split again
+  let mut seen: HashSet<Sexp> = where_.iter().map(|(v, _)| Sexp::Sym(v.clone())).collect();
+  for b in blocked {
+    if let Some([k, v]) = b.because.as_list() {
+      if k.is_sym("variable") && seen.insert(v.clone()) {
+        out.push(list(vec![sym("cases"), v.clone()]));
+      }
+    }
+  }
+  // a call of a def whose body is an if, blocked on a non-variable argument:
+  // the equation for one step of it, if testing agrees
+  for b in blocked {
+    for l in unfold_lemmas(prog, s, &b.waits_on) {
+      push(&mut out, l);
+    }
+  }
+  if let Some(goal) = goal {
+    // (O.le h x) when (not (O.le x h)) is a hypothesis: by totality
+    for h in hyps {
+      if let Some([n, inner]) = h.as_list() {
+        if n.is_sym("not") {
+          if let Some([f, a, b]) = inner.as_list() {
+            if f.as_sym().is_some_and(|f| f.ends_with(".le")) {
+              push(&mut out, list(vec![f.clone(), b.clone(), a.clone()]));
+            }
+          }
+        }
+      }
+    }
+    let cand = if inducting { ih_lemma(prog, s, goal) } else { None };
+    if let Some(c) = cand.or_else(|| blocked_lemma(prog, s, goal, hyps, blocked)) {
+      out.push(lemma(c));
+    }
+  }
+  out
+}
+
+/// For a call `(f a ..)` of a def whose body is an if: each branch at the
+/// arguments, as `(lemma (= (f a ..) branch))` when testing does not refute it.
+fn unfold_lemmas(prog: &mut Program, s: &Subject<'_>, call: &Sexp) -> Vec<Sexp> {
+  let Some(l) = call.as_list().filter(|l| !l.is_empty()) else { return vec![] };
+  let Some(d) = l[0].as_sym().and_then(|h| prog.defs.get(h)).cloned() else { return vec![] };
+  let Some(src) = d.src_body.clone() else { return vec![] };
+  let Some(sl) = src.as_list().filter(|sl| sl.len() == 4 && sl[0].is_sym("if")) else { return vec![] };
+  if d.params.iter().any(|p| p.ty.is_template()) || l[1..].iter().all(|a| a.as_sym().is_some()) {
+    return vec![];
+  }
+  let m: HashMap<Sym, Sexp> = d.params.iter().map(|p| p.name.clone()).zip(l[1..].iter().cloned()).collect();
+  fn sub(x: &Sexp, m: &HashMap<Sym, Sexp>) -> Sexp {
+    match x {
+      Sexp::Sym(n) => m.get(n).cloned().unwrap_or_else(|| x.clone()),
+      Sexp::List(l) => list(l.iter().map(|y| sub(y, m)).collect()),
+      _ => x.clone(),
+    }
+  }
+  let mut out = vec![];
+  for br in [&sl[2], &sl[3]] {
+    let rhs = fold_arith(&sub(br, &m));
+    if let Some(c) = tested(prog, s, app("=", vec![call.clone(), rhs])) {
+      out.push(lemma(c));
+    }
+  }
+  out
+}
+
+/// The induction hypothesis's call, generalized: when the goal contains a
+/// call `c` that the property at a smaller argument `w` also contains (as
+/// `(isort O t)` in `(sorted O (insert O h (isort O t)))`), the lemma
+/// `(implies P' goal')` with `c` replaced by a fresh variable in the property
+/// `P[v := w]` and in the goal.
+fn ih_lemma(prog: &mut Program, s: &Subject<'_>, goal: &Sexp) -> Option<Sexp> {
+  let body = s.body.clone()?;
+  let vals: Vec<Sym> = s.params.iter().filter(|q| !q.ty.is_template()).map(|q| q.name.clone()).collect();
+  let mut atoms: Vec<Sym> = vec![];
+  let mut subs: HashSet<Sexp> = HashSet::new();
+  fn scan(x: &Sexp, atoms: &mut Vec<Sym>, subs: &mut HashSet<Sexp>) {
+    match x {
+      Sexp::List(l) => {
+        subs.insert(x.clone());
+        l[1..].iter().for_each(|y| scan(y, atoms, subs));
+      }
+      Sexp::Sym(a) => {
+        if !atoms.contains(a) {
+          atoms.push(a.clone());
+        }
+      }
+      _ => {}
+    }
+  }
+  scan(goal, &mut atoms, &mut subs);
+  let mut fresh = String::from("ys");
+  while atoms.iter().any(|a| **a == *fresh) || vals.iter().any(|v| **v == *fresh) {
+    fresh.push('1');
+  }
+  let fresh = sym(&fresh);
+  for v in &vals {
+    for w in &atoms {
+      if vals.contains(w) || prog.ctors.contains_key(w) || prog.defs.contains_key(w) || &**w == "nil" || &**w == "true" || &**w == "false" {
+        continue;
+      }
+      let p = replace(&body, &Sexp::Sym(v.clone()), &Sexp::Sym(w.clone()));
+      let mut calls = vec![];
+      fn walk_p(x: &Sexp, top: &Sexp, w: &Sexp, subs: &HashSet<Sexp>, calls: &mut Vec<Sexp>) {
+        if let Some(l) = x.as_list() {
+          if x != top && subs.contains(x) && l.iter().any(|y| y == w) {
+            calls.push(x.clone());
+          }
+          l[1..].iter().for_each(|y| walk_p(y, top, w, subs, calls));
+        }
+      }
+      walk_p(&p, &p, &Sexp::Sym(w.clone()), &subs, &mut calls);
+      for c in calls {
+        let a = replace(&p, &c, &fresh);
+        let b = replace(goal, &c, &fresh);
+        if a == b {
+          continue;
+        }
+        if let Some(cand) = tested(prog, s, app("implies", vec![a, b])) {
+          return Some(cand);
+        }
+      }
+    }
+  }
+  None
+}
+
+/// The goal with a blocked non-variable call generalized, kept if testing does not refute it.
+fn blocked_lemma(prog: &mut Program, s: &Subject<'_>, goal: &Sexp, hyps: &[Sexp], blocked: &[Blocked]) -> Option<Sexp> {
+  let gens: Vec<&Sexp> = blocked.iter().filter(|b| b.waits_on.as_list().is_some() && !b.because.head().is_some_and(|h| h == "variable")).map(|b| &b.waits_on).collect();
+  let terms: Vec<&Sexp> = if gens.is_empty() { blocked.iter().map(|b| &b.waits_on).filter(|w| w.as_list().is_some()).collect() } else { gens };
+  let t = (*terms.first()?).clone();
+  let fresh = sym("xs");
+  let g = replace(goal, &t, &fresh);
+  let ft = key(&fresh);
+  let tt = key(&t);
+  let hs: Vec<Sexp> = hyps.iter().map(|h| replace(h, &t, &fresh)).filter(|h| key(h).contains(&ft) && !key(h).contains(&tt)).collect();
+  let cand = if hs.is_empty() { g } else { app("implies", vec![conj(&hs), g]) };
+  tested(prog, s, cand)
+}
+
+/// The variables of a term that `where_` takes apart, replaced by their patterns.
+pub fn at_patterns(x: &Sexp, where_: &[(Sym, Sexp)]) -> Sexp {
+  match x {
+    Sexp::Sym(s) => match where_.iter().find(|(v, _)| v == s) {
+      Some((_, p)) => at_patterns(p, where_),
+      None => x.clone(),
+    },
+    Sexp::List(l) => list(l.iter().map(|y| at_patterns(y, where_)).collect()),
+    _ => x.clone(),
+  }
+}
+
+/// `(none :tested n)` or the counterexample of the stuck goal under its hypotheses.
+pub fn counterexample(prog: &mut Program, s: &Subject<'_>, goal: &Sexp, hyps: &[Sexp]) -> Sexp {
+  let term = if hyps.is_empty() { goal.clone() } else { app("implies", vec![conj(hyps), goal.clone()]) };
+  match test_term(prog, s, &term) {
+    Some(r) if !r.ok => list(r.counterexample.iter().map(|(n, v)| list(vec![Sexp::Sym(n.clone()), v.clone()])).collect()),
+    Some(r) => list(vec![sym("none"), sym(":tested"), Sexp::num(r.tested as u64)]),
+    None => list(vec![sym("none"), sym(":tested"), Sexp::num(TESTS as u64)]),
+  }
+}

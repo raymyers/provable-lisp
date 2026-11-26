@@ -19,7 +19,7 @@ use crate::proofs::Context;
 use crate::prover::{rule_of, Prover};
 use crate::syntax::{show, CanonError, Sexp, Sym};
 use crate::types::Ty;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug)]
 pub enum Status {
@@ -82,6 +82,11 @@ struct At {
   /// The variable inducted on, and the pattern variables (its strict subterms).
   induct_var: Option<Sym>,
   subterms: Vec<Sym>,
+  /// The case in the proof's own terms (for `?`): what was split and how, and the guards.
+  where_: Vec<Sexp>,
+  shown: Vec<Sexp>,
+  /// Inside an induction following a def by a lexicographic order (on the tuple of its arguments).
+  lex: bool,
 }
 
 /// One proof: its property, variables and statement.
@@ -98,6 +103,8 @@ struct Plan {
   /// The interface laws, hypotheses of the theorem: `O.refl`, its proof, its bound variables.
   laws: Vec<(Sym, P, Vec<E>)>,
   law_hyps: Vec<(E, P)>,
+  /// The theorems the proof (its have lemmas too) used.
+  used: HashSet<u32>,
 }
 
 fn err(p: &Prop, code: &'static str, msg: impl Into<String>) -> Fail { Fail::Canon(CanonError::new(&*p.name, code, msg)) }
@@ -384,8 +391,10 @@ impl<'a, 'p> Session<'a, 'p> {
     let mut sc: Vec<(Sym, E)> = tsc.clone();
     sc.extend(vars.iter().map(|(n, v, _)| (n.clone(), *v)));
     let body = self.pr.lg.term(cx, &prop.body, &sc, &[])?;
+    // (the body may need defs of its own: size functions)
+    self.pr.refresh_defs();
     let goal = self.implies(cx, &hyps, body)?;
-    let mut plan = Plan { prop, vars, hyps, uses: vec![], lemmas: 0, tparams, tsc, laws, law_hyps };
+    let mut plan = Plan { prop, vars, hyps, uses: vec![], lemmas: 0, tparams, tsc, laws, law_hyps, used: HashSet::new() };
     let p = self.prove_goal(cx, &mut plan, goal, &steps, &At::default(), &Hints::default())?;
     let id = self.pr.lg.env.add_thm(&format!("t_{}", mangle(name)), cx, p, false)?;
     self.thm_of.insert(name.into(), id);
@@ -418,9 +427,12 @@ impl<'a, 'p> Session<'a, 'p> {
     self.pr.ih_cites = h.ih_cites.clone();
     self.pr.ih_vars = plan.vars.iter().map(|(_, v, _)| *v).collect();
     self.pr.budget = 200_000;
+    self.pr.stuck_at = None;
+    let mut ind = None;
     let r = match &h.induct {
       Some(arg) => {
         let (_, f, args, _) = self.induction(cx, plan, arg.as_ref(), goal)?;
+        ind = Some((f, args.clone()));
         match self.pr.induct_def(cx, goal, f, &args)? {
           Ok(p) => Ok(p),
           Err(stuck) => Err(stuck),
@@ -436,19 +448,138 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     };
     match r {
-      Ok(p) => Ok(p),
+      Ok(p) => {
+        used_thms(cx, p, &mut plan.used);
+        // a rule given as a hint that the proof never used
+        if inherit.rules.is_empty() && !at.in_have {
+          for r in &h.rules {
+            if !plan.used.contains(&r.thm) {
+              let n = &r.name;
+              self.reports.push(Sexp::list(vec![Sexp::sym("warning"), Sexp::Sym(plan.prop.name.clone()), Sexp::sym(":code"), Sexp::sym("W001"), Sexp::str(&format!("the hint {n} was not used")), Sexp::sym(":unused"), Sexp::sym(n)]));
+            }
+          }
+        }
+        Ok(p)
+      }
       Err(stuck) => {
-        self.stuck(cx, plan, stuck);
+        let r = self.stuck(cx, plan, stuck, at, ind.as_ref(), h.induct.is_some());
+        self.reports.push(r);
         Err(Fail::Open("E021"))
       }
     }
   }
 
-  fn stuck(&mut self, cx: &Ctx, plan: &Plan, goal: E) {
-    // (milestone 4f: the goal in Canon syntax, :where, :suggest)
-    let text = self.pr.lg.env.show(cx, goal);
-    let r = vec![Sexp::sym("stuck"), Sexp::Sym(plan.prop.name.clone()), Sexp::sym(":code"), Sexp::sym("E021"), Sexp::sym(":goal"), Sexp::str(&text)];
-    self.reports.push(Sexp::list(r));
+  /// The stuck report of a goal the closing step could not prove: in Canon
+  /// syntax, with the case's destructured variables as patterns, its
+  /// hypotheses, the calls that cannot open, a counterexample search and
+  /// suggestions (as the JS `stuck` and `report`).
+  fn stuck(&mut self, cx: &Ctx, plan: &Plan, goal: E, at: &At, ind: Option<&(u32, Vec<E>)>, inducting: bool) -> Sexp {
+    use crate::report::{self as rp, Names};
+    let prog0: &Program = self.pr.lg.prog;
+    let env = &self.pr.lg.env;
+    let ren: HashMap<E, E> = self.pr.renames.iter().filter(|(id, _, _)| *id == cx.id).map(|&(_, a, b)| (a, b)).collect();
+    let mut names = Names::new(prog0, &self.pr.lg);
+    for (n, v, t) in &plan.vars {
+      if let Some(s) = rp::tree(env, cx, *v, &HashMap::new()).as_sym() {
+        names.var(s, n.clone(), t.clone());
+      }
+    }
+    names.template_params(&plan.tparams);
+    // the fields named by the case patterns, then as the followed def's first pattern
+    let mut fields: HashMap<String, Sexp> = HashMap::new();
+    for (n, e, ty) in &at.binds {
+      let t = rp::tree(env, cx, *e, &ren);
+      if t.as_list().is_some() {
+        fields.insert(t.to_string(), Sexp::Sym(n.clone()));
+        names.types.insert(t.to_string(), self.prog.metas.zonk(ty, false));
+      }
+    }
+    if let Some((f, args)) = ind {
+      if let Some((dn, _)) = self.pr.lg.defs.iter().find(|(_, d)| d.term == *f) {
+        let d = &prog0.defs[dn];
+        let nf = self.pr.lg.nfun.get(f).copied().unwrap_or(0);
+        let pos = rp::scrut_param(prog0, dn).and_then(|sv| d.params.iter().filter(|p| !p.ty.is_template()).position(|p| p.name == sv));
+        let cl = d.body.as_ref().and_then(|b| match &b.k {
+          ExprK::Match { clauses, .. } => clauses.iter().find(|c| matches!(&c.pat, crate::elab::Pat::Ctor(_, a, _) if !a.is_empty())),
+          _ => None,
+        });
+        if let (Some(pos), Some(cl)) = (pos, cl) {
+          if let Some(&a) = args.get(nf + pos) {
+            let base = rp::tree(env, cx, a, &ren);
+            fn go(prog: &Program, p: &crate::elab::Pat, path: Sexp, m: &mut HashMap<String, Sexp>) {
+              match p {
+                crate::elab::Pat::Var(n, _) => {
+                  m.entry(path.to_string()).or_insert(Sexp::Sym(n.clone()));
+                }
+                crate::elab::Pat::Ctor(c, ps, _) => {
+                  for (k, q) in ps.iter().enumerate() {
+                    go(prog, q, rp::field_path(prog, c, k, &path), m);
+                  }
+                }
+                _ => {}
+              }
+            }
+            if base.as_sym().is_some() {
+              go(prog0, &cl.pat, base, &mut fields);
+            }
+          }
+        }
+      }
+    }
+    // the hypotheses: what the case assumed (the conjuncts of its context's G)
+    let mut htrees = vec![];
+    if let Some((_, _, c)) = self.pr.stuck_at.as_ref().filter(|(id, g, _)| *id == cx.id && *g == goal) {
+      let mut hs = vec![];
+      rp::conjuncts(env, cx, c.g, &mut hs);
+      for h in hs {
+        if let Some(t) = rp::hyp_tree(env, cx, h, &ren) {
+          if !htrees.contains(&t) {
+            htrees.push(t);
+          }
+        }
+      }
+    }
+    let gtree = rp::tree(env, cx, goal, &ren);
+    let mut terms = htrees.clone();
+    terms.push(gtree.clone());
+    let taken: HashSet<Sym> = plan.prop.params.iter().map(|q| q.name.clone()).chain(at.binds.iter().map(|(n, _, _)| n.clone())).collect();
+    let sh = rp::shape_names(&names, &terms, &mut fields, &taken);
+    names.types.extend(sh.types.clone());
+    let mut nats = sh.nats.clone();
+    nats.extend(plan.vars.iter().filter(|(_, _, t)| t.is_con("Nat")).map(|(n, _, _)| n.clone()));
+    nats.extend(at.binds.iter().filter(|(_, _, t)| t.is_con("Nat")).map(|(n, _, _)| n.clone()));
+    let mut hyps: Vec<Sexp> = vec![];
+    for t in &htrees {
+      if sh.implied.contains(&t.to_string()) {
+        continue;
+      }
+      let d = rp::tidy(&names.decode(t, &fields), &nats);
+      if !d.is_sym("true") && !hyps.contains(&d) {
+        hyps.push(d);
+      }
+    }
+    let goal_c = rp::tidy(&names.decode(&gtree, &fields), &nats);
+    let where_ = sh.where_.clone();
+    let mut r = vec![Sexp::sym("stuck"), Sexp::Sym(plan.prop.name.clone()), Sexp::sym(":code"), Sexp::sym("E021")];
+    if !where_.is_empty() {
+      r.extend([Sexp::sym(":where"), Sexp::list(where_.iter().map(|(v, p)| Sexp::list(vec![Sexp::Sym(v.clone()), p.clone()])).collect())]);
+    }
+    if !hyps.is_empty() {
+      r.extend([Sexp::sym(":hyps"), Sexp::list(hyps.clone())]);
+    }
+    r.extend([Sexp::sym(":goal"), goal_c.clone()]);
+    // (a goal false: the hypotheses contradict, and their calls are what is blocked)
+    let btarget = if goal_c.is_sym("false") { Sexp::list(std::iter::once(Sexp::sym("and")).chain(hyps.iter().cloned()).collect()) } else { goal_c.clone() };
+    let blocked = rp::blocked_calls(prog0, &btarget);
+    r.extend([Sexp::sym(":blocked"), Sexp::list(blocked.iter().map(|b| Sexp::list(vec![b.term.clone(), Sexp::sym(":waits-on"), b.waits_on.clone(), Sexp::sym(":because"), b.because.clone()])).collect())]);
+    r.extend([Sexp::sym(":near-misses"), Sexp::list(vec![])]);
+    let subj = rp::Subject { name: plan.prop.name.clone(), params: &plan.prop.params, body: plan.prop.src.as_list().and_then(|l| l.get(3)).cloned() };
+    let hp: Vec<Sexp> = hyps.iter().map(|h| rp::at_patterns(h, &where_)).collect();
+    let gp = rp::at_patterns(&goal_c, &where_);
+    r.extend([Sexp::sym(":counterexample"), rp::counterexample(&mut self.prog, &subj, &gp, &hp)]);
+    let sug = rp::suggest(&mut self.prog, &subj, Some(&gp), &hp, &blocked, &where_, inducting);
+    r.extend([Sexp::sym(":suggest"), Sexp::list(sug)]);
+    Sexp::list(r)
   }
 
   // -------------------------------------------------------------------------
@@ -461,6 +592,12 @@ impl<'a, 'p> Session<'a, 'p> {
       }
       if s.is_sym("?") {
         let mut r = vec![Sexp::sym("goal"), Sexp::Sym(plan.prop.name.clone())];
+        if !at.where_.is_empty() {
+          r.extend([Sexp::sym(":where"), Sexp::list(at.where_.clone())]);
+        }
+        if !at.shown.is_empty() {
+          r.extend([Sexp::sym(":hyps"), Sexp::list(at.shown.clone())]);
+        }
         r.extend([Sexp::sym(":goal"), self.goal_src(plan)]);
         self.reports.push(Sexp::list(r));
         return Err(Fail::Open("E033"));
@@ -481,15 +618,17 @@ impl<'a, 'p> Session<'a, 'p> {
           h.induct = Some(arg.clone());
           let on = self.induct_subject(cx, plan, arg.as_ref())?;
           let var = on.as_ref().and_then(|(v, _)| plan.vars.iter().find(|(_, w, _)| w == v)).map(|(n, _, _)| n.clone());
+          let src = var.clone().map_or(Sexp::sym("_"), Sexp::Sym);
           // (following a def admitted by a measure, ih may be cited wherever the
           // measure is smaller, not only at subterms: the prover checks that)
           let measured = arg.as_ref().and_then(|a| a.as_list()).and_then(|l| l.first()).and_then(Sexp::as_sym).and_then(|f| self.prog.defs.get(f)).is_some_and(|d| {
             d.measure.is_some() || d.params.iter().any(|p| matches!(&p.ty, Ty::Con(t, a) if a.is_empty() && &**t == "Nat"))
           });
           let var = if measured { None } else { var };
-          let at2 = At { in_induct: true, induct_var: var, ..at.clone() };
+          let lex = arg.as_ref().and_then(|a| a.as_list()).and_then(|l| l.first()).and_then(Sexp::as_sym).and_then(|f| self.pr.lg.defs.get(f)).is_some_and(|d| self.pr.lg.lex.contains_key(&d.term));
+          let at2 = At { in_induct: true, induct_var: var, lex, ..at.clone() };
           for c in rest {
-            self.case_steps(cx, plan, c, h, &at2, on.clone())?;
+            self.case_steps(cx, plan, c, h, &at2, on.clone(), &src)?;
           }
         }
         "cases" => {
@@ -497,7 +636,7 @@ impl<'a, 'p> Session<'a, 'p> {
           let (x, ty) = self.canon_term(cx, plan, on, at)?;
           h.splits.extend(self.split_terms(cx, plan, on, x, &ty)?);
           for c in &a[1..] {
-            self.case_steps(cx, plan, c, h, at, Some((x, ty.clone())))?;
+            self.case_steps(cx, plan, c, h, at, Some((x, ty.clone())), on)?;
           }
         }
         "have" => {
@@ -533,6 +672,9 @@ impl<'a, 'p> Session<'a, 'p> {
       }
       if !at.in_induct {
         return Err(err(&plan.prop, "E022", "(ih ...) is only available inside (induct ...)"));
+      }
+      if at.lex {
+        return Err(err(&plan.prop, "E022", "(ih ...): the def followed has an order over several arguments, so its induction hypotheses are at its own recursive calls, which auto uses by itself. Cite lemmas with (use ...) instead"));
       }
       let shown = args.iter().map(show).collect::<Vec<_>>().join(" ");
       if args.len() != plan.vars.len() {
@@ -727,6 +869,7 @@ impl<'a, 'p> Session<'a, 'p> {
     vars.extend(plan.vars.iter().map(|(n, _, t)| (n.clone(), t.clone())));
     vars.extend(at.binds.iter().map(|(n, _, t)| (n.clone(), t.clone())));
     let e: Expr = self.prog.term(x, &vars, &plan.prop.name)?;
+    self.pr.ensure_prims(&e)?;
     let mut calls = vec![];
     crate::elab::walk(&e, &mut |y| {
       if let ExprK::Call { name, .. } = &y.k {
@@ -789,7 +932,7 @@ impl<'a, 'p> Session<'a, 'p> {
     }
   }
 
-  fn case_steps(&mut self, cx: &mut Ctx, plan: &mut Plan, c: &Sexp, h: &mut Hints, at: &At, on: Option<(E, Ty)>) -> R<()> {
+  fn case_steps(&mut self, cx: &mut Ctx, plan: &mut Plan, c: &Sexp, h: &mut Hints, at: &At, on: Option<(E, Ty)>, src: &Sexp) -> R<()> {
     let Some(l) = c.as_list().filter(|l| l.first().is_some_and(|x| x.is_sym("case")) && l.len() >= 2) else {
       return Err(err(&plan.prop, "E020", format!("expected (case pattern step ...), got {}", show(c))));
     };
@@ -800,12 +943,17 @@ impl<'a, 'p> Session<'a, 'p> {
     if pat.is_sym("true") || pat.is_sym("false") {
       let t = if pat.is_sym("true") { x } else { cx.app_n(&self.pr.lg.env, "NOT", &[x])? };
       at2.tests.push(t);
+      at2.shown.push(if pat.is_sym("true") { src.clone() } else { Sexp::list(vec![Sexp::sym("not"), src.clone()]) });
     } else {
       self.pat_bind(cx, plan, pat, x, &ty, &mut at2)?;
+      if !pat.is_sym("_") {
+        at2.where_.push(Sexp::list(vec![src.clone(), pat.clone()]));
+      }
     }
     if rest.first().is_some_and(|s| s.is_sym(":if")) && rest.len() >= 2 {
       let (g, _) = self.canon_term(cx, plan, &rest[1], &at2)?;
       at2.tests.push(g);
+      at2.shown.push(rest[1].clone());
       rest = &rest[2..];
     }
     self.steps(cx, plan, rest, h, &at2)
@@ -935,6 +1083,11 @@ impl<'a, 'p> Session<'a, 'p> {
       }
       Some(a) => {
         let (t, _) = self.canon_term(cx, plan, a, &At::default())?;
+        if let Node::App(f, _) = cx.node(t) {
+          if let Some((dn, _)) = self.pr.lg.defs.iter().find(|(_, d)| d.term == *f && !d.recursive) {
+            return Err(err(&plan.prop, "E020", format!("(induct {}): {dn} is not recursive, so it gives no induction; split its cases with (cases ...) instead", show(a))));
+          }
+        }
         if !matches!(cx.node(t), Node::App(f, _) if self.pr.lg.measured.contains_key(f) || self.pr.lg.lex.contains_key(f) || self.pr.lg.explicit.contains_key(f)) {
           return Err(err(&plan.prop, "E020", format!("(induct {}): expected a call of a recursive def", show(a))));
         }
@@ -967,6 +1120,25 @@ impl<'a, 'p> Session<'a, 'p> {
     let mut sc: Vec<(Sym, E)> = plan.tsc.clone();
     sc.extend(plan.vars.iter().map(|(n, v, _)| (n.clone(), *v)));
     Ok(self.pr.lg.term(cx, e, &sc, &[])?)
+  }
+}
+
+/// The theorems a proof applies (its whole DAG).
+fn used_thms(cx: &Ctx, p: P, out: &mut HashSet<u32>) {
+  let mut seen = HashSet::new();
+  let mut todo = vec![p];
+  while let Some(q) = todo.pop() {
+    if !seen.insert(q) {
+      continue;
+    }
+    match cx.pnode(q) {
+      crate::kernel::PNode::Thm { thm, hyps, .. } => {
+        out.insert(*thm);
+        todo.extend(hyps.iter().copied());
+      }
+      crate::kernel::PNode::Conv { p, .. } => todo.push(*p),
+      crate::kernel::PNode::Hyp(_) => {}
+    }
   }
 }
 

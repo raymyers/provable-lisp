@@ -85,6 +85,11 @@ pub struct Logic<'p> {
   preds: HashMap<String, Option<u32>>,
   /// The types whose predicates are being built.
   building: Vec<String>,
+  /// Size functions by type key: the term and, for a type of a group nested
+  /// through each other (Sexp and (List Sexp)), its selector (None: always 0).
+  sizes: HashMap<String, Option<(u32, Option<usize>)>>,
+  /// Nat division and remainder, once admitted (by the prover).
+  pub divs: HashMap<bool, u32>,
   /// While translating a recursive def's body: its name, and how a recursive call is written.
   self_call: Option<(Sym, SelfCall)>,
 }
@@ -143,7 +148,7 @@ fn lookup(sc: &Scope, n: &str) -> Option<E> { sc.iter().rev().find(|(m, _)| &**m
 
 impl<'p> Logic<'p> {
   pub fn new(prog: &'p Program) -> KResult<Logic<'p>> {
-    Ok(Logic { prog, env: Env::base()?, tags: HashMap::new(), defs: HashMap::new(), measured: HashMap::new(), lex: HashMap::new(), explicit: HashMap::new(), lam_var: None, self_impl: None, rec_keys: vec![], nfun: HashMap::new(), pred_types: vec![], self_call: None, preds: HashMap::new(), building: vec![] })
+    Ok(Logic { prog, env: Env::base()?, tags: HashMap::new(), defs: HashMap::new(), measured: HashMap::new(), lex: HashMap::new(), explicit: HashMap::new(), lam_var: None, self_impl: None, rec_keys: vec![], nfun: HashMap::new(), pred_types: vec![], self_call: None, preds: HashMap::new(), building: vec![], sizes: HashMap::new(), divs: HashMap::new() })
   }
 
   pub fn obj(&self) -> u8 { self.env.sort_id("obj") }
@@ -372,6 +377,14 @@ impl<'p> Logic<'p> {
         let s = self.term(cx, scrut, sc, known)?;
         self.match_term(cx, s, clauses, 0, sc, known)
       }
+      ExprK::Prim { op: Prim::Size, args, .. } => {
+        let x = self.term(cx, &args[0], sc, known)?;
+        let t = args[0].ty.clone();
+        match self.size_of(cx, &t, x)? {
+          Some(e) => Ok(e),
+          None => cx.app_n(&self.env, "ZERO", &[]),
+        }
+      }
       ExprK::Prim { op, args, nty } => {
         let mut xs = vec![];
         for a in args {
@@ -471,7 +484,7 @@ impl<'p> Logic<'p> {
     }
   }
 
-  fn prim(&mut self, cx: &mut Ctx, op: Prim, a: &[E], nat: bool) -> KResult<E> {
+  pub fn prim(&mut self, cx: &mut Ctx, op: Prim, a: &[E], nat: bool) -> KResult<E> {
     let env = &self.env;
     let ap = |cx: &mut Ctx, n: &str, xs: &[E]| cx.app_n(env, n, xs);
     let nil = ap(cx, "NIL", &[])?;
@@ -510,8 +523,152 @@ impl<'p> Logic<'p> {
         let car = ap(cx, "CAR", &[a[0]])?;
         ap(cx, "IF", &[p, car, a[1]])
       }
-      Prim::Div | Prim::Mod | Prim::Size | Prim::Print => kerr(format!("{} is not in the Rust logic yet", op.name())),
+      Prim::Div | Prim::Mod if nat => {
+        let Some(&id) = self.divs.get(&(op == Prim::Div)) else { return kerr(format!("internal: {} is not admitted", op.name())) };
+        cx.app(&self.env, id, &[a[0], a[1]])
+      }
+      Prim::Div | Prim::Mod => kerr(format!("{} on Int is not in the logic yet", op.name())),
+      Prim::Size | Prim::Print => kerr(format!("{} is not in the Rust logic yet", op.name())),
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // size
+
+  /// The built-in size of `x` at type `t`: the number of constructors
+  /// (numbers, Bools and strings count 0); None when it is always 0.
+  pub fn size_of(&mut self, cx: &mut Ctx, t: &Ty, x: E) -> KResult<Option<E>> {
+    match self.size_fn(t)? {
+      None => Ok(None),
+      Some((id, None)) => Ok(Some(cx.app(&self.env, id, &[x])?)),
+      Some((id, Some(i))) => {
+        let n = self.num(cx, &BigInt::from(i))?;
+        Ok(Some(cx.app(&self.env, id, &[n, x])?))
+      }
+    }
+  }
+
+  /// The size function at a type, `z_<key> x` (or `z_<key>_g i x` for a
+  /// group of types nested through each other, as there is no mutual
+  /// recursion), as the JS `sizeFn`.
+  fn size_fn(&mut self, t: &Ty) -> KResult<Option<(u32, Option<usize>)>> {
+    let Ty::Con(tname, _) = t else { return kerr("size at a type variable is not in the Rust logic yet") };
+    if ["Nat", "Int", "Bool", "String", "Unit", "IO"].contains(&&**tname) {
+      return Ok(None);
+    }
+    let key = Logic::type_key(t);
+    if let Some(s) = self.sizes.get(&key) {
+      return Ok(*s);
+    }
+    if self.prog.types.get(tname).is_none_or(|d| d.opaque) {
+      return Ok(None);
+    }
+    let field_types = |lg: &Logic<'_>, u: &Ty| -> Vec<Ty> {
+      let Ty::Con(un, ua) = u else { return vec![] };
+      let du = &lg.prog.types[un];
+      let m: HashMap<Sym, Ty> = du.params.iter().cloned().zip(ua.iter().cloned()).collect();
+      du.ctors.iter().flat_map(|c| lg.prog.ctors[c].fields.iter().map(|f| crate::types::subst(&f.ty, &m)).collect::<Vec<_>>()).collect()
+    };
+    fn mentions(u: &Ty, key: &str) -> bool {
+      match u {
+        Ty::Con(_, a) => Logic::type_key(u) == key || a.iter().any(|x| mentions(x, key)),
+        _ => false,
+      }
+    }
+    // the group: t and the field types that mention t
+    let mut group = vec![t.clone()];
+    for f in field_types(self, t) {
+      if matches!(f, Ty::Con(..)) && Logic::type_key(&f) != key && mentions(&f, &key) && !group.iter().any(|g| Logic::type_key(g) == Logic::type_key(&f)) {
+        group.push(f);
+      }
+    }
+    let keys: Vec<String> = group.iter().map(Logic::type_key).collect();
+    let multi = group.len() > 1;
+    let name = if multi { format!("z_{}_g", mangle(&key)) } else { format!("z_{}", mangle(&key)) };
+    let recursive = multi || field_types(self, t).iter().any(|f| Logic::type_key(f) == key);
+    // (the size of a field of the group is a recursive call, of others their own function)
+    let grp = group.clone();
+    let keys2 = keys.clone();
+    let build = move |lg: &mut Logic<'_>, cx: &mut Ctx, xs: &[E]| -> KResult<E> {
+      let (sel, x) = if multi { (Some(xs[0]), xs[1]) } else { (None, xs[0]) };
+      let one = cx.app_n(&lg.env, "ONE", &[])?;
+      let mut bodies = vec![];
+      for u in &grp {
+        let Ty::Con(un, ua) = u else { unreachable!() };
+        let du = lg.prog.types[un].clone();
+        let m: HashMap<Sym, Ty> = du.params.iter().cloned().zip(ua.iter().cloned()).collect();
+        let ctors: Vec<crate::elab::Ctor> = du.ctors.iter().map(|c| lg.prog.ctors[c].clone()).collect();
+        let ctor_size = |lg: &mut Logic<'_>, cx: &mut Ctx, c: &crate::elab::Ctor| -> KResult<E> {
+          let mut parts = vec![];
+          for (k, f) in c.fields.iter().enumerate() {
+            let ft = crate::types::subst(&f.ty, &m);
+            let y = lg.field(cx, &c.name, k, x)?;
+            let fk = Logic::type_key(&ft);
+            if let Some(gi) = keys2.iter().position(|g| *g == fk) {
+              let args = if multi { vec![lg.num(cx, &BigInt::from(gi))?, y] } else { vec![y] };
+              parts.push(lg.call_self(cx, &args)?);
+            } else if let Some(e) = lg.size_of(cx, &ft, y)? {
+              parts.push(e);
+            }
+          }
+          // (+ 1 parts..)
+          let Some(mut sum) = parts.pop() else { return Ok(one) };
+          while let Some(p) = parts.pop() {
+            sum = cx.app_n(&lg.env, "BINARY_PLUS", &[p, sum])?;
+          }
+          cx.app_n(&lg.env, "BINARY_PLUS", &[one, sum])
+        };
+        let consp = cx.app_n(&lg.env, "CONSP", &[x])?;
+        let body = match lg.shape(un) {
+          Shape::NilCons => {
+            let c1 = ctors.iter().find(|c| !c.fields.is_empty()).unwrap().clone();
+            let cs = ctor_size(lg, cx, &c1)?;
+            cx.app_n(&lg.env, "IF", &[consp, cs, one])?
+          }
+          Shape::Tagged => {
+            let mut pairs = one;
+            for c in ctors.iter().rev() {
+              if c.fields.is_empty() {
+                continue;
+              }
+              let tag = lg.tag(cx, &c.name)?;
+              let car = cx.app_n(&lg.env, "CAR", &[x])?;
+              let eq = cx.app_n(&lg.env, "EQUAL", &[car, tag])?;
+              let cs = ctor_size(lg, cx, c)?;
+              pairs = cx.app_n(&lg.env, "IF", &[eq, cs, pairs])?;
+            }
+            cx.app_n(&lg.env, "IF", &[consp, pairs, one])?
+          }
+        };
+        bodies.push(body);
+      }
+      let mut body = bodies.pop().unwrap();
+      while let Some(b) = bodies.pop() {
+        let i = lg.num(cx, &BigInt::from(bodies.len()))?;
+        let eq = cx.app_n(&lg.env, "EQUAL", &[sel.unwrap(), i])?;
+        body = cx.app_n(&lg.env, "IF", &[eq, b, body])?;
+      }
+      Ok(body)
+    };
+    let params: Vec<Sym> = if multi { vec!["i".into(), "x".into()] } else { vec!["x".into()] };
+    let res = if recursive {
+      let body = Body::Built(std::rc::Rc::new(build));
+      self.admit_recursive(&format!("#size{key}"), &name, &params, &body).map(|i| i.term)
+    } else {
+      let obj = self.obj();
+      let mut cx = Ctx::new(&self.env, vec![VarInfo { name: "x".into(), sort: obj, bound: false }]);
+      let x = cx.var(0);
+      build(self, &mut cx, &[x]).and_then(|v| {
+        let id = self.env.add_def(&name, &mut cx, v, false)?;
+        self.add_eqd(id, 1)?;
+        Ok(id)
+      })
+    };
+    let id = res?;
+    for (i, k) in keys.iter().enumerate() {
+      self.sizes.insert(k.clone(), Some((id, multi.then_some(i))));
+    }
+    Ok(self.sizes[&key])
   }
 
   // -------------------------------------------------------------------------
@@ -1406,6 +1563,11 @@ impl<'p> Logic<'p> {
     let body = d.body.as_ref().unwrap();
     let params: Vec<Sym> = d.params.iter().map(|p| p.name.clone()).collect();
     let nats: Vec<bool> = d.params.iter().map(|p| matches!(&p.ty, Ty::Con(t, a) if a.is_empty() && &**t == "Nat")).collect();
+    self.measure_obligations_of(name, &params, &nats, &Body::Canon(body), meas)
+  }
+
+  /// As [`Logic::measure_obligations`], for a def given by its parameters and body.
+  pub fn measure_obligations_of(&mut self, name: &str, params: &[Sym], nats: &[bool], body: &Body<'_>, meas: &Measure) -> KResult<(Ctx, Vec<E>)> {
     let n = params.len();
     let obj = self.obj();
     let fun = self.env.sort_id("fun");
@@ -1415,11 +1577,11 @@ impl<'p> Logic<'p> {
     let mut sc: Scope = vec![];
     for (i, p) in params.iter().enumerate() {
       let e = self.proj(&mut cx, x, i, n)?;
-      let e = self.fix_param(&mut cx, meas, &nats, i, e)?;
+      let e = self.fix_param(&mut cx, meas, nats, i, e)?;
       sc.push((p.clone(), e));
     }
     self.self_call = Some((name.into(), SelfCall::App(g)));
-    let b = self.build_body(&mut cx, &Body::Canon(body), &sc);
+    let b = self.build_body(&mut cx, body, &sc);
     self.self_call = None;
     let b = b?;
     let mut calls = vec![];
@@ -1460,6 +1622,40 @@ impl<'p> Logic<'p> {
     let info = self.try_admit_rec(name, &mname, &fn_name, &params, &meas, &nats, params.len(), obj, fun, &Body::Canon(body))?;
     self.defs.insert(name.into(), info.clone());
     Ok(info)
+  }
+
+  /// Admit a def given by its parameters (all Nats) and body, with a Nat measure.
+  pub fn admit_measured_of(&mut self, name: &str, mname: &str, params: &[Sym], body: &Body<'_>, meas: Measure) -> KResult<DefInfo> {
+    let nats = vec![true; params.len()];
+    let fn_name = format!("{mname}_fn");
+    let obj = self.obj();
+    let fun = self.env.sort_id("fun");
+    self.try_admit_rec(name, mname, &fn_name, params, &meas, &nats, params.len(), obj, fun, body)
+  }
+
+  /// The body of Nat division (`/`) or remainder (`%`) of `a` by `b`, as the
+  /// JS's `natDiv`: one test for the base case, `(or (= b 0) (< a b))`, so
+  /// that a call opens only when it is decided.
+  pub fn div_body(div: bool) -> Body<'static> {
+    Body::Built(std::rc::Rc::new(move |lg: &mut Logic<'_>, cx: &mut Ctx, xs: &[E]| -> KResult<E> {
+      let (a, b) = (xs[0], xs[1]);
+      let env = &lg.env;
+      let zero = cx.app_n(env, "ZERO", &[])?;
+      let t = cx.app_n(env, "T", &[])?;
+      let b0 = cx.app_n(env, "EQUAL", &[b, zero])?;
+      let lt = cx.app_n(env, "LT", &[a, b])?;
+      let base = cx.app_n(env, "IF", &[b0, t, lt])?;
+      let d = lg.prim(cx, Prim::Sub, &[a, b], true)?;
+      let rec = lg.call_self(cx, &[d, b])?;
+      let env = &lg.env;
+      let (stop, more) = if div {
+        let one = cx.app_n(env, "ONE", &[])?;
+        (zero, cx.app_n(env, "BINARY_PLUS", &[one, rec])?)
+      } else {
+        (a, rec)
+      };
+      cx.app_n(env, "IF", &[base, stop, more])
+    }))
   }
 
   /// A checkpoint of the logic (to undo a failed admission).

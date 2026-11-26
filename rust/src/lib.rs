@@ -12,6 +12,7 @@ pub mod linear;
 pub mod logic;
 pub mod proofs;
 pub mod proof;
+pub mod report;
 pub mod prover;
 pub mod syntax;
 pub mod testing;

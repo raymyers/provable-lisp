@@ -3169,3 +3169,15 @@ theorem lex_lt_cdr (h: $ G -> holds (LT (ACL2_COUNT b) (ACL2_COUNT d)) $):
 --| A measure at a call, by the values of `m` at the call and at `x`.
 theorem ord_lt_m (h1: $ G -> m @ t = a $) (h2: $ G -> m @ x = b $) (h3: $ G -> holds (E0_ORD_LT a b) $):
   $ G -> holds (E0_ORD_LT (m @ t) (m @ x)) $ = '(holds_eq (E0_ORD_LTeqd h1 h2) h3);
+
+----------------------------------------------------------------------
+-- Character lists (the names of constructor tags)
+----------------------------------------------------------------------
+
+theorem CHARACTER_LISTP_NIL: $ holds (CHARACTER_LISTP NIL) $ =
+'(trud @ holds_eq (eqtrd (a1i CHARACTER_LISTP_def) @ syl IF_f @ a1i CONSP_NIL) (holds_eqT @ a1i EQUAL_id));
+theorem CHARACTER_LISTP_CODE_CHAR (h: $ holds (CHARACTER_LISTP l) $):
+  $ holds (CHARACTER_LISTP (CONS (CODE_CHAR n) l)) $ =
+'(trud @ holds_eq (eqtrd (a1i CHARACTER_LISTP_def) @ IF_hd @ a1i CONSP_CONS) @
+  AND_i (holds_eq (CHARACTERPeqd @ a1i CAR_CONSe) (a1i CHARACTERP_CODE_CHAR))
+    (holds_eq (CHARACTER_LISTPeqd @ a1i CDR_CONSe) (a1i h)));

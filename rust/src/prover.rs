@@ -52,6 +52,13 @@ pub struct Prover<'a, 'p> {
   quiet: bool,
   /// Recursive defs proved to return numbers: term to the theorem `holds (ACL2_NUMBERP (f xs))`.
   num_thms: HashMap<u32, u32>,
+  /// Nested case splits on disjunctions among the facts.
+  fact_splits: usize,
+  /// Whether a goal is being simplified (not a fact): a call of a Bool def
+  /// that is a fact is then T, as the fact's own equations would be wrecked.
+  goal_simp: bool,
+  /// Recursive defs returning Bool: the theorem `f x .. = T \/ f x .. = NIL`.
+  bool_thms: HashMap<u32, u32>,
   /// Predicate pairs whose subtype lemma has been tried.
   subtyped: std::collections::HashSet<(u32, u32)>,
   /// Defs whose type has been inferred (or tried).
@@ -75,6 +82,11 @@ pub struct Prover<'a, 'p> {
   subst_var: Vec<(E, E)>,
   /// The innermost goal a failed proof stopped at.
   last_stuck: Option<E>,
+  /// The last goal the closing step could not prove, with its context (for stuck reports).
+  pub stuck_at: Option<(u64, E, Context)>,
+  /// The terms inductions put for variables (generic values, projections of a
+  /// tuple), with the variables: stuck reports show the variables.
+  pub renames: Vec<(u64, E, E)>,
   /// Facts (the induction hypotheses) to simplify once a case's hypotheses are assumed.
   pending: Vec<E>,
   /// `(ih ..)` citations, as values of `ih_vars` (the statement's variables).
@@ -451,23 +463,31 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
       }
     }
-    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), typed: Default::default(), subtyped: Default::default(), rules: vec![], type_rules: vec![], relieving: 0, insts: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), held: Default::default() };
+    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), subtyped: Default::default(), rules: vec![], type_rules: vec![], relieving: 0, insts: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), held: Default::default() };
     p.refresh_defs();
+    // (division and remainder, when the program uses them: admitted by the prover, as their measure needs proofs)
+    let prog = p.lg.prog;
+    let exprs: Vec<&crate::elab::Expr> = prog.defs.values().filter_map(|d| d.body.as_ref()).chain(prog.props.values().map(|q| &q.body)).chain(prog.ifaces.values().flat_map(|i| i.props.iter().map(|q| &q.body))).collect();
+    for e in exprs {
+      let _ = p.ensure_prims(e);
+    }
     p
   }
 
   /// Learn the recursive defs admitted so far (their `_def` equations), and
   /// infer which of them return numbers.
   pub fn refresh_defs(&mut self) {
-    self.subtype_lemmas();
     let new = self.learn_defs();
+    self.subtype_lemmas();
     if new.is_empty() {
       return;
     }
     let saved = (std::mem::take(&mut self.rules), std::mem::take(&mut self.insts), std::mem::take(&mut self.splits), std::mem::take(&mut self.subst_var), std::mem::take(&mut self.pending), std::mem::take(&mut self.ih_cites));
     for t in new {
       self.infer_num(t);
+      self.infer_bool(t);
       self.infer_type(t);
+      self.infer_size(t);
     }
     (self.rules, self.insts, self.splits, self.subst_var, self.pending, self.ih_cites) = saved;
   }
@@ -486,7 +506,6 @@ impl<'a, 'p> Prover<'a, 'p> {
         if ic == ig || !matches!(tc, crate::types::Ty::Con(m, _) if m == n) || !self.subtyped.insert((*ic, *ig)) {
           continue;
         }
-        let _ = self.learn_defs();
         if !self.rec_defs.contains_key(ic) || !self.lg.measured.contains_key(ic) {
           continue;
         }
@@ -601,6 +620,72 @@ impl<'a, 'p> Prover<'a, 'p> {
     (self.rules, self.insts, self.splits, self.subst_var, self.pending, self.ih_cites) = saved;
     self.held = saved_held;
     r
+  }
+
+  /// Nat division or remainder (`/`, `%`), admitted on first use: by the
+  /// measure `(nfix a)`, its obligation proved by the closing step.
+  pub fn ensure_div(&mut self, div: bool) -> KResult<()> {
+    use crate::logic::{Logic, Measure};
+    let key = if div { "%nat-div" } else { "%nat-mod" };
+    if self.lg.divs.contains_key(&div) {
+      return Ok(());
+    }
+    let mname = if div { "c_nat_div" } else { "c_nat_mod" };
+    let params: Vec<crate::syntax::Sym> = vec!["a".into(), "b".into()];
+    let body = Logic::div_body(div);
+    let saved = (std::mem::take(&mut self.rules), std::mem::take(&mut self.insts), std::mem::take(&mut self.splits), std::mem::take(&mut self.subst_var), std::mem::take(&mut self.pending), std::mem::take(&mut self.ih_cites));
+    let budget = std::mem::replace(&mut self.budget, 50_000);
+    let cp = self.lg.checkpoint();
+    let r = (|| -> KResult<crate::logic::DefInfo> {
+      let (mut cx, stmts) = self.lg.measure_obligations_of(key, &params, &[true, true], &body, &Measure::Nat { k: 0, thms: vec![] })?;
+      let tru = cx.app_n(&self.lg.env, "tru", &[])?;
+      let c0 = Context::of(&self.lg.env, &mut cx, tru)?;
+      let mut ids = vec![];
+      for (j, st) in stmts.into_iter().enumerate() {
+        match self.prove(&mut cx, &c0, st)? {
+          Ok(p) => {
+            let p = self.lg.env.use_thm(&mut cx, "trud", &[p], &[], None)?;
+            ids.push(self.lg.env.add_thm(&format!("{mname}_m_{}", j + 1), &mut cx, p, false)?);
+          }
+          Err(g) => return kerr(format!("internal: {mname}'s measure obligation is stuck at {}", self.lg.env.show(&cx, g))),
+        }
+      }
+      self.lg.admit_measured_of(key, mname, &params, &body, Measure::Nat { k: 0, thms: ids })
+    })();
+    self.budget = budget;
+    (self.rules, self.insts, self.splits, self.subst_var, self.pending, self.ih_cites) = saved;
+    match r {
+      Ok(info) => {
+        self.lg.divs.insert(div, info.term);
+        self.refresh_defs();
+        Ok(())
+      }
+      Err(e) => {
+        self.lg.rollback(cp);
+        Err(e)
+      }
+    }
+  }
+
+  /// Admit what an expression's `/` and `%` need.
+  pub fn ensure_prims(&mut self, e: &crate::elab::Expr) -> KResult<()> {
+    let mut ops = (false, false);
+    crate::elab::walk(e, &mut |y| {
+      if let crate::elab::ExprK::Prim { op, .. } = &y.k {
+        match op {
+          crate::elab::Prim::Div => ops.0 = true,
+          crate::elab::Prim::Mod => ops.1 = true,
+          _ => {}
+        }
+      }
+    });
+    if ops.0 {
+      self.ensure_div(true)?;
+    }
+    if ops.1 {
+      self.ensure_div(false)?;
+    }
+    Ok(())
   }
 
   /// A def recursing on a Nat parameter (counting down): the measure
@@ -743,6 +828,70 @@ impl<'a, 'p> Prover<'a, 'p> {
         return;
       }
     }
+  }
+
+  /// For a recursive def returning Bool: `holds (BOOLEANP (f x ..))` by
+  /// induction following `f`, as `f x .. = T \/ f x .. = NIL` (so that a call
+  /// known to hold is `T`).
+  fn infer_bool(&mut self, f: u32) {
+    let Some(cname) = self.lg.defs.iter().find(|(_, d)| d.term == f).map(|(n, _)| n.clone()) else { return };
+    if !self.lg.prog.defs[&cname].ret.is_con("Bool") || self.bool_thms.contains_key(&f) {
+      return;
+    }
+    let Some(&def_thm) = self.rec_defs.get(&f) else { return };
+    let names = self.lg.env.thms[def_thm as usize].var_names.clone();
+    let vars: Vec<crate::kernel::VarInfo> = names.iter().enumerate().map(|(i, n)| crate::kernel::VarInfo { name: n.clone(), sort: self.lg.env.thms[def_thm as usize].args[i].sort, bound: false }).collect();
+    let mut cx = Ctx::new(&self.lg.env, vars);
+    let snap = self.lg.env.snapshot();
+    let saved_budget = std::mem::replace(&mut self.budget, 20_000);
+    let saved = (std::mem::take(&mut self.rules), std::mem::take(&mut self.insts), std::mem::take(&mut self.splits), std::mem::take(&mut self.pending), std::mem::take(&mut self.ih_cites));
+    let r = (|| -> KResult<bool> {
+      let args: Vec<E> = (0..names.len()).map(|i| cx.var(i)).collect();
+      let call = cx.app(&self.lg.env, f, &args)?;
+      let goal = cx.app_n(&self.lg.env, "BOOLEANP", &[call])?;
+      match self.induct_def(&mut cx, goal, f, &args)? {
+        Ok(p) => {
+          let env = &self.lg.env;
+          let p = env.use_thm(&mut cx, "booleanp_bool", &[p], &[], None)?;
+          let name = format!("{}_bool", env.terms[f as usize].name);
+          let id = self.lg.env.add_thm(&name, &mut cx, p, false)?;
+          self.bool_thms.insert(f, id);
+          Ok(true)
+        }
+        Err(s) => {
+          if std::env::var("CANON_DEBUG").is_ok() {
+            eprintln!("[infer_bool] {cname} stuck at {}", self.lg.env.show(&cx, s));
+          }
+          Ok(false)
+        }
+      }
+    })();
+    (self.rules, self.insts, self.splits, self.pending, self.ih_cites) = saved;
+    self.budget = saved_budget;
+    if !matches!(r, Ok(true)) {
+      self.lg.env.restore(snap);
+    }
+  }
+
+  /// For a size function (`z_<key>`): that its values are Nats, by induction.
+  fn infer_size(&mut self, f: u32) {
+    let fname = self.lg.env.terms[f as usize].name.clone();
+    if !fname.starts_with("z_") && fname != "c_nat_div" && fname != "c_nat_mod" {
+      return;
+    }
+    let Some(&def_thm) = self.rec_defs.get(&f) else { return };
+    let names = self.lg.env.thms[def_thm as usize].var_names.clone();
+    let vars: Vec<crate::kernel::VarInfo> = names.iter().enumerate().map(|(i, n)| crate::kernel::VarInfo { name: n.clone(), sort: self.lg.env.thms[def_thm as usize].args[i].sort, bound: false }).collect();
+    let mut cx = Ctx::new(&self.lg.env, vars);
+    let args: Vec<E> = (0..names.len()).map(|i| cx.var(i)).collect();
+    let goal = (|| -> KResult<Option<E>> {
+      let call = cx.app(&self.lg.env, f, &args)?;
+      self.lg.type_hyp(&mut cx, &crate::types::nat(), call)
+    })();
+    let Ok(Some(goal)) = goal else { return };
+    let saved = (std::mem::take(&mut self.rules), std::mem::take(&mut self.insts), std::mem::take(&mut self.splits), std::mem::take(&mut self.pending), std::mem::take(&mut self.ih_cites));
+    self.infer_type_goal(f, &fname, &mut cx, &args, goal);
+    (self.rules, self.insts, self.splits, self.pending, self.ih_cites) = saved;
   }
 
   /// Prove one candidate type lemma by induction; whether it was.
@@ -1508,6 +1657,25 @@ impl<'a, 'p> Prover<'a, 'p> {
       return Ok(Some(r));
     }
     let env = &self.lg.env;
+    // a call of a Bool def that is a fact is T
+    if let Some(&bt) = self.bool_thms.get(&t) {
+      if let Some(h) = c.holds_fact(env, cx, e)?.filter(|_| self.goal_simp) {
+        let Node::App(_, xs) = cx.node(e).clone() else { unreachable!() };
+        let th = &env.thms[bt as usize];
+        let sub: Vec<(String, E)> = th.var_names.iter().cloned().zip(xs.iter().copied()).collect();
+        let sub: Vec<(&str, E)> = sub.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+        let b = env.use_thm(cx, &th.name.clone(), &[], &sub, None)?;
+        let q = env.use_thm(cx, "hd_bool", &[b, h], &[], None)?;
+        return Ok(Some((cx.app_n(env, "T", &[])?, q)));
+      }
+      // (and one whose negation is, NIL)
+      let he = pf::holds(env, cx, e)?;
+      let nhe = pf::not(env, cx, he)?;
+      if let Some(h) = c.find(nhe).filter(|_| self.goal_simp) {
+        let q = env.use_thm(cx, "nhd_F", &[h], &[], None)?;
+        return Ok(Some((cx.app_n(env, "NIL", &[])?, q)));
+      }
+    }
     // 4. definitions
     let name = env.terms[t as usize].name.clone();
     let is_def = env.terms[t as usize].def.is_some();
@@ -1555,6 +1723,9 @@ impl<'a, 'p> Prover<'a, 'p> {
         None => Ok(None),
       },
       "EQUAL" => {
+        if let Some(p) = self.tags_differ(cx, c, xs[0], xs[1])? {
+          return Ok(Some((cx.app_n(&self.lg.env, "NIL", &[])?, p)));
+        }
         let arith = |cx: &Ctx, y: E| matches!(cx.node(y), Node::App(h, _) if ["BINARY_PLUS", "UNARY_MINUS", "BINARY_STAR"].contains(&self.lg.env.terms[*h as usize].name.as_str()));
         if xs[0] == xs[1] {
           return Ok(None);
@@ -1855,7 +2026,16 @@ impl<'a, 'p> Prover<'a, 'p> {
         _ => false,
       }
     }
-    if self.opened.get(&t).copied().unwrap_or(0) >= 3 && !args.iter().all(|&a| ground(cx, a)) {
+    // (or on a value built by a constructor, at the argument it recurses on:
+    // the calls in its body are then on its parts)
+    let built = self.lg.measured.get(&t).is_some_and(|&k| match cx.node(args[k]) {
+      Node::App(h, _) => {
+        let n = self.lg.env.terms[*h as usize].name.as_str();
+        n == "CONS" || n == "NIL" || n.starts_with("Q_")
+      }
+      _ => false,
+    });
+    if self.opened.get(&t).copied().unwrap_or(0) >= 3 && !built && !args.iter().all(|&a| ground(cx, a)) {
       return Ok(None);
     }
     let env = &self.lg.env;
@@ -1955,7 +2135,10 @@ impl<'a, 'p> Prover<'a, 'p> {
     if let Some(p) = self.contradiction(cx, c, hg)? {
       return Ok(Ok(p));
     }
-    let r = self.simp(cx, c, goal)?;
+    let saved = std::mem::replace(&mut self.goal_simp, true);
+    let r = self.simp(cx, c, goal);
+    self.goal_simp = saved;
+    let r = r?;
     let (g2, p) = match r {
       Some((g2, p)) => (g2, Some(p)),
       None => (goal, None),
@@ -2045,6 +2228,27 @@ impl<'a, 'p> Prover<'a, 'p> {
     Ok(Some(env.use_thm(cx, "mpd", &[pa, r], &[], None)?))
   }
 
+  /// The first part of a disjunction `holds (IF a T b)` among the facts that
+  /// decides neither part.
+  fn fact_disjunction(&mut self, cx: &mut Ctx, c: &Context) -> KResult<Option<E>> {
+    let (holds_t, if_t) = (self.tid("holds"), self.tid("IF"));
+    for &(f, _) in c.facts.iter().rev() {
+      let Node::App(h, xs) = cx.node(f).clone() else { continue };
+      if h != holds_t {
+        continue;
+      }
+      let Node::App(i, ys) = cx.node(xs[0]).clone() else { continue };
+      if i != if_t || !self.is(cx, ys[1], "T") || self.is(cx, ys[2], "NIL") || self.is(cx, ys[2], "T") {
+        continue;
+      }
+      let undecided = |s: &mut Self, cx: &mut Ctx, y: E| -> KResult<bool> { Ok(s.decided(cx, c, y)?.is_none()) };
+      if undecided(self, cx, ys[0])? && undecided(self, cx, ys[2])? {
+        return Ok(Some(ys[0]));
+      }
+    }
+    Ok(None)
+  }
+
   /// `G -> holds g` for a simplified goal that is not T: an `IF` branch by
   /// branch, or a context whose arithmetic facts contradict. None, with the
   /// failing branch in `last_stuck`.
@@ -2058,7 +2262,10 @@ impl<'a, 'p> Prover<'a, 'p> {
       }
       self.arith_failed.insert(key);
     }
-    let Node::App(t, xs) = cx.node(g).clone() else { return Ok(None) };
+    let Node::App(t, xs) = cx.node(g).clone() else {
+      self.stuck_at = Some((cx.id, g, c.clone()));
+      return Ok(None);
+    };
     {
       // an IF inside the goal: split on its test (step 3 of the closing step)
       if let Some(test) = self.inner_test(cx, c, g)? {
@@ -2077,11 +2284,27 @@ impl<'a, 'p> Prover<'a, 'p> {
       }
     }
     if t != self.tid("IF") {
+      // a disjunction among the facts, (or a b) with neither part known: by cases on a
+      if self.fact_splits < 2 {
+        if let Some(a) = self.fact_disjunction(cx, c)? {
+          self.fact_splits += 1;
+          let r = self.prove_split_on(cx, c, g, a);
+          self.fact_splits -= 1;
+          match r? {
+            Ok(p) => return Ok(Some(p)),
+            Err(s) => {
+              self.last_stuck = Some(s);
+              return Ok(None);
+            }
+          }
+        }
+      }
       if std::env::var("CANON_DEBUG").is_ok() {
         let env = &self.lg.env;
         let fs: Vec<String> = c.facts.iter().map(|(f, _)| env.show(cx, *f)).filter(|s| s.len() < 4000).collect();
         eprintln!("[stuck] {}\n  facts:\n    {}", env.show(cx, g), fs.join("\n    "));
       }
+      self.stuck_at = Some((cx.id, g, c.clone()));
       self.last_stuck = Some(g);
       return Ok(None);
     }
@@ -2179,7 +2402,10 @@ impl Prover<'_, '_> {
         let (a, b) = (xs[0], xs[1]);
         let ha = pf::holds(&self.lg.env, cx, a)?;
         // (simplified before it is assumed: its own equations would rewrite it to T)
-        let sa = self.simp(cx, c, a)?;
+        let saved = std::mem::replace(&mut self.goal_simp, false);
+        let sa = self.simp(cx, c, a);
+        self.goal_simp = saved;
+        let sa = sa?;
         let mut ct = self.assume(cx, c, ha)?;
         if let Some((a2, eqp)) = sa {
           let pa = ct.find(ha).unwrap();
@@ -2245,7 +2471,9 @@ impl Prover<'_, '_> {
       let saved = self.rules.clone();
       let own: Vec<Rule> = saved.iter().filter(|r| r.thm != thm).cloned().collect();
       self.set_rules(own);
+      let gs = std::mem::replace(&mut self.goal_simp, false);
       let s = self.simp(cx, &c2, x);
+      self.goal_simp = gs;
       self.set_rules(saved);
       if std::env::var("CANON_DEBUG_INST").is_ok() {
         let sx = s.as_ref().ok().and_then(|o| o.as_ref()).map(|(y, _)| *y).unwrap_or(x);
@@ -2342,7 +2570,10 @@ impl Prover<'_, '_> {
 
   /// With `p: G -> holds a`, also the fact `holds a'` for a' the simplified a.
   fn add_simplified(&mut self, cx: &mut Ctx, c: &mut Context, a: E, p: P) -> KResult<()> {
-    if let Some((a2, eqp)) = self.simp(cx, c, a)? {
+    let saved = std::mem::replace(&mut self.goal_simp, false);
+    let r = self.simp(cx, c, a);
+    self.goal_simp = saved;
+    if let Some((a2, eqp)) = r? {
       let env = &self.lg.env;
       let iff = env.use_thm(cx, "holdseqd", &[eqp], &[], None)?;
       let p2 = env.use_thm(cx, "mpbid", &[iff, p], &[], None)?;
@@ -2535,6 +2766,9 @@ impl Prover<'_, '_> {
     let st = IndState { x, y, ly, fy, ih, f, k, px, gens: gs.clone(), cites: if changing { cites } else { vec![] }, v, lex: None };
     let mut subst = vec![(v, x)];
     subst.extend(gs.iter().map(|g| (g.u, g.s)));
+    let id = cx.id;
+    self.renames.extend(subst.iter().map(|&(a, b)| (id, b, a)));
+    self.renames.extend(gs.iter().map(|g| (id, g.t, g.u)));
     let saved = std::mem::replace(&mut self.subst_var, subst);
     let hh = self.ind_split(cx, &c0, body, &st);
     self.subst_var = saved;
@@ -2670,6 +2904,8 @@ impl Prover<'_, '_> {
     let lx = LexInd { order, thms, projs: projs.clone(), w, mw, beta_x };
     let st = IndState { x, y, ly, fy, ih, f, k: 0, px, gens: vec![], cites: vec![], v: x, lex: Some(lx) };
     let subst: Vec<(E, E)> = args.iter().copied().zip(projs.iter().copied()).collect();
+    let id = cx.id;
+    self.renames.extend(subst.iter().map(|&(a, b)| (id, b, a)));
     let saved = std::mem::replace(&mut self.subst_var, subst);
     let hh = self.ind_split(cx, &c0, body, &st);
     self.subst_var = saved;
@@ -3032,6 +3268,237 @@ impl Ctx {
       Node::App(_, xs) => xs[1],
       _ => e,
     }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// distinct ground values (constructor tags), as the JS `diff`
+
+impl Prover<'_, '_> {
+  fn tname<'e>(&'e self, cx: &Ctx, e: E) -> &'e str {
+    match cx.node(e) {
+      Node::App(h, _) => self.lg.env.terms[*h as usize].name.as_str(),
+      _ => "",
+    }
+  }
+
+  fn arg(cx: &Ctx, e: E, i: usize) -> E {
+    match cx.node(e) {
+      Node::App(_, xs) => xs[i],
+      _ => e,
+    }
+  }
+
+  /// The value of a unary numeral.
+  fn nat_of(&self, cx: &Ctx, e: E) -> Option<u64> {
+    match self.tname(cx, e) {
+      "ZERO" => Some(0),
+      "ONE" => Some(1),
+      "BINARY_PLUS" if self.tname(cx, Self::arg(cx, e, 0)) == "ONE" => self.nat_of(cx, Self::arg(cx, e, 1)).map(|k| k + 1),
+      _ => None,
+    }
+  }
+
+  /// `INTEGERP x = T` and `LT x 0 = NIL` for a numeral.
+  fn nat_facts(&self, cx: &mut Ctx, x: E) -> KResult<(P, P)> {
+    let env = &self.lg.env;
+    match self.tname(cx, x) {
+      "ZERO" => Ok((env.use_thm(cx, "INTEGERP_0e", &[], &[], None)?, env.use_thm(cx, "LT_0_0e", &[], &[], None)?)),
+      "ONE" => Ok((env.use_thm(cx, "INTEGERP_1e", &[], &[], None)?, env.use_thm(cx, "LT_ONE_0", &[], &[], None)?)),
+      _ => {
+        let (i, n) = self.nat_facts(cx, Self::arg(cx, x, 1))?;
+        let env = &self.lg.env;
+        Ok((env.use_thm(cx, "INTEGERP_succe", &[i], &[], None)?, env.use_thm(cx, "nat_succ", &[i, n], &[], None)?))
+      }
+    }
+  }
+
+  /// `LT x y = T` or `= NIL`, for numerals.
+  fn lt_num(&self, cx: &mut Ctx, x: E, y: E) -> KResult<P> {
+    let env = &self.lg.env;
+    if x == y {
+      return env.use_thm(cx, "LT_self", &[], &[("a", x)], None);
+    }
+    let zero = cx.app_n(env, "ZERO", &[])?;
+    let (nx, ny) = (self.tname(cx, x).to_string(), self.tname(cx, y).to_string());
+    if nx == "ZERO" {
+      if ny == "ONE" {
+        return env.use_thm(cx, "LT_0_ONEe", &[], &[], None);
+      }
+      let (i, n) = self.nat_facts(cx, Self::arg(cx, y, 1))?;
+      return self.lg.env.use_thm(cx, "LT_0_succ", &[i, n], &[], None);
+    }
+    if ny == "ZERO" {
+      return Ok(self.nat_facts(cx, x)?.1);
+    }
+    let (a, b) = if nx == "ONE" {
+      let y1 = Self::arg(cx, y, 1);
+      (env.use_thm(cx, "LT_one_succ", &[], &[("b", y1)], None)?, self.lt_num(cx, zero, y1)?)
+    } else if ny == "ONE" {
+      let x1 = Self::arg(cx, x, 1);
+      (env.use_thm(cx, "LT_succ_one", &[], &[("a", x1)], None)?, self.lt_num(cx, x1, zero)?)
+    } else {
+      let (x1, y1) = (Self::arg(cx, x, 1), Self::arg(cx, y, 1));
+      (env.use_thm(cx, "LT_succ_cancel", &[], &[("a", x1), ("b", y1)], None)?, self.lt_num(cx, x1, y1)?)
+    };
+    self.lg.env.use_mp(cx, "eqtr", &[a, b])
+  }
+
+  /// `a != b` for different numerals.
+  fn ne_num(&self, cx: &mut Ctx, a: E, b: E) -> KResult<P> {
+    let (m, n) = (self.nat_of(cx, a).unwrap(), self.nat_of(cx, b).unwrap());
+    let (x, y) = if m < n { (a, b) } else { (b, a) };
+    let lt = self.lt_num(cx, x, y)?;
+    let p = self.lg.env.use_thm(cx, "ne_of_lt", &[lt], &[], None)?;
+    if m < n { Ok(p) } else { self.lg.env.use_mp(cx, "necom", &[p]) }
+  }
+
+  /// `CHAR_CODE (CODE_CHAR n) = n` for a numeral below 256.
+  fn char_code(&mut self, cx: &mut Ctx, n: E) -> KResult<Option<P>> {
+    let (i, nn) = self.nat_facts(cx, n)?;
+    // n < 256, the base theory's 256 being (B0 .. (B0 1)): by arithmetic on its unfolding
+    let env = &self.lg.env;
+    let mut tree = cx.app_n(env, "ONE", &[])?;
+    let mut bin = tree;
+    for _ in 0..8 {
+      tree = cx.app_n(env, "BINARY_PLUS", &[tree, tree])?;
+      bin = cx.app_n(env, "B0", &[bin])?;
+    }
+    let lt = cx.app_n(env, "LT", &[n, tree])?;
+    let tru = cx.app_n(env, "tru", &[])?;
+    let c0 = Context::of(env, cx, tru)?;
+    let lin = Lin { env };
+    let mut k = Known { env, type_rules: &[], rules: &[], missed: Default::default(), laws: &[] };
+    let Some(p) = lin.prove_lt(cx, &c0, lt, true, &mut k, true)? else { return Ok(None) };
+    let ltb = cx.app_n(env, "LT", &[n, bin])?;
+    let t = cx.app_n(env, "T", &[])?;
+    let eq = pf::eq(env, cx, ltb, t)?;
+    let target = pf::im(env, cx, tru, eq)?;
+    let p = env.conv(cx, target, p);
+    let p = env.use_thm(cx, "trud", &[p], &[], None)?;
+    Ok(Some(env.use_thm(cx, "CHAR_CODE_CODE_CHARe", &[i, nn, p], &[], None)?))
+  }
+
+  /// `holds (CHARACTER_LISTP l)` for a list of characters.
+  fn char_list(&self, cx: &mut Ctx, l: E) -> KResult<Option<P>> {
+    let env = &self.lg.env;
+    match self.tname(cx, l) {
+      "NIL" => Ok(Some(env.use_thm(cx, "CHARACTER_LISTP_NIL", &[], &[], None)?)),
+      "CONS" if self.tname(cx, Self::arg(cx, l, 0)) == "CODE_CHAR" => {
+        let n = Self::arg(cx, Self::arg(cx, l, 0), 0);
+        let Some(r) = self.char_list(cx, Self::arg(cx, l, 1))? else { return Ok(None) };
+        Ok(Some(self.lg.env.use_thm(cx, "CHARACTER_LISTP_CODE_CHAR", &[r], &[("n", n)], None)?))
+      }
+      _ => Ok(None),
+    }
+  }
+
+  /// `a != b` for ground values the logic builds differently (constructor
+  /// tags: symbols with different names; their strings, characters and
+  /// numerals); None when it cannot tell.
+  fn ground_ne(&mut self, cx: &mut Ctx, a: E, b: E) -> KResult<Option<P>> {
+    if a == b {
+      return Ok(None);
+    }
+    let (na, nb) = (self.tname(cx, a).to_string(), self.tname(cx, b).to_string());
+    // a tag: its definition, the interned symbol
+    for (x, n, first) in [(a, &na, true), (b, &nb, false)] {
+      if n.starts_with("Q_") {
+        let env = &self.lg.env;
+        let u = env.unfold(cx, x, None)?;
+        let (a2, b2) = if first { (u, b) } else { (a, u) };
+        let Some(p) = self.ground_ne(cx, a2, b2)? else { return Ok(None) };
+        let env = &self.lg.env;
+        let target = cx.app_n(env, "ne", &[a, b])?;
+        return Ok(Some(env.conv(cx, target, p)));
+      }
+    }
+    if self.nat_of(cx, a).is_some() && self.nat_of(cx, b).is_some() {
+      return Ok(Some(self.ne_num(cx, a, b)?));
+    }
+    match (na.as_str(), nb.as_str()) {
+      ("INTERN_IN_PACKAGE_OF_SYMBOL", "INTERN_IN_PACKAGE_OF_SYMBOL") => {
+        let (x, w, y, v) = (Self::arg(cx, a, 0), Self::arg(cx, a, 1), Self::arg(cx, b, 0), Self::arg(cx, b, 1));
+        let wit = |n: &str| match n {
+          "W_ACL2" => Some("SYMBOLP_W_ACL2"),
+          "W_KEYWORD" => Some("SYMBOLP_W_KEYWORD"),
+          "W_LISP" => Some("SYMBOLP_W_LISP"),
+          _ => None,
+        };
+        let (Some(pw), Some(pv)) = (wit(self.tname(cx, w)), wit(self.tname(cx, v))) else { return Ok(None) };
+        if self.tname(cx, x) != "STR" || self.tname(cx, y) != "STR" {
+          return Ok(None);
+        }
+        let Some(d) = self.ground_ne(cx, x, y)? else { return Ok(None) };
+        let env = &self.lg.env;
+        let tru = cx.app_n(env, "tru", &[])?;
+        let strp = |cx: &mut Ctx, z: E| -> KResult<P> {
+          let s = env.use_thm(cx, "STRINGP_STRe", &[], &[("a", Self::arg(cx, z, 0))], None)?;
+          let s = pf::a1i(env, cx, s, tru)?;
+          let s = env.use_thm(cx, "holds_eqT", &[s], &[], None)?;
+          env.use_thm(cx, "trud", &[s], &[], None)
+        };
+        let (sx, sy) = (strp(cx, x)?, strp(cx, y)?);
+        let (hw, hv) = (env.use_thm(cx, pw, &[], &[], None)?, env.use_thm(cx, pv, &[], &[], None)?);
+        Ok(Some(env.use_thm(cx, "sym_ne", &[sx, sy, hw, hv, d], &[], None)?))
+      }
+      ("STR", "STR") => {
+        let (x, y) = (Self::arg(cx, a, 0), Self::arg(cx, b, 0));
+        let Some(d) = self.ground_ne(cx, x, y)? else { return Ok(None) };
+        let (Some(cx1), Some(cy1)) = (self.char_list(cx, x)?, self.char_list(cx, y)?) else { return Ok(None) };
+        Ok(Some(self.lg.env.use_thm(cx, "str_ne", &[cx1, cy1, d], &[], None)?))
+      }
+      ("CODE_CHAR", "CODE_CHAR") => {
+        let (m, n) = (Self::arg(cx, a, 0), Self::arg(cx, b, 0));
+        if !matches!((self.nat_of(cx, m), self.nat_of(cx, n)), (Some(i), Some(j)) if i < 256 && j < 256) {
+          return Ok(None);
+        }
+        let (Some(cm), Some(cn)) = (self.char_code(cx, m)?, self.char_code(cx, n)?) else { return Ok(None) };
+        let d = self.ne_num(cx, m, n)?;
+        Ok(Some(self.lg.env.use_thm(cx, "code_char_ne2", &[cm, cn, d], &[], None)?))
+      }
+      ("CONS", "CONS") => {
+        let (a1, b1, a2, b2) = (Self::arg(cx, a, 0), Self::arg(cx, a, 1), Self::arg(cx, b, 0), Self::arg(cx, b, 1));
+        if let Some(d) = self.ground_ne(cx, a1, a2)? {
+          return Ok(Some(self.lg.env.use_thm(cx, "CONS_ne1", &[d], &[("b", b1), ("d", b2)], None)?));
+        }
+        let Some(d) = self.ground_ne(cx, b1, b2)? else { return Ok(None) };
+        Ok(Some(self.lg.env.use_thm(cx, "CONS_ne2", &[d], &[("a", a1), ("c", a2)], None)?))
+      }
+      ("CONS", "NIL") | ("NIL", "CONS") => {
+        let c = if na == "CONS" { a } else { b };
+        let env = &self.lg.env;
+        let h1 = env.use_thm(cx, "CONSP_CONSe", &[], &[("a", Self::arg(cx, c, 0)), ("b", Self::arg(cx, c, 1))], None)?;
+        let h2 = env.use_thm(cx, "CONSP_NIL", &[], &[], None)?;
+        let p = env.use_thm(cx, "ne_CONSP", &[h1, h2], &[], None)?;
+        if na == "CONS" { Ok(Some(p)) } else { Ok(Some(env.use_mp(cx, "necom", &[p])?)) }
+      }
+      _ => Ok(None),
+    }
+  }
+
+  /// `G -> EQUAL a b = NIL` for two different constructor tags (the theorem
+  /// that they differ proved once).
+  fn tags_differ(&mut self, cx: &mut Ctx, c: &Context, a: E, b: E) -> KResult<Option<P>> {
+    let (Node::App(ta, xa), Node::App(tb, xb)) = (cx.node(a).clone(), cx.node(b).clone()) else { return Ok(None) };
+    if !xa.is_empty() || !xb.is_empty() || ta == tb {
+      return Ok(None);
+    }
+    let tag = |t: u32| self.lg.env.terms[t as usize].name.starts_with("Q_");
+    if !tag(ta) || !tag(tb) {
+      return Ok(None);
+    }
+    let name = format!("{}_ne_{}", self.lg.env.terms[ta as usize].name, self.lg.env.terms[tb as usize].name);
+    if !self.lg.env.has_thm(&name) {
+      let mut c0 = Ctx::new(&self.lg.env, vec![]);
+      let (a0, b0) = (c0.app(&self.lg.env, ta, &[])?, c0.app(&self.lg.env, tb, &[])?);
+      let Some(p) = self.ground_ne(&mut c0, a0, b0)? else { return Ok(None) };
+      self.lg.env.add_thm(&name, &mut c0, p, false)?;
+    }
+    let env = &self.lg.env;
+    let ne = env.use_thm(cx, &name, &[], &[], None)?;
+    let q = env.use_mp(cx, "EQUAL_f", &[ne])?;
+    Ok(Some(pf::a1i(env, cx, q, c.g)?))
   }
 }
 
