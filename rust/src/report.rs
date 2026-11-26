@@ -184,6 +184,9 @@ impl<'a> Names<'a> {
   /// (by their text): `(CAR v_xs)` is `h` in the case `(cons h t)`.
   pub fn decode(&self, x: &Sexp, fields: &HashMap<String, Sexp>) -> Sexp { self.dec(x, fields, Want::Bool) }
 
+  /// A logic s-expression for a value of Canon type `ty`.
+  pub fn decode_as(&self, x: &Sexp, ty: &Ty) -> Sexp { self.dec(x, &HashMap::new(), want_of(Some(ty))) }
+
   fn dec(&self, x: &Sexp, f: &HashMap<String, Sexp>, want: Want) -> Sexp {
     if let Some(v) = f.get(&key(x)) {
       return v.clone();

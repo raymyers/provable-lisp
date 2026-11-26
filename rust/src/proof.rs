@@ -249,6 +249,81 @@ impl<'a, 'p> Session<'a, 'p> {
     self.prove_named(&name, q, Some(impl_.into()))
   }
 
+  /// `(simp term)`: the term simplified by the closing step's rewriting (defs
+  /// by Canon's rule, no cited rules; the variables' types assumed), in Canon
+  /// syntax, with the defs it opened.
+  pub fn simp_query(&mut self, params: &[crate::elab::Param], body: &Expr) -> Result<Sexp, CanonError> {
+    let kerr = |e: KernelError| CanonError::new("query", "E021", format!("the simplifier failed: {}", e.0));
+    let mut calls = vec![];
+    crate::elab::walk(body, &mut |x| {
+      if let ExprK::Call { name, .. } = &x.k {
+        calls.push(name.clone());
+      }
+    });
+    for c in calls {
+      match self.admit(&c) {
+        Ok(_) => {}
+        Err(Fail::Canon(e)) => return Err(e),
+        Err(Fail::Kernel(e)) => return Err(kerr(e)),
+        Err(_) => return Err(CanonError::new("query", "E030", format!("{c} is not admitted"))),
+      }
+    }
+    let obj = self.pr.lg.obj();
+    let mut vinfo: Vec<VarInfo> = params.iter().map(|q| VarInfo { name: format!("v_{}", mangle(&q.name)), sort: obj, bound: false }).collect();
+    vinfo.push(VarInfo { name: "w".into(), sort: obj, bound: true });
+    let mut cx = Ctx::new(&self.pr.lg.env, vinfo);
+    let wv = cx.var(cx.vars.len() - 1);
+    let saved_lam = self.pr.lg.lam_var.replace((cx.id, wv));
+    let r = self.simp_query1(&mut cx, params, body);
+    self.pr.lg.lam_var = saved_lam;
+    r.map_err(kerr)
+  }
+
+  fn simp_query1(&mut self, cx: &mut Ctx, params: &[crate::elab::Param], body: &Expr) -> Result<Sexp, KernelError> {
+    let vars: Vec<(Sym, E, Ty)> = params.iter().enumerate().map(|(i, q)| (q.name.clone(), cx.var(i), self.prog.metas.zonk(&q.ty, false))).collect();
+    self.pr.refresh_defs();
+    let sc: Vec<(Sym, E)> = vars.iter().map(|(n, v, _)| (n.clone(), *v)).collect();
+    let e = self.pr.lg.term(cx, body, &sc, &[])?;
+    self.pr.refresh_defs();
+    self.pr.set_rules(vec![]);
+    self.pr.insts = vec![];
+    self.pr.law_insts = vec![];
+    self.pr.splits = vec![];
+    self.pr.ih_cites = vec![];
+    self.pr.budget = 200_000;
+    let tru = cx.app_n(&self.pr.lg.env, "tru", &[])?;
+    let mut c = Context::of(&self.pr.lg.env, cx, tru)?;
+    for (_, v, t) in &vars {
+      if let Some(h) = self.pr.lg.type_hyp(cx, t, *v)? {
+        let f = crate::proofs::holds(&self.pr.lg.env, cx, h)?;
+        c = self.pr.assume(cx, &c, f)?;
+      }
+    }
+    let (out, p) = match self.pr.simp(cx, &c, e)? {
+      Some((e2, p)) => (e2, Some(p)),
+      None => (e, None),
+    };
+    // the defs it opened (their `_def` equations)
+    let mut used = HashSet::new();
+    if let Some(p) = p {
+      used_thms(cx, p, &mut used);
+    }
+    let env = &self.pr.lg.env;
+    let opened: HashSet<String> = used.iter().filter_map(|&t| env.thms[t as usize].name.strip_suffix("_def").map(str::to_string)).collect();
+    let prog0: &Program = self.pr.lg.prog;
+    let rules: Vec<Sexp> = prog0.def_order.iter().filter(|n| self.pr.lg.defs.get(*n).is_some_and(|d| opened.contains(&env.terms[d.term as usize].name))).map(|n| Sexp::Sym(n.clone())).collect();
+    let mut names = crate::report::Names::new(prog0, &self.pr.lg);
+    for (n, v, t) in &vars {
+      if let Some(s) = crate::report::tree(env, cx, *v, &HashMap::new()).as_sym() {
+        names.var(s, n.clone(), t.clone());
+      }
+    }
+    let nats: HashSet<Sym> = vars.iter().filter(|(_, _, t)| t.is_con("Nat")).map(|(n, _, _)| n.clone()).collect();
+    let t = crate::report::tree(env, cx, out, &HashMap::new());
+    let d = crate::report::tidy(&names.decode_as(&t, &body.ty), &nats);
+    Ok(Sexp::list(vec![Sexp::sym("simp"), d, Sexp::sym(":rules"), Sexp::list(rules)]))
+  }
+
   fn prove_named(&mut self, name: &str, prop: Prop, self_impl: Option<Sym>) -> Result<Status, CanonError> {
     if let Some(r) = self.results.get(name) {
       return Ok(r.clone());
