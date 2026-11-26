@@ -68,6 +68,8 @@ pub struct Logic<'p> {
   pub measured: HashMap<u32, usize>,
   /// The order of each recursive def admitted by a lexicographic measure (by MM0 term).
   pub lex: HashMap<u32, Vec<usize>>,
+  /// Each recursive def admitted by its own `:measure`: the measure (with its obligation theorems).
+  pub explicit: HashMap<u32, Measure>,
   /// Type predicates by type key (None: every value has the type, or none can be built).
   preds: HashMap<String, Option<u32>>,
   /// The types whose predicates are being built.
@@ -130,7 +132,7 @@ fn lookup(sc: &Scope, n: &str) -> Option<E> { sc.iter().rev().find(|(m, _)| &**m
 
 impl<'p> Logic<'p> {
   pub fn new(prog: &'p Program) -> KResult<Logic<'p>> {
-    Ok(Logic { prog, env: Env::base()?, tags: HashMap::new(), defs: HashMap::new(), measured: HashMap::new(), lex: HashMap::new(), self_call: None, preds: HashMap::new(), building: vec![] })
+    Ok(Logic { prog, env: Env::base()?, tags: HashMap::new(), defs: HashMap::new(), measured: HashMap::new(), lex: HashMap::new(), explicit: HashMap::new(), self_call: None, preds: HashMap::new(), building: vec![] })
   }
 
   pub fn obj(&self) -> u8 { self.env.sort_id("obj") }
@@ -852,7 +854,9 @@ impl<'p> Logic<'p> {
       Measure::Lex(o) => {
         self.lex.insert(f_id, o.clone());
       }
-      Measure::Expr { .. } => {}
+      Measure::Expr { .. } => {
+        self.explicit.insert(f_id, meas.clone());
+      }
       _ => {
         self.measured.insert(f_id, k);
       }
@@ -1044,7 +1048,7 @@ impl<'p> Logic<'p> {
   }
 
   /// The measure of a def at the argument tuple `v`.
-  fn meas_body(&mut self, cx: &mut Ctx, meas: &Measure, v: E, n: usize) -> KResult<E> {
+  pub fn meas_body(&mut self, cx: &mut Ctx, meas: &Measure, v: E, n: usize) -> KResult<E> {
     match meas {
       Measure::Lex(o) => {
         let cs: Vec<E> = (0..n).map(|i| self.proj(cx, v, i, n)).collect::<KResult<_>>()?;
@@ -1287,10 +1291,21 @@ impl<'p> Logic<'p> {
       Some((to, sp)) => (to, pf::eqtrd(env, cx, Some(bt), Some(sp))?.unwrap()),
       None => (bt_rhs, bt),
     };
-    let (imp, lt_t, not_t, nil_t) = (env.term_id("IMPLIES"), env.term_id("LT"), env.term_id("NOT"), env.term_id("NIL"));
-    let _ = nil_t;
+    let Some(p) = self.obligation_lt(cx, c, thms, st.xx, to)? else { return kerr("internal: no measure theorem for a recursive call") };
+    let env = &self.env;
+    let h2 = pf::a1i(env, cx, st.beta_x, c.g)?;
+    let ord = env.use_thm(cx, "ord_lt_count", &[h1, h2, p], &[], None)?;
+    self.rec_call(cx, c, st, tup, ord)
+  }
+
+  /// `G -> holds (LT to M(x))` by one of a measure's obligation theorems at
+  /// `x`, its governing tests facts of the context (`(NOT t)` as `~ holds t`).
+  pub fn obligation_lt(&self, cx: &mut Ctx, c: &crate::proofs::Context, thms: &[u32], xx: E, to: E) -> KResult<Option<P>> {
+    use crate::proofs as pf;
+    let env = &self.env;
+    let (imp, lt_t, not_t) = (env.term_id("IMPLIES"), env.term_id("LT"), env.term_id("NOT"));
     'thm: for &id in thms {
-      let p0 = env.use_thm(cx, &env.thms[id as usize].name.clone(), &[], &[("x", st.xx)], None)?;
+      let p0 = env.use_thm(cx, &env.thms[id as usize].name.clone(), &[], &[("x", xx)], None)?;
       let mut p = pf::a1i(env, cx, p0, c.g)?;
       loop {
         let hold = match cx.node(cx.concl(p)) {
@@ -1301,8 +1316,7 @@ impl<'p> Logic<'p> {
         let Node::App(t, ys) = cx.node(hx[0]).clone() else { continue 'thm };
         if t == imp {
           let a = ys[0];
-          let ha = pf::holds(env, cx, a)?;
-          let pa = match c.find(ha) {
+          let pa = match c.holds_fact(env, cx, a)? {
             Some(q) => q,
             None => match cx.node(a).clone() {
               Node::App(nt, zs) if nt == not_t => {
@@ -1322,20 +1336,10 @@ impl<'p> Logic<'p> {
         if t != lt_t || ys[0] != to {
           continue 'thm;
         }
-        let Node::App(_, ax) = cx.node(to).clone() else { continue 'thm };
-        let _ = ax;
-        let h2 = pf::a1i(env, cx, st.beta_x, c.g)?;
-        let ord = env.use_thm(cx, "ord_lt_count", &[h1, h2, p], &[], None)?;
-        let hp = c.find(st.h).ok_or_else(|| KernelError("internal: H not in context".into()))?;
-        let ri = env.use_thm(cx, "rec_inst", &[], &[("y", st.yd), ("g", st.gd), ("R", st.r), ("m", st.m), ("x", st.xx), ("t", tup)], None)?;
-        let inst = env.use_thm(cx, "rsyl", &[hp, ri], &[], None)?;
-        let rt = cx.app_n(env, "app", &[st.r, tup])?;
-        let nil = cx.app_n(env, "NIL", &[])?;
-        let ifh = env.use_thm(cx, "IF_hd", &[ord], &[("b", rt), ("c", nil)], None)?;
-        return Ok(Some(pf::eqtrd(env, cx, Some(inst), Some(ifh))?.unwrap()));
+        return Ok(Some(p));
       }
     }
-    kerr("internal: no measure theorem for a recursive call")
+    Ok(None)
   }
 
   /// `F_eqd (G) (a1 b1 .. an bn): (G -> a1 = b1) > .. > G -> F a1 .. an = F b1 .. bn`,

@@ -579,7 +579,7 @@ impl<'a, 'p> Prover<'a, 'p> {
   /// For a recursive def returning a datatype, the type lemma
   /// `(IMPLIES (p1 x1) .. (p (f x1 ..)))`, proved by induction following `f`.
   fn infer_type(&mut self, f: u32) {
-    if !self.lg.measured.contains_key(&f) && !self.lg.lex.contains_key(&f) {
+    if !self.lg.measured.contains_key(&f) && !self.lg.lex.contains_key(&f) && !self.lg.explicit.contains_key(&f) {
       return;
     }
     let Some(cname) = self.lg.defs.iter().find(|(_, d)| d.term == f).map(|(n, _)| n.clone()) else { return };
@@ -738,7 +738,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     if !self.typed.insert(f) || !self.lg.env.terms[f as usize].name.starts_with("c_") {
       return;
     }
-    if !self.lg.measured.contains_key(&f) && !self.lg.lex.contains_key(&f) {
+    if !self.lg.measured.contains_key(&f) && !self.lg.lex.contains_key(&f) && !self.lg.explicit.contains_key(&f) {
       return;
     }
     let def_thm = self.rec_defs[&f];
@@ -894,6 +894,27 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
       }
     } else if h == not_t && depth < 4 {
+      // ~ holds (NOT a), or ~ holds (IF a NIL T): a holds
+      if let Node::App(hh, hx) = cx.node(xs[0]).clone() {
+        if hh == holds_t {
+          if let Node::App(nt, nx) = cx.node(hx[0]).clone() {
+            let (nil, tru) = (env.term_id("NIL"), env.term_id("T"));
+            let is = |cx: &Ctx, e: E, t: u32| matches!(cx.node(e), Node::App(h, _) if *h == t);
+            let neg = nt == env.term_id("NOT") || (nt == if_t && is(cx, nx[1], nil) && is(cx, nx[2], tru));
+            if neg {
+              let na = cx.app_n(env, "NOT", &[nx[0]])?;
+              let hn = pf::holds(env, cx, na)?;
+              let nhn = pf::not(env, cx, hn)?;
+              let target = pf::im(env, cx, c.g, nhn)?;
+              let pn = env.conv(cx, target, p);
+              let q = env.use_thm(cx, "NOT_nhd", &[pn], &[], None)?;
+              let fq = consequent(cx, q);
+              self.add_fact(cx, c, fq, q, depth + 1)?;
+            }
+          }
+        }
+      }
+      let env = &self.lg.env;
       // a != b with a <= b known (or b <= a): the strict inequality, once
       if let Node::App(hh, hx) = cx.node(xs[0]).clone() {
         if hh == holds_t {
@@ -985,6 +1006,15 @@ impl<'a, 'p> Prover<'a, 'p> {
           let fq = consequent(cx, q);
           self.add_fact(cx, c, fq, q, depth)?;
         } else if t == env.term_id("EQUAL") && !pf::contains(cx, ys[1], ys[0]) && !matches!(cx.node(ys[0]), Node::App(_, a) if a.is_empty()) {
+          // a side that holds: the other holds too (rather than an equation
+          // rewriting the fact away, as `(ordered ys) = (AND (lb y yt) ..)`)
+          if let Some(ha) = c.holds_fact(env, cx, ys[0])? {
+            let q = env.use_thm(cx, "holds_EQUAL", &[p], &[], None)?;
+            let qc = env.use_thm(cx, "eqcomd", &[q], &[], None)?;
+            let hb = env.use_thm(cx, "holds_eq", &[qc, ha], &[], None)?;
+            let fb = consequent(cx, hb);
+            return self.add_fact(cx, c, fb, hb, depth);
+          }
           let q = env.use_thm(cx, "holds_EQUAL", &[p], &[], None)?;
           let fq = consequent(cx, q);
           self.add_fact(cx, c, fq, q, depth)?;
@@ -2051,16 +2081,12 @@ impl Prover<'_, '_> {
       }
     }
     let mut c2 = c.clone();
-    for x in self.pending.clone() {
-      let h = pf::holds(&self.lg.env, cx, x)?;
-      if let Some(p) = c2.find(h) {
-        let t0 = std::time::Instant::now();
-        let b0 = self.budget;
-        self.add_simplified(cx, &mut c2, x, p)?;
-        if std::env::var("CANON_DEBUG_PENDING").is_ok() {
-          eprintln!("[pending] {:?} {} steps: {}", t0.elapsed(), b0 - self.budget, self.lg.env.show(cx, x).chars().take(160).collect::<String>());
-        }
-      }
+    // the pending facts (case tests, induction hypotheses), the instances,
+    // then the pending facts again: the hypotheses' conditions may be about
+    // the instances, and the instances about the tests
+    self.add_pending(cx, &mut c2)?;
+    if std::env::var("CANON_DEBUG_INST").is_ok() {
+      eprintln!("[case] {} facts; goal {}", c2.facts.len(), self.lg.env.show(cx, goal).chars().take(300).collect::<String>());
     }
     for (thm, args) in self.insts.clone() {
       let mut a2 = vec![];
@@ -2078,10 +2104,62 @@ impl Prover<'_, '_> {
         _ => unreachable!(),
       };
       let p = pf::a1i(&self.lg.env, cx, p, c.g)?;
+      // simplified before it is a fact, and without its own lemma as a rule
+      // (which would rewrite it to T)
+      let saved = self.rules.clone();
+      let own: Vec<Rule> = saved.iter().filter(|r| r.thm != thm).cloned().collect();
+      self.set_rules(own);
+      let s = self.simp(cx, &c2, x);
+      self.set_rules(saved);
+      if std::env::var("CANON_DEBUG_INST").is_ok() {
+        let sx = s.as_ref().ok().and_then(|o| o.as_ref()).map(|(y, _)| *y).unwrap_or(x);
+        eprintln!("[inst] {}\n   => {}", self.lg.env.show(cx, x), self.lg.env.show(cx, sx));
+        if std::env::var("CANON_DEBUG_INST").as_deref() == Ok("2") {
+          for &(f, _) in &c2.facts {
+            eprintln!("     | {}", self.lg.env.show(cx, f).chars().take(220).collect::<String>());
+          }
+        }
+      }
       self.add_fact(cx, &mut c2, hx, p, 0)?;
-      self.add_simplified(cx, &mut c2, x, p)?;
+      if let Some((a2, eqp)) = s? {
+        let env = &self.lg.env;
+        let iff = env.use_thm(cx, "holdseqd", &[eqp], &[], None)?;
+        let p2 = env.use_thm(cx, "mpbid", &[iff, p], &[], None)?;
+        let h2 = pf::holds(env, cx, a2)?;
+        self.add_fact(cx, &mut c2, h2, p2, 0)?;
+      }
     }
+    self.add_pending(cx, &mut c2)?;
     self.prove(cx, &c2, goal)
+  }
+
+  /// The pending facts in their simplified forms.
+  fn add_pending(&mut self, cx: &mut Ctx, c2: &mut Context) -> KResult<()> {
+    for x in self.pending.clone() {
+      let h = pf::holds(&self.lg.env, cx, x)?;
+      if let Some(p) = c2.find(h) {
+        let t0 = std::time::Instant::now();
+        let b0 = self.budget;
+        let n0 = c2.facts.len();
+        self.add_simplified(cx, c2, x, p)?;
+        // a test decided only now (it was about fixed parameters): the facts
+        // about its subject simplify again, as after a split
+        let new: Vec<E> = c2.facts[n0..].iter().filter_map(|&(f, _)| match cx.node(f) {
+          Node::App(h, xs) if *h == self.tid("holds") => Some(xs[0]),
+          _ => None,
+        }).collect();
+        for t in new {
+          if matches!(cx.node(t), Node::App(h, _) if *h == self.tid("CONSP")) {
+            let old = (*c2).clone();
+            self.resimplify_with(cx, &old, c2, t)?;
+          }
+        }
+        if std::env::var("CANON_DEBUG_PENDING").is_ok() {
+          eprintln!("[pending] {:?} {} steps: {}", t0.elapsed(), b0 - self.budget, self.lg.env.show(cx, x).chars().take(160).collect::<String>());
+        }
+      }
+    }
+    Ok(())
   }
 
   /// After splitting on `t`: the facts of `old` that contain `t`, simplified again in `c2`.
@@ -2371,19 +2449,21 @@ impl Prover<'_, '_> {
     if let Some(&k) = self.lg.measured.get(&f) {
       return self.induct(cx, p, args[k], f, args, k);
     }
-    if self.lg.lex.contains_key(&f) {
+    if self.lg.lex.contains_key(&f) || self.lg.explicit.contains_key(&f) {
       return self.induct_lex(cx, p, f, args);
     }
     Err(KernelError("induction on a def that is not recursive".into()))
   }
 
   /// `holds p` by induction following `f`, admitted by a lexicographic
-  /// measure, at `args` (distinct variables): `meas_ind` on the tuple `x` of
-  /// the arguments, with `p` at `CAR x`, `CAR (CDR x)` ..; the induction
-  /// hypotheses at the recursive calls of each case.
+  /// measure or its own `:measure`, at `args` (distinct variables):
+  /// `meas_ind` on the tuple `x` of the arguments, with `p` at `CAR x`,
+  /// `CAR (CDR x)` ..; the induction hypotheses at the recursive calls of each
+  /// case (the decrease by the order, or by the measure's obligation theorems).
   pub fn induct_lex(&mut self, cx: &mut Ctx, p: E, f: u32, args: &[E]) -> KResult<Result<P, E>> {
     let obj = self.lg.obj();
-    let order = self.lg.lex[&f].clone();
+    let explicit = self.lg.explicit.get(&f).cloned();
+    let order = self.lg.lex.get(&f).cloned().unwrap_or_default();
     let n = args.len();
     for (i, &a) in args.iter().enumerate() {
       if !matches!(cx.node(a), Node::Var(_)) || args[..i].contains(&a) {
@@ -2401,7 +2481,10 @@ impl Prover<'_, '_> {
       px = pf::replace(env, cx, px, args[i], projs[i], &mut HashMap::new())?;
     }
     let pws: Vec<E> = (0..n).map(|i| self.lg.proj(cx, w, i, n)).collect::<KResult<_>>()?;
-    let mw = self.lg.lex_term(cx, &order, &pws)?;
+    let (mw, thms) = match &explicit {
+      Some(meas @ crate::logic::Measure::Expr { thms, .. }) => (self.lg.meas_body(cx, meas, w, n)?, Some(thms.clone())),
+      _ => (self.lg.lex_term(cx, &order, &pws)?, None),
+    };
     let env = &self.lg.env;
     let m = cx.app_n(env, "lam", &[w, mw])?;
     // m @ x = M(projs), an ordinal
@@ -2445,7 +2528,7 @@ impl Prover<'_, '_> {
     let sub: Vec<(&str, E)> = sub.iter().map(|(a, b)| (a.as_str(), *b)).collect();
     let eqn = self.lg.env.use_thm(cx, &thm.name.clone(), &[], &sub, None)?;
     let body = cx.concl_rhs(eqn, &self.lg.env);
-    let lx = LexInd { order, projs: projs.clone(), w, mw, beta_x };
+    let lx = LexInd { order, thms, projs: projs.clone(), w, mw, beta_x };
     let st = IndState { x, y, ly, fy, ih, f, k: 0, px, gens: vec![], cites: vec![], v: x, lex: Some(lx) };
     let subst: Vec<(E, E)> = args.iter().copied().zip(projs.iter().copied()).collect();
     let saved = std::mem::replace(&mut self.subst_var, subst);
@@ -2461,19 +2544,28 @@ impl Prover<'_, '_> {
   /// The induction hypothesis at a recursive call `f cargs` in an induction
   /// by a lexicographic measure: `G -> holds p[cargs]`, if the measure decreases.
   fn lex_ih(&mut self, cx: &mut Ctx, c: &Context, st: &IndState, lx: &LexInd, cargs: &[E]) -> KResult<Option<P>> {
-    let Some(lt) = self.lg.lex_lt(cx, c, &lx.order, cargs, &lx.projs)? else { return Ok(None) };
     let t = self.lg.tuple(cx, cargs)?;
     let env = &self.lg.env;
     let (_, s) = pf::subst_eq(env, cx, lx.w, t, lx.mw)?;
     let bt = env.use_thm(cx, "lam_betai", &[s], &[], None)?;
     let bt_rhs = cx.concl_rhs(bt, env);
     let bt = pf::a1i(env, cx, bt, c.g)?;
-    let h1 = match pf::proj_simp(env, cx, c.g, bt_rhs)? {
-      Some((_, sp)) => pf::eqtrd(env, cx, Some(bt), Some(sp))?.unwrap(),
-      None => bt,
+    let (to, h1) = match pf::proj_simp(env, cx, c.g, bt_rhs)? {
+      Some((to, sp)) => (to, pf::eqtrd(env, cx, Some(bt), Some(sp))?.unwrap()),
+      None => (bt_rhs, bt),
     };
     let h2 = pf::a1i(env, cx, lx.beta_x, c.g)?;
-    let ord = env.use_thm(cx, "ord_lt_m", &[h1, h2, lt], &[], None)?;
+    let ord = match &lx.thms {
+      Some(thms) => {
+        let Some(lt) = self.lg.obligation_lt(cx, c, thms, st.x, to)? else { return Ok(None) };
+        self.lg.env.use_thm(cx, "ord_lt_count", &[h1, h2, lt], &[], None)?
+      }
+      None => {
+        let Some(lt) = self.lg.lex_lt(cx, c, &lx.order, cargs, &lx.projs)? else { return Ok(None) };
+        self.lg.env.use_thm(cx, "ord_lt_m", &[h1, h2, lt], &[], None)?
+      }
+    };
+    let env = &self.lg.env;
     let imy = pf::im(env, cx, st.ly, st.fy)?;
     let (_, s) = pf::subst_eq(env, cx, st.y, t, imy)?;
     let e1 = env.use_thm(cx, "eale", &[s], &[], None)?;
@@ -2687,7 +2779,14 @@ impl Prover<'_, '_> {
         self.pending.push(xs[0]);
       }
     }
+    if std::env::var("CANON_DEBUG_INST").is_ok() {
+      let ps: Vec<String> = self.pending.iter().map(|&p| self.lg.env.show(cx, p).chars().take(100).collect()).collect();
+      eprintln!("[leaf] {} ihs; pending {:?}", ihs.len(), ps);
+    }
     let r = self.prove_leaf(cx, &c2, st.px);
+    if std::env::var("CANON_DEBUG_INST").is_ok() {
+      eprintln!("[leaf] done {:?}", r.as_ref().map(|x| x.is_ok()));
+    }
     self.pending.truncate(n0);
     r
   }
@@ -2747,6 +2846,8 @@ struct IndState {
 
 struct LexInd {
   order: Vec<usize>,
+  /// For a def's own `:measure`: its obligation theorems (else the order is lexicographic).
+  thms: Option<Vec<u32>>,
   /// `CAR x`, `CAR (CDR x)` ..: the arguments.
   projs: Vec<E>,
   /// The measure's bound variable and body `M(w)`, and `m @ x = M(projs)`.

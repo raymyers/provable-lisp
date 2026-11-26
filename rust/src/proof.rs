@@ -525,7 +525,18 @@ impl<'a, 'p> Session<'a, 'p> {
       Some(a) => {
         let (t, _) = self.canon_term(cx, plan, a, &At::default())?;
         let Node::App(f, args) = cx.node(t).clone() else { return Ok(None) };
-        let Some(&k) = self.pr.lg.measured.get(&f) else { return Ok(None) };
+        let k = match self.pr.lg.measured.get(&f) {
+          Some(&k) => k,
+          // (a lexicographic order: the parameter its body first matches on)
+          None if self.pr.lg.lex.contains_key(&f) || self.pr.lg.explicit.contains_key(&f) => {
+            let Some(d) = self.prog.defs.values().find(|d| self.pr.lg.defs.get(&d.name).is_some_and(|i| i.term == f)) else { return Ok(None) };
+            let Some(ExprK::Match { scrut, .. }) = d.body.as_ref().map(|b| &b.k) else { return Ok(None) };
+            let ExprK::Var(n) = &scrut.k else { return Ok(None) };
+            let Some(k) = d.params.iter().position(|p| &p.name == n) else { return Ok(None) };
+            k
+          }
+          None => return Ok(None),
+        };
         Ok(plan.vars.iter().find(|(_, v, _)| *v == args[k]).map(|(_, v, t)| (*v, t.clone())))
       }
       None => self.default_var(plan),
@@ -630,7 +641,7 @@ impl<'a, 'p> Session<'a, 'p> {
         continue;
       }
       let info = self.admit(&n)?;
-      if self.pr.lg.lex.contains_key(&info.term) {
+      if self.pr.lg.lex.contains_key(&info.term) || self.pr.lg.explicit.contains_key(&info.term) {
         // (a lexicographic order: on all the arguments, distinct variables)
         if let ExprK::Call { args, .. } = &x.k {
           let vs: Vec<&Sym> = args.iter().filter_map(|a| if let ExprK::Var(v) = &a.k { Some(v) } else { None }).collect();
@@ -674,7 +685,7 @@ impl<'a, 'p> Session<'a, 'p> {
       }
       Some(a) => {
         let (t, _) = self.canon_term(cx, plan, a, &At::default())?;
-        if !matches!(cx.node(t), Node::App(f, _) if self.pr.lg.measured.contains_key(f) || self.pr.lg.lex.contains_key(f)) {
+        if !matches!(cx.node(t), Node::App(f, _) if self.pr.lg.measured.contains_key(f) || self.pr.lg.lex.contains_key(f) || self.pr.lg.explicit.contains_key(f)) {
           return Err(err(&plan.prop, "E020", format!("(induct {}): expected a call of a recursive def", show(a))));
         }
         t
@@ -687,7 +698,7 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     };
     let Node::App(f, args) = cx.node(call).clone() else { unreachable!() };
-    if self.pr.lg.lex.contains_key(&f) {
+    if self.pr.lg.lex.contains_key(&f) || self.pr.lg.explicit.contains_key(&f) {
       return Ok((args[0], f, args.to_vec(), 0));
     }
     let Some(&k) = self.pr.lg.measured.get(&f) else {
