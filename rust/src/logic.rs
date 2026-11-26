@@ -15,7 +15,7 @@
 //!
 //! See `PORT.md` for what is ported so far.
 
-use crate::elab::{Def, Expr, ExprK, Pat, Prim, Program};
+use crate::elab::{Def, Expr, ExprK, Param, Pat, Prim, Program};
 use crate::kernel::{Ctx, Env, KResult, KernelError, VarInfo, E};
 use crate::syntax::Sym;
 use crate::types::Ty;
@@ -66,6 +66,17 @@ pub struct Logic<'p> {
   pub defs: HashMap<Sym, DefInfo>,
   /// The measured argument of each recursive def (by MM0 term).
   pub measured: HashMap<u32, usize>,
+  /// The binder of function terms (`\ w, ..`) in a theorem's context: one of
+  /// its bound variables, as a statement has no dummies (by context id).
+  pub lam_var: Option<(u64, E)>,
+  /// In an impl's obligation: the impl, whose methods `$self.m` call directly.
+  pub self_impl: Option<Sym>,
+  /// While a recursive def with function or interface parameters is admitted: their keys.
+  rec_keys: Vec<Sym>,
+  /// The type predicates built: their types and terms.
+  pub pred_types: Vec<(Ty, u32)>,
+  /// The number of leading function arguments of each def (by MM0 term).
+  pub nfun: HashMap<u32, usize>,
   /// The order of each recursive def admitted by a lexicographic measure (by MM0 term).
   pub lex: HashMap<u32, Vec<usize>>,
   /// Each recursive def admitted by its own `:measure`: the measure (with its obligation theorems).
@@ -117,12 +128,12 @@ impl Measure {
 }
 
 /// How a recursive call is written while the def is being built.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum SelfCall {
   /// `f @ (tuple of the arguments)`, for a function `f` (a variable or the `_fn` term)
   App(E),
-  /// The def itself, applied to the arguments.
-  Term(u32),
+  /// The def itself, applied to its function parameters and the arguments.
+  Term(u32, Vec<E>),
 }
 
 /// Variables in scope during translation: Canon names to logic expressions.
@@ -132,7 +143,7 @@ fn lookup(sc: &Scope, n: &str) -> Option<E> { sc.iter().rev().find(|(m, _)| &**m
 
 impl<'p> Logic<'p> {
   pub fn new(prog: &'p Program) -> KResult<Logic<'p>> {
-    Ok(Logic { prog, env: Env::base()?, tags: HashMap::new(), defs: HashMap::new(), measured: HashMap::new(), lex: HashMap::new(), explicit: HashMap::new(), self_call: None, preds: HashMap::new(), building: vec![] })
+    Ok(Logic { prog, env: Env::base()?, tags: HashMap::new(), defs: HashMap::new(), measured: HashMap::new(), lex: HashMap::new(), explicit: HashMap::new(), lam_var: None, self_impl: None, rec_keys: vec![], nfun: HashMap::new(), pred_types: vec![], self_call: None, preds: HashMap::new(), building: vec![] })
   }
 
   pub fn obj(&self) -> u8 { self.env.sort_id("obj") }
@@ -370,28 +381,71 @@ impl<'p> Logic<'p> {
         self.prim(cx, *op, &xs, nat)
       }
       ExprK::Call { name, targs, args } => {
-        if !targs.is_empty() {
-          return kerr(format!("{name}: function and interface parameters are not in the Rust logic yet"));
-        }
         let mut xs = vec![];
         for a in args {
           xs.push(self.term(cx, a, sc, known)?);
         }
         if let Some((sname, mode)) = self.self_call.clone() {
           if &sname == name {
+            // (the same template arguments: the def's own parameters)
+            let d: &'p Def = &self.prog.defs[name];
+            for (k, ta) in targs.iter().enumerate() {
+              let same = matches!(ta, crate::elab::Targ::TParam(n) | crate::elab::Targ::IParam(n) if Some(n) == d.templates.get(k));
+              if !same {
+                return kerr(format!("{name}: a recursive call with other function or interface arguments is not in the Rust logic yet"));
+              }
+            }
             return match mode {
               SelfCall::App(f) => {
                 let t = self.tuple(cx, &xs)?;
                 cx.app_n(&self.env, "app", &[f, t])
               }
-              SelfCall::Term(id) => cx.app(&self.env, id, &xs),
+              SelfCall::Term(id, funs) => {
+                let all: Vec<E> = funs.iter().copied().chain(xs).collect();
+                cx.app(&self.env, id, &all)
+              }
             };
           }
         }
         let Some(info) = self.defs.get(name).cloned() else { return kerr(format!("{name} is not admitted")) };
+        let d: &'p Def = &self.prog.defs[name];
+        let mut funs = vec![];
+        for (k, ta) in targs.iter().enumerate() {
+          let pty = d.params.iter().find(|p| Some(&p.name) == d.templates.get(k)).map(|p| p.ty.clone()).ok_or_else(|| KernelError(format!("{name}: template argument {k}")))?;
+          funs.extend(self.targ_funs(cx, ta, &pty, sc)?);
+        }
+        let all: Vec<E> = funs.into_iter().chain(xs).collect();
+        cx.app(&self.env, info.term, &all)
+      }
+      ExprK::TCall { param, args } => {
+        let f = lookup(sc, param).ok_or_else(|| KernelError(format!("unbound function parameter {param}")))?;
+        let mut xs = vec![];
+        for a in args {
+          xs.push(self.term(cx, a, sc, known)?);
+        }
+        self.app_fun(cx, f, &xs)
+      }
+      ExprK::ICall { param, method, .. } if &**param == "$self" && self.self_impl.is_some() => {
+        let ExprK::ICall { args, .. } = &e.k else { unreachable!() };
+        let imp = self.self_impl.clone().unwrap();
+        let Some((_, dn)) = self.prog.impls[&*imp].methods.iter().find(|(m, _)| m == method).cloned() else { return kerr(format!("{imp} does not implement {method}")) };
+        let info = self.admit(&dn)?;
+        let mut xs = vec![];
+        for a in args {
+          xs.push(self.term(cx, a, sc, known)?);
+        }
         cx.app(&self.env, info.term, &xs)
       }
-      ExprK::TCall { .. } | ExprK::ICall { .. } => kerr("function and interface parameters are not in the Rust logic yet"),
+      ExprK::ICall { param, method, .. } => {
+        let ExprK::ICall { args, .. } = &e.k else { unreachable!() };
+        let k = format!("{param}.{method}");
+        let f = lookup(sc, &k).ok_or_else(|| KernelError(format!("unbound method {k}")))?;
+        let mut xs = vec![];
+        for a in args {
+          xs.push(self.term(cx, a, sc, known)?);
+        }
+        self.app_fun(cx, f, &xs)
+      }
     }
   }
 
@@ -614,6 +668,7 @@ impl<'p> Logic<'p> {
     self.building.pop();
     let id = res?;
     self.preds.insert(key, Some(id));
+    self.pred_types.push((t.clone(), id));
     Ok(Some(id))
   }
 
@@ -639,22 +694,126 @@ impl<'p> Logic<'p> {
     for c in calls {
       self.admit(&c)?;
     }
-    if d.params.iter().any(|p| p.ty.is_template()) {
-      return kerr(format!("{name}: function and interface parameters are not in the Rust logic yet"));
-    }
     if d.self_calls > 0 {
       return self.admit_rec(name);
     }
     let obj = self.obj();
-    let vars: Vec<VarInfo> = d.params.iter().map(|p| VarInfo { name: mangle(&p.name), sort: obj, bound: false }).collect();
+    let fun = self.env.sort_id("fun");
+    let keys = self.template_keys(&d.params);
+    let vals: Vec<&Param> = d.params.iter().filter(|p| !p.ty.is_template()).collect();
+    let mut vars: Vec<VarInfo> = keys.iter().map(|k| VarInfo { name: Logic::fun_var_name(k), sort: fun, bound: false }).collect();
+    vars.extend(vals.iter().map(|p| VarInfo { name: mangle(&p.name), sort: obj, bound: false }));
     let mut cx = Ctx::new(&self.env, vars);
-    let sc: Scope = d.params.iter().enumerate().map(|(i, p)| (p.name.clone(), cx.var(i))).collect();
+    let mut sc: Scope = keys.iter().enumerate().map(|(i, k)| (k.clone(), cx.var(i))).collect();
+    sc.extend(vals.iter().enumerate().map(|(i, p)| (p.name.clone(), cx.var(keys.len() + i))));
     let value = self.term(&mut cx, body, &sc, &[])?;
     let id = self.env.add_def(&format!("c_{}", mangle(name)), &mut cx, value, false)?;
-    self.add_eqd(id, d.params.len())?;
+    self.add_eqd_f(id, keys.len(), vals.len())?;
+    self.nfun.insert(id, keys.len());
     let info = DefInfo { term: id, recursive: false };
     self.defs.insert(name.into(), info.clone());
     Ok(info)
+  }
+
+  /// The function terms a def's or property's template parameters stand for,
+  /// in order: a function parameter's name, an interface parameter's methods
+  /// (`O.le` ..).
+  pub fn template_keys(&self, params: &[Param]) -> Vec<Sym> {
+    let mut out = vec![];
+    for p in params {
+      match &p.ty {
+        Ty::Fn(..) => out.push(p.name.clone()),
+        Ty::Iface(i, _) => {
+          for m in &self.prog.ifaces[&**i].methods {
+            out.push(format!("{}.{}", p.name, m.name).into());
+          }
+        }
+        _ => {}
+      }
+    }
+    out
+  }
+
+  /// The variable name of a template key in a declaration.
+  pub fn fun_var_name(key: &str) -> String { format!("t_{}", mangle(&key.replace('.', "_"))) }
+
+  /// A value fixed by its type: `(IF (p v) v d)`, `d` a value of the type (or v).
+  pub fn fix_typed(&mut self, cx: &mut Ctx, ty: &Ty, e: E) -> KResult<E> {
+    let Some(h) = self.type_hyp(cx, ty, e)? else { return Ok(e) };
+    let Some(d) = self.inhabitant(cx, ty, &mut vec![])? else { return Ok(e) };
+    cx.app_n(&self.env, "IF", &[h, e, d])
+  }
+
+  /// `\ w, f (proj w ..)`: a def as a function of the argument tuple; its
+  /// arguments fixed by their types for an impl's method (so that the
+  /// interface's laws, proven at the impl's types, hold for all values).
+  fn def_fun(&mut self, cx: &mut Ctx, name: &str, fixed: bool) -> KResult<E> {
+    let info = self.admit(name)?;
+    let d: &'p Def = &self.prog.defs[name];
+    if d.params.iter().any(|p| p.ty.is_template()) {
+      return kerr(format!("{name}: a def with function parameters passed as a function is not in the Rust logic yet"));
+    }
+    let n = d.params.len();
+    let w = self.lam_binder(cx);
+    let mut xs = vec![];
+    for (i, p) in d.params.iter().enumerate() {
+      let e = if n == 0 { w } else { self.proj(cx, w, i, n)? };
+      xs.push(if fixed { self.fix_typed(cx, &p.ty, e)? } else { e });
+    }
+    let body = cx.app(&self.env, info.term, &xs)?;
+    cx.app_n(&self.env, "lam", &[w, body])
+  }
+
+  /// The function terms for a template argument passed for a parameter of type `pty`.
+  pub fn targ_funs(&mut self, cx: &mut Ctx, ta: &crate::elab::Targ, pty: &Ty, sc: &Scope) -> KResult<Vec<E>> {
+    use crate::elab::Targ;
+    match ta {
+      Targ::Def(n) => Ok(vec![self.def_fun(cx, n, false)?]),
+      Targ::Lam { params, body, .. } => {
+        let n = params.len();
+        let w = self.lam_binder(cx);
+        let mut sc2 = sc.clone();
+        for (i, p) in params.iter().enumerate() {
+          let e = if n == 1 { w } else { self.proj(cx, w, i, n)? };
+          sc2.push((p.clone(), e));
+        }
+        let b = self.term(cx, body, &sc2, &[])?;
+        Ok(vec![cx.app_n(&self.env, "lam", &[w, b])?])
+      }
+      Targ::TParam(n) => Ok(vec![lookup(sc, n).ok_or_else(|| KernelError(format!("unbound function parameter {n}")))?]),
+      Targ::Impl(n) => {
+        let imp = self.prog.impls[n].clone();
+        let mut out = vec![];
+        for m in &self.prog.ifaces[&imp.iface].methods {
+          let Some((_, dn)) = imp.methods.iter().find(|(mn, _)| mn == &m.name) else { return kerr(format!("{n} does not implement {}", m.name)) };
+          out.push(self.def_fun(cx, dn, true)?);
+        }
+        Ok(out)
+      }
+      Targ::IParam(n) => {
+        let Ty::Iface(i, _) = pty else { return kerr("an interface argument for a non-interface parameter") };
+        let mut out = vec![];
+        for m in &self.prog.ifaces[&**i].methods {
+          let k = format!("{n}.{}", m.name);
+          out.push(lookup(sc, &k).ok_or_else(|| KernelError(format!("unbound method {k}")))?);
+        }
+        Ok(out)
+      }
+    }
+  }
+
+  /// The binder for a function term in this context.
+  fn lam_binder(&self, cx: &mut Ctx) -> E {
+    match self.lam_var {
+      Some((id, w)) if id == cx.id => w,
+      _ => cx.dummy(self.obj()),
+    }
+  }
+
+  /// `f @ (tuple args)` (`f @ NIL` for no arguments).
+  fn app_fun(&self, cx: &mut Ctx, f: E, xs: &[E]) -> KResult<E> {
+    let t = if xs.is_empty() { self.bool(cx, false)? } else { self.tuple(cx, xs)? };
+    cx.app_n(&self.env, "app", &[f, t])
   }
 
   /// The arguments as one object: `(CONS a1 (CONS .. an))`.
@@ -689,10 +848,24 @@ impl<'p> Logic<'p> {
   fn admit_rec(&mut self, name: &str) -> KResult<DefInfo> {
     let d: &'p Def = &self.prog.defs[name];
     let body = d.body.as_ref().unwrap();
-    let params: Vec<Sym> = d.params.iter().map(|p| p.name.clone()).collect();
-    let info = self.admit_recursive(name, &format!("c_{}", mangle(name)), &params, &Body::Canon(body))?;
+    let params: Vec<Sym> = d.params.iter().filter(|p| !p.ty.is_template()).map(|p| p.name.clone()).collect();
+    let keys = self.template_keys(&d.params);
+    let saved = std::mem::replace(&mut self.rec_keys, keys);
+    let info = self.admit_recursive(name, &format!("c_{}", mangle(name)), &params, &Body::Canon(body));
+    self.rec_keys = saved;
+    let info = info?;
     self.defs.insert(name.into(), info.clone());
     Ok(info)
+  }
+
+  /// The function variables of the template keys being admitted, and a context's scope for them.
+  fn rec_fun_vars(&self) -> Vec<VarInfo> {
+    let fun = self.env.sort_id("fun");
+    self.rec_keys.iter().map(|k| VarInfo { name: Logic::fun_var_name(k), sort: fun, bound: false }).collect()
+  }
+  fn rec_scope(&self, cx: &Ctx) -> (Scope, Vec<E>) {
+    let fs: Vec<E> = (0..self.rec_keys.len()).map(|i| cx.var(i)).collect();
+    (self.rec_keys.iter().cloned().zip(fs.iter().copied()).collect(), fs)
   }
 
   /// A recursive definition named `mname`, with parameters `params` and
@@ -746,7 +919,10 @@ impl<'p> Logic<'p> {
         let t = self.tuple(cx, args)?;
         cx.app_n(&self.env, "app", &[f, t])
       }
-      Some((_, SelfCall::Term(id))) => cx.app(&self.env, id, args),
+      Some((_, SelfCall::Term(id, funs))) => {
+        let all: Vec<E> = funs.iter().copied().chain(args.iter().copied()).collect();
+        cx.app(&self.env, id, &all)
+      }
       None => kerr("no recursive def is being built"),
     }
   }
@@ -764,12 +940,16 @@ impl<'p> Logic<'p> {
   #[allow(clippy::too_many_arguments)]
   fn try_admit_rec(&mut self, name: &str, mname: &str, fn_name: &str, params: &[Sym], meas: &Measure, nats: &[bool], n: usize, obj: u8, fun: u8, body: &Body<'_>) -> KResult<DefInfo> {
     let k = meas.k();
+    let nk = self.rec_keys.len();
+    if nk > 0 && meas.fixed() {
+      return kerr(format!("{name}: a def with function or interface parameters and a Nat or explicit measure is not in the Rust logic yet"));
+    }
     // 1. F_fn
-    let mut c0 = Ctx::new(&self.env, vec![]);
+    let mut c0 = Ctx::new(&self.env, self.rec_fun_vars());
     let g = c0.dummy(fun);
     let x = c0.dummy(obj);
     let v = c0.dummy(obj);
-    let mut sc: Scope = vec![];
+    let (mut sc, _) = self.rec_scope(&c0);
     for (i, p) in params.iter().enumerate() {
       let e = self.proj(&mut c0, x, i, n)?;
       let e = self.fix_param(&mut c0, meas, nats, i, e)?;
@@ -808,21 +988,28 @@ impl<'p> Logic<'p> {
     }
     let fn_id = self.env.add_def(fn_name, &mut c0, wf0, false)?;
     // 2. F
-    let vars: Vec<VarInfo> = params.iter().map(|p| VarInfo { name: mangle(p), sort: obj, bound: false }).collect();
+    let mut vars: Vec<VarInfo> = self.rec_fun_vars();
+    vars.extend(params.iter().map(|p| VarInfo { name: mangle(p), sort: obj, bound: false }));
     let mut c1 = Ctx::new(&self.env, vars.clone());
-    let vs: Vec<E> = (0..n).map(|i| c1.var(i)).collect();
+    let vs: Vec<E> = (nk..nk + n).map(|i| c1.var(i)).collect();
     let tup = self.tuple(&mut c1, &vs)?;
-    let r1 = c1.app(&self.env, fn_id, &[])?;
+    let (_, fs1) = self.rec_scope(&c1);
+    let r1 = c1.app(&self.env, fn_id, &fs1)?;
     let fv = c1.app_n(&self.env, "app", &[r1, tup])?;
     let f_id = self.env.add_def(mname, &mut c1, fv, false)?;
-    self.add_eqd(f_id, n)?;
+    self.add_eqd_f(f_id, nk, n)?;
+    self.nfun.insert(f_id, nk);
     // 3. F_fn_eq {x}: F_fn @ x = body_R(x)
     self.fn_eq(name, fn_id, params, meas, nats, n, obj, fun, body)?;
     // 4. F_def (x1 .. xn): F x1 .. xn = body
     let mut c3 = Ctx::new(&self.env, vars);
     let xd = c3.dummy(obj);
-    let eqx = self.env.use_thm(&mut c3, &format!("{fn_name}_eq"), &[], &[("x", xd)], None)?;
-    let vs: Vec<E> = (0..n).map(|i| c3.var(i)).collect();
+    let (sc3, fs3) = self.rec_scope(&c3);
+    let fnames: Vec<String> = self.rec_keys.iter().map(|k| Logic::fun_var_name(k)).collect();
+    let mut esub: Vec<(&str, E)> = vec![("x", xd)];
+    esub.extend(fnames.iter().map(|n| n.as_str()).zip(fs3.iter().copied()));
+    let eqx = self.env.use_thm(&mut c3, &format!("{fn_name}_eq"), &[], &esub, None)?;
+    let vs: Vec<E> = (nk..nk + n).map(|i| c3.var(i)).collect();
     let tup = self.tuple(&mut c3, &vs)?;
     let rhs = rhs_of_eq(&self.env, &c3, c3.concl(eqx))?;
     let (sub_to, sub_pf) = crate::proofs::subst_eq(&self.env, &mut c3, xd, tup, rhs)?;
@@ -836,20 +1023,22 @@ impl<'p> Logic<'p> {
       }
       None => inst,
     };
-    let mut sc: Scope = vec![];
+    let mut sc: Scope = sc3;
     for (i, p) in params.iter().enumerate() {
-      let e = c3.var(i);
+      let e = c3.var(nk + i);
       let e = self.fix_param(&mut c3, meas, nats, i, e)?;
       sc.push((p.clone(), e));
     }
-    self.self_call = Some((name.into(), SelfCall::Term(f_id)));
+    self.self_call = Some((name.into(), SelfCall::Term(f_id, fs3.clone())));
     let user = self.build_body(&mut c3, body, &sc);
     self.self_call = None;
     let user = user?;
-    let fx = c3.app(&self.env, f_id, &vs)?;
+    let all3: Vec<E> = fs3.iter().copied().chain(vs.iter().copied()).collect();
+    let fx = c3.app(&self.env, f_id, &all3)?;
     let target = crate::proofs::eq(&self.env, &mut c3, fx, user)?;
     let fdef = self.env.conv(&mut c3, target, eq2);
     self.env.add_thm(&format!("{mname}_def"), &mut c3, fdef, false)?;
+    // (positions in the term's arguments, the function arguments first)
     match meas {
       Measure::Lex(o) => {
         self.lex.insert(f_id, o.clone());
@@ -858,7 +1047,7 @@ impl<'p> Logic<'p> {
         self.explicit.insert(f_id, meas.clone());
       }
       _ => {
-        self.measured.insert(f_id, k);
+        self.measured.insert(f_id, nk + k);
       }
     }
     Ok(DefInfo { term: f_id, recursive: true })
@@ -882,14 +1071,17 @@ impl<'p> Logic<'p> {
   fn fn_eq(&mut self, name: &str, fn_id: u32, params: &[Sym], meas: &Measure, nats: &[bool], n: usize, obj: u8, fun: u8, body: &Body<'_>) -> KResult<()> {
     let k = meas.k();
     let env_name = format!("{}_eq", self.env.terms[fn_id as usize].name);
-    let mut c2 = Ctx::new(&self.env, vec![VarInfo { name: "x".into(), sort: obj, bound: true }]);
-    let xx = c2.var(0);
-    let r = c2.app(&self.env, fn_id, &[])?;
+    let mut v2 = self.rec_fun_vars();
+    v2.push(VarInfo { name: "x".into(), sort: obj, bound: true });
+    let mut c2 = Ctx::new(&self.env, v2);
+    let xx = c2.var(self.rec_keys.len());
+    let (sc2, fs2) = self.rec_scope(&c2);
+    let r = c2.app(&self.env, fn_id, &fs2)?;
     let gd = c2.dummy(fun);
     let vd = c2.dummy(obj);
     let yd = c2.dummy(obj);
     let zd = c2.dummy(obj);
-    let mut pv: Scope = vec![];
+    let mut pv: Scope = sc2;
     for (i, p) in params.iter().enumerate() {
       let e = self.proj(&mut c2, xx, i, n)?;
       let e = self.fix_param(&mut c2, meas, nats, i, e)?;
@@ -1022,17 +1214,16 @@ impl<'p> Logic<'p> {
       return Ok(Some(self.env.use_thm(cx, "IF_cong", &[pb, pc], &[], None)?));
     }
     // any other term: congruence
-    let mut hyps = vec![];
+    let mut subs = vec![];
     for &a in args.iter() {
-      match self.prove_body(cx, c, a, st, memo)? {
-        Some(p) => hyps.push(p),
-        None => hyps.push(pf::refl(&self.env, cx, c.g, a)?),
-      }
+      subs.push(match self.prove_body(cx, c, a, st, memo)? {
+        Some(p) => Some((a, p)),
+        None => None,
+      });
     }
-    let lemma = match self.env.terms[t as usize].name.as_str() {
-      n => format!("{n}eqd"),
-    };
-    Ok(Some(self.env.use_thm(cx, &lemma, &hyps, &[], None)?))
+    // (the right sides are not needed: the lemma's conclusion is inferred)
+    let subs: Vec<Option<(E, P)>> = subs.into_iter().map(|s| s.map(|(a, p)| (rhs_of_eq(&self.env, cx, cx.concl(p)).unwrap_or(a), p))).collect();
+    Ok(Some(pf::cong_app(&self.env, cx, c.g, t, &args, &subs)?.1))
   }
 
   /// `G -> g @ t = R @ t` for a recursive call `g @ t`, given its measure decreases.
@@ -1344,26 +1535,39 @@ impl<'p> Logic<'p> {
 
   /// `F_eqd (G) (a1 b1 .. an bn): (G -> a1 = b1) > .. > G -> F a1 .. an = F b1 .. bn`,
   /// the congruence lemma of a new term, for rewriting under it.
-  fn add_eqd(&mut self, term: u32, n: usize) -> KResult<()> {
+  fn add_eqd(&mut self, term: u32, n: usize) -> KResult<()> { self.add_eqd_f(term, 0, n) }
+
+  /// The congruence lemma of a term with `k` leading function arguments
+  /// (`f1` .., which stay) and `n` value arguments.
+  fn add_eqd_f(&mut self, term: u32, k: usize, n: usize) -> KResult<()> {
     let wff = self.env.sort_id("wff");
     let obj = self.obj();
+    let fun = self.env.sort_id("fun");
     let mut vars = vec![VarInfo { name: "G".into(), sort: wff, bound: false }];
+    for j in 1..=k {
+      vars.push(VarInfo { name: format!("f{j}"), sort: fun, bound: false });
+    }
     for i in 1..=n {
       vars.push(VarInfo { name: format!("a{i}"), sort: obj, bound: false });
       vars.push(VarInfo { name: format!("b{i}"), sort: obj, bound: false });
     }
     let mut cx = Ctx::new(&self.env, vars);
     let g = cx.var(0);
-    let a: Vec<E> = (0..n).map(|i| cx.var(1 + 2 * i)).collect();
-    let b: Vec<E> = (0..n).map(|i| cx.var(2 + 2 * i)).collect();
+    let fs: Vec<E> = (0..k).map(|j| cx.var(1 + j)).collect();
+    let a0: Vec<E> = (0..n).map(|i| cx.var(1 + k + 2 * i)).collect();
+    let b0: Vec<E> = (0..n).map(|i| cx.var(2 + k + 2 * i)).collect();
+    let a: Vec<E> = a0.clone();
+    let b: Vec<E> = b0.clone();
     let mut hyps = vec![];
     for i in 0..n {
       let eq = cx.app_n(&self.env, "eq", &[a[i], b[i]])?;
       let h = cx.app_n(&self.env, "im", &[g, eq])?;
       hyps.push(cx.add_hyp(h));
     }
-    let fa = cx.app(&self.env, term, &a)?;
-    let fb = cx.app(&self.env, term, &b)?;
+    let fa_args: Vec<E> = fs.iter().chain(a.iter()).copied().collect();
+    let fb_args: Vec<E> = fs.iter().chain(b.iter()).copied().collect();
+    let fa = cx.app(&self.env, term, &fa_args)?;
+    let fb = cx.app(&self.env, term, &fb_args)?;
     let ua = self.env.unfold(&mut cx, fa, None)?;
     // congruence through the unfolded body, with a_i rewritten to b_i
     let rw: HashMap<E, (E, crate::kernel::P)> = (0..n).map(|i| (a[i], (b[i], hyps[i]))).collect();

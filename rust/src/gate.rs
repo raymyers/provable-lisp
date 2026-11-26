@@ -67,6 +67,13 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
             }
             match r {
               Err(e) => error_line(it, e, print),
+              Ok(st @ Status::Proven { .. }) => match p.params.iter().find_map(|q| match &q.ty {
+                crate::types::Ty::Iface(i, _) if !has_witness(prog, &mut sess, i) => Some(i.clone()),
+                _ => None,
+              }) {
+                Some(i) => line("vacuous-risk", &it.name, vec![Sexp::sym(":interface"), Sexp::Sym(i)]),
+                None => status_line(&it.name, &st),
+              },
               Ok(st) => status_line(&it.name, &st),
             }
           }
@@ -80,7 +87,16 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
         match tester.test(&params, body, opts) {
           Err(e) => error_line(it, e, print),
           Ok(t) if !t.ok => line("false", &it.name, counterexample(&t.counterexample)),
-          Ok(_) => line("open", &it.name, code("E021")),
+          Ok(_) => {
+            let r = sess.prove_impl(impl_, prop);
+            for x in sess.take_reports() {
+              print(&x);
+            }
+            match r {
+              Err(e) => error_line(it, e, print),
+              Ok(st) => status_line(&it.name, &st),
+            }
+          }
         }
       }
       ItemKind::Measure { def, .. } => {
@@ -137,6 +153,25 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
     return GateResult { proven: proven && ok };
   }
   GateResult { proven }
+}
+
+/// An impl of the interface whose laws are all proven (an impl in a base file counts).
+fn has_witness(prog: &Program, sess: &mut Session<'_, '_>, iface: &str) -> bool {
+  for imp in prog.impls.values() {
+    if imp.iface.as_ref() != iface {
+      continue;
+    }
+    if prog.file(imp.file).base {
+      return true;
+    }
+    let laws: Vec<Sym> = prog.ifaces[iface].props.iter().map(|q| q.name.clone()).collect();
+    if laws.iter().all(|l| matches!(sess.prove_impl(&imp.name, l), Ok(Status::Proven { .. }))) {
+      let _ = sess.take_reports();
+      return true;
+    }
+    let _ = sess.take_reports();
+  }
+  false
 }
 
 fn status_line(name: &Sym, st: &Status) -> Sexp {

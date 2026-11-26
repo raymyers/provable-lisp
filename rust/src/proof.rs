@@ -61,7 +61,10 @@ pub struct Session<'a, 'p> {
 #[derive(Default, Clone)]
 struct Hints {
   rules: Vec<crate::prover::Rule>,
-  insts: Vec<(u32, Vec<E>)>,
+  /// Cited instances: theorem, full substitution, proofs of its hypotheses (laws).
+  insts: Vec<(u32, Vec<E>, Vec<P>)>,
+  /// Cited instances of interface laws: the law's hypothesis proof, its bound variables, the arguments.
+  law_insts: Vec<(P, Vec<E>, Vec<E>)>,
   /// `(induct)`: Some(None); `(induct x)` or `(induct (f ..))`: Some(Some(arg)).
   induct: Option<Option<Sexp>>,
   splits: Vec<E>,
@@ -89,6 +92,12 @@ struct Plan {
   hyps: Vec<E>,
   uses: Vec<Sym>,
   lemmas: usize,
+  /// The function and interface parameters, and the terms of their keys (`f`, `O.le` ..).
+  tparams: Vec<(Sym, Ty)>,
+  tsc: Vec<(Sym, E)>,
+  /// The interface laws, hypotheses of the theorem: `O.refl`, its proof, its bound variables.
+  laws: Vec<(Sym, P, Vec<E>)>,
+  law_hyps: Vec<(E, P)>,
 }
 
 fn err(p: &Prop, code: &'static str, msg: impl Into<String>) -> Fail { Fail::Canon(CanonError::new(&*p.name, code, msg)) }
@@ -217,6 +226,23 @@ impl<'a, 'p> Session<'a, 'p> {
   /// Prove property `name` with its proof (or report why not). Errors in the
   /// proof's text are CanonErrors.
   pub fn prove_prop(&mut self, name: &str) -> Result<Status, CanonError> {
+    let Some(prop) = self.prog.props.get(name).cloned() else { return Err(CanonError::new(name, "E020", format!("{name} is not a property"))) };
+    self.prove_named(name, prop, None)
+  }
+
+  /// An impl's obligation for an interface property (`NatPre.refl`): the
+  /// property at the impl's types, its methods the impl's.
+  pub fn prove_impl(&mut self, impl_: &str, prop: &str) -> Result<Status, CanonError> {
+    let imp = &self.prog.impls[impl_];
+    let iface = &self.prog.ifaces[&imp.iface];
+    let p = iface.props.iter().find(|q| &*q.name == prop || &*q.short == prop).expect("interface property").clone();
+    let name = format!("{impl_}.{}", p.short);
+    let (params, _) = crate::gate::impl_obligation(&self.prog, impl_, &p.name);
+    let q = Prop { name: name.clone().into(), params, ..p };
+    self.prove_named(&name, q, Some(impl_.into()))
+  }
+
+  fn prove_named(&mut self, name: &str, prop: Prop, self_impl: Option<Sym>) -> Result<Status, CanonError> {
     if let Some(r) = self.results.get(name) {
       return Ok(r.clone());
     }
@@ -229,7 +255,7 @@ impl<'a, 'p> Session<'a, 'p> {
     self.stack.push(name.into());
     // (a cited proof runs inside another: keep the outer one's hints)
     let saved = (std::mem::take(&mut self.pr.rules), std::mem::take(&mut self.pr.insts), std::mem::take(&mut self.pr.splits), self.pr.budget);
-    let r = self.prove_prop1(name);
+    let r = self.prove_prop1(name, prop, self_impl);
     (self.pr.rules, self.pr.insts, self.pr.splits, self.pr.budget) = saved;
     self.stack.pop();
     let st = match r {
@@ -251,15 +277,13 @@ impl<'a, 'p> Session<'a, 'p> {
     Ok(st)
   }
 
-  fn prove_prop1(&mut self, name: &str) -> R<Vec<Sym>> {
-    let prop = self.prog.props[name].clone();
+  fn prove_prop1(&mut self, name: &str, prop: Prop, self_impl: Option<Sym>) -> R<Vec<Sym>> {
     let steps = match self.prog.proofs.get(name) {
       Some(p) => p.steps.clone(),
+      // (an impl obligation without a proof: the closing step alone)
+      None if self_impl.is_some() => vec![],
       None => return Err(Fail::Open("E031")),
     };
-    if prop.params.iter().any(|q| q.ty.is_template()) {
-      return Err(Fail::Kernel(KernelError("properties with function or interface parameters are not in the Rust prover yet".into())));
-    }
     // the defs it mentions
     let mut calls = vec![];
     crate::elab::walk(&prop.body, &mut |x| {
@@ -271,22 +295,99 @@ impl<'a, 'p> Session<'a, 'p> {
       self.admit(&c)?;
     }
     let obj = self.pr.lg.obj();
-    let vinfo: Vec<VarInfo> = prop.params.iter().map(|q| VarInfo { name: format!("v_{}", mangle(&q.name)), sort: obj, bound: false }).collect();
+    let fun = self.pr.lg.env.sort_id("fun");
+    let keys = self.pr.lg.template_keys(&prop.params);
+    let vals: Vec<crate::elab::Param> = prop.params.iter().filter(|q| !q.ty.is_template()).cloned().collect();
+    let tparams: Vec<(Sym, Ty)> = prop.params.iter().filter(|q| q.ty.is_template()).map(|q| (q.name.clone(), q.ty.clone())).collect();
+    // the laws of the interface parameters: hypotheses, over bound variables of their own
+    let mut lawspecs: Vec<(Sym, Sym, Prop)> = vec![];
+    for (n, t) in &tparams {
+      if let Ty::Iface(i, _) = t {
+        for l in &self.prog.ifaces[&**i].props {
+          lawspecs.push((n.clone(), i.clone(), l.clone()));
+        }
+      }
+    }
+    let mut vinfo: Vec<VarInfo> = keys.iter().map(|k| VarInfo { name: Logic::fun_var_name(k), sort: fun, bound: false }).collect();
+    vinfo.extend(vals.iter().map(|q| VarInfo { name: format!("v_{}", mangle(&q.name)), sort: obj, bound: false }));
+    for (o, _, l) in &lawspecs {
+      for x in l.params.iter().filter(|x| !x.ty.is_template()) {
+        vinfo.push(VarInfo { name: format!("l_{}_{}_{}", mangle(o), mangle(&l.short), mangle(&x.name)), sort: obj, bound: true });
+      }
+    }
+    // the binder of function terms (impls, defs and lambdas passed as arguments)
+    vinfo.push(VarInfo { name: "w".into(), sort: obj, bound: true });
     let mut cx = Ctx::new(&self.pr.lg.env, vinfo);
-    let vars: Vec<(Sym, E, Ty)> = prop.params.iter().enumerate().map(|(i, q)| (q.name.clone(), cx.var(i), q.ty.clone())).collect();
+    let wv = cx.var(cx.vars.len() - 1);
+    let saved_lam = self.pr.lg.lam_var.replace((cx.id, wv));
+    let saved_impl = std::mem::replace(&mut self.pr.lg.self_impl, self_impl.clone());
+    let r = self.prove_prop2(name, prop, &mut cx, keys, vals, tparams, lawspecs, steps);
+    self.pr.lg.lam_var = saved_lam;
+    self.pr.lg.self_impl = saved_impl;
+    r
+  }
+
+  #[allow(clippy::too_many_arguments)]
+  fn prove_prop2(&mut self, name: &str, prop: Prop, cx: &mut Ctx, keys: Vec<Sym>, vals: Vec<crate::elab::Param>, tparams: Vec<(Sym, Ty)>, lawspecs: Vec<(Sym, Sym, Prop)>, steps: Vec<Sexp>) -> R<Vec<Sym>> {
+    let nk = keys.len();
+    // (an impl's obligation: its methods are called directly, see `Logic::self_impl`)
+    let tsc: Vec<(Sym, E)> = keys.iter().enumerate().map(|(i, k)| (k.clone(), cx.var(i))).collect();
+    let vars: Vec<(Sym, E, Ty)> = vals.iter().enumerate().map(|(i, q)| (q.name.clone(), cx.var(nk + i), q.ty.clone())).collect();
+    let mut laws = vec![];
+    let mut law_hyps = vec![];
+    let mut bi = nk + vals.len();
+    for (o, iname, l) in &lawspecs {
+      let mut sc: Vec<(Sym, E)> = vec![];
+      for m in &self.prog.ifaces[&**iname].methods {
+        let k = format!("{o}.{}", m.name);
+        let e = tsc.iter().find(|(n, _)| **n == *k).unwrap().1;
+        sc.push((format!("$self.{}", m.name).into(), e));
+      }
+      let mut bvars = vec![];
+      let mut hs = vec![];
+      for x in l.params.iter().filter(|x| !x.ty.is_template()) {
+        let v = cx.var(bi);
+        bi += 1;
+        sc.push((x.name.clone(), v));
+        bvars.push(v);
+        if let Some(h) = self.pr.lg.type_hyp(cx, &x.ty, v)? {
+          hs.push(h);
+        }
+      }
+      let mut lcalls = vec![];
+      crate::elab::walk(&l.body, &mut |x| {
+        if let ExprK::Call { name, .. } = &x.k {
+          lcalls.push(name.clone());
+        }
+      });
+      for c in lcalls {
+        self.admit(&c)?;
+      }
+      let body = self.pr.lg.term(cx, &l.body, &sc, &[])?;
+      let body = self.implies(cx, &hs, body)?;
+      let env = &self.pr.lg.env;
+      let mut st = crate::proofs::holds(env, cx, body)?;
+      for &v in bvars.iter().rev() {
+        st = cx.app_n(env, "al", &[v, st])?;
+      }
+      let p = cx.add_hyp(st);
+      laws.push((format!("{o}.{}", l.short).into(), p, bvars));
+      law_hyps.push((st, p));
+    }
     let mut hyps = vec![];
     for (_, v, t) in &vars {
-      if let Some(h) = self.pr.lg.type_hyp(&mut cx, t, *v)? {
+      if let Some(h) = self.pr.lg.type_hyp(cx, t, *v)? {
         hyps.push(h);
       }
     }
     self.pr.refresh_defs();
-    let sc: Vec<(Sym, E)> = vars.iter().map(|(n, v, _)| (n.clone(), *v)).collect();
-    let body = self.pr.lg.term(&mut cx, &prop.body, &sc, &[])?;
-    let goal = self.implies(&mut cx, &hyps, body)?;
-    let mut plan = Plan { prop, vars, hyps, uses: vec![], lemmas: 0 };
-    let p = self.prove_goal(&mut cx, &mut plan, goal, &steps, &At::default(), &Hints::default())?;
-    let id = self.pr.lg.env.add_thm(&format!("t_{}", mangle(name)), &mut cx, p, false)?;
+    let mut sc: Vec<(Sym, E)> = tsc.clone();
+    sc.extend(vars.iter().map(|(n, v, _)| (n.clone(), *v)));
+    let body = self.pr.lg.term(cx, &prop.body, &sc, &[])?;
+    let goal = self.implies(cx, &hyps, body)?;
+    let mut plan = Plan { prop, vars, hyps, uses: vec![], lemmas: 0, tparams, tsc, laws, law_hyps };
+    let p = self.prove_goal(cx, &mut plan, goal, &steps, &At::default(), &Hints::default())?;
+    let id = self.pr.lg.env.add_thm(&format!("t_{}", mangle(name)), cx, p, false)?;
     self.thm_of.insert(name.into(), id);
     let me: Sym = name.into();
     let mut uses: Vec<Sym> = vec![];
@@ -311,6 +412,8 @@ impl<'a, 'p> Session<'a, 'p> {
     self.steps(cx, plan, steps, &mut h, at)?;
     self.pr.set_rules(h.rules.clone());
     self.pr.insts = h.insts.clone();
+    self.pr.law_insts = h.law_insts.clone();
+    self.pr.law_hyps = plan.law_hyps.clone();
     self.pr.splits = h.splits.clone();
     self.pr.ih_cites = h.ih_cites.clone();
     self.pr.ih_vars = plan.vars.iter().map(|(_, v, _)| *v).collect();
@@ -449,17 +552,26 @@ impl<'a, 'p> Session<'a, 'p> {
       h.ih_cites.push(es);
       return Ok(());
     }
+    // an interface law: O.refl
+    if let Some((_, lp, vars)) = plan.laws.iter().find(|(n, _, _)| &**n == name).cloned() {
+      if args.len() != vars.len() {
+        return Err(err(&plan.prop, "E020", format!("(use {}): {name} takes {} arguments", show(x), vars.len())));
+      }
+      let mut es = vec![];
+      for a in args {
+        es.push(self.canon_term(cx, plan, a, at)?.0);
+      }
+      h.law_insts.push((lp, vars, es));
+      return Ok(());
+    }
     let Some(q) = self.prog.props.get(name).cloned() else { return Err(err(&plan.prop, "E020", format!("(use {}): unknown property {name}", show(x)))) };
     if args.len() != q.params.len() {
       return Err(err(&plan.prop, "E020", format!("(use {}): {name} has {} parameters", show(x), q.params.len())));
     }
     let thm = self.ensure(plan, name)?;
-    let mut es = vec![];
-    for a in args {
-      es.push(self.canon_term(cx, plan, a, at)?.0);
-    }
+    let (es, hps) = self.prop_instance(cx, plan, &q, thm, args, at)?;
     plan.uses.push(name.into());
-    h.insts.push((thm, es));
+    h.insts.push((thm, es, hps));
     Ok(())
   }
 
@@ -477,9 +589,142 @@ impl<'a, 'p> Session<'a, 'p> {
     }
   }
 
+  /// The substitution of a cited property's theorem at the arguments written
+  /// (template arguments as function terms), and proofs of its laws: the
+  /// citing theorem's own, or else proved at the impls passed.
+  fn prop_instance(&mut self, cx: &mut Ctx, plan: &Plan, q: &Prop, thm: u32, args: &[Sexp], at: &At) -> R<(Vec<E>, Vec<P>)> {
+    let n = self.pr.lg.env.thms[thm as usize].args.len();
+    let mut sub: Vec<Option<E>> = vec![None; n];
+    let nk = self.pr.lg.template_keys(&q.params).len();
+    let (mut fi, mut vi) = (0, nk);
+    for (prm, a) in q.params.iter().zip(args) {
+      if prm.ty.is_template() {
+        for f in self.targ_of_sexp(cx, plan, a, &prm.ty)? {
+          sub[fi] = Some(f);
+          fi += 1;
+        }
+      } else {
+        sub[vi] = Some(self.canon_term(cx, plan, a, at)?.0);
+        vi += 1;
+      }
+    }
+    let hyps = self.pr.lg.env.thms[thm as usize].hyps.clone();
+    let mut hps = vec![];
+    for (k, hy) in hyps.iter().enumerate() {
+      // the citing theorem's own law
+      let mut found = None;
+      for &(st, p) in &plan.law_hyps {
+        let mut s2 = sub.clone();
+        if cx.match_tmpl(hy, st, &mut s2) {
+          sub = s2;
+          found = Some(p);
+          break;
+        }
+      }
+      if let Some(p) = found {
+        hps.push(p);
+        continue;
+      }
+      // else: at fresh bound variables, by the closing step from the impls' laws
+      let mut vs = vec![];
+      tmpl_bound_vars(hy, &self.pr.lg.env.thms[thm as usize].args, &mut vs);
+      for v in vs {
+        if sub[v as usize].is_none() {
+          sub[v as usize] = Some(cx.dummy(self.pr.lg.obj()));
+        }
+      }
+      let full: Vec<E> = sub.iter().map(|e| e.unwrap_or_else(|| cx.var(0))).collect();
+      let st = cx.inst(&self.pr.lg.env, hy, &full, &[])?;
+      match self.discharge_law(cx, st)? {
+        Some(p) => hps.push(p),
+        None => {
+          let what = format!("{} (law {})", q.name, k + 1);
+          return Err(err(&plan.prop, "E021", format!("(use ({} ..)): could not show the interface law {what} for the arguments given", q.name)));
+        }
+      }
+    }
+    crate::prover::fill_bound(&self.pr.lg.env, cx, thm, &mut sub);
+    if sub.iter().any(Option::is_none) {
+      return Err(Fail::Kernel(KernelError(format!("internal: the instance of {} is incomplete", q.name))));
+    }
+    Ok((sub.into_iter().map(Option::unwrap).collect(), hps))
+  }
+
+  /// `A. x .. holds b`, a law at impls' methods: `holds b` by the closing step
+  /// with the impls' proven obligations as rules, then generalized.
+  fn discharge_law(&mut self, cx: &mut Ctx, st: E) -> R<Option<P>> {
+    let env = &self.pr.lg.env;
+    let (al, holds_t) = (env.term_id("al"), env.term_id("holds"));
+    let mut vs = vec![];
+    let mut b = st;
+    while let Node::App(t, xs) = cx.node(b).clone() {
+      if t != al {
+        break;
+      }
+      vs.push(xs[0]);
+      b = xs[1];
+    }
+    let Node::App(t, xs) = cx.node(b).clone() else { return Ok(None) };
+    if t != holds_t {
+      return Ok(None);
+    }
+    let goal = xs[0];
+    let mut rules = vec![];
+    for imp in self.prog.impls.values().cloned().collect::<Vec<_>>() {
+      for l in self.prog.ifaces[&imp.iface].props.clone() {
+        let name = format!("{}.{}", imp.name, l.short);
+        if let Ok(Some(Status::Proven { .. })) = self.prove_impl(&imp.name, &l.name).map(Some) {
+          if let Some(&t) = self.thm_of.get(&*name) {
+            if let Some(r) = rule_of(&self.pr.lg.env, t, &name) {
+              rules.push(r);
+            }
+          }
+        }
+      }
+    }
+    let saved = (std::mem::take(&mut self.pr.rules), std::mem::take(&mut self.pr.insts), std::mem::take(&mut self.pr.splits), std::mem::take(&mut self.pr.law_insts), self.pr.budget);
+    if std::env::var("CANON_DEBUG").is_ok() {
+      eprintln!("[discharge] {} rules: {:?}", rules.len(), rules.iter().map(|r| r.name.clone()).collect::<Vec<_>>());
+    }
+    self.pr.set_rules(rules);
+    self.pr.budget = 100_000;
+    let tru = cx.app_n(&self.pr.lg.env, "tru", &[])?;
+    let c0 = Context::of(&self.pr.lg.env, cx, tru)?;
+    let r = self.pr.prove_leaf(cx, &c0, goal);
+    (self.pr.rules, self.pr.insts, self.pr.splits, self.pr.law_insts, self.pr.budget) = saved;
+    let mut p = match r? {
+      Ok(p) => self.pr.lg.env.use_thm(cx, "trud", &[p], &[], None)?,
+      Err(_) => return Ok(None),
+    };
+    for &v in vs.iter().rev() {
+      p = self.pr.lg.env.use_thm(cx, "ax_gen", &[p], &[("x", v)], None)?;
+    }
+    Ok(Some(p))
+  }
+
+  /// The function terms of a template argument written in a proof: an impl,
+  /// a def, or one of the property's own function or interface parameters.
+  fn targ_of_sexp(&mut self, cx: &mut Ctx, plan: &Plan, a: &Sexp, pty: &Ty) -> R<Vec<E>> {
+    use crate::elab::Targ;
+    let Some(n) = a.as_sym() else { return Err(err(&plan.prop, "E020", format!("{}: a function argument here must be a name (lambdas are not in the Rust prover yet)", show(a)))) };
+    let ta = if self.prog.impls.contains_key(n) {
+      Targ::Impl(n.into())
+    } else if plan.tparams.iter().any(|(m, t)| &**m == n && matches!(t, Ty::Iface(..))) {
+      Targ::IParam(n.into())
+    } else if plan.tparams.iter().any(|(m, _)| &**m == n) {
+      Targ::TParam(n.into())
+    } else if self.prog.defs.contains_key(n) {
+      Targ::Def(n.into())
+    } else {
+      return Err(err(&plan.prop, "E020", format!("{n} is not an impl, a def or a function parameter")));
+    };
+    Ok(self.pr.lg.targ_funs(cx, &ta, pty, &plan.tsc)?)
+  }
+
   /// A Canon term written in the proof, in the property's scope plus the case's bindings.
   fn canon_term(&mut self, cx: &mut Ctx, plan: &Plan, x: &Sexp, at: &At) -> R<(E, Ty)> {
-    let mut vars: Vec<(Sym, Ty)> = plan.vars.iter().map(|(n, _, t)| (n.clone(), t.clone())).collect();
+    let mut vars: Vec<(Sym, Ty)> = plan.tparams.clone();
+    vars.extend(plan.vars.iter().map(|(n, _, t)| (n.clone(), t.clone())));
     vars.extend(at.binds.iter().map(|(n, _, t)| (n.clone(), t.clone())));
     let e: Expr = self.prog.term(x, &vars, &plan.prop.name)?;
     let mut calls = vec![];
@@ -492,7 +737,8 @@ impl<'a, 'p> Session<'a, 'p> {
       self.admit(&c)?;
     }
     self.pr.refresh_defs();
-    let mut sc: Vec<(Sym, E)> = plan.vars.iter().map(|(n, v, _)| (n.clone(), *v)).collect();
+    let mut sc: Vec<(Sym, E)> = plan.tsc.clone();
+    sc.extend(plan.vars.iter().map(|(n, v, _)| (n.clone(), *v)));
     sc.extend(at.binds.iter().map(|(n, v, _)| (n.clone(), *v)));
     let t = self.pr.lg.term(cx, &e, &sc, &[])?;
     Ok((t, e.ty.clone()))
@@ -615,8 +861,10 @@ impl<'a, 'p> Session<'a, 'p> {
     let p = self.prove_goal(cx, plan, goal, sub, &at2, &inherit);
     (self.pr.rules, self.pr.insts, self.pr.splits) = saved;
     let id = self.pr.lg.env.add_thm(&name, cx, p?, false)?;
-    let args: Vec<E> = plan.vars.iter().map(|(_, v, _)| *v).collect();
-    h.insts.push((id, args));
+    // (the lemma is over all of the theorem's variables, its laws its hypotheses)
+    let args: Vec<E> = (0..cx.vars.len()).map(|i| cx.var(i)).collect();
+    let hps: Vec<P> = plan.law_hyps.iter().map(|(_, p)| *p).collect();
+    h.insts.push((id, args, hps));
     Ok(())
   }
 
@@ -652,6 +900,8 @@ impl<'a, 'p> Session<'a, 'p> {
         continue;
       }
       let Some(&k) = self.pr.lg.measured.get(&info.term) else { continue };
+      // (the measured position counts the function arguments; the call's are its values)
+      let k = k - self.pr.lg.nfun.get(&info.term).copied().unwrap_or(0);
       if let ExprK::Call { args, .. } = &x.k {
         if matches!(args.get(k).map(|a| &a.k), Some(ExprK::Var(_))) {
           return Ok(Some((x, Some(k))));
@@ -714,7 +964,21 @@ impl<'a, 'p> Session<'a, 'p> {
   }
 
   fn canon_term_expr(&mut self, cx: &mut Ctx, plan: &Plan, e: &Expr) -> R<E> {
-    let sc: Vec<(Sym, E)> = plan.vars.iter().map(|(n, v, _)| (n.clone(), *v)).collect();
+    let mut sc: Vec<(Sym, E)> = plan.tsc.clone();
+    sc.extend(plan.vars.iter().map(|(n, v, _)| (n.clone(), *v)));
     Ok(self.pr.lg.term(cx, e, &sc, &[])?)
+  }
+}
+
+/// The bound variables (by index) in a template.
+fn tmpl_bound_vars(t: &crate::kernel::Tmpl, args: &[crate::kernel::ArgTy], out: &mut Vec<u32>) {
+  match t {
+    crate::kernel::Tmpl::Var(v) => {
+      if args[*v as usize].bound && !out.contains(v) {
+        out.push(*v);
+      }
+    }
+    crate::kernel::Tmpl::App(_, xs) => xs.iter().for_each(|x| tmpl_bound_vars(x, args, out)),
+    _ => {}
   }
 }

@@ -61,9 +61,33 @@ pub fn congr(env: &Env, cx: &mut Ctx, g: E, e: E, rw: &HashMap<E, (E, P)>) -> KR
   if !any {
     return Ok(None);
   }
+  Ok(Some(cong_app(env, cx, g, t, &args, &subs)?))
+}
+
+/// `G -> t(args) = t(args')` from the rewrites of the arguments (None: the
+/// argument stays). `fun` arguments stay: `app`'s function by `appeq_r`, and
+/// a def's function parameters (`f1` ..) are variables of its `eqd` lemma.
+pub fn cong_app(env: &Env, cx: &mut Ctx, g: E, t: u32, args: &[E], subs: &[Option<(E, P)>]) -> KResult<(E, P)> {
+  let fun = env.sort_id("fun");
+  let name = env.terms[t as usize].name.clone();
+  if name == "app" {
+    let (b, p) = match subs[1] {
+      Some(r) => r,
+      None => (args[1], refl(env, cx, g, args[1])?),
+    };
+    let e2 = cx.app(env, t, &[args[0], b])?;
+    let pf = env.use_thm(cx, "appeq_r", &[p], &[("f", args[0])], None)?;
+    return Ok((e2, pf));
+  }
   let mut hyps = vec![];
   let mut to = vec![];
+  let mut funs: Vec<(String, E)> = vec![];
   for (i, &a) in args.iter().enumerate() {
+    if cx.sort(a) == fun {
+      funs.push((format!("f{}", funs.len() + 1), a));
+      to.push(a);
+      continue;
+    }
     match subs[i] {
       Some((y, p)) => {
         hyps.push(p);
@@ -75,13 +99,14 @@ pub fn congr(env: &Env, cx: &mut Ctx, g: E, e: E, rw: &HashMap<E, (E, P)>) -> KR
       }
     }
   }
-  let lemma = eqd_lemma(&term.name);
+  let lemma = eqd_lemma(&name);
   if !env.has_thm(&lemma) {
     return Err(KernelError(format!("no congruence lemma {lemma}")));
   }
   let e2 = cx.app(env, t, &to)?;
-  let pf = env.use_thm(cx, &lemma, &hyps, &[], None)?;
-  Ok(Some((e2, pf)))
+  let sub: Vec<(&str, E)> = funs.iter().map(|(n, e)| (n.as_str(), *e)).collect();
+  let pf = env.use_thm(cx, &lemma, &hyps, &sub, None)?;
+  Ok((e2, pf))
 }
 
 /// `a /\ b`, `holds a`, `~ a` and `G -> x` as expressions.
@@ -265,22 +290,7 @@ pub fn proj_simp(env: &Env, cx: &mut Ctx, g: E, e: E) -> KResult<Option<(E, P)>>
     subs.push(r);
   }
   let (e1, p1) = if any {
-    let mut hyps = vec![];
-    let mut to = vec![];
-    for (i, &a) in args.iter().enumerate() {
-      match subs[i] {
-        Some((y, p)) => {
-          hyps.push(p);
-          to.push(y);
-        }
-        None => {
-          hyps.push(refl(env, cx, g, a)?);
-          to.push(a);
-        }
-      }
-    }
-    let e1 = cx.app(env, t, &to)?;
-    let p = env.use_thm(cx, &eqd_lemma(&env.terms[t as usize].name), &hyps, &[], None)?;
+    let (e1, p) = cong_app(env, cx, g, t, &args, &subs)?;
     (e1, Some(p))
   } else {
     (e, None)
