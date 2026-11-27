@@ -70,7 +70,17 @@ pub struct Prover<'a, 'p> {
   /// Relieving a rule's condition: cited rules are off.
   relieving: usize,
   /// Cited instances (theorem, arguments): hypotheses of every leaf goal.
-  pub insts: Vec<(u32, Vec<E>, Vec<P>)>,
+  /// Cited instances: theorem, substitution, hypothesis proofs, and the
+  /// citing case's tests (an instance is left out of a case that decides
+  /// one of them false: there its terms are about values it is not about).
+  pub insts: Vec<(u32, Vec<E>, Vec<P>, Vec<E>)>,
+  /// The cited rules that rewrote most recently (the last 64), for `:looped`.
+  pub recent_rules: Vec<String>,
+  /// Near-misses: a cited rule that matched a term and whose condition was
+  /// not relieved (context id, rule, the term, the condition, how many
+  /// conditions were relieved before it). Per rule and term, the attempt
+  /// that got furthest.
+  pub near: Vec<(u64, String, E, E, usize)>,
   /// The current theorem's interface laws: statement and hypothesis proof.
   pub law_hyps: Vec<(E, P)>,
   /// Cited instances of laws: the law's proof, its bound variables, the arguments.
@@ -463,7 +473,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
       }
     }
-    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), subtyped: Default::default(), rules: vec![], type_rules: vec![], relieving: 0, insts: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), held: Default::default() };
+    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), subtyped: Default::default(), rules: vec![], type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), held: Default::default() };
     p.refresh_defs();
     // (division and remainder, when the program uses them: admitted by the prover, as their measure needs proofs)
     let prog = p.lg.prog;
@@ -945,7 +955,9 @@ impl<'a, 'p> Prover<'a, 'p> {
     let pairs: Vec<(String, E)> = th.var_names.iter().cloned().zip(sub.iter().copied()).collect();
     let pairs: Vec<(&str, E)> = pairs.iter().map(|(a, b)| (a.as_str(), *b)).collect();
     let mut hps = vec![];
-    for h in &r.hyps {
+    // (a cited rule tried at the top level: a condition it fails at is a near-miss)
+    let cited = self.relieving == 0 && self.rules.iter().any(|x| x.thm == r.thm);
+    for (k, h) in r.hyps.iter().enumerate() {
       let hi = cx.inst(&self.lg.env, h, sub, &[])?;
       self.relieving += 1;
       let saved = self.budget;
@@ -957,10 +969,16 @@ impl<'a, 'p> Prover<'a, 'p> {
           if std::env::var("CANON_DEBUG").is_ok() {
             eprintln!("[relieve] {}: {} stuck at {}", r.name, self.lg.env.show(cx, hi), self.lg.env.show(cx, s));
           }
+          if cited {
+            self.note_near(cx, r, sub, hi, k)?;
+          }
           return Ok(None);
         }
         Err(e) if e.0.contains("too many steps") => {
           self.budget = saved / 2;
+          if cited {
+            self.note_near(cx, r, sub, hi, k)?;
+          }
           return Ok(None);
         }
         Err(e) => return Err(e),
@@ -974,6 +992,27 @@ impl<'a, 'p> Prover<'a, 'p> {
       p = env.use_thm(cx, "IMPLIES_mp", &[p, hp], &[], None)?;
     }
     Ok(Some(p))
+  }
+
+  fn note_near(&mut self, cx: &mut Ctx, r: &Rule, sub: &[E], needs: E, k: usize) -> KResult<()> {
+    if self.near.len() >= 2000 {
+      return Ok(());
+    }
+    let lhs = match &r.eq {
+      Some((l, _)) => l.clone(),
+      None => r.concl.clone(),
+    };
+    let at = cx.inst(&self.lg.env, &lhs, sub, &[])?;
+    let id = cx.id;
+    match self.near.iter_mut().find(|(i, n, a, _, _)| *i == id && *n == r.name && *a == at) {
+      Some(x) if k > x.4 => {
+        x.3 = needs;
+        x.4 = k;
+      }
+      Some(_) => {}
+      None => self.near.push((id, r.name.clone(), at, needs, k)),
+    }
+    Ok(())
   }
 
   /// `G -> holds a` by a rule whose conclusion is `a` (type lemmas always;
@@ -1168,8 +1207,9 @@ impl<'a, 'p> Prover<'a, 'p> {
           }
         }
       }
-    } else if h == not_t && depth < 4 {
-      // ~ holds (NOT a), or ~ holds (IF a NIL T): a holds
+    } else if h == not_t {
+      // ~ holds (NOT a), or ~ holds (IF a NIL T): a holds (at any depth:
+      // the fact shrinks)
       if let Node::App(hh, hx) = cx.node(xs[0]).clone() {
         if hh == holds_t {
           if let Node::App(nt, nx) = cx.node(hx[0]).clone() {
@@ -1192,7 +1232,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       let env = &self.lg.env;
       // a != b with a <= b known (or b <= a): the strict inequality, once
       if let Node::App(hh, hx) = cx.node(xs[0]).clone() {
-        if hh == holds_t {
+        if hh == holds_t && depth < 4 {
           if let Node::App(eqt, ab) = cx.node(hx[0]).clone() {
             if eqt == env.term_id("EQUAL") && ab[0] != ab[1] {
               if let Some((lt, q)) = self.strict_from_ne(cx, c, ab[0], ab[1], p)? {
@@ -1675,8 +1715,28 @@ impl<'a, 'p> Prover<'a, 'p> {
         let q = env.use_thm(cx, "nhd_F", &[h], &[], None)?;
         return Ok(Some((cx.app_n(env, "NIL", &[])?, q)));
       }
+      // (and one a cited rule concludes, its conditions relieved, T: the rule
+      // `p` as the rewrite `p = true`)
+      let cited = self.relieving == 0 && self.rules.iter().any(|r| r.eq.is_none() && matches!(&r.concl, Tmpl::App(h, _) if *h == t));
+      if self.goal_simp && cited {
+        let rules: Vec<Rule> = self.rules.iter().filter(|r| r.eq.is_none() && matches!(&r.concl, Tmpl::App(h, _) if *h == t)).cloned().collect();
+        for r in rules {
+          let Some(sub) = match_rule(&self.lg.env, cx, r.thm, &r.concl, e, &self.law_hyps)? else { continue };
+          if let Some(h) = self.apply_rule(cx, c, &r, &sub)? {
+            let env = &self.lg.env;
+            let Node::App(_, xs) = cx.node(e).clone() else { unreachable!() };
+            let th = &env.thms[bt as usize];
+            let sub: Vec<(String, E)> = th.var_names.iter().cloned().zip(xs.iter().copied()).collect();
+            let sub: Vec<(&str, E)> = sub.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+            let b = env.use_thm(cx, &th.name.clone(), &[], &sub, None)?;
+            let q = env.use_thm(cx, "hd_bool", &[b, h], &[], None)?;
+            return Ok(Some((cx.app_n(env, "T", &[])?, q)));
+          }
+        }
+      }
     }
     // 4. definitions
+    let env = &self.lg.env;
     let name = env.terms[t as usize].name.clone();
     let is_def = env.terms[t as usize].def.is_some();
     if let Some(&def_thm) = self.rec_defs.get(&t) {
@@ -1706,6 +1766,10 @@ impl<'a, 'p> Prover<'a, 'p> {
       let (lhs, rhs) = r.eq.clone().unwrap();
       let Some(sub) = match_rule(&self.lg.env, cx, r.thm, &lhs, e, &self.law_hyps)? else { continue };
       if let Some(p) = self.apply_rule(cx, c, &r, &sub)? {
+        if self.recent_rules.len() >= 64 {
+          self.recent_rules.remove(0);
+        }
+        self.recent_rules.push(r.name.clone());
         let env = &self.lg.env;
         let to = cx.inst(env, &rhs, &sub, &[])?;
         let q = env.use_thm(cx, "holds_EQUAL", &[p], &[], None)?;
@@ -2035,7 +2099,10 @@ impl<'a, 'p> Prover<'a, 'p> {
       }
       _ => false,
     });
-    if self.opened.get(&t).copied().unwrap_or(0) >= 3 && !built && !args.iter().all(|&a| ground(cx, a)) {
+    // (and at most 32 deep even so: under contradictory facts a test can be
+    // decided the wrong way, and the evaluation need not end)
+    let n = self.opened.get(&t).copied().unwrap_or(0);
+    if n >= 32 || (n >= 3 && !built && !args.iter().all(|&a| ground(cx, a))) {
       return Ok(None);
     }
     let env = &self.lg.env;
@@ -2228,25 +2295,56 @@ impl<'a, 'p> Prover<'a, 'p> {
     Ok(Some(env.use_thm(cx, "mpd", &[pa, r], &[], None)?))
   }
 
-  /// The first part of a disjunction `holds (IF a T b)` among the facts that
-  /// decides neither part.
+  /// A test to split on, from the facts: the first part of a disjunction
+  /// `holds (IF a T b)`, or the hypothesis of an implication, when it is
+  /// undecided and the other part is not known true.
   fn fact_disjunction(&mut self, cx: &mut Ctx, c: &Context) -> KResult<Option<E>> {
-    let (holds_t, if_t) = (self.tid("holds"), self.tid("IF"));
+    let (holds_t, if_t, imp_t) = (self.tid("holds"), self.tid("IF"), self.tid("IMPLIES"));
     for &(f, _) in c.facts.iter().rev() {
       let Node::App(h, xs) = cx.node(f).clone() else { continue };
       if h != holds_t {
         continue;
       }
       let Node::App(i, ys) = cx.node(xs[0]).clone() else { continue };
+      let undecided = |s: &mut Self, cx: &mut Ctx, y: E| -> KResult<bool> { Ok(s.decided(cx, c, y)?.is_none()) };
+      // (the other part not known true: undecided, or false, when the split's
+      // other branch is a contradiction)
+      let not_true = |s: &mut Self, cx: &mut Ctx, y: E| -> KResult<bool> { Ok(!matches!(s.decided(cx, c, y)?, Some((true, _)))) };
+      // (an implication, `IMPLIES a b` or `(IF a b T)`: split on its hypothesis)
+      if (i == imp_t && ys.len() == 2) || (i == if_t && self.is(cx, ys[2], "T") && !self.is(cx, ys[1], "T") && !self.is(cx, ys[1], "NIL")) {
+        if undecided(self, cx, ys[0])? && not_true(self, cx, ys[1])? {
+          return Ok(Some(ys[0]));
+        }
+        continue;
+      }
       if i != if_t || !self.is(cx, ys[1], "T") || self.is(cx, ys[2], "NIL") || self.is(cx, ys[2], "T") {
         continue;
       }
-      let undecided = |s: &mut Self, cx: &mut Ctx, y: E| -> KResult<bool> { Ok(s.decided(cx, c, y)?.is_none()) };
-      if undecided(self, cx, ys[0])? && undecided(self, cx, ys[2])? {
+      if undecided(self, cx, ys[0])? && not_true(self, cx, ys[2])? {
         return Ok(Some(ys[0]));
       }
     }
     Ok(None)
+  }
+
+  /// A disjunction or implication among the facts with its first part
+  /// unknown: the goal by cases on that part (at most two deep). Some(result)
+  /// when it split.
+  fn split_on_facts(&mut self, cx: &mut Ctx, c: &Context, g: E) -> KResult<Option<Option<P>>> {
+    if self.fact_splits >= 2 {
+      return Ok(None);
+    }
+    let Some(a) = self.fact_disjunction(cx, c)? else { return Ok(None) };
+    self.fact_splits += 1;
+    let r = self.prove_split_on(cx, c, g, a);
+    self.fact_splits -= 1;
+    match r? {
+      Ok(p) => Ok(Some(Some(p))),
+      Err(s) => {
+        self.last_stuck = Some(s);
+        Ok(Some(None))
+      }
+    }
   }
 
   /// `G -> holds g` for a simplified goal that is not T: an `IF` branch by
@@ -2263,6 +2361,10 @@ impl<'a, 'p> Prover<'a, 'p> {
       self.arith_failed.insert(key);
     }
     let Node::App(t, xs) = cx.node(g).clone() else {
+      // (a variable: only the facts can decide it)
+      if let Some(p) = self.split_on_facts(cx, c, g)? {
+        return Ok(p);
+      }
       self.stuck_at = Some((cx.id, g, c.clone()));
       return Ok(None);
     };
@@ -2284,20 +2386,8 @@ impl<'a, 'p> Prover<'a, 'p> {
       }
     }
     if t != self.tid("IF") {
-      // a disjunction among the facts, (or a b) with neither part known: by cases on a
-      if self.fact_splits < 2 {
-        if let Some(a) = self.fact_disjunction(cx, c)? {
-          self.fact_splits += 1;
-          let r = self.prove_split_on(cx, c, g, a);
-          self.fact_splits -= 1;
-          match r? {
-            Ok(p) => return Ok(Some(p)),
-            Err(s) => {
-              self.last_stuck = Some(s);
-              return Ok(None);
-            }
-          }
-        }
+      if let Some(p) = self.split_on_facts(cx, c, g)? {
+        return Ok(p);
       }
       if std::env::var("CANON_DEBUG").is_ok() {
         let env = &self.lg.env;
@@ -2433,7 +2523,13 @@ impl Prover<'_, '_> {
     }
     // the instances (of theorems, and of the interface laws) as closed proofs
     let mut closed: Vec<(P, u32)> = vec![];
-    for (thm, args, hps) in self.insts.clone() {
+    'inst: for (thm, args, hps, guards) in self.insts.clone() {
+      for g in guards {
+        let g = self.here(cx, g)?;
+        if matches!(self.decided(cx, &c2, g)?, Some((false, _))) {
+          continue 'inst;
+        }
+      }
       let mut a2 = vec![];
       for a in args {
         a2.push(self.here(cx, a)?);

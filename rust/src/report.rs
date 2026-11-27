@@ -873,7 +873,13 @@ fn tested(prog: &mut Program, s: &Subject<'_>, cand: Sexp) -> Option<Sexp> {
 fn lemma(cand: Sexp) -> Sexp { list(vec![sym("lemma"), cand, sym(":tested"), Sexp::num(TESTS as u64)]) }
 
 /// The suggestions of a stuck report.
-pub fn suggest(prog: &mut Program, s: &Subject<'_>, goal: Option<&Sexp>, hyps: &[Sexp], blocked: &[Blocked], where_: &[(Sym, Sexp)], inducting: bool) -> Vec<Sexp> {
+///
+/// `near` holds the conditions of near-misses: a Bool call in one that no
+/// hypothesis decides is a split to try, `(cases (in x t))`, and the
+/// condition itself a fact to prove; when a hypothesis is the condition
+/// about a different term, the equation between the two terms is a lemma.
+#[allow(clippy::too_many_arguments)]
+pub fn suggest(prog: &mut Program, s: &Subject<'_>, goal: Option<&Sexp>, hyps: &[Sexp], blocked: &[Blocked], near: &[Sexp], where_: &[(Sym, Sexp)], inducting: bool) -> Vec<Sexp> {
   let mut out: Vec<Sexp> = vec![];
   let push = |out: &mut Vec<Sexp>, x: Sexp| {
     if !out.contains(&x) {
@@ -889,10 +895,32 @@ pub fn suggest(prog: &mut Program, s: &Subject<'_>, goal: Option<&Sexp>, hyps: &
       }
     }
   }
+  let known: HashSet<Sexp> = hyps.iter().flat_map(|h| std::iter::once(h.clone()).chain(h.as_list().filter(|l| l.len() == 2 && l[0].is_sym("not")).map(|l| l[1].clone()))).collect();
+  for cond in near {
+    if cond.is_sym("true") {
+      continue;
+    }
+    let parts: Vec<Sexp> = match cond.as_list() {
+      Some(l) if !l.is_empty() && l[0].is_sym("and") => l[1..].to_vec(),
+      _ => vec![cond.clone()],
+    };
+    for q in parts {
+      let bool_call = q.head().and_then(|h| prog.defs.get(h)).is_some_and(|d| d.ret.is_con("Bool"));
+      if bool_call && !known.contains(&q) {
+        push(&mut out, list(vec![sym("cases"), q.clone()]));
+      }
+    }
+    push(&mut out, cond.clone());
+  }
   // a call of a def whose body is an if, blocked on a non-variable argument:
   // the equation for one step of it, if testing agrees
   for b in blocked {
     for l in unfold_lemmas(prog, s, &b.waits_on) {
+      push(&mut out, l);
+    }
+  }
+  for cond in near {
+    for l in bridge_lemmas(prog, s, cond, hyps) {
       push(&mut out, l);
     }
   }
@@ -912,6 +940,42 @@ pub fn suggest(prog: &mut Program, s: &Subject<'_>, goal: Option<&Sexp>, hyps: &
     let cand = if inducting { ih_lemma(prog, s, goal) } else { None };
     if let Some(c) = cand.or_else(|| blocked_lemma(prog, s, goal, hyps, blocked)) {
       out.push(lemma(c));
+    }
+  }
+  out
+}
+
+/// `(lemma (= a b))` when the condition `c` and a hypothesis have the same
+/// form and differ in one place, `a` in the hypothesis and `b` in `c`:
+/// proving it turns the hypothesis into the condition. E.g. the hypothesis
+/// `(< i (ln (app xs nil)))` and the condition `(< i (ln xs))`.
+fn bridge_lemmas(prog: &mut Program, s: &Subject<'_>, c: &Sexp, hyps: &[Sexp]) -> Vec<Sexp> {
+  fn diff(x: &Sexp, y: &Sexp, out: &mut Vec<(Sexp, Sexp)>) {
+    if x == y {
+      return;
+    }
+    match (x.as_list(), y.as_list()) {
+      (Some(a), Some(b)) if a.len() == b.len() && !a.is_empty() && a[0] == b[0] => {
+        for k in 1..a.len() {
+          diff(&a[k], &b[k], out);
+        }
+      }
+      _ => out.push((x.clone(), y.clone())),
+    }
+  }
+  let mut out = vec![];
+  for h in hyps {
+    if h.head().is_none() || h.head() != c.head() {
+      continue;
+    }
+    let mut d = vec![];
+    diff(h, c, &mut d);
+    let [(a, b)] = d.as_slice() else { continue };
+    if a.as_list().is_none() && b.as_list().is_none() {
+      continue;
+    }
+    if let Some(cand) = tested(prog, s, app("=", vec![a.clone(), b.clone()])) {
+      out.push(lemma(cand));
     }
   }
   out

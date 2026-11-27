@@ -61,8 +61,9 @@ pub struct Session<'a, 'p> {
 #[derive(Default, Clone)]
 struct Hints {
   rules: Vec<crate::prover::Rule>,
-  /// Cited instances: theorem, full substitution, proofs of its hypotheses (laws).
-  insts: Vec<(u32, Vec<E>, Vec<P>)>,
+  /// Cited instances: theorem, full substitution, proofs of its hypotheses
+  /// (laws), and the tests of the case that cites it.
+  insts: Vec<(u32, Vec<E>, Vec<P>, Vec<E>)>,
   /// Cited instances of interface laws: the law's hypothesis proof, its bound variables, the arguments.
   law_insts: Vec<(P, Vec<E>, Vec<E>)>,
   /// `(induct)`: Some(None); `(induct x)` or `(induct (f ..))`: Some(Some(arg)).
@@ -346,7 +347,21 @@ impl<'a, 'p> Session<'a, 'p> {
       Err(Fail::Blocked(w)) => Status::Blocked { waits_on: w },
       Err(Fail::Kernel(e)) => {
         let mut r = vec![Sexp::sym("stuck"), Sexp::sym(name), Sexp::sym(":code"), Sexp::sym("E021")];
-        r.extend([Sexp::sym(":message"), Sexp::str(&e.0)]);
+        // (out of depth or steps with cited rules rewriting in a cycle: the
+        // rules repeating among the recent ones, as the JS)
+        let mut looped: Vec<String> = vec![];
+        if e.0.contains("recursed too deeply") || e.0.contains("too many steps") {
+          for n in &self.pr.recent_rules {
+            if !looped.contains(n) && self.pr.recent_rules.iter().filter(|m| *m == n).count() > 2 {
+              looped.push(n.clone());
+            }
+          }
+        }
+        if looped.is_empty() {
+          r.extend([Sexp::sym(":message"), Sexp::str(&e.0)]);
+        } else {
+          r.extend([Sexp::sym(":looped"), Sexp::list(looped.iter().map(|n| Sexp::sym(n)).collect())]);
+        }
         self.reports.push(Sexp::list(r));
         Status::Open { code: "E021" }
       }
@@ -503,6 +518,8 @@ impl<'a, 'p> Session<'a, 'p> {
     self.pr.ih_vars = plan.vars.iter().map(|(_, v, _)| *v).collect();
     self.pr.budget = 200_000;
     self.pr.stuck_at = None;
+    self.pr.recent_rules.clear();
+    self.pr.near.clear();
     let mut ind = None;
     let r = match &h.induct {
       Some(arg) => {
@@ -647,12 +664,29 @@ impl<'a, 'p> Session<'a, 'p> {
     let btarget = if goal_c.is_sym("false") { Sexp::list(std::iter::once(Sexp::sym("and")).chain(hyps.iter().cloned()).collect()) } else { goal_c.clone() };
     let blocked = rp::blocked_calls(prog0, &btarget);
     r.extend([Sexp::sym(":blocked"), Sexp::list(blocked.iter().map(|b| Sexp::list(vec![b.term.clone(), Sexp::sym(":waits-on"), b.waits_on.clone(), Sexp::sym(":because"), b.because.clone()])).collect())]);
-    r.extend([Sexp::sym(":near-misses"), Sexp::list(vec![])]);
+    // the cited rules that matched a term still in the case and whose
+    // condition did not close: the rule and that condition (at most 4)
+    let left: String = std::iter::once(&gtree).chain(htrees.iter()).map(|t| t.to_string()).collect::<Vec<_>>().join(" ");
+    let mut near: Vec<Sexp> = vec![];
+    let mut conds: Vec<Sexp> = vec![];
+    for (id, rule, at_t, needs, _) in &self.pr.near {
+      if *id != cx.id || near.len() >= 4 || !left.contains(&rp::tree(env, cx, *at_t, &ren).to_string()) {
+        continue;
+      }
+      let cond = rp::tidy(&names.decode(&rp::tree(env, cx, *needs, &ren), &fields), &nats);
+      let item = Sexp::list(vec![Sexp::sym(rule), cond.clone()]);
+      if !near.contains(&item) {
+        near.push(item);
+        conds.push(cond);
+      }
+    }
+    r.extend([Sexp::sym(":near-misses"), Sexp::list(near)]);
     let subj = rp::Subject { name: plan.prop.name.clone(), params: &plan.prop.params, body: plan.prop.src.as_list().and_then(|l| l.get(3)).cloned() };
     let hp: Vec<Sexp> = hyps.iter().map(|h| rp::at_patterns(h, &where_)).collect();
     let gp = rp::at_patterns(&goal_c, &where_);
     r.extend([Sexp::sym(":counterexample"), rp::counterexample(&mut self.prog, &subj, &gp, &hp)]);
-    let sug = rp::suggest(&mut self.prog, &subj, Some(&gp), &hp, &blocked, &where_, inducting);
+    let np: Vec<Sexp> = conds.iter().map(|c| rp::at_patterns(c, &where_)).collect();
+    let sug = rp::suggest(&mut self.prog, &subj, Some(&gp), &hp, &blocked, &np, &where_, inducting);
     r.extend([Sexp::sym(":suggest"), Sexp::list(sug)]);
     Sexp::list(r)
   }
@@ -788,7 +822,7 @@ impl<'a, 'p> Session<'a, 'p> {
     let thm = self.ensure(plan, name)?;
     let (es, hps) = self.prop_instance(cx, plan, &q, thm, args, at)?;
     plan.uses.push(name.into());
-    h.insts.push((thm, es, hps));
+    h.insts.push((thm, es, hps, at.tests.clone()));
     Ok(())
   }
 
@@ -1087,7 +1121,7 @@ impl<'a, 'p> Session<'a, 'p> {
     // (the lemma is over all of the theorem's variables, its laws its hypotheses)
     let args: Vec<E> = (0..cx.vars.len()).map(|i| cx.var(i)).collect();
     let hps: Vec<P> = plan.law_hyps.iter().map(|(_, p)| *p).collect();
-    h.insts.push((id, args, hps));
+    h.insts.push((id, args, hps, at.tests.clone()));
     Ok(())
   }
 

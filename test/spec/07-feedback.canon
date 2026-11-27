@@ -88,8 +88,9 @@
 
 ;;;; case stuck-report-near-miss
 ;; feature: stuck reports
-;; at-app matches (at (app xs ys) i), but its condition is not known: it
-;; needs (ln (app xs nil)) = (ln xs), which nothing has proved.
+;; The cited at-app matches (at (app xs ys) i), but its condition does not
+;; close by step 4: it needs (ln (app xs nil)) = (ln xs), which nothing has
+;; proved.
 ;; $ canon check main.canon
 ;; expect: (stuck use-at-app ... :near-misses (... (at-app ... (< i (ln xs)) ...) ...) ...)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -100,13 +101,12 @@
   (match xs (nil 0) ((cons h t) (if (= i 0) h (at t (- i 1))))))
 
 (defprop at-app ((xs (List Nat)) (ys (List Nat)) (i Nat))
-  (implies (< i (ln xs)) (= (at (app xs ys) i) (at xs i)))
-  :simp)
+  (implies (< i (ln xs)) (= (at (app xs ys) i) (at xs i))))
 (defproof at-app (induct (at xs i)))
 
 (defprop use-at-app ((xs (List Nat)) (i Nat))
   (implies (< i (ln (app xs nil))) (= (at (app xs (list 7)) i) (at xs i))))
-(defproof use-at-app)
+(defproof use-at-app (use at-app))
 
 ;;;; case stuck-report-counterexample-found
 ;; feature: stuck reports
@@ -237,13 +237,12 @@
   (match xs (nil 0) ((cons h t) (if (= i 0) h (at t (- i 1))))))
 
 (defprop at-app ((xs (List Nat)) (ys (List Nat)) (i Nat))
-  (implies (< i (ln xs)) (= (at (app xs ys) i) (at xs i)))
-  :simp)
+  (implies (< i (ln xs)) (= (at (app xs ys) i) (at xs i))))
 (defproof at-app (induct (at xs i)))
 
 (defprop use-at-app ((xs (List Nat)) (i Nat))
   (implies (< i (ln (app xs nil))) (= (at (app xs (list 7)) i) (at xs i))))
-(defproof use-at-app)
+(defproof use-at-app (use at-app))
 
 ;;;; case stuck-report-prints-nil
 ;; feature: stuck reports
@@ -364,8 +363,11 @@
 
 ;;;; case stuck-report-suggests-split-on-condition
 ;; feature: stuck reports
-;; in-member matches (member x t) but needs (in x t), which no hypothesis
-;; decides. Splitting on it is suggested, and with that split the proof closes.
+;; The cited in-member matches (member x t) but needs (in x t), which no
+;; hypothesis decides. Splitting on it is suggested; with that split, and
+;; member-in cited as an instance (its contrapositive closes the other case),
+;; the proof closes. (in-member's own proof cites instances: b occurs only in
+;; the hypotheses of all-lt-not-in, so it cannot be a rule.)
 ;; $ canon check main.canon
 ;; expect: (stuck member-correct ... :suggest (... (cases (in x t)) ...))
 (deftype Tree leaf (node (left Tree) (val Nat) (right Tree)))
@@ -388,7 +390,7 @@
   (implies (and (all-gt t b) (<= x b)) (not (in x t))))
 (defproof all-gt-not-in (induct))
 (defprop in-member ((x Nat) (t Tree)) (implies (and (bst t) (in x t)) (member x t)))
-(defproof in-member (use all-lt-not-in all-gt-not-in) (induct t))
+(defproof in-member (induct t (case (node l v r) (use (all-lt-not-in x v l) (all-gt-not-in x v r)))))
 (defprop member-in ((x Nat) (t Tree)) (implies (member x t) (in x t)))
 (defproof member-in (induct (member x t)))
 (defprop member-correct ((x Nat) (t Tree))

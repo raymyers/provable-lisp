@@ -58,10 +58,11 @@
 (defproof use-nth-app (use nth-app))
 
 ;;;; case simp-rule-applies-in-its-file
-;; feature: :simp
+;; feature: rewrite rules
+;; A rule applies only in a proof that cites it (design B: no :simp).
 ;; $ canon check main.canon
 ;; expect: (proven ln-map2 ...)
-;; expect: (proven ln-shift ...)
+;; expect: (proven ln-shift :uses (ln-map2))
 (defun ln ((xs (List A))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
 
@@ -69,13 +70,12 @@
   (match xs (nil nil) ((cons h t) (cons (f h) (map2 f t)))))
 
 (defprop ln-map2 ((f (-> A B)) (xs (List A)))
-  (= (ln (map2 f xs)) (ln xs))
-  :simp)
+  (= (ln (map2 f xs)) (ln xs)))
 (defproof ln-map2 (induct))
 
 (defprop ln-shift ((xs (List Nat)))
   (= (ln (map2 (fn (x) (+ x 1)) xs)) (ln xs)))
-(defproof ln-shift)
+(defproof ln-shift (use ln-map2))
 
 ;;;; case simp-rule-not-in-other-files
 ;; feature: :simp
@@ -101,9 +101,10 @@
 (defproof ln-shift)
 
 ;;;; case use-opts-in-across-files
-;; feature: :simp
+;; feature: rewrite rules
+;; A proof cites a rule proved in another file (design B: no file-wide use).
 ;; $ canon check B.canon
-;; expect: (proven ln-shift ...)
+;; expect: (proven ln-shift :uses (ln-map2))
 ;;; file A.canon
 (defun ln ((xs (List A))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
@@ -112,16 +113,14 @@
   (match xs (nil nil) ((cons h t) (cons (f h) (map2 f t)))))
 
 (defprop ln-map2 ((f (-> A B)) (xs (List A)))
-  (= (ln (map2 f xs)) (ln xs))
-  :simp)
+  (= (ln (map2 f xs)) (ln xs)))
 (defproof ln-map2 (induct))
 ;;; file B.canon
 (import "A.canon")
-(use ln-map2)
 
 (defprop ln-shift ((xs (List Nat)))
   (= (ln (map2 (fn (x) (+ x 1)) xs)) (ln xs)))
-(defproof ln-shift)
+(defproof ln-shift (use ln-map2))
 
 ;;;; case no-exists
 ;; feature: defprop

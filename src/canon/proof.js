@@ -422,7 +422,7 @@ export class ProofPlan {
     if (hints.use.length) h.push(':use', hints.use);
     if (hints.caseTerms?.length) h.push(':cases', hints.caseTerms);
     if (hints.enable.length) h.push(':in-theory', ['enable', ...hints.enable]);
-    P.theoryFor(this.prop);
+    P.theoryFor(this.prop, hints.enable);
     P.session.disabled.delete(thm.toUpperCase());
     const ev = ['defthm', thm, goal, ...(lemma ? [':rule-classes', 'nil'] : []), ...(h.length ? [':hints', [[{ str: 'Goal' }, ...h]]] : [])];
     P.session.lastFailure = null;

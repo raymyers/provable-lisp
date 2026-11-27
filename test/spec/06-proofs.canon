@@ -292,6 +292,7 @@
 
 ;;;; case auto-reports-loop
 ;; feature: auto
+;; A proof citing f-g and g-f rewrites (f xs) to (g xs) and back.
 ;; $ canon check main.canon
 ;; expect: (stuck p ...)
 ;; expect: :looped
@@ -300,14 +301,13 @@
 (defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (f t)))))
 (defun g ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (g t)))))
 
-(defprop f-g ((xs (List Nat))) (= (f xs) (g xs)) :simp)
+(defprop f-g ((xs (List Nat))) (= (f xs) (g xs)))
 (defproof f-g (induct xs))
-(defprop g-f ((xs (List Nat))) (= (g xs) (f xs)) :simp)
-(defproof g-f)
+(defprop g-f ((xs (List Nat))) (= (g xs) (f xs)))
+(defproof g-f (use f-g))
 
-;; f-g and g-f rewrite (f xs) to (g xs) and back
 (defprop p ((xs (List Nat))) (>= (f xs) 0))
-(defproof p)
+(defproof p (use f-g g-f))
 
 ;;;; case citing-open-lemma-blocks
 ;; feature: use
@@ -395,9 +395,8 @@
 
 ;;;; case rule-binds-hypothesis-only-variable
 ;; feature: auto
-;; b occurs only in the hypotheses of all-lt-not-in, so matching (in x t)
-;; does not give it: a hypothesis about it, (all-lt t b), is matched against
-;; the facts. And a conclusion (not P) rewrites P to false.
+;; b occurs only in the hypotheses of all-lt-not-in, so it cannot be a rule
+;; (design B: no free-variable search); the proof cites the instance.
 ;; $ canon check main.canon --verdict
 ;; expect: (proven above-bound :uses (all-lt-not-in))
 ;; expect: (verdict main.canon SPEC-PROVEN)
@@ -411,13 +410,13 @@
 (defproof all-lt-not-in (induct))
 (defprop above-bound ((x Nat) (b Nat) (t Tree))
   (implies (and (in x t) (all-lt t b)) (< x b)))
-(defproof above-bound (use all-lt-not-in))
+(defproof above-bound (use (all-lt-not-in x b t)))
 
 ;;;; case rule-fires-on-earlier-hypothesis
 ;; feature: auto
-;; member-in rewrites (in x t) given (member x t). Here (in x t) comes first
-;; among the hypotheses; each hypothesis is rewritten with the others known,
-;; whatever their order.
+;; The instance of member-in is a fact: with (not (in x t)) it decides
+;; (member x t) whatever the hypotheses' order (design B: hypotheses are
+;; not rewritten against each other).
 ;; $ canon check main.canon --verdict
 ;; expect: (proven no-member :uses (member-in))
 ;; expect: (verdict main.canon SPEC-PROVEN)
@@ -431,7 +430,7 @@
 (defprop member-in ((x Nat) (t Tree)) (implies (member x t) (in x t)))
 (defproof member-in (induct (member x t)))
 (defprop no-member ((x Nat) (t Tree)) (implies (not (in x t)) (not (member x t))))
-(defproof no-member (use member-in))
+(defproof no-member (use (member-in x t)))
 
 ;;;; case rule-about-non-recursive-def
 ;; feature: auto

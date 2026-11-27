@@ -914,12 +914,15 @@ export class Prover {
    * uninterpreted function; for each specialization of a def it mentions
    * (with that parameter as the template argument), replay it as an instance.
    */
-  instantiateGenericRules(p) {
+  instantiateGenericRules(p, cited = new Set()) {
     const f = this.prog.files.get(p.file);
+    const out = [];
     for (const [name] of [...this.thmOf]) {
       const R = this.prog.props.get(name);
-      if (!R || !R.simp || name === p.name) continue;
-      if (!(R.file === p.file || f.uses.has(name) || this.prog.files.get(R.file).base)) continue;
+      if (!R || name === p.name) continue;
+      // (a rule the proof cites by name, or a visible :simp rule)
+      const isCited = cited.has(name);
+      if (!isCited && (!R.simp || !(R.file === p.file || f.uses.has(name) || this.prog.files.get(R.file).base))) continue;
       const tps = R.params.filter((q) => q.type.k === 'fn' || q.type.k === 'iface').map((q) => q.name);
       if (!tps.length) continue;
       // calls in R of defs whose template arguments are R's template parameters
@@ -935,14 +938,24 @@ export class Prover {
         const tenv = new Map();
         for (const x of matches) tenv.set(x.param, info.ds[x.k]);
         if (tps.some((t) => !tenv.has(t)) || [...tenv.values()].some((b) => b.k === 'free' || b.k === 'stub')) continue;
-        this.instanceTheorem(R, tenv);
+        const thm = this.instanceTheorem(R, tenv);
+        if (thm && isCited) out.push(thm);
       }
     }
+    return out;
   }
 
-  /** Enable the :simp rules visible from the file of property p. */
-  theoryFor(p) {
-    if (this.prog.props.has(p.name)) this.instantiateGenericRules(p);
+  /**
+   * Enable the :simp rules visible from the file of property p, and the
+   * instances of the generic rules its proof cites (`enable`, theorem names)
+   * at the specializations it calls: for this proof only.
+   */
+  theoryFor(p, enable = []) {
+    for (const t of this.citedInsts ?? []) this.session.disabled.add(t.toUpperCase());
+    this.citedInsts = [];
+    const en = new Set(enable.map((t) => t.toUpperCase()));
+    const cited = new Set([...this.thmOf].filter(([, i]) => en.has(i.thm.toUpperCase())).map(([n]) => n));
+    if (this.prog.props.has(p.name)) this.citedInsts = this.instantiateGenericRules(p, cited);
     const f = this.prog.files.get(p.file);
     for (const [name, info] of this.thmOf) {
       const q = this.prog.props.get(name);
@@ -951,6 +964,7 @@ export class Prover {
       if (!this.session.designB && q.simp && (q.file === p.file || f.uses.has(name) || this.prog.files.get(q.file).base)) this.session.disabled.delete(T);
       else this.session.disabled.add(T);
     }
+    for (const t of this.citedInsts) this.session.disabled.delete(t.toUpperCase());
   }
 
   /** The theorem of property q at the template bindings tenv (proving or replaying it if needed), or null. */
