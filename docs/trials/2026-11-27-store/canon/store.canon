@@ -1,0 +1,154 @@
+(import "SPEC.canon")
+
+; the stored height. A stored 0 at a node (never so in an AVL tree) falls
+; back to the left child's; the recursive call keeps the prover from opening
+; (height x) on an unknown tree.
+(defun height ((t Tree)) Nat
+  (match t
+    (tip 0)
+    ((bin h l _ _ _) (if (= h 0) (height l) h))))
+
+; a node with its height computed from its children's stored heights
+(defun mk ((l Tree) (k Nat) (v Nat) (r Tree)) Tree
+  (bin (+ 1 (if (< (height l) (height r)) (height r) (height l))) l k v r))
+
+; right rotation, in layers: rotr takes l apart, rotr1 picks single or
+; double, rotr2 takes l's right child apart
+; rotr2 and rotl2 likewise use an entry-preserving recursive call at a node
+; of stored height 0, for the same reason.
+(defun rotr2 ((ll Tree) (lk Nat) (lv Nat) (lr Tree) (k Nat) (v Nat) (r Tree)) Tree
+  (match lr
+    (tip (mk (mk ll lk lv lr) k v r))
+    ((bin h lrl lrk lrv lrr)
+     (if (= h 0)
+         (rotr2 ll lk lv lrl lrk lrv (mk lrr k v r))
+         (mk (mk ll lk lv lrl) lrk lrv (mk lrr k v r))))))
+
+(defun rotr1 ((ll Tree) (lk Nat) (lv Nat) (lr Tree) (k Nat) (v Nat) (r Tree)) Tree
+  (if (< (height ll) (height lr))
+      (rotr2 ll lk lv lr k v r)
+      (mk ll lk lv (mk lr k v r))))
+
+; l is two taller than r. A root with stored height 0 (never so in an AVL
+; tree) is handled by a recursive call that keeps the entries in order; it
+; makes rotr a recursive def, which the prover keeps closed until l is known
+; and whose result-type facts it proves once (see rotl and bal too).
+(defun rotr ((l Tree) (k Nat) (v Nat) (r Tree)) Tree
+  (match l
+    (tip (mk l k v r))
+    ((bin h ll lk lv lr)
+     (if (= h 0)
+         (mk (rotr ll lk lv lr) k v r)
+         (rotr1 ll lk lv lr k v r)))))
+
+(defun rotl2 ((l Tree) (k Nat) (v Nat) (rl Tree) (rk Nat) (rv Nat) (rr Tree)) Tree
+  (match rl
+    (tip (mk l k v (mk rl rk rv rr)))
+    ((bin h rll rlk rlv rlr)
+     (if (= h 0)
+         (rotl2 (mk l k v rll) rlk rlv rlr rk rv rr)
+         (mk (mk l k v rll) rlk rlv (mk rlr rk rv rr))))))
+
+(defun rotl1 ((l Tree) (k Nat) (v Nat) (rl Tree) (rk Nat) (rv Nat) (rr Tree)) Tree
+  (if (< (height rr) (height rl))
+      (rotl2 l k v rl rk rv rr)
+      (mk (mk l k v rl) rk rv rr)))
+
+; r is two taller than l
+(defun rotl ((l Tree) (k Nat) (v Nat) (r Tree)) Tree
+  (match r
+    (tip (mk l k v r))
+    ((bin h rl rk rv rr)
+     (if (= h 0)
+         (mk l k v (rotl rl rk rv rr))
+         (rotl1 l k v rl rk rv rr)))))
+
+(defun bal1 ((l Tree) (k Nat) (v Nat) (r Tree)) Tree
+  (if (> (height l) (+ (height r) 1))
+      (rotr l k v r)
+      (if (> (height r) (+ (height l) 1))
+          (rotl l k v r)
+          (mk l k v r))))
+
+; rebalance a node whose children's heights differ by at most 2
+(defun bal ((l Tree) (k Nat) (v Nat) (r Tree)) Tree
+  (match l
+    (tip (bal1 l k v r))
+    ((bin h a b c d)
+     (if (= h 0)
+         (mk (bal a b c d) k v r)
+         (bal1 l k v r)))))
+
+(defun get ((k Nat) (t Tree)) (Maybe Nat)
+  (match t
+    (tip none)
+    ((bin _ l k2 v2 r)
+     (if (< k k2) (get k l) (if (= k k2) (some v2) (get k r))))))
+
+(defun put ((k Nat) (v Nat) (t Tree)) Tree
+  (match t
+    (tip (mk tip k v tip))
+    ((bin h l k2 v2 r)
+     (if (< k k2)
+         (bal (put k v l) k2 v2 r)
+         (if (= k k2)
+             (bin h l k v r)
+             (bal l k2 v2 (put k v r)))))))
+
+; the leftmost key and value
+(defun tmink ((t Tree)) Nat
+  (match t
+    (tip 0)
+    ((bin _ l k _ _)
+     (match l
+       (tip k)
+       (_ (tmink l))))))
+
+(defun tminv ((t Tree)) Nat
+  (match t
+    (tip 0)
+    ((bin _ l _ v _)
+     (match l
+       (tip v)
+       (_ (tminv l))))))
+
+; the tree without its leftmost entry
+(defun delmin ((t Tree)) Tree
+  (match t
+    (tip tip)
+    ((bin _ l k v r)
+     (match l
+       (tip r)
+       (_ (bal (delmin l) k v r))))))
+
+; join two trees, every key of l below every key of r
+(defun glue ((l Tree) (r Tree)) Tree
+  (if (= r tip)
+      l
+      (bal l (tmink r) (tminv r) (delmin r))))
+
+(defun del ((k Nat) (t Tree)) Tree
+  (match t
+    (tip tip)
+    ((bin _ l k2 v2 r)
+     (if (< k k2)
+         (bal (del k l) k2 v2 r)
+         (if (= k k2)
+             (glue l r)
+             (bal l k2 v2 (del k r)))))))
+
+(defun to-list ((t Tree)) (List Entry)
+  (match t
+    (tip nil)
+    ((bin _ l k v r) (append (to-list l) (cons (entry k v) (to-list r))))))
+
+; add an entry at the leftmost position
+(defun addmin ((e Entry) (t Tree)) Tree
+  (match t
+    (tip (match e ((entry k v) (mk tip k v tip))))
+    ((bin _ l k2 v2 r) (bal (addmin e l) k2 v2 r))))
+
+(defun from-list ((m (List Entry))) Tree
+  (match m
+    (nil tip)
+    ((cons e rest) (addmin e (from-list rest)))))
