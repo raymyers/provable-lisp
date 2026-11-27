@@ -1,0 +1,154 @@
+; The IsaPlanner benchmark: definitions, then the properties to prove.
+
+
+(deftype (Pr A B) (pr (fst A) (snd B)))
+
+(deftype (Tree A)
+  leaf
+  (node (left (Tree A)) (val A) (right (Tree A))))
+
+; take and drop test n first, as TIP's do
+(defun take ((n Nat) (xs (List A))) (List A)
+  (if (= n 0)
+      nil
+      (match xs
+        (nil nil)
+        ((cons h t) (cons h (take (- n 1) t))))))
+
+(defun drop ((n Nat) (xs (List A))) (List A)
+  (if (= n 0)
+      xs
+      (match xs
+        (nil nil)
+        ((cons h t) (drop (- n 1) t)))))
+
+(defun count ((n Nat) (xs (List Nat))) Nat
+  (match xs
+    (nil 0)
+    ((cons h t) (if (= n h) (+ 1 (count n t)) (count n t)))))
+
+(defun elem ((x Nat) (xs (List Nat))) Bool
+  (match xs
+    (nil false)
+    ((cons h t) (or (= x h) (elem x t)))))
+
+(defun rev ((xs (List A))) (List A)
+  (match xs
+    (nil nil)
+    ((cons h t) (append (rev t) (list h)))))
+
+(defun map ((f (-> A B)) (xs (List A))) (List B)
+  (match xs
+    (nil nil)
+    ((cons h t) (cons (f h) (map f t)))))
+
+(defun filter ((p (-> A Bool)) (xs (List A))) (List A)
+  (match xs
+    (nil nil)
+    ((cons h t) (if (p h) (cons h (filter p t)) (filter p t)))))
+
+(defun take-while ((p (-> A Bool)) (xs (List A))) (List A)
+  (match xs
+    (nil nil)
+    ((cons h t) (if (p h) (cons h (take-while p t)) nil))))
+
+(defun drop-while ((p (-> A Bool)) (xs (List A))) (List A)
+  (match xs
+    (nil nil)
+    ((cons h t) (if (p h) (drop-while p t) xs))))
+
+(defun null ((xs (List A))) Bool
+  (match xs
+    (nil true)
+    (_ false)))
+
+(defun last ((xs (List Nat))) Nat
+  (match xs
+    (nil 0)
+    ((cons x nil) x)
+    ((cons _ t) (last t))))
+
+(defun butlast ((xs (List A))) (List A)
+  (match xs
+    (nil nil)
+    ((cons _ nil) nil)
+    ((cons x t) (cons x (butlast t)))))
+
+(defun butlast-concat ((xs (List A)) (ys (List A))) (List A)
+  (if (null ys) (butlast xs) (append xs (butlast ys))))
+
+(defun last-of-two ((xs (List Nat)) (ys (List Nat))) Nat
+  (if (null ys) (last xs) (last ys)))
+
+; sorted insert, set insert, and insertion sort
+(defun ins ((x Nat) (xs (List Nat))) (List Nat)
+  (match xs
+    (nil (list x))
+    ((cons h t) (if (< x h) (cons x xs) (cons h (ins x t))))))
+
+(defun ins1 ((x Nat) (xs (List Nat))) (List Nat)
+  (match xs
+    (nil (list x))
+    ((cons h t) (if (= x h) xs (cons h (ins1 x t))))))
+
+(defun insort ((x Nat) (xs (List Nat))) (List Nat)
+  (match xs
+    (nil (list x))
+    ((cons h t) (if (<= x h) (cons x xs) (cons h (insort x t))))))
+
+(defun sort ((xs (List Nat))) (List Nat)
+  (match xs
+    (nil nil)
+    ((cons h t) (insort h (sort t)))))
+
+(defun sorted ((xs (List Nat))) Bool
+  (match xs
+    (nil true)
+    ((cons _ nil) true)
+    ((cons x (cons y ys)) (and (<= x y) (sorted (cons y ys))))))
+
+; removes every occurrence
+(defun delete ((n Nat) (xs (List Nat))) (List Nat)
+  (match xs
+    (nil nil)
+    ((cons h t) (if (= n h) (delete n t) (cons h (delete n t))))))
+
+(defun zip ((xs (List A)) (ys (List B))) (List (Pr A B))
+  (match xs
+    (nil nil)
+    ((cons x xt) (match ys
+                   (nil nil)
+                   ((cons y yt) (cons (pr x y) (zip xt yt)))))))
+
+(defun zip-concat ((x A) (xs (List A)) (ys (List B))) (List (Pr A B))
+  (match ys
+    (nil nil)
+    ((cons y yt) (cons (pr x y) (zip xs yt)))))
+
+(defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
+(defun min2 ((a Nat) (b Nat)) Nat (if (<= a b) a b))
+
+(defun height ((t (Tree A))) Nat
+  (match t
+    (leaf 0)
+    ((node l _ r) (+ 1 (max2 (height l) (height r))))))
+
+(defun mirror ((t (Tree A))) (Tree A)
+  (match t
+    (leaf leaf)
+    ((node l x r) (node (mirror r) x (mirror l)))))
+
+(defprop p57 ((n Nat) (m Nat) (xs (List Nat)))
+  (= (drop n (take m xs)) (take (- m n) (drop n xs))))
+(defprop p58 ((n Nat) (xs (List Nat)) (ys (List Nat)))
+  (= (drop n (zip xs ys)) (zip (drop n xs) (drop n ys))))
+(defprop p82 ((n Nat) (xs (List Nat)) (ys (List Nat)))
+  (= (take n (zip xs ys)) (zip (take n xs) (take n ys))))
+(defprop p83 ((xs (List Nat)) (ys (List Nat)) (zs (List Nat)))
+  (= (zip (append xs ys) zs)
+     (append (zip xs (take (len xs) zs)) (zip ys (drop (len xs) zs)))))
+(defprop p84 ((xs (List Nat)) (ys (List Nat)) (zs (List Nat)))
+  (= (zip xs (append ys zs))
+     (append (zip (take (len ys) xs) ys) (zip (drop (len ys) xs) zs))))
+(defprop p85 ((xs (List Nat)) (ys (List Nat)))
+  (implies (= (len xs) (len ys)) (= (zip (rev xs) (rev ys)) (rev (zip xs ys)))))

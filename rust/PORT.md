@@ -23,6 +23,8 @@ CANON=$PWD/rust/target/debug/canon node test/spec.mjs
 
 The spec suite passes 161 of 161 against the Rust binary (56 before the prover), in about 29 seconds of CPU time. The three design-B trial specs (`docs/trials/2026-11-25-design-b/`), as their agents proved them, reach SPEC-PROVEN with mm0-c's verdict in about 2 seconds each; of the earlier trials' proofs (written for the old design), `bst` and `rerun/rle` prove; `rle` leaves open what the JS's `CANON_B=1` does (`ok-enc`); `rerun/bst` relies on `:simp`; and `rerun/merge` leaves `merge-ordered` open, as the JS's B mode does. Each runs in under 3 seconds, with the design-B spec changes listed below; the JS passes them too, in both its default and `CANON_B=1` modes.
 
+**Benchmark** (`bench/`, 2026-11-27): the 86 IsaPlanner properties; 73 prove with no lemma (67 push-button, 6 by the report's suggested split) and the other 13 by two cold-start agents' lemmas, all with mm0-c's verdict. Its fixes: a def's undecided top test blocks it only when a call is under no test decided against it (`(drop n nil)` opens); `neg_sum` and `neg_neg_fix` are built-in rules, so sums negated differently are one term inside a call's arguments; `:blocked` follows the def's body (through `if`s and decided clauses, binding pattern names) to the match that waits, so `drop` and `zip` name the right variable.
+
 ## Milestone 4: proofs (design B)
 
 The logic is `acl2.mm0`: untyped ACL2 objects. Canon uses only part of it: integers, conses, symbols as constructor tags, and Bool as `T`/`NIL`. Port only that part. The JS references are `src/canon/prover.js` (the encoding), `src/prover.js` (`defn`, the simplifier, `induct`) and `src/logic/acl2.js` and `src/logic/linear.js` (arithmetic).

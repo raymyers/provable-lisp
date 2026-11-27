@@ -745,50 +745,92 @@ pub fn scrut_param(prog: &Program, d: &str) -> Option<Sym> {
   }
 }
 
-fn pat_depth(prog: &Program, d: &str) -> usize {
-  let Some(b) = prog.defs.get(d).and_then(|d| d.body.as_ref()) else { return 1 };
-  let ExprK::Match { clauses, .. } = &b.k else { return 1 };
-  let mut m = 1;
-  fn go(p: &Pat, d: usize, m: &mut usize) {
-    if let Pat::Ctor(_, args, _) = p {
-      *m = (*m).max(d);
-      args.iter().for_each(|q| go(q, d + 1, m));
-    }
-  }
-  clauses.iter().for_each(|c| go(&c.pat, 1, &mut m));
-  m
-}
-
+/// The subterm a call's match waits on, and why: the def's body is followed
+/// with its parameters bound to the call's arguments, through `let`s, both
+/// branches of each `if`, and each match whose clause is decided (binding its
+/// pattern's names), to the first match that is not.
 fn wait_on(prog: &Program, call: &Sexp) -> Option<(Sexp, Sexp)> {
   let l = call.as_list()?;
-  let dn = l[0].as_sym()?;
-  let sv = scrut_param(prog, dn)?;
-  let d = &prog.defs[dn];
-  let k = d.params.iter().position(|p| p.name == sv)?;
-  let mut y = l.get(k + 1)?.clone();
-  // the deepest constructor the patterns inspect
-  for _ in 0..pat_depth(prog, dn) {
-    if y.head().is_some_and(|h| prog.ctors.contains_key(h)) {
-      let last = y.as_list().unwrap().last().unwrap().clone();
-      y = last;
-      continue;
-    }
-    if y.is_sym("nil") || y.as_sym().is_some_and(|s| prog.ctors.contains_key(s)) {
-      return None;
-    }
-    break;
+  let d = prog.defs.get(l[0].as_sym()?)?;
+  let body = d.body.as_ref()?;
+  let mut env: HashMap<Sym, Sexp> = HashMap::new();
+  for (p, a) in d.params.iter().zip(l[1..].iter()) {
+    env.insert(p.name.clone(), a.clone());
   }
-  if let Some(s) = y.as_sym() {
+  wait_in(prog, body, &env, 0)
+}
+
+fn is_ctor_value(prog: &Program, y: &Sexp) -> bool {
+  y.is_sym("nil") || y.as_sym().is_some_and(|s| prog.ctors.contains_key(s)) || y.head().is_some_and(|h| h == "cons" || prog.ctors.contains_key(h))
+}
+
+/// Does `p` match `y`: Ok(true) with its names bound, Ok(false), or Err(z),
+/// the subterm whose constructor is unknown.
+fn match_pat(prog: &Program, p: &Pat, y: &Sexp, env: &mut HashMap<Sym, Sexp>) -> Result<bool, Sexp> {
+  match p {
+    Pat::Wild(_) => Ok(true),
+    Pat::Var(n, _) => {
+      env.insert(n.clone(), y.clone());
+      Ok(true)
+    }
+    Pat::Ctor(name, subs, _) => {
+      if !is_ctor_value(prog, y) {
+        return Err(y.clone());
+      }
+      let (h, args): (&str, &[Sexp]) = match y.as_list() {
+        Some(l) => (l[0].as_sym().unwrap_or(""), &l[1..]),
+        None => (y.as_sym().unwrap_or(""), &[]),
+      };
+      if h != name.as_ref() || args.len() != subs.len() {
+        return Ok(false);
+      }
+      for (q, a) in subs.iter().zip(args) {
+        if !match_pat(prog, q, a, env)? {
+          return Ok(false);
+        }
+      }
+      Ok(true)
+    }
+  }
+}
+
+fn wait_in(prog: &Program, e: &crate::elab::Expr, env: &HashMap<Sym, Sexp>, depth: usize) -> Option<(Sexp, Sexp)> {
+  if depth > 8 {
+    return None;
+  }
+  match &e.k {
+    ExprK::Let { body, .. } => wait_in(prog, body, env, depth),
+    ExprK::If(_, a, b) => wait_in(prog, a, env, depth).or_else(|| wait_in(prog, b, env, depth)),
+    ExprK::Match { scrut, clauses } => {
+      let ExprK::Var(v) = &scrut.k else { return None };
+      let y = env.get(v)?;
+      for c in clauses {
+        let mut env2 = env.clone();
+        match match_pat(prog, &c.pat, y, &mut env2) {
+          Ok(true) => return wait_in(prog, &c.body, &env2, depth + 1),
+          Ok(false) => continue,
+          Err(z) => return because(prog, z),
+        }
+      }
+      None
+    }
+    _ => None,
+  }
+}
+
+fn because(prog: &Program, z: Sexp) -> Option<(Sexp, Sexp)> {
+  if let Some(s) = z.as_sym() {
     if !prog.ctors.contains_key(s) && s != "true" && s != "false" {
-      return Some((y.clone(), list(vec![sym("variable"), y.clone()])));
+      return Some((z.clone(), list(vec![sym("variable"), z.clone()])));
     }
+    return None;
   }
-  if y.head().is_some_and(|h| prog.defs.contains_key(h)) {
-    let because = match wait_on(prog, &y) {
+  if z.head().is_some_and(|h| prog.defs.contains_key(h)) {
+    let b = match wait_on(prog, &z) {
       Some((_, b)) => b,
-      None => list(vec![sym("call"), y.as_list().unwrap()[0].clone()]),
+      None => list(vec![sym("call"), z.as_list().unwrap()[0].clone()]),
     };
-    return Some((y, because));
+    return Some((z, b));
   }
   None
 }

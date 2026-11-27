@@ -1,0 +1,87 @@
+name	result	tier	proof	seconds
+p01	proven	1	(induct)	0.16
+p02	proven	1	(induct)	0.14
+p03	proven	1	(induct)	0.13
+p04	proven	1	auto	0.12
+p05	proven	1	auto	0.12
+p06	proven	1	auto	0.12
+p07	proven	1	auto	0.12
+p08	proven	1	auto	0.12
+p09	proven	1	auto	0.12
+p10	proven	1	auto	0.12
+p11	proven	1	auto	0.12
+p12	proven	1	(induct (drop n xs))	0.15
+p13	proven	1	auto	0.12
+p14	proven	1	(induct)	0.13
+p15	proven	1	(induct)	0.12
+p16	proven	1	auto	0.12
+p17	proven	1	auto	0.12
+p18	proven	1	auto	0.11
+p19	proven	1	(induct)	0.18
+p20	open	-	-	0.15
+p21	proven	1	auto	0.11
+p22	proven	1	auto	0.14
+p23	proven	1	auto	0.12
+p24	proven	1	auto	0.12
+p25	proven	1	auto	0.12
+p26	proven	1	(induct)	0.12
+p27	proven	1	(induct)	0.12
+p28	proven	1	(induct)	0.12
+p29	proven	1	(induct)	0.12
+p30	proven	1	(induct)	0.12
+p31	proven	1	auto	0.13
+p32	proven	1	auto	0.12
+p33	proven	1	auto	0.12
+p34	proven	1	auto	0.12
+p35	proven	1	auto	0.12
+p36	proven	1	(induct)	0.12
+p37	proven	1	(induct)	0.13
+p38	proven	1	(induct)	0.13
+p39	proven	1	auto	0.12
+p40	proven	1	auto	0.12
+p41	proven	1	(induct (take n xs))	0.16
+p42	proven	1	auto	0.12
+p43	proven	1	(induct)	0.12
+p44	proven	1	auto	0.12
+p45	proven	1	auto	0.12
+p46	proven	1	auto	0.12
+p47	proven	1	(induct)	0.13
+p48	proven	1	(induct)	0.12
+p49	proven	2	(induct xs (case (cons head tail) (cases tail)))	0.14
+p50	proven	1	(induct)	0.13
+p51	proven	2	(induct xs (case (cons head tail) (cases tail)))	0.12
+p52	open	-	-	0.17
+p53	open	-	-	0.17
+p54	proven	1	auto	0.12
+p55	proven	1	(induct (drop n xs))	0.23
+p56	proven	1	(induct)	0.17
+p57	open	-	-	0.31
+p58	open	-	-	0.18
+p59	proven	1	(induct (last xs))	0.12
+p60	proven	2	(induct xs (case (cons head tail) (cases tail)))	0.13
+p61	proven	2	(induct xs (case (cons head tail) (cases tail)))	0.13
+p62	proven	1	auto	0.12
+p63	proven	2	(induct (drop n xs) (case (cons head tail) (cases tail)))	0.23
+p64	proven	2	(induct xs (case (cons head tail) (cases tail)))	0.12
+p65	proven	1	auto	0.12
+p66	proven	1	(induct)	0.12
+p67	proven	1	(induct)	0.13
+p68	proven	1	(induct)	0.13
+p69	proven	1	auto	0.12
+p70	proven	1	auto	0.12
+p71	proven	1	(induct)	0.15
+p72	open	-	-	0.15
+p73	open	-	-	0.15
+p74	open	-	-	0.15
+p75	proven	1	auto	0.13
+p76	proven	1	(induct)	0.17
+p77	proven	1	(induct (sorted xs))	0.19
+p78	open	-	-	0.14
+p79	proven	1	auto	0.13
+p80	proven	1	(induct (take n xs))	0.24
+p81	proven	1	(induct)	0.19
+p82	open	-	-	0.19
+p83	open	-	-	0.14
+p84	open	-	-	0.15
+p85	open	-	-	0.14
+p86	proven	1	(induct)	0.13

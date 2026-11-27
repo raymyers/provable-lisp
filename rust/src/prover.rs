@@ -26,6 +26,8 @@ fn kerr<T>(msg: impl Into<String>) -> KResult<T> { Err(KernelError(msg.into())) 
 const SHELL_RULES: &[&str] = &[
   "CAR_CONSe", "CDR_CONSe", "CONSP_CONSe", "CAR_NIL", "CDR_NIL", "CONSP_NIL", "EQUAL_id", "IF_T", "IF_NIL", "IF_same", "INTEGERP_0e",
   "INTEGERP_1e", "PLUS_assoce", "PLUS_0e", "PLUS_0re",
+  // (so sums negated differently are one term, also inside a call's arguments)
+  "neg_sum", "neg_neg_fix",
 ];
 
 /// The defs that always open (the connectives).
@@ -2474,8 +2476,36 @@ impl<'a, 'p> Prover<'a, 'p> {
       Some(true) => self.undecided_guard_at(cx, c, b, f, false),
       Some(false) => self.undecided_guard_at(cx, c, d, f, false),
       // (inside a match case, only constructor tests guard: an `if` there does not)
-      None => Ok((top || self.shape_test(cx, test)) && (calls(cx, b) || calls(cx, d))),
+      None => {
+        if !(top || self.shape_test(cx, test)) || !(calls(cx, b) || calls(cx, d)) {
+          return Ok(false);
+        }
+        // (a call under a test decided against it is no call: `(drop n nil)`
+        // opens, its calls being under `(consp nil)`)
+        Ok(self.live_call(cx, c, b, f)? || self.live_call(cx, c, d, f)?)
+      }
     }
+  }
+
+  /// Does `y` contain a call of `f` that is not under a test decided against it?
+  fn live_call(&mut self, cx: &mut Ctx, c: &Context, y: E, f: u32) -> KResult<bool> {
+    let Node::App(t, xs) = cx.node(y).clone() else { return Ok(false) };
+    if t == f {
+      return Ok(true);
+    }
+    if t == self.tid("IF") {
+      match self.test_value(cx, c, xs[0])? {
+        Some(true) => return self.live_call(cx, c, xs[1], f),
+        Some(false) => return self.live_call(cx, c, xs[2], f),
+        None => {}
+      }
+    }
+    for a in xs.iter() {
+      if self.live_call(cx, c, *a, f)? {
+        return Ok(true);
+      }
+    }
+    Ok(false)
   }
 
   /// Is `t` a constructor test: CONSP, a tag comparison, and their combinations?
