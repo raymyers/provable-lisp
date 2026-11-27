@@ -3064,6 +3064,15 @@ theorem EQUAL_symm: $ EQUAL a b = EQUAL b a $ =
 '(cases (eqtrd (syl EQUAL_t id) (eqcomd @ syl EQUAL_t eqcom))
   (eqtrd (syl EQUAL_f id) (eqcomd @ syl EQUAL_f @ con3 eqcom)));
 
+-- Conditional rewrites in the uniform shape of the prover's table of
+-- built-in rules: each hypothesis is `G -> holds (P a)` or `a = T \/ a = NIL`.
+theorem CONS_CAR_CDRd (h: $ G -> holds (CONSP a) $): $ G -> CONS (CAR a) (CDR a) = a $ =
+'(syl CONS_CAR_CDRi (hd_bool CONSP_bool h));
+theorem NUMBERP_Td (h: $ G -> holds (ACL2_NUMBERP a) $): $ G -> ACL2_NUMBERP a = T $ =
+'(hd_bool ACL2_NUMBERP_bool h);
+theorem EQUAL_Tl (h: $ a = T \/ a = NIL $): $ EQUAL T a = a $ = '(eqtr EQUAL_symm (EQUAL_T h));
+theorem EQUAL_Fl (h: $ a = T \/ a = NIL $): $ EQUAL NIL a = NOT a $ = '(eqtr EQUAL_symm (EQUAL_F h));
+
 --| `(< a b)` gives `(equal a b) = nil`.
 theorem lin_neq (h: $ G -> holds (LT a b) $): $ G -> EQUAL a b = NIL $ =
 '(syl EQUAL_f @ syl (con2 @ syl notnot1 @ eqtrd (LTeqd id eqidd) (a1i LT_self)) h);

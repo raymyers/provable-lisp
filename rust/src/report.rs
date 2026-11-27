@@ -989,14 +989,13 @@ pub fn suggest(prog: &mut Program, s: &Subject<'_>, goal: Option<&Sexp>, hyps: &
     }
   }
   if let Some(goal) = goal {
-    // (O.le h x) when (not (O.le x h)) is a hypothesis: by totality
+    // the other side of an interface law `(or (m a b) (n c d))` when a
+    // hypothesis negates one side: (O.le h x) from (not (O.le x h)), by totality
     for h in hyps {
       if let Some([n, inner]) = h.as_list() {
         if n.is_sym("not") {
-          if let Some([f, a, b]) = inner.as_list() {
-            if f.as_sym().is_some_and(|f| f.ends_with(".le")) {
-              push(&mut out, list(vec![f.clone(), b.clone(), a.clone()]));
-            }
+          for q in law_other_sides(prog, inner) {
+            push(&mut out, q);
           }
         }
       }
@@ -1004,6 +1003,47 @@ pub fn suggest(prog: &mut Program, s: &Subject<'_>, goal: Option<&Sexp>, hyps: &
     let cand = if inducting { ih_lemma(prog, s, goal) } else { None };
     if let Some(c) = cand.or_else(|| blocked_lemma(prog, s, goal, hyps, blocked)) {
       out.push(lemma(c));
+    }
+  }
+  out
+}
+
+/// For a call `(P.m args)` of an interface method: the other disjunct of each
+/// of the interface's laws `(or (m ..) (k ..))` whose arguments are its
+/// parameters, at the arguments that make the matched side the call.
+fn law_other_sides(prog: &Program, call: &Sexp) -> Vec<Sexp> {
+  let mut out = vec![];
+  let Some(l) = call.as_list() else { return out };
+  let Some((p, m)) = l.first().and_then(|f| f.as_sym()).and_then(|f| f.split_once('.')) else { return out };
+  let args = &l[1..];
+  let as_call = |e: &crate::elab::Expr| -> Option<(Sym, Vec<Sym>)> {
+    let ExprK::ICall { method, args, .. } = &e.k else { return None };
+    let vs: Option<Vec<Sym>> = args.iter().map(|a| match &a.k {
+      ExprK::Var(v) => Some(v.clone()),
+      _ => None,
+    }).collect();
+    Some((method.clone(), vs?))
+  };
+  for iface in prog.ifaces.values() {
+    if !iface.methods.iter().any(|x| &*x.name == m) {
+      continue;
+    }
+    for law in &iface.props {
+      let ExprK::Prim { op: crate::elab::Prim::Or, args: sides, .. } = &law.body.k else { continue };
+      if sides.len() != 2 {
+        continue;
+      }
+      let (Some(x), Some(y)) = (as_call(&sides[0]), as_call(&sides[1])) else { continue };
+      for (this, other) in [(&x, &y), (&y, &x)] {
+        if &*this.0 != m || this.1.len() != args.len() {
+          continue;
+        }
+        let bind: HashMap<&Sym, &Sexp> = this.1.iter().zip(args).collect();
+        let Some(oargs) = other.1.iter().map(|v| bind.get(v).map(|a| (*a).clone())).collect::<Option<Vec<Sexp>>>() else { continue };
+        let mut q = vec![sym(&format!("{p}.{}", other.0))];
+        q.extend(oargs);
+        out.push(list(q));
+      }
     }
   }
   out

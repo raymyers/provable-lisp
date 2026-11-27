@@ -23,12 +23,90 @@ use std::collections::HashMap;
 fn kerr<T>(msg: impl Into<String>) -> KResult<T> { Err(KernelError(msg.into())) }
 
 /// The base theory's unconditional rewrite rules `lhs = rhs`.
+/// The built-in rules: theorems of the base theory, each an equation
+/// `lhs = rhs` (or `G -> lhs = rhs`) whose hypotheses are conditions on its
+/// variables, `G -> holds (P a)` (a fact, or a number by the arithmetic) or
+/// `a = T \/ a = NIL` (a Boolean). They rewrite left to right wherever they
+/// match. A new built-in simplification is a theorem added here, not code.
 const SHELL_RULES: &[&str] = &[
   "CAR_CONSe", "CDR_CONSe", "CONSP_CONSe", "CAR_NIL", "CDR_NIL", "CONSP_NIL", "EQUAL_id", "IF_T", "IF_NIL", "IF_same", "INTEGERP_0e",
   "INTEGERP_1e", "PLUS_assoce", "PLUS_0e", "PLUS_0re",
   // (so sums negated differently are one term, also inside a call's arguments)
   "neg_sum", "neg_neg_fix",
+  // (conditional: a cons is the cons of its parts; a number is fixed and a
+  // number; a Boolean compared with T or NIL is itself or its negation)
+  "CONS_CAR_CDRd", "FIX_num", "NUMBERP_Td", "EQUAL_T", "EQUAL_F", "EQUAL_Tl", "EQUAL_Fl",
 ];
+
+/// A built-in rule (see SHELL_RULES).
+#[derive(Clone)]
+struct Shell {
+  id: u32,
+  head: u32,
+  lhs: Tmpl,
+  rhs: Tmpl,
+  /// The variable index of `G`, when the theorem is stated under it.
+  g: Option<u32>,
+  conds: Vec<Cond>,
+}
+
+#[derive(Clone)]
+enum Cond {
+  /// `G -> holds (P a)`
+  Holds(u32, Tmpl),
+  /// `a = T \/ a = NIL`
+  Bool(Tmpl),
+}
+
+impl Shell {
+  fn of(env: &crate::kernel::Env, id: u32) -> Option<Shell> {
+    let th = &env.thms[id as usize];
+    let (eq, im, holds) = (env.term_id("eq"), env.term_id("im"), env.term_id("holds"));
+    let app = |t: &Tmpl| match t {
+      Tmpl::App(h, xs) => Some((*h, xs.clone())),
+      _ => None,
+    };
+    let (h, xs) = app(&th.concl)?;
+    let (g, body) = if h == im {
+      match &xs[0] {
+        Tmpl::Var(v) => (Some(*v), xs[1].clone()),
+        _ => return None,
+      }
+    } else {
+      (None, th.concl.clone())
+    };
+    let (h, xs) = app(&body)?;
+    if h != eq {
+      return None;
+    }
+    let (head, _) = app(&xs[0])?;
+    let mut conds = vec![];
+    for hy in &th.hyps {
+      let (h1, ys) = app(hy)?;
+      if h1 == im && g.is_some() && matches!(&ys[0], Tmpl::Var(v) if Some(*v) == g) {
+        let (h2, zs) = app(&ys[1])?;
+        if h2 != holds {
+          return None;
+        }
+        let (p, ws) = app(&zs[0])?;
+        if ws.len() != 1 {
+          return None;
+        }
+        conds.push(Cond::Holds(p, ws[0].clone()));
+      } else {
+        // a = T \/ a = NIL
+        let (_, ys) = (h1, ys);
+        let (e1, l) = app(&ys[0])?;
+        let (e2, r) = app(&ys[1])?;
+        if e1 != eq || e2 != eq || l[0] != r[0] {
+          return None;
+        }
+        conds.push(Cond::Bool(l[0].clone()));
+      }
+    }
+    Some(Shell { id, head, lhs: xs[0].clone(), rhs: xs[1].clone(), g, conds })
+  }
+}
 
 /// The defs that always open (the connectives).
 const OPENABLE: &[&str] = &["NOT", "AND", "OR", "IMPLIES", "IFF", "BOOLEANP"];
@@ -40,7 +118,7 @@ pub struct Prover<'a, 'p> {
   /// Defs that could not be shown to terminate, with why.
   pub unadmitted: HashMap<String, String>,
   /// Built-in rules by the head of their left side: (theorem, lhs, rhs).
-  shell: HashMap<u32, Vec<(u32, Tmpl, Tmpl)>>,
+  shell: HashMap<u32, Vec<Shell>>,
   /// Recursive defs (by term) to their `_def` theorems.
   rec_defs: HashMap<u32, u32>,
   /// Steps left: every rewrite costs one, and a proof that runs out stops.
@@ -461,23 +539,15 @@ fn use_rule_thm(env: &crate::kernel::Env, cx: &mut Ctx, thm: u32, sub: &[E], law
 
 impl<'a, 'p> Prover<'a, 'p> {
   pub fn new(lg: &'a mut Logic<'p>) -> Prover<'a, 'p> {
-    let mut shell: HashMap<u32, Vec<(u32, Tmpl, Tmpl)>> = HashMap::new();
-    let eq = lg.env.term_id("eq");
+    let mut shell: HashMap<u32, Vec<Shell>> = HashMap::new();
     for n in SHELL_RULES {
       if !lg.env.has_thm(n) {
         continue;
       }
       let id = lg.env.thm_id(n);
-      let t = &lg.env.thms[id as usize];
-      if !t.hyps.is_empty() {
-        continue;
-      }
-      if let Tmpl::App(h, xs) = &t.concl {
-        if *h == eq {
-          if let Tmpl::App(head, _) = &xs[0] {
-            shell.entry(*head).or_default().push((id, xs[0].clone(), xs[1].clone()));
-          }
-        }
+      match Shell::of(&lg.env, id) {
+        Some(r) => shell.entry(r.head).or_default().push(r),
+        None => panic!("internal: built-in rule {n} is not of a table rule's shape"),
       }
     }
     let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: vec![], type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), held: Default::default() };
@@ -1802,27 +1872,64 @@ impl<'a, 'p> Prover<'a, 'p> {
     }
   }
 
+  /// `G -> e = rhs` by a built-in rule, its conditions met; or None.
+  fn apply_shell(&mut self, cx: &mut Ctx, c: &Context, r: &Shell, e: E) -> KResult<Option<(E, P)>> {
+    let env = &self.lg.env;
+    let n = env.thms[r.id as usize].args.len();
+    let mut subst = vec![None; n];
+    if let Some(g) = r.g {
+      subst[g as usize] = Some(c.g);
+    }
+    if !cx.match_tmpl(&r.lhs, e, &mut subst) || !subst.iter().all(Option::is_some) {
+      return Ok(None);
+    }
+    let full: Vec<E> = subst.into_iter().map(Option::unwrap).collect();
+    let mut hyps = vec![];
+    for cond in &r.conds {
+      let env = &self.lg.env;
+      let p = match cond {
+        Cond::Holds(pr, a) => {
+          let a = cx.inst(env, a, &full, &[])?;
+          if env.terms[*pr as usize].name == "ACL2_NUMBERP" {
+            self.num_proof(cx, c, a)?
+          } else {
+            let pa = cx.app(env, *pr, &[a])?;
+            c.holds_fact(env, cx, pa)?
+          }
+        }
+        Cond::Bool(a) => {
+          let a = cx.inst(env, a, &full, &[])?;
+          self.bool_proof(cx, a)?
+        }
+      };
+      match p {
+        Some(p) => hyps.push(p),
+        None => return Ok(None),
+      }
+    }
+    let env = &self.lg.env;
+    let to = cx.inst(env, &r.rhs, &full, &[])?;
+    let th = &env.thms[r.id as usize];
+    let name = th.name.clone();
+    let sub: Vec<(String, E)> = th.var_names.iter().cloned().zip(full.iter().copied()).collect();
+    let sub: Vec<(&str, E)> = sub.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+    let q = env.use_thm(cx, &name, &hyps, &sub, None)?;
+    let q = if r.g.is_some() { q } else { pf::a1i(env, cx, q, c.g)? };
+    Ok(Some((to, q)))
+  }
+
   /// One rewrite at the top of `e` (its arguments are simplified).
   fn root(&mut self, cx: &mut Ctx, c: &Context, e: E) -> KResult<Option<(E, P)>> {
     let Node::App(t, _) = cx.node(e).clone() else { return Ok(None) };
-    let env = &self.lg.env;
     // 1. built-in rules
-    if let Some(rules) = self.shell.get(&t) {
-      for (id, lhs, rhs) in rules.clone() {
-        let n = env.thms[id as usize].args.len();
-        let mut subst = vec![None; n];
-        if cx.match_tmpl(&lhs, e, &mut subst) && subst.iter().all(Option::is_some) {
-          let full: Vec<E> = subst.into_iter().map(Option::unwrap).collect();
-          let to = cx.inst(env, &rhs, &full, &[])?;
-          let name = env.thms[id as usize].name.clone();
-          let sub: Vec<(String, E)> = env.thms[id as usize].var_names.iter().cloned().zip(full.iter().copied()).take(n).collect();
-          let sub: Vec<(&str, E)> = sub.iter().map(|(a, b)| (a.as_str(), *b)).collect();
-          let q = env.use_thm(cx, &name, &[], &sub, None)?;
-          let q = pf::a1i(env, cx, q, c.g)?;
-          return Ok(Some((to, q)));
+    if let Some(rules) = self.shell.get(&t).cloned() {
+      for r in rules {
+        if let Some(q) = self.apply_shell(cx, c, &r, e)? {
+          return Ok(Some(q));
         }
       }
     }
+    let env = &self.lg.env;
     // 2. equations of the context
     for &(f, p) in c.facts.iter().rev() {
       if let Node::App(h, xs) = cx.node(f) {
@@ -1848,23 +1955,6 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
       }
     }
-    // (CONS (CAR y) (CDR y)) is y, for y a cons
-    if t == env.term_id("CONS") {
-      let Node::App(_, xs) = cx.node(e).clone() else { unreachable!() };
-      if let (Node::App(a, ax), Node::App(b, bx)) = (cx.node(xs[0]).clone(), cx.node(xs[1]).clone()) {
-        if a == env.term_id("CAR") && b == env.term_id("CDR") && ax[0] == bx[0] {
-          let y = ax[0];
-          let consp = cx.app_n(env, "CONSP", &[y])?;
-          if let Some(hl) = c.holds_fact(env, cx, consp)? {
-            let b0 = env.use_thm(cx, "CONSP_bool", &[], &[("a", y)], None)?;
-            let bp = env.use_thm(cx, "hd_bool", &[b0, hl], &[], None)?;
-            let ci = env.use_thm(cx, "CONS_CAR_CDRi", &[], &[("a", y)], None)?;
-            let q = env.use_thm(cx, "syl", &[ci, bp], &[], None)?;
-            return Ok(Some((y, q)));
-          }
-        }
-      }
-    }
     // a constructor tag is a symbol, not a cons: (CONSP Q_tag) is NIL
     let tn = env.terms[t as usize].name.clone();
     if tn == "CONSP" {
@@ -1883,21 +1973,6 @@ impl<'a, 'p> Prover<'a, 'p> {
           let q = pf::a1i(env, cx, q, c.g)?;
           return Ok(Some((cx.app_n(env, "NIL", &[])?, q)));
         }
-      }
-    }
-    let env = &self.lg.env;
-    // numbers: (ACL2_NUMBERP x) is T and (FIX x) is x, for x a number
-    if tn == "ACL2_NUMBERP" || tn == "FIX" {
-      let Node::App(_, xs) = cx.node(e).clone() else { unreachable!() };
-      if let Some(np) = self.num_proof(cx, c, xs[0])? {
-        let env = &self.lg.env;
-        if tn == "FIX" {
-          return Ok(Some((xs[0], env.use_thm(cx, "FIX_num", &[np], &[], None)?)));
-        }
-        let b = env.use_thm(cx, "ACL2_NUMBERP_bool", &[], &[("a", xs[0])], None)?;
-        let q = env.use_thm(cx, "hd_bool", &[b, np], &[], None)?;
-        let tru = cx.app_n(env, "T", &[])?;
-        return Ok(Some((tru, q)));
       }
     }
     // arithmetic: LT by linear arithmetic, EQUAL of sums by their normal forms, INTEGERP of integers
@@ -2070,25 +2145,6 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
         if let Some(r) = self.equal_cons_eta(cx, c, e, xs[0], xs[1])? {
           return Ok(Some(r));
-        }
-        // (EQUAL a T) is a, (EQUAL a NIL) is (NOT a), for a Boolean a
-        for (a, k) in [(xs[0], xs[1]), (xs[1], xs[0])] {
-          let (is_t, is_nil) = (self.is(cx, k, "T"), self.is(cx, k, "NIL"));
-          if !is_t && !is_nil {
-            continue;
-          }
-          let Some(b) = self.bool_proof(cx, a)? else { continue };
-          let env = &self.lg.env;
-          let q = env.use_thm(cx, if is_t { "EQUAL_T" } else { "EQUAL_F" }, &[b], &[], None)?;
-          let to = cx.concl_rhs(q, env);
-          let mut q = pf::a1i(env, cx, q, c.g)?;
-          if k == xs[0] {
-            // (EQUAL T a) = (EQUAL a T)
-            let sw = env.use_thm(cx, "EQUAL_symm", &[], &[("a", xs[0]), ("b", xs[1])], None)?;
-            let sw = pf::a1i(env, cx, sw, c.g)?;
-            q = pf::eqtrd(env, cx, Some(sw), Some(q))?.unwrap();
-          }
-          return self.then(cx, c, to, q);
         }
         let arith = |cx: &Ctx, y: E| matches!(cx.node(y), Node::App(h, _) if ["BINARY_PLUS", "UNARY_MINUS", "BINARY_STAR"].contains(&self.lg.env.terms[*h as usize].name.as_str()));
         if xs[0] == xs[1] {
