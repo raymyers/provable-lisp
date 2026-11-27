@@ -948,7 +948,8 @@ impl<'a, 'p> Prover<'a, 'p> {
       }
       let ret = d.ret.clone();
       let ptys: Vec<crate::types::Ty> = d.params.iter().map(|q| q.ty.clone()).collect();
-      let pnames: Vec<String> = d.params.iter().map(|q| q.name.to_string()).collect();
+      // (MM0 identifiers: the parameters' names mangled, as the defs' own theorems have them)
+      let pnames: Vec<String> = d.params.iter().map(|q| format!("v_{}", crate::logic::mangle(&q.name))).collect();
       let term = &self.lg.env.terms[f as usize];
       if term.args.len() != ptys.len() || term.def.is_none() {
         continue;

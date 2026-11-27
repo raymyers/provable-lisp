@@ -55,3 +55,18 @@ On small pure specs (the earlier trials and IsaPlanner), fresh agents in Canon s
 ## After the fixes
 
 The gaps numbered 1, 2, 4 and 5 above are fixed (rust/PORT.md lists how). The Canon agent's own files, unchanged, now prove all 12 with the kernel's verdict. That is a rerun of its finished proof, not a new trial: its code still carries the workarounds of item 3, and its 44 checks and 72 minutes stand. The fair comparison is a fresh agent on the fixed binary.
+
+## Rerun with a fresh agent (`rerun/`)
+
+After the fixes above and the helper-heavy work (commits 4ce5b68d, 959a792d, 0bf8af8d: lazy helpers, IF lifting, memo, `--only`, step-limit reports, the guide's larger-programs advice), a fresh Canon agent took the same spec under the same rules.
+
+| | Canon, first run | Canon, rerun | ACL2 |
+| --- | --- | --- | --- |
+| Proven | 11 of 12 | 12 of 12, kernel verdict | 12 of 12 |
+| Wall time | 72 min | 52 min | 12 min |
+| Checks | 44 | 67 logged (and `--only` runs among them) | 1 (plus free sessions) |
+| Code / proof lines | 154 / 579 | 180 / 433 | 85 / 399 |
+
+The agent was stopped at its budget's end without its final report; its files, as last written, reach SPEC-PROVEN with mm0-c's verdict (after a one-line fix: the helper type lemmas named their variables after Canon parameters such as `mk-l`, which are not MM0 identifiers). Its log is `rerun/LOG.md`.
+
+**Where the time went:** checks 1 to 51, about 38 minutes, went on type facts again: a recursive def that calls `bal` or a rotation on its recursive result lost its result type, so every rule about such a call failed silently. The agent restructured the code (fake recursion, opaque helpers, accessor defs instead of nested patterns) to get through, against the guide's new advice. The open difficulties are listed in `notes/canon-prover-difficulties.md`.

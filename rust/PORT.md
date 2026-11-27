@@ -48,6 +48,8 @@ The spec suite passes 161 of 161 against the Rust binary (56 before the prover),
 
 **Working on large proofs:** `canon check FILE --only a,b` checks only those items and what they cite (`GateOptions::only`), ending ITEMS-PROVEN or ITEMS-OPEN. A proof that runs out of steps reports `:opened` (the defs opened most, with counts) and `:splits`; rules in a cycle report `:looped` with `:rewrites`, what each last rewrote (`steps_report`). The guide's Workflow has a paragraph on larger programs.
 
+**Open difficulties** are listed in `notes/canon-prover-difficulties.md`: type facts found by proof search (the main cost in the store rerun), two crashes at `kernel.rs:1061`, encoded terms left in some reports, and smaller gaps.
+
 ## Milestone 4: proofs (design B)
 
 The logic is `acl2.mm0`: untyped ACL2 objects. Canon uses only part of it: integers, conses, symbols as constructor tags, and Bool as `T`/`NIL`. Port only that part. The JS references are `src/canon/prover.js` (the encoding), `src/prover.js` (`defn`, the simplifier, `induct`) and `src/logic/acl2.js` and `src/logic/linear.js` (arithmetic).
