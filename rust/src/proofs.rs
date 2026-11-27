@@ -133,13 +133,16 @@ pub fn eqtrd(env: &Env, cx: &mut Ctx, p: Option<P>, q: Option<P>) -> KResult<Opt
 pub struct Context {
   pub g: E,
   pub facts: Vec<(E, P)>,
+  /// A fact `holds NIL` is among the facts: the context is contradictory,
+  /// and nothing is simplified under it (the case closes by contradiction).
+  pub absurd: bool,
 }
 
 impl Context {
   /// The context of a single hypothesis `h`.
   pub fn of(env: &Env, cx: &mut Ctx, h: E) -> KResult<Context> {
     let p = env.use_thm(cx, "id", &[], &[("a", h)], None)?;
-    Ok(Context { g: h, facts: vec![(h, p)] })
+    Ok(Context { g: h, facts: vec![(h, p)], absurd: false })
   }
 
   /// The context with `f` assumed too: `G /\ f`, its facts weakened.
@@ -150,7 +153,7 @@ impl Context {
       facts.push((c, env.use_thm(cx, "anwl", &[p], &[("b", f)], None)?));
     }
     facts.push((f, env.use_thm(cx, "anr", &[], &[("a", self.g), ("b", f)], None)?));
-    Ok(Context { g, facts })
+    Ok(Context { g, facts, absurd: self.absurd })
   }
 
   pub fn find(&self, f: E) -> Option<P> { self.facts.iter().rev().find(|(c, _)| *c == f).map(|(_, p)| *p) }

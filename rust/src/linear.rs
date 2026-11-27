@@ -534,7 +534,7 @@ impl<'e> Lin<'e> {
       let fp = self.fact_proof(cx, c2.g, q)?;
       let lt = cx.app_n(self.env, "LT", &[q.x, q.y])?;
       let hl = pf::holds(self.env, cx, lt)?;
-      let only = Context { g: c2.g, facts: vec![(hl, fp)] };
+      let only = Context { g: c2.g, facts: vec![(hl, fp)], absurd: false };
       let goal = cx.app_n(self.env, "LT", &[zero, d])?;
       let Some(pos) = self.prove_lt(cx, &only, goal, true, o, false)? else { continue };
       let env = self.env;

@@ -1344,6 +1344,29 @@ impl<'a, 'p> Prover<'a, 'p> {
   /// From `p: G -> l = r`: for conses on both sides, their parts are equal; a
   /// cons equal to NIL (or the other way round) gives `T = NIL`.
   fn cons_facts(&mut self, cx: &mut Ctx, c: &mut Context, l: E, r: E, p: P, depth: usize) -> KResult<()> {
+    // x = NIL: (CONSP x) fails, so a fact (CONSP x) contradicts it at once
+    // (rather than deciding tests the wrong way under contradictory facts)
+    let env = &self.lg.env;
+    if self.is(cx, r, "NIL") && !matches!(cx.node(l), Node::App(_, a) if a.is_empty()) {
+      let cp = cx.app_n(env, "CONSP", &[l])?;
+      let nil = cx.app_n(env, "NIL", &[])?;
+      let rw: HashMap<E, (E, P)> = [(l, (nil, p))].into();
+      if let Some((_, q)) = pf::congr(env, cx, c.g, cp, &rw)? {
+        let cn = env.use_thm(cx, "CONSP_NIL", &[], &[], None)?;
+        let cn = pf::a1i(env, cx, cn, c.g)?;
+        let q = pf::eqtrd(env, cx, Some(q), Some(cn))?.unwrap();
+        let e = pf::eq(env, cx, cp, nil)?;
+        let nn = env.use_thm(cx, "notnot1", &[], &[("a", e)], None)?;
+        let q = env.use_thm(cx, "syl", &[nn, q], &[], None)?;
+        let hc = pf::holds(env, cx, cp)?;
+        let nhc = pf::not(env, cx, hc)?;
+        let target = pf::im(env, cx, c.g, nhc)?;
+        let q = env.conv(cx, target, q);
+        if c.find(nhc).is_none() {
+          self.add_fact(cx, c, nhc, q, depth + 1)?;
+        }
+      }
+    }
     let env = &self.lg.env;
     let cons = env.term_id("CONS");
     let is_cons = |cx: &Ctx, y: E| matches!(cx.node(y), Node::App(t, _) if *t == cons);
@@ -1421,6 +1444,11 @@ impl<'a, 'p> Prover<'a, 'p> {
       return Ok(());
     }
     c.facts.push((f, p));
+    if let Node::App(h, xs) = cx.node(f).clone() {
+      if h == self.tid("holds") && self.is(cx, xs[0], "NIL") {
+        c.absurd = true;
+      }
+    }
     self.saturate(cx, c, f, p, depth + 1)
   }
 
@@ -1446,6 +1474,11 @@ impl<'a, 'p> Prover<'a, 'p> {
 
   /// `G -> e = e'`, or None when `e` does not change.
   pub fn simp(&mut self, cx: &mut Ctx, c: &Context, e: E) -> KResult<Option<(E, P)>> {
+    // (under contradictory facts nothing is simplified: tests would be decided
+    // the wrong way and evaluation need not end; the case closes by contradiction)
+    if c.absurd {
+      return Ok(None);
+    }
     self.tick()?;
     if self.depth > 2000 {
       return kerr("the simplifier recursed too deeply");
@@ -2632,6 +2665,11 @@ impl Prover<'_, '_> {
     // then the pending facts again: the hypotheses' conditions may be about
     // the instances, and the instances about the tests
     self.add_pending(cx, &mut c2)?;
+    // (contradictory pending facts close the case: nothing is simplified under them)
+    let hg = pf::holds(&self.lg.env, cx, goal)?;
+    if let Some(p) = self.contradiction(cx, &c2, hg)? {
+      return Ok(Ok(p));
+    }
     if std::env::var("CANON_DEBUG_INST").is_ok() {
       eprintln!("[case] {} facts; goal {}", c2.facts.len(), self.lg.env.show(cx, goal).chars().take(300).collect::<String>());
     }
@@ -2670,6 +2708,10 @@ impl Prover<'_, '_> {
       closed.push((p, u32::MAX));
     }
     for (p, thm) in closed {
+      // (an instance that simplified to false closes the case)
+      if let Some(q) = self.contradiction(cx, &c2, hg)? {
+        return Ok(Ok(q));
+      }
       let hx = cx.concl(p);
       let x = match cx.node(hx) {
         Node::App(_, xs) => xs[0],
@@ -3767,7 +3809,7 @@ mod tests {
       }
       let tru = cx.app_n(&lg.env, "tru", &[]).unwrap();
       let tru_p = lg.env.use_thm(&mut cx, "id", &[], &[("a", tru)], None).unwrap();
-      let c = Context { g: tru, facts: vec![(tru, tru_p)] };
+      let c = Context { g: tru, facts: vec![(tru, tru_p)], absurd: false };
       let mut pr = Prover::new(&mut lg);
       let r = pr.prove(&mut cx, &c, goal).unwrap();
       let pf = match r {
