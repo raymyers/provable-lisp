@@ -1,0 +1,17 @@
+(import "SPEC.canon")
+(import "rle.canon")
+
+(defprop repeat-succ ((n Nat) (x Nat))
+  (= (repeat (+ n 1) x) (cons x (repeat n x))))
+(defproof repeat-succ)
+
+(defprop decode-push ((x Nat) (rs (List Run)))
+  (= (decode (push x rs)) (cons x (decode rs))))
+(defproof decode-push (use repeat-succ) (cases rs))
+
+(defprop runs-ok-push ((x Nat) (rs (List Run)))
+  (implies (runs-ok rs) (runs-ok (push x rs))))
+(defproof runs-ok-push (cases rs (case (cons (run n y) t) (cases t))))
+
+(defproof decode-encode (use decode-push) (induct))
+(defproof encode-ok (use runs-ok-push) (induct))

@@ -1,0 +1,27 @@
+; Run-length encoding of lists of natural numbers.
+
+(deftype Run (run (count Nat) (item Nat)))
+
+(declare encode ((xs (List Nat))) (List Run))
+
+(defun repeat ((n Nat) (x Nat)) (List Nat)
+  (if (= n 0) nil (cons x (repeat (- n 1) x))))
+
+(defun decode ((rs (List Run))) (List Nat)
+  (match rs
+    (nil nil)
+    ((cons (run n x) t) (append (repeat n x) (decode t)))))
+
+; every run is non-empty, and neighbouring runs have different items
+(defun runs-ok ((rs (List Run))) Bool
+  (match rs
+    ((cons (run n x) (cons (run m y) t))
+     (and (> n 0) (not (= x y)) (runs-ok (cons (run m y) t))))
+    ((cons (run n _) nil) (> n 0))
+    (nil true)))
+
+(defprop decode-encode ((xs (List Nat)))
+  (= (decode (encode xs)) xs))
+
+(defprop encode-ok ((xs (List Nat)))
+  (runs-ok (encode xs)))

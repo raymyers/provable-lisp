@@ -1,0 +1,6 @@
+# LOG
+
+1. check: merge-occ (induct (merge xs ys)) and merge-ordered same. merge-occ proven outright. merge-ordered stuck on (ordered (cons a (merge s ys))), blocked on (merge s ys); :suggest only (cases s), no lemma candidate. Expected: needs a head lemma.
+2. check: added le-hd helper, lemmas ordered-cons (cases l) and le-hd-merge (cases xs/ys), both proven; merge-ordered with bare rules still stuck: goal false with (< (car (merge s ys)) a) — le-hd opened to consp/car instead of the le-hd-merge rule firing, and hyp (ordered xs) stayed unopened (blocked "because (variable xs)" though :where has xs = (cons a s)). No near-miss reported for the failed le-hd-merge condition, so it was unclear why the rule did not fire. :suggest (cases s) unhelpful.
+3. check: merge-ordered with per-case instances (case (cons a s) (cases ys (case (cons b t) :if ...))) citing (ordered-cons ...) and (le-hd-merge ...) instances: SPEC-PROVEN. Nested case syntax from guide worked first time.
+4. check --verdict: (verdict PROOF.canon SPEC-PROVEN). Then audit: one survivor A003, mutant (flip <= <) differing on xs=(list 2 0) (unordered), ys=(list 2). Benign: both comparisons give a correct merge on ordered inputs; merge-occ has no hypothesis so unordered inputs count as in scope.
