@@ -669,6 +669,8 @@ pub fn tidy(x: &Sexp, nats: &HashSet<Sym>) -> Sexp {
   let y: Vec<Sexp> = l.iter().enumerate().map(|(i, a)| if i > 0 { tidy(a, nats) } else { a.clone() }).collect();
   let head = y[0].as_sym().unwrap_or("");
   match head {
+    // (if a false true) is (not a)
+    "if" if y.len() == 4 && y[2].is_sym("false") && y[3].is_sym("true") => tidy(&app("not", vec![y[1].clone()]), nats),
     "and" => {
       let items: Vec<Sexp> = y[1..].iter().flat_map(|a| if a.head() == Some("and") { a.as_list().unwrap()[1..].to_vec() } else { vec![a.clone()] }).filter(|a| !a.is_sym("true")).collect();
       if items.iter().any(|a| a.is_sym("false")) {

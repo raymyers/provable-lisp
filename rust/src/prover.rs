@@ -100,7 +100,9 @@ pub struct Prover<'a, 'p> {
   /// Facts (the induction hypotheses) to simplify once a case's hypotheses are assumed.
   pending: Vec<E>,
   /// `(ih ..)` citations, as values of `ih_vars` (the statement's variables).
-  pub ih_cites: Vec<Vec<E>>,
+  /// `(ih ..)` citations: the arguments, and the citing case's tests (a
+  /// citation is left out of a case that decides one of them false).
+  pub ih_cites: Vec<(Vec<E>, Vec<E>)>,
   pub ih_vars: Vec<E>,
   /// Non-recursive defs inside a cited rule's left side: not unfolded while
   /// the rule is cited (so the rule can match them).
@@ -1779,6 +1781,76 @@ impl<'a, 'p> Prover<'a, 'p> {
     Ok(None)
   }
 
+  /// `a = T \/ a = NIL`, for a term whose head is Boolean: a recognizer or
+  /// comparison of the base theory (its `<HEAD>_bool`), `EQUAL`, `T`, `NIL`,
+  /// or a Bool def with its inferred lemma.
+  fn bool_proof(&mut self, cx: &mut Ctx, a: E) -> KResult<Option<P>> {
+    let Node::App(h, xs) = cx.node(a).clone() else { return Ok(None) };
+    let env = &self.lg.env;
+    let hn = env.terms[h as usize].name.clone();
+    let name = match hn.as_str() {
+      "EQUAL" => "bool_EQUAL".to_string(),
+      "T" => "bool_T".to_string(),
+      "NIL" => "bool_NIL".to_string(),
+      _ => match self.bool_thms.get(&h) {
+        Some(&id) => env.thms[id as usize].name.clone(),
+        None if env.has_thm(&format!("{hn}_bool")) => format!("{hn}_bool"),
+        None => return Ok(None),
+      },
+    };
+    let th = &env.thms[env.thm_id(&name) as usize];
+    if th.var_names.len() != xs.len() || !th.hyps.is_empty() {
+      return Ok(None);
+    }
+    let sub: Vec<(String, E)> = th.var_names.iter().cloned().zip(xs.iter().copied()).collect();
+    let sub: Vec<(&str, E)> = sub.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+    Ok(Some(env.use_thm(cx, &name, &[], &sub, None)?))
+  }
+
+  /// `(EQUAL (CONS a b) y)` with `y` known to be a cons whose `(CAR y)` or
+  /// `(CDR y)` simplifies (as by a hypothesis `(= (CAR y) x)`): `y` as the
+  /// cons of those, so that the sides can be compared. (The simplifier works
+  /// bottom-up, so `(CONS (CAR y) (CDR y))` is gone by the time the equation
+  /// is seen: `(CAR y)` was rewritten first.)
+  fn equal_cons_eta(&mut self, cx: &mut Ctx, c: &Context, e: E, l: E, r: E) -> KResult<Option<(E, P)>> {
+    let env = &self.lg.env;
+    let cons = env.term_id("CONS");
+    let is_cons = |cx: &Ctx, y: E| matches!(cx.node(y), Node::App(t, _) if *t == cons);
+    let y = match (is_cons(cx, l), is_cons(cx, r)) {
+      (true, false) => r,
+      (false, true) => l,
+      _ => return Ok(None),
+    };
+    let consp = cx.app_n(env, "CONSP", &[y])?;
+    let Some(hl) = c.holds_fact(env, cx, consp)? else { return Ok(None) };
+    let (car, cdr) = (cx.app_n(env, "CAR", &[y])?, cx.app_n(env, "CDR", &[y])?);
+    let rc = self.simp(cx, c, car)?;
+    let rd = self.simp(cx, c, cdr)?;
+    if rc.is_none() && rd.is_none() {
+      return Ok(None);
+    }
+    let env = &self.lg.env;
+    let b0 = env.use_thm(cx, "CONSP_bool", &[], &[("a", y)], None)?;
+    let bp = env.use_thm(cx, "hd_bool", &[b0, hl], &[], None)?;
+    let ci = env.use_thm(cx, "CONS_CAR_CDRi", &[], &[("a", y)], None)?;
+    let q = env.use_thm(cx, "syl", &[ci, bp], &[], None)?;
+    // G -> y = (CONS (CAR y) (CDR y)) = (CONS car' cdr')
+    let q = env.use_thm(cx, "eqcomd", &[q], &[], None)?;
+    let ey = cx.concl_rhs(q, env);
+    let mut parts: HashMap<E, (E, P)> = HashMap::new();
+    if let Some(x) = rc {
+      parts.insert(car, x);
+    }
+    if let Some(x) = rd {
+      parts.insert(cdr, x);
+    }
+    let Some((yc, q2)) = pf::congr(env, cx, c.g, ey, &parts)? else { return Ok(None) };
+    let q3 = pf::eqtrd(env, cx, Some(q), Some(q2))?.unwrap();
+    let rw: HashMap<E, (E, P)> = [(y, (yc, q3))].into();
+    let Some((e1, p1)) = pf::congr(env, cx, c.g, e, &rw)? else { return Ok(None) };
+    self.then(cx, c, e1, p1)
+  }
+
   fn arith(&mut self, cx: &mut Ctx, c: &Context, e: E, tn: &str) -> KResult<Option<(E, P)>> {
     let Node::App(_, xs) = cx.node(e).clone() else { return Ok(None) };
     match tn {
@@ -1789,6 +1861,28 @@ impl<'a, 'p> Prover<'a, 'p> {
       "EQUAL" => {
         if let Some(p) = self.tags_differ(cx, c, xs[0], xs[1])? {
           return Ok(Some((cx.app_n(&self.lg.env, "NIL", &[])?, p)));
+        }
+        if let Some(r) = self.equal_cons_eta(cx, c, e, xs[0], xs[1])? {
+          return Ok(Some(r));
+        }
+        // (EQUAL a T) is a, (EQUAL a NIL) is (NOT a), for a Boolean a
+        for (a, k) in [(xs[0], xs[1]), (xs[1], xs[0])] {
+          let (is_t, is_nil) = (self.is(cx, k, "T"), self.is(cx, k, "NIL"));
+          if !is_t && !is_nil {
+            continue;
+          }
+          let Some(b) = self.bool_proof(cx, a)? else { continue };
+          let env = &self.lg.env;
+          let q = env.use_thm(cx, if is_t { "EQUAL_T" } else { "EQUAL_F" }, &[b], &[], None)?;
+          let to = cx.concl_rhs(q, env);
+          let mut q = pf::a1i(env, cx, q, c.g)?;
+          if k == xs[0] {
+            // (EQUAL T a) = (EQUAL a T)
+            let sw = env.use_thm(cx, "EQUAL_symm", &[], &[("a", xs[0]), ("b", xs[1])], None)?;
+            let sw = pf::a1i(env, cx, sw, c.g)?;
+            q = pf::eqtrd(env, cx, Some(sw), Some(q))?.unwrap();
+          }
+          return self.then(cx, c, to, q);
         }
         let arith = |cx: &Ctx, y: E| matches!(cx.node(y), Node::App(h, _) if ["BINARY_PLUS", "UNARY_MINUS", "BINARY_STAR"].contains(&self.lg.env.terms[*h as usize].name.as_str()));
         if xs[0] == xs[1] {
@@ -2138,6 +2232,13 @@ impl<'a, 'p> Prover<'a, 'p> {
 
   /// The value of a test: by the facts, or by simplifying it without opening recursive defs.
   fn test_value(&mut self, cx: &mut Ctx, c: &Context, test: E) -> KResult<Option<bool>> {
+    // (a constant test, as `(and false ..)` leaves, is decided)
+    if self.is(cx, test, "T") {
+      return Ok(Some(true));
+    }
+    if self.is(cx, test, "NIL") {
+      return Ok(Some(false));
+    }
     if let Some((pos, _)) = self.decided(cx, c, test)? {
       return Ok(Some(pos));
     }
@@ -2296,8 +2397,9 @@ impl<'a, 'p> Prover<'a, 'p> {
   }
 
   /// A test to split on, from the facts: the first part of a disjunction
-  /// `holds (IF a T b)`, or the hypothesis of an implication, when it is
-  /// undecided and the other part is not known true.
+  /// `holds (IF a T b)`, or the hypothesis of an implication (or an undecided
+  /// `if` test inside it), when it is undecided and the other part is not
+  /// known true.
   fn fact_disjunction(&mut self, cx: &mut Ctx, c: &Context) -> KResult<Option<E>> {
     let (holds_t, if_t, imp_t) = (self.tid("holds"), self.tid("IF"), self.tid("IMPLIES"));
     for &(f, _) in c.facts.iter().rev() {
@@ -2313,6 +2415,11 @@ impl<'a, 'p> Prover<'a, 'p> {
       // (an implication, `IMPLIES a b` or `(IF a b T)`: split on its hypothesis)
       if (i == imp_t && ys.len() == 2) || (i == if_t && self.is(cx, ys[2], "T") && !self.is(cx, ys[1], "T") && !self.is(cx, ys[1], "NIL")) {
         if undecided(self, cx, ys[0])? && not_true(self, cx, ys[1])? {
+          // (a hypothesis with an undecided `if` test inside, as an opened
+          // `tl` leaves: that test, so the hypothesis can simplify)
+          if let Some(t) = self.inner_test(cx, c, ys[0])? {
+            return Ok(Some(t));
+          }
           return Ok(Some(ys[0]));
         }
         continue;
@@ -2436,6 +2543,13 @@ impl<'a, 'p> Prover<'a, 'p> {
     let ct = self.assume(cx, c, ha)?;
     let pb = match self.prove(cx, &ct, b)? {
       Ok(p) => p,
+      // (a negation `(NOT a)` that assuming `a` did not refute: the stuck
+      // case is the negation itself, not `false` with `a` a hypothesis)
+      Err(_) if self.is(cx, b, "NIL") && self.is(cx, d, "T") => {
+        self.stuck_at = Some((cx.id, g, c.clone()));
+        self.last_stuck = Some(g);
+        return Ok(None);
+      }
       Err(s) => {
         self.last_stuck = Some(s);
         return Ok(None);
@@ -2803,10 +2917,10 @@ impl Prover<'_, '_> {
     // a variable a cited (ih ..) changes is generalized too; the case's
     // induction hypotheses are then the cited ones
     let cites = self.ih_cites.clone();
-    let changing = cites.iter().any(|c| c.iter().zip(&self.ih_vars).any(|(a, w)| a != w && *w != v));
+    let changing = cites.iter().any(|(c, _)| c.iter().zip(&self.ih_vars).any(|(a, w)| a != w && *w != v));
     if changing {
       for (j, &w) in self.ih_vars.clone().iter().enumerate() {
-        if w != v && cites.iter().any(|c| c[j] != w) && !gs.iter().any(|g| g.u == w) {
+        if w != v && cites.iter().any(|(c, _)| c[j] != w) && !gs.iter().any(|g| g.u == w) {
           gs.push(Gen { i: None, u: w, s: cx.dummy(obj), t: cx.dummy(obj) });
         }
       }
@@ -3174,8 +3288,14 @@ impl Prover<'_, '_> {
       }
     } else if !calls.is_empty() {
       let vpos = self.ih_vars.iter().position(|w| *w == st.v);
-      for cite in st.cites.clone() {
+      'cite: for (cite, guards) in st.cites.clone() {
         let Some(vp) = vpos else { continue };
+        for g in guards {
+          let g = self.here(cx, g)?;
+          if matches!(self.decided(cx, c, g)?, Some((false, _))) {
+            continue 'cite;
+          }
+        }
         let a = self.here(cx, cite[vp])?;
         let mut vals = vec![];
         for g in &st.gens {
@@ -3302,7 +3422,7 @@ struct Gen {
 struct IndState {
   gens: Vec<Gen>,
   /// The cited (ih ..)'s, when they change other variables: the case's hypotheses instead of its calls'.
-  cites: Vec<Vec<E>>,
+  cites: Vec<(Vec<E>, Vec<E>)>,
   v: E,
   x: E,
   y: E,

@@ -70,7 +70,8 @@ struct Hints {
   induct: Option<Option<Sexp>>,
   splits: Vec<E>,
   /// `(ih a ..)` citations: the property's value parameters at those arguments.
-  ih_cites: Vec<Vec<E>>,
+  /// With the tests of the case that cites each.
+  ih_cites: Vec<(Vec<E>, Vec<E>)>,
 }
 
 /// Where the steps are: the names bound by case patterns, and the case's tests.
@@ -800,7 +801,7 @@ impl<'a, 'p> Session<'a, 'p> {
       for a in args {
         es.push(self.canon_term(cx, plan, a, at)?.0);
       }
-      h.ih_cites.push(es);
+      h.ih_cites.push((es, at.tests.clone()));
       return Ok(());
     }
     // an interface law: O.refl
