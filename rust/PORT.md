@@ -29,6 +29,13 @@ The spec suite passes 161 of 161 against the Rust binary (56 before the prover),
 
 **From the benchmark agents' friction:** a `have` is proved under the property's `implies` hypotheses too; `ask (plan ..)` splits on an `if` on the way to a match (`:if` and `:where`, top-level pattern `_`); `(EQUAL x y)` of calls of one function closes when the arguments differ only in numbers that `equal_by_bounds` shows equal (congruence, `equal_by_congruence`); E020 for a step directly under `induct` says where it goes.
 
+**From the program-sized trial** (`docs/trials/2026-11-27-store/`):
+- **Record eta.** A fact about `(CAR x)` that fails at NIL, as a record field's type, makes `x` a cons (`consp_from_car`, theorem `CONSP_CARd`; `INTEGERP_NILe` joins the built-in rules). An equation closes by writing each known cons opposite a CONS as the CONS of its parts, deeply (`equal_by_eta`), kept only when it closes. So `(= (entry (ekey e) (evl e)) e)`.
+- **Type lemmas in isolation.** Type lemmas proved on demand inside another proof no longer see its cited rules or held defs (`isolate`/`unisolate`): a cited rule about `ekey` had kept `ekey` folded in `nrm`'s type lemma.
+- **Type lemmas of non-recursive defs.** Each non-recursive def returning a datatype gets its type lemma by opening it; other type lemmas then hold such defs (their calls are of their type unopened), and retry with them opened if that fails. Before, the type lemmas of `put`, `del` and `addmin` ran out of steps opening `bal` and the rotations, and every rule about a term containing them failed on its type condition, reported as the near-miss `true`.
+- **Reports by type.** The decoder carries the datatype a value has: NIL is that type's constant constructor (`tip`, not `false`), and a cons is its constructor, fields not spelled out taken from the value its tail comes from: `(CONS 1 (CDR l))` is `(bin 1 l2 k2 v2 r2)`.
+- **Inequality rules' conditions.** A cited inequality whose condition is no fact had silently dropped out of the arithmetic; the condition is now recorded and, as for type conditions, proved by the closing step (rules off), and the arithmetic retried with it.
+
 ## Milestone 4: proofs (design B)
 
 The logic is `acl2.mm0`: untyped ACL2 objects. Canon uses only part of it: integers, conses, symbols as constructor tags, and Bool as `T`/`NIL`. Port only that part. The JS references are `src/canon/prover.js` (the encoding), `src/prover.js` (`defn`, the simplifier, `induct`) and `src/logic/acl2.js` and `src/logic/linear.js` (arithmetic).

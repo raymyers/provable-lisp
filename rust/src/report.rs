@@ -111,17 +111,20 @@ pub fn conjuncts(env: &Env, cx: &Ctx, g: E, out: &mut Vec<E>) {
   out.push(g);
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Want {
   Any,
   Bool,
   List,
+  /// A value of a datatype: NIL and conses are its constructors.
+  Data(Sym),
 }
 
 fn want_of(t: Option<&Ty>) -> Want {
   match t {
     Some(Ty::Con(n, _)) if &**n == "Bool" => Want::Bool,
     Some(Ty::Con(n, _)) if &**n == "List" => Want::List,
+    Some(Ty::Con(n, _)) if !["Nat", "Int", "String", "Unit", "Maybe"].contains(&&**n) => Want::Data(n.clone()),
     _ => Want::Any,
   }
 }
@@ -200,7 +203,11 @@ impl<'a> Names<'a> {
       Sexp::Sym(s) => {
         return match &**s {
           "T" => sym("true"),
-          "NIL" => sym(if want == Want::List { "nil" } else { "false" }),
+          "NIL" => match &want {
+            Want::List => sym("nil"),
+            Want::Data(n) => self.nil_of(n).unwrap_or_else(|| sym("false")),
+            _ => sym("false"),
+          },
           _ => {
             if let Some((n, _)) = self.vars.get(&**s) {
               Sexp::Sym(n.clone())
@@ -223,7 +230,10 @@ impl<'a> Names<'a> {
       ("EQUAL", [p, q]) => {
         // NIL beside a variable of a datatype is the empty list (or none), not false
         let w = |y: &Sexp| match self.var_ty(y) {
-          Some(Ty::Con(n, _)) if &**n != "Bool" && &**n != "Nat" && &**n != "Int" => Want::List,
+          Some(t @ Ty::Con(n, _)) if &**n != "Bool" && &**n != "Nat" && &**n != "Int" => match want_of(Some(&t)) {
+            Want::Data(m) => Want::Data(m),
+            _ => Want::List,
+          },
           _ => Want::Any,
         };
         return app("=", vec![d(p, w(q)), d(q, w(p))]);
@@ -262,11 +272,18 @@ impl<'a> Names<'a> {
         if p.is_sym("T") {
           return app("or", vec![d(c, Want::Bool), d(q, Want::Bool)]);
         }
-        return app("if", vec![d(c, Want::Bool), d(p, want), d(q, want)]);
+        return app("if", vec![d(c, Want::Bool), d(p, want.clone()), d(q, want)]);
       }
       ("AND", _) => return app("and", a.iter().map(|y| d(y, Want::Bool)).collect()),
       ("OR", _) => return app("or", a.iter().map(|y| d(y, Want::Bool)).collect()),
       ("CONS", [t, rest]) => {
+        // a value of a datatype, its fields given or taken from another value
+        // of it: (CONS 1 (CDR l)) is (bin 1 ..l's other fields..)
+        if let Want::Data(n) = &want {
+          if let Some(r) = self.dec_ctor(x, n, f) {
+            return r;
+          }
+        }
         // a tagged constructor: (CONS tag (CONS f1 .. NIL)) is (ctor f1 ..)
         if let Some(c) = t.as_sym().and_then(|s| self.tags.get(s)) {
           let ctor = &self.prog.ctors[c];
@@ -350,6 +367,87 @@ impl<'a> Names<'a> {
     let mut out = vec![sym(&h.to_lowercase())];
     out.extend(a.iter().map(|y| d(y, Want::Any)));
     list(out)
+  }
+
+  /// The constant constructor that NIL is, for a datatype of shape NilCons.
+  fn nil_of(&self, tname: &str) -> Option<Sexp> {
+    let td = self.prog.types.get(tname).filter(|t| !t.opaque)?;
+    if shape(self.prog, tname) != Shape::NilCons {
+      return None;
+    }
+    td.ctors.iter().find(|c| self.prog.ctors[*c].fields.is_empty()).map(|c| Sexp::Sym(c.clone()))
+  }
+
+  /// A cons as a value of datatype `tname`: its constructor and fields, the
+  /// fields it does not spell out taken from the value its tail comes from,
+  /// as `(CONS 1 (CDR l))` is `(bin 1 ..)` with `l`'s other fields.
+  fn dec_ctor(&self, x: &Sexp, tname: &str, f: &HashMap<String, Sexp>) -> Option<Sexp> {
+    let td = self.prog.types.get(tname).filter(|t| !t.opaque)?;
+    let mut elems: Vec<Sexp> = vec![];
+    let mut y = x.clone();
+    while let Some([h, a, b]) = y.as_list() {
+      if !h.is_sym("CONS") {
+        break;
+      }
+      elems.push(a.clone());
+      y = b.clone();
+    }
+    let tail = y;
+    // the tail as (CDR^j z)
+    let mut j = 0;
+    let mut z = tail.clone();
+    while let Some([h, a]) = z.as_list() {
+      if !h.is_sym("CDR") {
+        break;
+      }
+      j += 1;
+      z = a.clone();
+    }
+    let rebuild = |es: &[Sexp], t: &Sexp| es.iter().rev().fold(t.clone(), |acc, e| app("CONS", vec![e.clone(), acc]));
+    let (c, fields): (Sym, Vec<Sexp>) = match shape(self.prog, tname) {
+      Shape::NilCons => {
+        let c = td.ctors.iter().find(|c| !self.prog.ctors[*c].fields.is_empty())?.clone();
+        let n = self.prog.ctors[&c].fields.len();
+        if n < 2 {
+          return None;
+        }
+        let mut fs = vec![];
+        for k in 0..n {
+          let fk = if k < n - 1 && k < elems.len() {
+            elems[k].clone()
+          } else if k == n - 1 && elems.len() >= n - 1 {
+            rebuild(&elems[n - 1..], &tail)
+          } else if j == elems.len() && j > 0 {
+            field_path(self.prog, &c, k, &z)
+          } else {
+            return None;
+          };
+          fs.push(fk);
+        }
+        (c, fs)
+      }
+      Shape::Tagged => {
+        let c = elems.first()?.as_sym().and_then(|s| self.tags.get(s))?.clone();
+        let n = self.prog.ctors[&c].fields.len();
+        if elems.len() == n + 1 && tail.is_sym("NIL") {
+          return None; // (the plain case, decoded as before)
+        }
+        if j != elems.len() || j == 0 || elems.len() > n + 1 {
+          return None;
+        }
+        let mut fs = vec![];
+        for k in 0..n {
+          fs.push(if k + 1 < elems.len() { elems[k + 1].clone() } else { field_path(self.prog, &c, k, &z) });
+        }
+        (c, fs)
+      }
+    };
+    let ctor = &self.prog.ctors[&c];
+    let mut out = vec![Sexp::Sym(c.clone())];
+    for (v, fd) in fields.iter().zip(&ctor.fields) {
+      out.push(self.dec(v, f, want_of(Some(&fd.ty))));
+    }
+    Some(list(out))
   }
 
   /// A function argument by name: the parameter it is, the def it calls, or the impl whose method it is.

@@ -51,3 +51,7 @@ The spec's size exposed prover gaps that the small specs never reached. Several 
 ## What it means
 
 On small pure specs (the earlier trials and IsaPlanner), fresh agents in Canon succeeded quickly. On a program-sized one, ACL2's maturity shows. Its rewriter, its linear rules and its type reasoning carried the agent, while Canon's prover got in the agent's way in at least five separate places. None of these are design limits of design B; they are gaps in the prover and its reports, and each has a concrete repro in `canon/LOG.md`. The trial is the benchmark to rerun once they are fixed.
+
+## After the fixes
+
+The gaps numbered 1, 2, 4 and 5 above are fixed (rust/PORT.md lists how). The Canon agent's own files, unchanged, now prove all 12 with the kernel's verdict. That is a rerun of its finished proof, not a new trial: its code still carries the workarounds of item 3, and its 44 checks and 72 minutes stand. The fair comparison is a fresh agent on the fixed binary.

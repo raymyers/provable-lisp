@@ -3073,6 +3073,14 @@ theorem NUMBERP_Td (h: $ G -> holds (ACL2_NUMBERP a) $): $ G -> ACL2_NUMBERP a =
 theorem EQUAL_Tl (h: $ a = T \/ a = NIL $): $ EQUAL T a = a $ = '(eqtr EQUAL_symm (EQUAL_T h));
 theorem EQUAL_Fl (h: $ a = T \/ a = NIL $): $ EQUAL NIL a = NOT a $ = '(eqtr EQUAL_symm (EQUAL_F h));
 
+
+-- a value whose CAR is not NIL is a cons (as (CAR x) of a record's field)
+theorem CAR_ncons_i: $ CONSP a = NIL -> CAR a = NIL $ = '(CAR_nconsd id);
+theorem CONSP_CARd (h: $ G -> ~ CAR a = NIL $): $ G -> holds (CONSP a) $ =
+'(holds_eqT @ syl dne @ mtd h @ a1i @ syl CAR_ncons_i CONSP_bool);
+theorem INTEGERP_NILe: $ INTEGERP NIL = NIL $ =
+'(INTEGERP_bool @ mt (IMPLIES_mp (a1i INTEGERP_RATIONALP) (holds_eqT id))
+  (notnot1 (SYMBOLP_RATIONALPe SYMBOLP_NILe)));
 --| `(< a b)` gives `(equal a b) = nil`.
 theorem lin_neq (h: $ G -> holds (LT a b) $): $ G -> EQUAL a b = NIL $ =
 '(syl EQUAL_f @ syl (con2 @ syl notnot1 @ eqtrd (LTeqd id eqidd) (a1i LT_self)) h);

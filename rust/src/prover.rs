@@ -35,7 +35,7 @@ const SHELL_RULES: &[&str] = &[
   "neg_sum", "neg_neg_fix",
   // (conditional: a cons is the cons of its parts; a number is fixed and a
   // number; a Boolean compared with T or NIL is itself or its negation)
-  "CONS_CAR_CDRd", "FIX_num", "NUMBERP_Td", "EQUAL_T", "EQUAL_F", "EQUAL_Tl", "EQUAL_Fl",
+  "CONS_CAR_CDRd", "FIX_num", "NUMBERP_Td", "INTEGERP_NILe", "EQUAL_T", "EQUAL_F", "EQUAL_Tl", "EQUAL_Fl",
 ];
 
 /// A built-in rule (see SHELL_RULES).
@@ -110,6 +110,28 @@ impl Shell {
 
 /// The defs that always open (the connectives).
 const OPENABLE: &[&str] = &["NOT", "AND", "OR", "IMPLIES", "IFF", "BOOLEANP"];
+
+/// The state of a proof in progress, set aside while a lemma is proved on its own.
+struct Isolated {
+  rules: Vec<Rule>,
+  insts: Vec<(u32, Vec<E>, Vec<P>, Vec<E>)>,
+  splits: Vec<E>,
+  subst_var: Vec<(E, E)>,
+  pending: Vec<E>,
+  ih_cites: Vec<(Vec<E>, Vec<E>)>,
+  law_insts: Vec<(P, Vec<E>, Vec<E>)>,
+  opened: HashMap<u32, usize>,
+  relieving: usize,
+  depth: usize,
+  fact_splits: usize,
+  goal_simp: bool,
+  stuck_at: Option<(u64, E, Context)>,
+  last_stuck: Option<E>,
+  near: Vec<(u64, String, E, E, usize)>,
+  recent_rules: Vec<String>,
+  budget: usize,
+  held: std::collections::HashSet<u32>,
+}
 
 pub struct Prover<'a, 'p> {
   pub lg: &'a mut Logic<'p>,
@@ -190,6 +212,9 @@ pub struct Prover<'a, 'p> {
   /// Non-recursive defs inside a cited rule's left side: not unfolded while
   /// the rule is cited (so the rule can match them).
   pub held: std::collections::HashSet<u32>,
+  /// Non-recursive defs tried for a type lemma, and those that have one.
+  nonrec_tried: std::collections::HashSet<u32>,
+  nonrec_typed: std::collections::HashSet<u32>,
   /// Arithmetic questions that failed: (context id, facts, goal, kind).
   arith_failed: std::collections::HashSet<(u64, Vec<E>, E, u8)>,
 }
@@ -334,7 +359,14 @@ impl Known<'_> {
       let hi = cx.inst(env, h, sub, &[])?;
       match c.holds_fact(env, cx, hi)? {
         Some(p) => hps.push(p),
-        None => return Ok(None),
+        None => {
+          // (a condition that is no fact: the closing step may prove it, see prove_stuck)
+          let mut m = self.missed.borrow_mut();
+          if !m.contains(&hi) {
+            m.push(hi);
+          }
+          return Ok(None);
+        }
       }
     }
     let mut p = use_rule_thm(env, cx, r.thm, sub, self.laws)?;
@@ -550,7 +582,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         None => panic!("internal: built-in rule {n} is not of a table rule's shape"),
       }
     }
-    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: vec![], type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), held: Default::default() };
+    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: vec![], type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), held: Default::default(), nonrec_tried: Default::default(), nonrec_typed: Default::default() };
     p.refresh_defs();
     // (division and remainder, when the program uses them: admitted by the prover, as their measure needs proofs)
     let prog = p.lg.prog;
@@ -566,6 +598,7 @@ impl<'a, 'p> Prover<'a, 'p> {
   pub fn refresh_defs(&mut self) {
     let new = self.learn_defs();
     self.subtype_lemmas();
+    self.infer_nonrec_types();
     if new.is_empty() {
       return;
     }
@@ -866,6 +899,76 @@ impl<'a, 'p> Prover<'a, 'p> {
     new
   }
 
+  /// For each non-recursive def returning a datatype or a number, its type
+  /// lemma `(IMPLIES (p1 x1) .. (p (f x1 ..)))`, by opening it. Type lemmas of
+  /// other defs then take such a def's call as of its type without opening it
+  /// (a rebalancing helper's case tree), as `held`.
+  fn infer_nonrec_types(&mut self) {
+    let mut todo: Vec<(crate::syntax::Sym, u32)> = self.lg.defs.iter().filter(|(_, d)| !d.recursive).map(|(n, d)| (n.clone(), d.term)).collect();
+    todo.sort_by_key(|(_, t)| *t);
+    for (name, f) in todo {
+      if !self.nonrec_tried.insert(f) || self.lg.nfun.get(&f).copied().unwrap_or(0) > 0 {
+        continue;
+      }
+      let Some(d) = self.lg.prog.defs.get(&name) else { continue };
+      let has_tv = |t: &crate::types::Ty| format!("{t:?}").contains("Tv(");
+      let simple = |t: &crate::types::Ty| matches!(t, crate::types::Ty::Con(n, _) if self.lg.prog.types.contains_key(n) && !["Bool", "String", "Unit"].contains(&&**n));
+      if !simple(&d.ret) || has_tv(&d.ret) || d.params.iter().any(|q| q.ty.is_template() || has_tv(&q.ty)) {
+        continue;
+      }
+      let ret = d.ret.clone();
+      let ptys: Vec<crate::types::Ty> = d.params.iter().map(|q| q.ty.clone()).collect();
+      let pnames: Vec<String> = d.params.iter().map(|q| q.name.to_string()).collect();
+      let term = &self.lg.env.terms[f as usize];
+      if term.args.len() != ptys.len() || term.def.is_none() {
+        continue;
+      }
+      let vars: Vec<crate::kernel::VarInfo> = pnames.iter().zip(term.args.iter()).map(|(n, a)| crate::kernel::VarInfo { name: n.clone(), sort: a.sort, bound: false }).collect();
+      let mut cx = Ctx::new(&self.lg.env, vars);
+      let snap = self.lg.env.snapshot();
+      let saved = self.isolate();
+      self.budget = 50_000;
+      self.held = self.nonrec_typed.clone();
+      let r = (|| -> KResult<Option<u32>> {
+        let args: Vec<E> = (0..ptys.len()).map(|i| cx.var(i)).collect();
+        let call = cx.app(&self.lg.env, f, &args)?;
+        let Some(concl) = self.lg.type_hyp(&mut cx, &ret, call)? else { return Ok(None) };
+        let mut g = concl;
+        for (i, t) in ptys.iter().enumerate().rev() {
+          if let Some(h) = self.lg.type_hyp(&mut cx, t, args[i])? {
+            g = cx.app_n(&self.lg.env, "IMPLIES", &[h, g])?;
+          }
+        }
+        let env = &self.lg.env;
+        let tru = cx.app_n(env, "tru", &[])?;
+        let tru_p = env.use_thm(&mut cx, "id", &[], &[("a", tru)], None)?;
+        let c = Context { g: tru, facts: vec![(tru, tru_p)], absurd: false };
+        match self.prove(&mut cx, &c, g)? {
+          Ok(p) => {
+            let p = self.lg.env.use_thm(&mut cx, "trud", &[p], &[], None)?;
+            let tn = self.lg.env.terms[f as usize].name.clone();
+            Ok(Some(self.lg.env.add_thm(&format!("{tn}_type"), &mut cx, p, false)?))
+          }
+          Err(_) => Ok(None),
+        }
+      })();
+      self.unisolate(saved);
+      match r {
+        Ok(Some(id)) => match rule_of(&self.lg.env, id, &format!("{name}-type")) {
+          Some(rule) => {
+            if std::env::var("CANON_DEBUG").is_ok() {
+              eprintln!("[infer_type] {name} (not recursive): proved");
+            }
+            self.type_rules.push(rule);
+            self.nonrec_typed.insert(f);
+          }
+          None => self.restore_env(snap),
+        },
+        _ => self.restore_env(snap),
+      }
+    }
+  }
+
   /// For a recursive def returning a datatype, the type lemma
   /// `(IMPLIES (p1 x1) .. (p (f x1 ..)))`, proved by induction following `f`.
   fn infer_type(&mut self, f: u32) {
@@ -1019,25 +1122,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     let vars: Vec<crate::kernel::VarInfo> = names.iter().enumerate().map(|(i, n)| crate::kernel::VarInfo { name: n.clone(), sort: self.lg.env.thms[def_thm as usize].args[i].sort, bound: false }).collect();
     let mut cx = Ctx::new(&self.lg.env, vars);
     // (proved in the middle of another proof: its state is saved)
-    let saved = (
-      std::mem::take(&mut self.rules),
-      std::mem::take(&mut self.insts),
-      std::mem::take(&mut self.splits),
-      std::mem::take(&mut self.subst_var),
-      std::mem::take(&mut self.pending),
-      std::mem::take(&mut self.ih_cites),
-      std::mem::take(&mut self.law_insts),
-      std::mem::take(&mut self.opened),
-      std::mem::replace(&mut self.relieving, 0),
-      std::mem::replace(&mut self.depth, 0),
-      std::mem::replace(&mut self.fact_splits, 0),
-      std::mem::replace(&mut self.goal_simp, false),
-      self.stuck_at.take(),
-      self.last_stuck.take(),
-      std::mem::take(&mut self.near),
-      std::mem::take(&mut self.recent_rules),
-      self.budget,
-    );
+    let saved = self.isolate();
     let snap = self.lg.env.snapshot();
     self.budget = 50_000;
     let r = (|| -> KResult<Option<u32>> {
@@ -1067,25 +1152,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
       }
     })();
-    (
-      self.rules,
-      self.insts,
-      self.splits,
-      self.subst_var,
-      self.pending,
-      self.ih_cites,
-      self.law_insts,
-      self.opened,
-      self.relieving,
-      self.depth,
-      self.fact_splits,
-      self.goal_simp,
-      self.stuck_at,
-      self.last_stuck,
-      self.near,
-      self.recent_rules,
-      self.budget,
-    ) = saved;
+    self.unisolate(saved);
     match r {
       Ok(Some(id)) => {
         if std::env::var("CANON_DEBUG").is_ok() {
@@ -1108,6 +1175,52 @@ impl<'a, 'p> Prover<'a, 'p> {
     }
   }
 
+  /// The state of the proof in progress, taken away so that a lemma (a type
+  /// lemma, proved on demand) is proved on its own; `unisolate` puts it back.
+  fn isolate(&mut self) -> Isolated {
+    Isolated {
+      rules: std::mem::take(&mut self.rules),
+      insts: std::mem::take(&mut self.insts),
+      splits: std::mem::take(&mut self.splits),
+      subst_var: std::mem::take(&mut self.subst_var),
+      pending: std::mem::take(&mut self.pending),
+      ih_cites: std::mem::take(&mut self.ih_cites),
+      law_insts: std::mem::take(&mut self.law_insts),
+      opened: std::mem::take(&mut self.opened),
+      relieving: std::mem::replace(&mut self.relieving, 0),
+      depth: std::mem::replace(&mut self.depth, 0),
+      fact_splits: std::mem::replace(&mut self.fact_splits, 0),
+      goal_simp: std::mem::replace(&mut self.goal_simp, false),
+      stuck_at: self.stuck_at.take(),
+      last_stuck: self.last_stuck.take(),
+      near: std::mem::take(&mut self.near),
+      recent_rules: std::mem::take(&mut self.recent_rules),
+      budget: self.budget,
+      held: std::mem::take(&mut self.held),
+    }
+  }
+
+  fn unisolate(&mut self, s: Isolated) {
+    self.rules = s.rules;
+    self.insts = s.insts;
+    self.splits = s.splits;
+    self.subst_var = s.subst_var;
+    self.pending = s.pending;
+    self.ih_cites = s.ih_cites;
+    self.law_insts = s.law_insts;
+    self.opened = s.opened;
+    self.relieving = s.relieving;
+    self.depth = s.depth;
+    self.fact_splits = s.fact_splits;
+    self.goal_simp = s.goal_simp;
+    self.stuck_at = s.stuck_at;
+    self.last_stuck = s.last_stuck;
+    self.near = s.near;
+    self.recent_rules = s.recent_rules;
+    self.budget = s.budget;
+    self.held = s.held;
+  }
+
   /// Undo the theorems added since `snap`, and forget the lemmas among them
   /// (type rules, Bool and number lemmas, instances), so that nothing refers
   /// to a theorem that is gone.
@@ -1122,7 +1235,27 @@ impl<'a, 'p> Prover<'a, 'p> {
 
   fn infer_type_goal(&mut self, f: u32, cname: &str, cx: &mut Ctx, args: &[E], goal: E) -> bool {
     let snap = self.lg.env.snapshot();
-    let saved_budget = std::mem::replace(&mut self.budget, 50_000);
+    // (a type lemma is proved on its own, without the citing proof's rules or
+    // held defs; the non-recursive defs with type lemmas are held, so their
+    // calls are of their type unopened, and if that fails, opened)
+    if !self.nonrec_typed.is_empty() {
+      let saved = self.isolate();
+      self.held = self.nonrec_typed.clone();
+      self.budget = 50_000;
+      let ok = self.infer_type_attempt(f, cname, cx, args, goal, snap);
+      self.unisolate(saved);
+      if ok {
+        return true;
+      }
+    }
+    let saved = self.isolate();
+    self.budget = 50_000;
+    let ok = self.infer_type_attempt(f, cname, cx, args, goal, snap);
+    self.unisolate(saved);
+    ok
+  }
+
+  fn infer_type_attempt(&mut self, f: u32, cname: &str, cx: &mut Ctx, args: &[E], goal: E, snap: (usize, usize, usize)) -> bool {
     let r = (|| -> KResult<Option<u32>> {
       match self.induct_def(cx, goal, f, args)? {
         Ok(p) => {
@@ -1137,7 +1270,6 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
       }
     })();
-    self.budget = saved_budget;
     match r {
       Ok(Some(id)) => {
         let rule = rule_of(&self.lg.env, id, &format!("{cname}-type"));
@@ -1672,7 +1804,69 @@ impl<'a, 'p> Prover<'a, 'p> {
         c.absurd = true;
       }
     }
-    self.saturate(cx, c, f, p, depth + 1)
+    self.saturate(cx, c, f, p, depth + 1)?;
+    self.consp_from_car(cx, c, f, p, depth)
+  }
+
+  /// A fact `holds (P .. (CAR x) ..)` that fails when `(CAR x)` is NIL makes
+  /// `x` a cons: a record's fields, `(INTEGERP (CAR (CDR e)))`, show that
+  /// `(CDR e)` is a cons, so a record is the cons of its parts (eta).
+  fn consp_from_car(&mut self, cx: &mut Ctx, c: &mut Context, f: E, _p: P, depth: usize) -> KResult<()> {
+    if depth > 32 || c.absurd {
+      return Ok(());
+    }
+    let env = &self.lg.env;
+    let Node::App(h, xs) = cx.node(f).clone() else { return Ok(()) };
+    if h != env.term_id("holds") {
+      return Ok(());
+    }
+    let a = xs[0];
+    let Node::App(_, args) = cx.node(a).clone() else { return Ok(()) };
+    let car = env.term_id("CAR");
+    let Some(x) = args.iter().find_map(|&y| match cx.node(y) {
+      Node::App(t, z) if *t == car => Some(z[0]),
+      _ => None,
+    }) else {
+      return Ok(());
+    };
+    let cp = cx.app_n(env, "CONSP", &[x])?;
+    let hcp = pf::holds(env, cx, cp)?;
+    let nhcp = pf::not(env, cx, hcp)?;
+    if c.find(hcp).is_some() || c.find(nhcp).is_some() {
+      return Ok(());
+    }
+    // under (CAR x) = NIL the fact becomes holds (P .. NIL ..), which simplifies to holds NIL
+    let carx = cx.app_n(env, "CAR", &[x])?;
+    let nil = cx.app_n(env, "NIL", &[])?;
+    let e = pf::eq(env, cx, carx, nil)?;
+    let ce = c.extend(env, cx, e)?;
+    let pe = ce.find(e).unwrap();
+    let pf_ = ce.find(f).unwrap();
+    let rw: HashMap<E, (E, P)> = [(carx, (nil, pe))].into();
+    let Some((a2, q1)) = pf::congr(env, cx, ce.g, a, &rw)? else { return Ok(()) };
+    let saved = std::mem::replace(&mut self.quiet, true);
+    let r = self.simp(cx, &ce, a2);
+    self.quiet = saved;
+    let Some((to, q2)) = r? else { return Ok(()) };
+    if !self.is(cx, to, "NIL") {
+      return Ok(());
+    }
+    let env = &self.lg.env;
+    let q = pf::eqtrd(env, cx, Some(q1), Some(q2))?.unwrap();
+    let iff = env.use_thm(cx, "holdseqd", &[q], &[], None)?;
+    let hn = env.use_thm(cx, "mpbid", &[iff, pf_], &[], None)?;
+    // G -> e -> ~ NIL = NIL, so G -> ~ e
+    let hn = env.use_thm(cx, "exp", &[hn], &[], None)?;
+    let nn = pf::eq(env, cx, nil, nil)?;
+    let n_nn = pf::not(env, cx, nn)?;
+    let ie = pf::im(env, cx, e, n_nn)?;
+    let target = pf::im(env, cx, c.g, ie)?;
+    let hn = env.conv(cx, target, hn);
+    let ne = env.use_thm(cx, "con2d", &[hn], &[], None)?;
+    let refl = env.use_thm(cx, "eqidd", &[], &[("G", c.g), ("a", nil)], None)?;
+    let ne = env.use_thm(cx, "mpd", &[refl, ne], &[], None)?;
+    let q = env.use_thm(cx, "CONSP_CARd", &[ne], &[], None)?;
+    self.add_fact(cx, c, hcp, q, depth + 1)
   }
 
   /// `G -> holds a` or `G -> ~ holds a` from the facts: Some(true / false, proof).
@@ -2132,6 +2326,89 @@ impl<'a, 'p> Prover<'a, 'p> {
     self.then(cx, c, e1, p1)
   }
 
+  /// `(EQUAL x y)` closed by writing each known cons on one side, where the
+  /// other side has a CONS, as the CONS of its parts (records, deeply):
+  /// `(entry (ekey e) (evl e))` is `e`. Kept only when the equation closes.
+  fn equal_by_eta(&mut self, cx: &mut Ctx, c: &Context, e: E, x: E, y: E) -> KResult<Option<(E, P)>> {
+    if !self.goal_simp {
+      return Ok(None);
+    }
+    let cons = self.tid("CONS");
+    let mut rw: HashMap<E, (E, P)> = HashMap::new();
+    let mut todo = vec![(x, y)];
+    while let Some((a, b)) = todo.pop() {
+      if a == b || rw.len() > 8 {
+        continue;
+      }
+      let ca = matches!(cx.node(a), Node::App(t, _) if *t == cons);
+      let cb = matches!(cx.node(b), Node::App(t, _) if *t == cons);
+      match (ca, cb) {
+        (true, true) => {
+          let (Node::App(_, ax), Node::App(_, bx)) = (cx.node(a).clone(), cx.node(b).clone()) else { unreachable!() };
+          todo.push((ax[0], bx[0]));
+          todo.push((ax[1], bx[1]));
+        }
+        (true, false) => {
+          if let Some(r) = self.deep_eta(cx, c, b, a, 0)? {
+            rw.insert(b, r);
+          }
+        }
+        (false, true) => {
+          if let Some(r) = self.deep_eta(cx, c, a, b, 0)? {
+            rw.insert(a, r);
+          }
+        }
+        _ => {}
+      }
+    }
+    if rw.is_empty() {
+      return Ok(None);
+    }
+    let env = &self.lg.env;
+    let Some((e1, p1)) = pf::congr(env, cx, c.g, e, &rw)? else { return Ok(None) };
+    match self.then(cx, c, e1, p1)? {
+      Some((t, p)) if self.is(cx, t, "T") => Ok(Some((t, p))),
+      _ => Ok(None),
+    }
+  }
+
+  /// `G -> y = y'`, y' being y as the cons skeleton of `shape`: each part of
+  /// y known to be a cons written as the CONS of its CAR and CDR.
+  fn deep_eta(&mut self, cx: &mut Ctx, c: &Context, y: E, shape: E, depth: usize) -> KResult<Option<(E, P)>> {
+    let env = &self.lg.env;
+    let cons = env.term_id("CONS");
+    let Node::App(t, sx) = cx.node(shape).clone() else { return Ok(None) };
+    if t != cons || depth > 16 {
+      return Ok(None);
+    }
+    let consp = cx.app_n(env, "CONSP", &[y])?;
+    let Some(hl) = c.holds_fact(env, cx, consp)? else { return Ok(None) };
+    let env = &self.lg.env;
+    let b0 = env.use_thm(cx, "CONSP_bool", &[], &[("a", y)], None)?;
+    let bp = env.use_thm(cx, "hd_bool", &[b0, hl], &[], None)?;
+    let ci = env.use_thm(cx, "CONS_CAR_CDRi", &[], &[("a", y)], None)?;
+    let q = env.use_thm(cx, "syl", &[ci, bp], &[], None)?;
+    let q = env.use_thm(cx, "eqcomd", &[q], &[], None)?;
+    let ey = cx.concl_rhs(q, env);
+    let (car, cdr) = (cx.app_n(env, "CAR", &[y])?, cx.app_n(env, "CDR", &[y])?);
+    let mut parts: HashMap<E, (E, P)> = HashMap::new();
+    let sub = match self.deep_eta(cx, c, cdr, sx[1], depth + 1)? {
+      Some(x) => Some(x),
+      None => self.simp(cx, c, cdr)?,
+    };
+    if let Some(x) = sub {
+      parts.insert(cdr, x);
+    }
+    if let Some(x) = self.simp(cx, c, car)? {
+      parts.insert(car, x);
+    }
+    let env = &self.lg.env;
+    match pf::congr(env, cx, c.g, ey, &parts)? {
+      Some((yc, q2)) => Ok(Some((yc, pf::eqtrd(env, cx, Some(q), Some(q2))?.unwrap()))),
+      None => Ok(Some((ey, q))),
+    }
+  }
+
   fn arith(&mut self, cx: &mut Ctx, c: &Context, e: E, tn: &str) -> KResult<Option<(E, P)>> {
     let Node::App(_, xs) = cx.node(e).clone() else { return Ok(None) };
     match tn {
@@ -2144,6 +2421,9 @@ impl<'a, 'p> Prover<'a, 'p> {
           return Ok(Some((cx.app_n(&self.lg.env, "NIL", &[])?, p)));
         }
         if let Some(r) = self.equal_cons_eta(cx, c, e, xs[0], xs[1])? {
+          return Ok(Some(r));
+        }
+        if let Some(r) = self.equal_by_eta(cx, c, e, xs[0], xs[1])? {
           return Ok(Some(r));
         }
         let arith = |cx: &Ctx, y: E| matches!(cx.node(y), Node::App(h, _) if ["BINARY_PLUS", "UNARY_MINUS", "BINARY_STAR"].contains(&self.lg.env.terms[*h as usize].name.as_str()));
@@ -2828,6 +3108,28 @@ impl<'a, 'p> Prover<'a, 'p> {
       let mut k = Known { env: &self.lg.env, type_rules: &self.type_rules, rules: if self.relieving == 0 { &self.rules } else { &[] }, missed: Default::default(), laws: &self.law_hyps };
       if let Some(p) = lin.refute_ctx(cx, c, g, &mut k)? {
         return Ok(Some(p));
+      }
+      // conditions of rules (cited inequalities, type lemmas) that are no
+      // facts: by the closing step, rules off; then once more with them as facts
+      let missed = k.missed.into_inner();
+      if self.relieving == 0 && !missed.is_empty() {
+        let mut c2 = c.clone();
+        let saved = (std::mem::take(&mut self.rules), self.relieving);
+        self.relieving = 1;
+        for &h in missed.iter().take(4) {
+          if let Ok(Ok(p)) = self.prove(cx, c, h) {
+            let hf = pf::holds(&self.lg.env, cx, h)?;
+            c2.facts.push((hf, p));
+          }
+        }
+        (self.rules, self.relieving) = saved;
+        if c2.facts.len() > c.facts.len() {
+          let lin = Lin { env: &self.lg.env };
+          let mut k = Known { env: &self.lg.env, type_rules: &self.type_rules, rules: &self.rules, missed: Default::default(), laws: &self.law_hyps };
+          if let Some(p) = lin.refute_ctx(cx, &c2, g, &mut k)? {
+            return Ok(Some(p));
+          }
+        }
       }
       self.arith_failed.insert(key);
     }

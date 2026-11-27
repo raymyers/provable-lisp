@@ -182,6 +182,33 @@
   (implies (< n 1) (= (tk (- m n) xs) (tk m xs))))
 (defproof q)
 
+;;;; case record-eta
+;; feature: auto
+;; A record is the constructor of its fields: its type says each field is
+;; there, so (entry (ekey e) (evl e)) is e.
+;; $ canon check main.canon
+;; expect: (proven entry-eta)
+(deftype Entry (entry (key Nat) (val Nat)))
+(defun ekey ((e Entry)) Nat (match e ((entry k _) k)))
+(defun evl ((e Entry)) Nat (match e ((entry _ v) v)))
+(defprop entry-eta ((e Entry)) (= (entry (ekey e) (evl e)) e))
+(defproof entry-eta)
+
+;;;; case inequality-rule-condition-by-arithmetic
+;; feature: use
+;; A cited inequality's condition is closed by the closing step, here by
+;; arithmetic from the hypothesis, as a rewrite rule's would be.
+;; $ canon check main.canon
+;; expect: (proven u1 ...)
+(deftype Tree tip (bin (h Nat) (l Tree) (k Nat) (v Nat) (r Tree)))
+(defun ht ((t Tree)) Nat (match t (tip 0) ((bin _ l _ _ r) (+ 1 (if (< (ht l) (ht r)) (ht r) (ht l))))))
+(defun rotl ((l Tree) (k Nat) (r Tree)) Tree
+  (match r (tip (bin 0 l k 0 r)) ((bin _ rl rk rv rr) (bin 0 (bin 0 l k 0 rl) rk rv rr))))
+(defprop lo ((l Tree) (k Nat) (r Tree)) (implies (>= (ht r) 2) (<= (ht r) (ht (rotl l k r)))))
+(defproof lo (cases r))
+(defprop u1 ((l Tree) (k Nat) (r Tree)) (implies (> (ht r) 3) (<= (ht r) (ht (rotl l k r)))))
+(defproof u1 (use lo))
+
 ;;;; case use-instance-as-hypothesis
 ;; feature: use
 ;; $ canon check main.canon

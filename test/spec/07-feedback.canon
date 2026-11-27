@@ -434,3 +434,16 @@
 (defun tk ((n Nat) (xs (List Nat))) (List Nat)
   (if (= n 0) nil (match xs (nil nil) ((cons h t) (cons h (tk (- n 1) t))))))
 (defprop tk-all ((n Nat) (xs (List Nat))) (implies (>= n (ln xs)) (= (tk n xs) xs)))
+
+;;;; case stuck-report-rebuilt-node
+;; feature: stuck reports
+;; A node rebuilt from another's fields is printed as its constructor, not as
+;; the conses of its encoding.
+;; $ canon check main.canon
+;; expect: (= (deep (bin 1 l k v r)) (deep2 (bin h l k v r)))
+(deftype Tree tip (bin (h Nat) (l Tree) (k Nat) (v Nat) (r Tree)))
+(defun deep ((t Tree)) Nat (match t (tip 0) ((bin _ tip _ _ _) 1) ((bin _ l _ _ _) (+ 1 (deep l)))))
+(defun deep2 ((t Tree)) Nat (match t (tip 0) ((bin _ tip _ _ _) 1) ((bin _ l _ _ _) (+ 1 (deep2 l)))))
+(defun fix1 ((t Tree)) Tree (match t (tip tip) ((bin h l k v r) (bin 1 l k v r))))
+(defprop q ((t Tree)) (= (deep (fix1 t)) (deep2 t)))
+(defproof q (cases t))
