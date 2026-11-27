@@ -1,0 +1,43 @@
+; Arithmetic expressions, and a compiler to a stack machine.
+
+(deftype Expr
+  (num (n Nat))
+  (var (i Nat))
+  (add (l Expr) (r Expr)))
+
+; the i-th value of env (0 when env is too short)
+(defun lookup ((i Nat) (env (List Nat))) Nat
+  (match env
+    (nil 0)
+    ((cons h t) (if (= i 0) h (lookup (- i 1) t)))))
+
+(defun value ((e Expr) (env (List Nat))) Nat
+  (match e
+    ((num n) n)
+    ((var i) (lookup i env))
+    ((add l r) (+ (value l env) (value r env)))))
+
+(deftype Instr
+  (push (n Nat))
+  (load (i Nat))
+  iadd)
+
+; one instruction; iadd on a stack with fewer than two values leaves it alone
+(defun step ((ins Instr) (env (List Nat)) (st (List Nat))) (List Nat)
+  (match ins
+    ((push n) (cons n st))
+    ((load i) (cons (lookup i env) st))
+    (iadd (match st
+            ((cons b (cons a rest)) (cons (+ a b) rest))
+            (_ st)))))
+
+(defun exec ((p (List Instr)) (env (List Nat)) (st (List Nat))) (List Nat)
+  (match p
+    (nil st)
+    ((cons ins rest) (exec rest env (step ins env st)))))
+
+(declare compile ((e Expr)) (List Instr))
+
+; running the compiled code pushes the expression's value
+(defprop compile-correct ((e Expr) (env (List Nat)) (st (List Nat)))
+  (= (exec (compile e) env st) (cons (value e env) st)))

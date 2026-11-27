@@ -646,12 +646,13 @@ impl<'a, 'p> Session<'a, 'p> {
       if sh.implied.contains(&t.to_string()) {
         continue;
       }
-      let d = rp::tidy(&names.decode(t, &fields), &nats);
+      // (a variable the case takes apart is written as its pattern, as in the goal)
+      let d = rp::tidy(&rp::at_patterns(&names.decode(t, &fields), &sh.where_), &nats);
       if !d.is_sym("true") && !hyps.contains(&d) {
         hyps.push(d);
       }
     }
-    let goal_c = rp::tidy(&names.decode(&gtree, &fields), &nats);
+    let goal_c = rp::tidy(&rp::at_patterns(&names.decode(&gtree, &fields), &sh.where_), &nats);
     let where_ = sh.where_.clone();
     let mut r = vec![Sexp::sym("stuck"), Sexp::Sym(plan.prop.name.clone()), Sexp::sym(":code"), Sexp::sym("E021")];
     if !where_.is_empty() {
@@ -670,11 +671,14 @@ impl<'a, 'p> Session<'a, 'p> {
     let left: String = std::iter::once(&gtree).chain(htrees.iter()).map(|t| t.to_string()).collect::<Vec<_>>().join(" ");
     let mut near: Vec<Sexp> = vec![];
     let mut conds: Vec<Sexp> = vec![];
+    // (when none of the terms is left, as when the def in a rule's left side
+    // opened after the rule failed, the proof's near-misses all count)
+    let any_left = self.pr.near.iter().any(|(id, _, at_t, _, _)| *id == cx.id && left.contains(&rp::tree(env, cx, *at_t, &ren).to_string()));
     for (id, rule, at_t, needs, _) in &self.pr.near {
-      if *id != cx.id || near.len() >= 4 || !left.contains(&rp::tree(env, cx, *at_t, &ren).to_string()) {
+      if *id != cx.id || near.len() >= 4 || (any_left && !left.contains(&rp::tree(env, cx, *at_t, &ren).to_string())) {
         continue;
       }
-      let cond = rp::tidy(&names.decode(&rp::tree(env, cx, *needs, &ren), &fields), &nats);
+      let cond = rp::tidy(&rp::at_patterns(&names.decode(&rp::tree(env, cx, *needs, &ren), &fields), &sh.where_), &nats);
       let item = Sexp::list(vec![Sexp::sym(rule), cond.clone()]);
       if !near.contains(&item) {
         near.push(item);

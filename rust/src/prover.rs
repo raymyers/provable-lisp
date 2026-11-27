@@ -63,6 +63,9 @@ pub struct Prover<'a, 'p> {
   subtyped: std::collections::HashSet<(u32, u32)>,
   /// Defs whose type has been inferred (or tried).
   typed: std::collections::HashSet<u32>,
+  /// Type lemmas of generic defs at instances tried (def, predicate): the
+  /// theorem, or None when it failed.
+  instanced: HashMap<(u32, u32), Option<u32>>,
   /// The rules cited by the proof (step 2 of the closing step).
   pub rules: Vec<Rule>,
   /// Generated type lemmas: always on, also when relieving conditions.
@@ -475,7 +478,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
       }
     }
-    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), subtyped: Default::default(), rules: vec![], type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), held: Default::default() };
+    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: vec![], type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), held: Default::default() };
     p.refresh_defs();
     // (division and remainder, when the program uses them: admitted by the prover, as their measure needs proofs)
     let prog = p.lg.prog;
@@ -552,7 +555,7 @@ impl<'a, 'p> Prover<'a, 'p> {
             if std::env::var("CANON_DEBUG").is_ok() {
               eprintln!("[subtype] {} -> {}: {:?}", self.lg.env.terms[*ic as usize].name, self.lg.env.terms[*ig as usize].name, r.err().map(|e| e.0));
             }
-            self.lg.env.restore(snap)
+            self.restore_env(snap)
           }
         }
       }
@@ -881,7 +884,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     (self.rules, self.insts, self.splits, self.pending, self.ih_cites) = saved;
     self.budget = saved_budget;
     if !matches!(r, Ok(true)) {
-      self.lg.env.restore(snap);
+      self.restore_env(snap);
     }
   }
 
@@ -907,6 +910,144 @@ impl<'a, 'p> Prover<'a, 'p> {
   }
 
   /// Prove one candidate type lemma by induction; whether it was.
+  /// The type lemma of a generic def at an instance, `(p_List_Instr (append
+  /// x y))` from `(p_List_Instr x)` and `(p_List_Instr y)`, by induction
+  /// following the def (the generic lemma only says a list of anything).
+  fn type_instance(&mut self, f: u32, pred: u32) -> Option<u32> {
+    let Some(cname) = self.lg.defs.iter().find(|(_, d)| d.term == f).map(|(n, _)| n.clone()) else { return None };
+    let d = &self.lg.prog.defs[&cname];
+    if self.lg.nfun.get(&f).copied().unwrap_or(0) > 0 || d.tvs.is_empty() {
+      return None;
+    }
+    let Some(target) = self.lg.pred_types.iter().find(|(_, p)| *p == pred).map(|(t, _)| t.clone()) else { return None };
+    fn mat(p: &crate::types::Ty, t: &crate::types::Ty, m: &mut HashMap<crate::syntax::Sym, crate::types::Ty>) -> bool {
+      use crate::types::Ty;
+      match (p, t) {
+        (Ty::Tv(v), _) => match m.get(v) {
+          Some(u) => u == t,
+          None => {
+            m.insert(v.clone(), t.clone());
+            true
+          }
+        },
+        (Ty::Con(a, xs), Ty::Con(b, ys)) => a == b && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| mat(x, y, m)),
+        _ => false,
+      }
+    }
+    let mut m = HashMap::new();
+    if !mat(&d.ret, &target, &mut m) || matches!(target, crate::types::Ty::Con(_, ref a) if a.iter().any(|x| matches!(x, crate::types::Ty::Tv(_)))) {
+      return None;
+    }
+    let ptys: Vec<crate::types::Ty> = d.value_params().map(|q| crate::types::subst(&q.ty, &m)).collect();
+    let Some(&def_thm) = self.rec_defs.get(&f) else { return None };
+    let names = self.lg.env.thms[def_thm as usize].var_names.clone();
+    if names.len() != ptys.len() {
+      return None;
+    }
+    let vars: Vec<crate::kernel::VarInfo> = names.iter().enumerate().map(|(i, n)| crate::kernel::VarInfo { name: n.clone(), sort: self.lg.env.thms[def_thm as usize].args[i].sort, bound: false }).collect();
+    let mut cx = Ctx::new(&self.lg.env, vars);
+    // (proved in the middle of another proof: its state is saved)
+    let saved = (
+      std::mem::take(&mut self.rules),
+      std::mem::take(&mut self.insts),
+      std::mem::take(&mut self.splits),
+      std::mem::take(&mut self.subst_var),
+      std::mem::take(&mut self.pending),
+      std::mem::take(&mut self.ih_cites),
+      std::mem::take(&mut self.law_insts),
+      std::mem::take(&mut self.opened),
+      std::mem::replace(&mut self.relieving, 0),
+      std::mem::replace(&mut self.depth, 0),
+      std::mem::replace(&mut self.fact_splits, 0),
+      std::mem::replace(&mut self.goal_simp, false),
+      self.stuck_at.take(),
+      self.last_stuck.take(),
+      std::mem::take(&mut self.near),
+      std::mem::take(&mut self.recent_rules),
+      self.budget,
+    );
+    let snap = self.lg.env.snapshot();
+    self.budget = 50_000;
+    let r = (|| -> KResult<Option<u32>> {
+      let args: Vec<E> = (0..names.len()).map(|i| cx.var(i)).collect();
+      let call = cx.app(&self.lg.env, f, &args)?;
+      let concl = cx.app(&self.lg.env, pred, &[call])?;
+      let mut hyps = vec![];
+      for (i, t) in ptys.iter().enumerate() {
+        if let Some(h) = self.lg.type_hyp(&mut cx, t, args[i])? {
+          hyps.push(h);
+        }
+      }
+      let mut g = concl;
+      for &h in hyps.iter().rev() {
+        g = cx.app_n(&self.lg.env, "IMPLIES", &[h, g])?;
+      }
+      match self.induct_def(&mut cx, g, f, &args)? {
+        Ok(p) => {
+          let name = format!("{}_type_{}", self.lg.env.terms[f as usize].name, self.lg.env.terms[pred as usize].name);
+          Ok(Some(self.lg.env.add_thm(&name, &mut cx, p, false)?))
+        }
+        Err(s) => {
+          if std::env::var("CANON_DEBUG").is_ok() {
+            eprintln!("[type_instance] {cname} at {} stuck at {}", self.lg.env.terms[pred as usize].name, self.lg.env.show(&cx, s));
+          }
+          Ok(None)
+        }
+      }
+    })();
+    (
+      self.rules,
+      self.insts,
+      self.splits,
+      self.subst_var,
+      self.pending,
+      self.ih_cites,
+      self.law_insts,
+      self.opened,
+      self.relieving,
+      self.depth,
+      self.fact_splits,
+      self.goal_simp,
+      self.stuck_at,
+      self.last_stuck,
+      self.near,
+      self.recent_rules,
+      self.budget,
+    ) = saved;
+    match r {
+      Ok(Some(id)) => {
+        if std::env::var("CANON_DEBUG").is_ok() {
+          eprintln!("[type_instance] {cname} at {}: proved", self.lg.env.terms[pred as usize].name);
+        }
+        if let Some(rule) = rule_of(&self.lg.env, id, &format!("{cname}-type")) {
+          self.type_rules.push(rule);
+        }
+        Some(id)
+      }
+      r => {
+        if let Err(e) = r {
+          if std::env::var("CANON_DEBUG").is_ok() {
+            eprintln!("[type_instance] {cname}: {}", e.0);
+          }
+        }
+        self.restore_env(snap);
+        None
+      }
+    }
+  }
+
+  /// Undo the theorems added since `snap`, and forget the lemmas among them
+  /// (type rules, Bool and number lemmas, instances), so that nothing refers
+  /// to a theorem that is gone.
+  fn restore_env(&mut self, snap: (usize, usize, usize)) {
+    self.lg.env.restore(snap);
+    let n = snap.1 as u32;
+    self.type_rules.retain(|r| r.thm < n);
+    self.bool_thms.retain(|_, t| *t < n);
+    self.num_thms.retain(|_, t| *t < n);
+    self.instanced.retain(|_, t| t.is_none_or(|t| t < n));
+  }
+
   fn infer_type_goal(&mut self, f: u32, cname: &str, cx: &mut Ctx, args: &[E], goal: E) -> bool {
     let snap = self.lg.env.snapshot();
     let saved_budget = std::mem::replace(&mut self.budget, 50_000);
@@ -942,7 +1083,7 @@ impl<'a, 'p> Prover<'a, 'p> {
             eprintln!("[infer_type] {}: {}", self.lg.env.terms[f as usize].name, e.0);
           }
         }
-        self.lg.env.restore(snap);
+        self.restore_env(snap);
         false
       }
     }
@@ -1020,7 +1161,17 @@ impl<'a, 'p> Prover<'a, 'p> {
   /// `G -> holds a` by a rule whose conclusion is `a` (type lemmas always;
   /// cited rules unless relieving a condition).
   fn by_rule(&mut self, cx: &mut Ctx, c: &Context, a: E) -> KResult<Option<P>> {
-    let Node::App(h, _) = cx.node(a).clone() else { return Ok(None) };
+    let Node::App(h, args) = cx.node(a).clone() else { return Ok(None) };
+    // (a type predicate of a generic def's call: its type lemma at that instance)
+    if args.len() == 1 {
+      if let Node::App(f, _) = cx.node(args[0]).clone() {
+        if self.rec_defs.contains_key(&f) && self.lg.pred_types.iter().any(|(_, p)| *p == h) && !self.instanced.contains_key(&(f, h)) {
+          self.instanced.insert((f, h), None);
+          let id = self.type_instance(f, h);
+          self.instanced.insert((f, h), id);
+        }
+      }
+    }
     let mut cands: Vec<Rule> = self.type_rules.clone();
     if self.relieving == 0 {
       cands.extend(self.rules.iter().cloned());
@@ -1076,7 +1227,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     })();
     self.budget = saved_budget;
     if !matches!(r, Ok(true)) {
-      self.lg.env.restore(snap);
+      self.restore_env(snap);
     }
   }
 
@@ -1712,8 +1863,28 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
       }
     }
-    // numbers: (ACL2_NUMBERP x) is T and (FIX x) is x, for x a number
+    // a constructor tag is a symbol, not a cons: (CONSP Q_tag) is NIL
     let tn = env.terms[t as usize].name.clone();
+    if tn == "CONSP" {
+      let Node::App(_, xs) = cx.node(e).clone() else { unreachable!() };
+      if self.tname(cx, xs[0]).starts_with("Q_") {
+        let u = env.unfold(cx, xs[0], None)?;
+        if self.tname(cx, u) == "INTERN_IN_PACKAGE_OF_SYMBOL" {
+          let env = &self.lg.env;
+          let (a, b) = (Self::arg(cx, u, 0), Self::arg(cx, u, 1));
+          let sp = env.use_thm(cx, "SYMBOLP_INTERNe", &[], &[("a", a), ("b", b)], None)?;
+          let sym = cx.app_n(env, "SYMBOLP", &[xs[0]])?;
+          let tru = cx.app_n(env, "T", &[])?;
+          let target = pf::eq(env, cx, sym, tru)?;
+          let sp = env.conv(cx, target, sp);
+          let q = env.use_thm(cx, "SYMBOLP_CONSPe", &[sp], &[], None)?;
+          let q = pf::a1i(env, cx, q, c.g)?;
+          return Ok(Some((cx.app_n(env, "NIL", &[])?, q)));
+        }
+      }
+    }
+    let env = &self.lg.env;
+    // numbers: (ACL2_NUMBERP x) is T and (FIX x) is x, for x a number
     if tn == "ACL2_NUMBERP" || tn == "FIX" {
       let Node::App(_, xs) = cx.node(e).clone() else { unreachable!() };
       if let Some(np) = self.num_proof(cx, c, xs[0])? {
@@ -2435,8 +2606,21 @@ impl<'a, 'p> Prover<'a, 'p> {
   /// known true.
   fn fact_disjunction(&mut self, cx: &mut Ctx, c: &Context) -> KResult<Option<E>> {
     let (holds_t, if_t, imp_t) = (self.tid("holds"), self.tid("IF"), self.tid("IMPLIES"));
+    let not_t = self.tid("not");
     for &(f, _) in c.facts.iter().rev() {
       let Node::App(h, xs) = cx.node(f).clone() else { continue };
+      // (a negated conjunction, ~ holds (IF a b NIL), is the implication a -> ~b)
+      if h == not_t {
+        let Node::App(h2, zs) = cx.node(xs[0]).clone() else { continue };
+        if h2 != holds_t {
+          continue;
+        }
+        let Node::App(i, ys) = cx.node(zs[0]).clone() else { continue };
+        if i == if_t && self.is(cx, ys[2], "NIL") && !self.is(cx, ys[1], "NIL") && self.decided(cx, c, ys[0])?.is_none() && !matches!(self.decided(cx, c, ys[1])?, Some((false, _))) {
+          return Ok(Some(ys[0]));
+        }
+        continue;
+      }
       if h != holds_t {
         continue;
       }

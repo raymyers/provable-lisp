@@ -176,7 +176,11 @@ impl<'a> Names<'a> {
   fn var_ty(&self, x: &Sexp) -> Option<&Ty> {
     match x.as_sym().and_then(|s| self.vars.get(s)) {
       Some((_, t)) => Some(t),
-      None => self.types.get(&key(x)),
+      None => self.types.get(&key(x)).or_else(|| {
+        // (a call: its def's result type)
+        let (n, _) = self.defs.get(x.head()?)?;
+        self.prog.defs.get(n).map(|d| &d.ret)
+      }),
     }
   }
 
@@ -496,6 +500,14 @@ fn ctor_facts(prog: &Program, c: &str, y: &Sexp, out: &mut HashSet<String>) {
       add(app("IF", vec![consp.clone(), eq.clone(), sym("NIL")]));
       add(consp.clone());
       add(eq);
+      // (and that it is none of the type's other constructors)
+      for o in prog.types[&ctor.ty_name].ctors.iter().filter(|o| &***o != c) {
+        let tag = sym(&tag_name(o));
+        let eq_o = app("EQUAL", vec![app("CAR", vec![y.clone()]), tag.clone()]);
+        add(app("NOT", vec![app("IF", vec![consp.clone(), eq_o.clone(), sym("NIL")])]));
+        add(app("NOT", vec![eq_o]));
+        add(app("NOT", vec![app("EQUAL", vec![y.clone(), tag])]));
+      }
     }
   }
   // (and the inner cells of a value with three or more fields)
@@ -539,15 +551,23 @@ pub fn shape_names(names: &Names<'_>, terms: &[Sexp], fields: &mut HashMap<Strin
   let prog = names.prog;
   let mut keys = HashSet::new();
   let mut eqs = vec![];
+  // (the tag equations that hold: not those under a negation, as
+  // `(not (= (car e) num))` in the case `add`)
+  fn positive_eqs(x: &Sexp, out: &mut Vec<Sexp>) {
+    let Some(l) = x.as_list() else { return };
+    match x.head() {
+      Some("NOT") => {}
+      Some("EQUAL") => out.push(x.clone()),
+      _ => l.iter().skip(1).for_each(|y| positive_eqs(y, out)),
+    }
+  }
   for t in terms {
     walk_sexp(t, &mut |x| {
       if x.as_list().is_some() {
         keys.insert(key(x));
-        if x.head() == Some("EQUAL") {
-          eqs.push(x.clone());
-        }
       }
     });
+    positive_eqs(t, &mut eqs);
   }
   let mut used: HashSet<Sym> = taken.clone();
   for v in fields.values() {
