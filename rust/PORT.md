@@ -27,6 +27,8 @@ The spec suite passes 161 of 161 against the Rust binary (56 before the prover),
 
 **Built-in rules are a table** (`SHELL_RULES` in `prover.rs`): theorems of `acl2.mm1`, each `lhs = rhs` or `G -> lhs = rhs` whose hypotheses are conditions `G -> holds (P a)` (a fact, or a number by the arithmetic) or `a = T \/ a = NIL` (a Boolean). Cons eta, `FIX` and `ACL2_NUMBERP` of numbers and `(EQUAL a T)`/`(EQUAL a NIL)` moved there from code (with `CONS_CAR_CDRd`, `NUMBERP_Td`, `EQUAL_Tl`, `EQUAL_Fl` added to the theory; rebuild `acl2.mmb` with `build.sh`). Code is left for the decision procedures: linear arithmetic, constructors (distinct tags, injectivity, a tag is not a cons), the context's facts, cited rules and unfolding. The totality suggestion `(O.le h x)` now comes from any interface law `(or (m ..) (k ..))`, not from a method named `le`.
 
+**From the benchmark agents' friction:** a `have` is proved under the property's `implies` hypotheses too; `ask (plan ..)` splits on an `if` on the way to a match (`:if` and `:where`, top-level pattern `_`); `(EQUAL x y)` of calls of one function closes when the arguments differ only in numbers that `equal_by_bounds` shows equal (congruence, `equal_by_congruence`); E020 for a step directly under `induct` says where it goes.
+
 ## Milestone 4: proofs (design B)
 
 The logic is `acl2.mm0`: untyped ACL2 objects. Canon uses only part of it: integers, conses, symbols as constructor tags, and Bool as `T`/`NIL`. Port only that part. The JS references are `src/canon/prover.js` (the encoding), `src/prover.js` (`defn`, the simplifier, `induct`) and `src/logic/acl2.js` and `src/logic/linear.js` (arithmetic).

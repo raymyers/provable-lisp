@@ -221,7 +221,32 @@ fn plan(prog: &Program, p: &Prop) -> Sexp {
     }
     // a match on a parameter splits (nested matches too, each a :where binding
     // of the property's variable); _ in a pattern gets a name, so the goal is a term
-    fn split(&mut self, x: &Sexp, m: &HashMap<Sym, Sexp>, where_: &[(Sexp, Sexp)]) {
+    // does x contain a match on a parameter of the def (through m)?
+    fn has_match(&self, x: &Sexp, m: &HashMap<Sym, Sexp>) -> bool {
+      let Some(l) = x.as_list() else { return false };
+      if x.head() == Some("match") && l.get(1).and_then(Sexp::as_sym).and_then(|s| m.get(s)).is_some_and(|v| (self.is_var)(v)) {
+        return true;
+      }
+      l.iter().any(|y| self.has_match(y, m))
+    }
+    // `guards`: the tests of the ifs passed on the way (the case's :if);
+    // `label`: the def's top-level pattern, once a top-level match chose it
+    fn split(&mut self, x: &Sexp, m: &HashMap<Sym, Sexp>, where_: &[(Sexp, Sexp)], guards: &[Sexp], label: Option<&Sexp>) {
+      // an if on the way to a match splits too, its test the case's :if:
+      // (take n xs) tests (= n 0) before it matches on xs
+      if x.head() == Some("if") {
+        let l = x.as_list().unwrap();
+        if l.len() == 4 && (self.has_match(&l[2], m) || self.has_match(&l[3], m)) {
+          let test = subst(&l[1], m);
+          let mut g = guards.to_vec();
+          g.push(test.clone());
+          self.split(&l[2], m, where_, &g, label);
+          let mut g = guards.to_vec();
+          g.push(Sexp::list(vec![Sexp::sym("not"), test]));
+          self.split(&l[3], m, where_, &g, label);
+          return;
+        }
+      }
       if x.head() == Some("match") {
         let l = x.as_list().unwrap();
         if let Some(pv) = l.get(1).and_then(Sexp::as_sym).and_then(|s| m.get(s)).filter(|v| (self.is_var)(v)).cloned() {
@@ -237,7 +262,9 @@ fn plan(prog: &Program, p: &Prop) -> Sexp {
               m2.insert(sv.clone(), pat.clone());
               w2.push((pv.clone(), pat.clone()));
             }
-            self.split(rhs, &m2, &w2);
+            let top = where_.is_empty() && guards.is_empty();
+            let lab = if top && !wild { Some(&pat) } else { label };
+            self.split(rhs, &m2, &w2, guards, lab);
           }
           return;
         }
@@ -246,9 +273,14 @@ fn plan(prog: &Program, p: &Prop) -> Sexp {
       self.rec_calls(x, &[], &mut rcs);
       let ihs: Vec<Sexp> = rcs.iter().map(|(c, w)| self.ih_at(c, w, m)).collect();
       let at: HashMap<Sym, Sexp> = where_.iter().filter_map(|(v, p)| Some((Sym::from(v.as_sym()?), p.clone()))).collect();
-      let label = where_.first().map(|w| w.1.clone()).unwrap_or(Sexp::sym("_"));
-      let mut c = vec![Sexp::sym("case"), label];
-      if where_.len() > 1 {
+      let lab = label.cloned().unwrap_or(Sexp::sym("_"));
+      let mut c = vec![Sexp::sym("case"), lab];
+      match guards.len() {
+        0 => {}
+        1 => c.extend([Sexp::sym(":if"), guards[0].clone()]),
+        _ => c.extend([Sexp::sym(":if"), Sexp::list(std::iter::once(Sexp::sym("and")).chain(guards.iter().cloned()).collect())]),
+      }
+      if where_.len() > 1 || (label.is_none() && !where_.is_empty()) {
         c.push(Sexp::sym(":where"));
         c.push(Sexp::list(where_.iter().map(|(v, p)| Sexp::list(vec![v.clone(), p.clone()])).collect()));
       }
@@ -262,7 +294,7 @@ fn plan(prog: &Program, p: &Prop) -> Sexp {
     }
   }
   let mut pl = Pl { d, nv: vals.len(), args, src, used: p.params.iter().map(|q| q.name.clone()).collect(), cases: vec![], is_var: &is_var };
-  pl.split(d.src_body.as_ref().unwrap(), &to_prop, &[]);
+  pl.split(d.src_body.as_ref().unwrap(), &to_prop, &[], &[], None);
   let mut out = vec![Sexp::sym("plan"), Sexp::Sym(p.name.clone()), Sexp::list(vec![Sexp::sym("induct"), call])];
   out.extend(pl.cases);
   Sexp::list(out)

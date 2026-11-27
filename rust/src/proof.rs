@@ -1048,7 +1048,13 @@ impl<'a, 'p> Session<'a, 'p> {
 
   fn case_steps(&mut self, cx: &mut Ctx, plan: &mut Plan, c: &Sexp, h: &mut Hints, at: &At, on: Option<(E, Ty)>, src: &Sexp) -> R<()> {
     let Some(l) = c.as_list().filter(|l| l.first().is_some_and(|x| x.is_sym("case")) && l.len() >= 2) else {
-      return Err(err(&plan.prop, "E020", format!("expected (case pattern step ...), got {}", show(c))));
+      let name = &plan.prop.name;
+      let more = if c.is_sym("?") || c.is_sym("todo") || c.head().is_some() {
+        format!("; steps for one case go inside its (case pattern step ...), and `canon ask FILE '(plan {name})'` lists the cases, as (induct x (case (cons h t) {})); steps for every case go before the induct", show(c))
+      } else {
+        String::new()
+      };
+      return Err(err(&plan.prop, "E020", format!("expected (case pattern step ...), got {}{more}", show(c))));
     };
     let Some((x, ty)) = on else { return Err(err(&plan.prop, "E020", "(case ...) needs an induction on a variable or a call that matches on one")) };
     let pat = &l[1];
@@ -1113,6 +1119,14 @@ impl<'a, 'p> Session<'a, 'p> {
     let (t, _) = self.canon_term(cx, plan, term, at)?;
     let mut hyps = at.tests.clone();
     hyps.extend(plan.hyps.iter().copied());
+    // (and the property's own hypotheses: a have is proved under the case's
+    // hypotheses, which include `h` of `(implies h c)`)
+    let mut body = plan.prop.body.clone();
+    while let ExprK::Prim { op: Prim::Implies, args, .. } = &body.k {
+      let a = args[0].clone();
+      hyps.push(self.canon_term_expr(cx, plan, &a)?);
+      body = args[1].clone();
+    }
     let goal = self.implies(cx, &hyps, t)?;
     plan.lemmas += 1;
     let name = format!("t_{}_have{}", mangle(&plan.prop.name), plan.lemmas);

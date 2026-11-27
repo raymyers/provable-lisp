@@ -2154,6 +2154,9 @@ impl<'a, 'p> Prover<'a, 'p> {
           if let Some(r) = self.equal_by_bounds(cx, c, xs[0], xs[1])? {
             return Ok(Some(r));
           }
+          if let Some(r) = self.equal_by_congruence(cx, c, e, xs[0], xs[1])? {
+            return Ok(Some(r));
+          }
           return self.unequal_by_order(cx, c, e, xs[0], xs[1]);
         }
         let Some(nx) = self.num_proof(cx, c, xs[0])? else { return Ok(None) };
@@ -2228,6 +2231,64 @@ impl<'a, 'p> Prover<'a, 'p> {
     let r = env.conv(cx, target, r);
     let p = env.use_thm(cx, "NOT_e", &[r], &[], None)?;
     Ok(Some((nil, p)))
+  }
+
+  /// `(EQUAL x y)` for calls of one function whose arguments differ only in
+  /// numbers the arithmetic shows equal, as `(take m l)` and `(take (- m n) l)`
+  /// with `n` at most 0: `y`'s numbers rewritten to `x`'s (congruence, with
+  /// linear arithmetic deciding the equalities), then `(EQUAL x x)`.
+  fn equal_by_congruence(&mut self, cx: &mut Ctx, c: &Context, e: E, x: E, y: E) -> KResult<Option<(E, P)>> {
+    if !self.goal_simp {
+      return Ok(None);
+    }
+    let same_head = |cx: &Ctx, a: E, b: E| matches!((cx.node(a), cx.node(b)), (Node::App(f, xs), Node::App(g, ys)) if f == g && xs.len() == ys.len() && !xs.is_empty());
+    if !same_head(cx, x, y) {
+      return Ok(None);
+    }
+    // the differing subterms, pairs of numbers
+    let mut pairs: Vec<(E, E)> = vec![];
+    let mut todo = vec![(x, y)];
+    while let Some((a, b)) = todo.pop() {
+      if a == b {
+        continue;
+      }
+      if pairs.len() >= 4 {
+        return Ok(None);
+      }
+      let nums = self.num_proof(cx, c, a)?.is_some() && self.num_proof(cx, c, b)?.is_some();
+      if nums {
+        pairs.push((a, b));
+        continue;
+      }
+      if !same_head(cx, a, b) {
+        return Ok(None);
+      }
+      let (Node::App(_, xs), Node::App(_, ys)) = (cx.node(a).clone(), cx.node(b).clone()) else { unreachable!() };
+      todo.extend(xs.iter().copied().zip(ys.iter().copied()));
+    }
+    if pairs.is_empty() {
+      return Ok(None);
+    }
+    let mut rw: HashMap<E, (E, P)> = HashMap::new();
+    for (a, b) in pairs {
+      // G -> b = a
+      let Some((_, q)) = self.equal_by_bounds(cx, c, b, a)? else { return Ok(None) };
+      let env = &self.lg.env;
+      let h = env.use_thm(cx, "holds_eqT", &[q], &[], None)?;
+      let ba = env.use_thm(cx, "holds_EQUAL", &[h], &[], None)?;
+      rw.insert(b, (a, ba));
+    }
+    // y with its numbers rewritten to x's is x
+    let env = &self.lg.env;
+    let Some((y2, py)) = pf::congr(env, cx, c.g, y, &rw)? else { return Ok(None) };
+    if y2 != x {
+      return Ok(None);
+    }
+    // (EQUAL x y) = (EQUAL x x), then EQUAL_id
+    let to = cx.app_n(env, "EQUAL", &[x, x])?;
+    let q = pf::cong_app(env, cx, c.g, self.tid("EQUAL"), &[x, y], &[None, Some((y2, py))])?.1;
+    let _ = e;
+    self.then(cx, c, to, q)
   }
 
   /// `G -> (EQUAL a b) = T` for numbers with `~(a < b)` and `~(b < a)` (trichotomy); or None.

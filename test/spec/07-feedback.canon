@@ -422,3 +422,15 @@
 ;; expect: (plan q2 (induct (cnt n a)) (case _ :ih ((implies (not (= n 0)) _)) :goal _))
 (defun cnt ((n Nat) (acc Nat)) Nat (if (= n 0) acc (cnt (- n 1) (+ acc 1))))
 (defprop q2 ((n Nat) (a Nat)) (= (cnt n a) (+ n a)))
+
+;;;; case ask-plan-if-before-match
+;; feature: queries
+;; A def that tests with an if before it matches has the top-level pattern _:
+;; each case shows the test as :if and the match as :where.
+;; $ canon ask main.canon '(plan tk-all)'
+;; expect: (case _ :if (not (= n 0)) :where ((xs (cons h t))) :ih ((implies (>= (- n 1) (ln t)) (= (tk (- n 1) t) t))) :goal _)
+(defun ln ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun tk ((n Nat) (xs (List Nat))) (List Nat)
+  (if (= n 0) nil (match xs (nil nil) ((cons h t) (cons h (tk (- n 1) t))))))
+(defprop tk-all ((n Nat) (xs (List Nat))) (implies (>= n (ln xs)) (= (tk n xs) xs)))

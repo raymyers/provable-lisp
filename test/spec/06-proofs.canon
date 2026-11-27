@@ -154,6 +154,34 @@
   (have (= (ln (app xs ys)) (+ (ln xs) (ln ys))) (use (ln-app xs ys)))
   (have (= (ln (app (app xs ys) zs)) (+ (ln (app xs ys)) (ln zs))) (use (ln-app (app xs ys) zs))))
 
+;;;; case have-sees-implies-hypothesis
+;; feature: have
+;; A have is proved under the case's hypotheses, the property's own implies
+;; hypothesis among them.
+;; $ canon check main.canon
+;; expect: (proven h1 ...)
+(defun ln ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun dbl ((xs (List Nat))) (List Nat)
+  (match xs (nil nil) ((cons h t) (cons h (cons h (dbl t))))))
+(defprop ln-dbl ((xs (List Nat))) (= (ln (dbl xs)) (* 2 (ln xs))))
+(defproof ln-dbl (induct))
+(defprop h1 ((xs (List Nat)) (ys (List Nat)))
+  (implies (= (ln xs) (ln ys)) (= (ln (dbl xs)) (ln (dbl ys)))))
+(defproof h1 (have (= (ln (dbl xs)) (ln (dbl ys))) (use ln-dbl)))
+
+;;;; case equal-calls-by-arithmetic
+;; feature: auto
+;; Two calls of one function are equal when their arguments differ only in
+;; numbers the arithmetic shows equal: here (- m n) and m, with n below 1.
+;; $ canon check main.canon
+;; expect: (proven q ...)
+(defun tk ((n Nat) (xs (List Nat))) (List Nat)
+  (if (= n 0) nil (match xs (nil nil) ((cons h t) (cons h (tk (- n 1) t))))))
+(defprop q ((m Nat) (n Nat) (xs (List Nat)))
+  (implies (< n 1) (= (tk (- m n) xs) (tk m xs))))
+(defproof q)
+
 ;;;; case use-instance-as-hypothesis
 ;; feature: use
 ;; $ canon check main.canon

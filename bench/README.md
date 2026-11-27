@@ -33,16 +33,11 @@ The 13 open ones need a lemma or an induction hypothesis at other arguments, whi
 
 So all 86 prove: 73 with no thought, 13 with an agent's lemmas in at most 5 checks.
 
-**Friction the agents reported**, still open:
-- `have` does not see the property's `implies` hypothesis (B, p85); the guide says it proves its term "under the current case's hypotheses".
-- `ask (plan ..)` for a def that tests a number before its match (`take`, `drop`) shows one case, `_`, with no `:where`, and names `t` that no pattern binds (A and B).
-- `auto` did not rewrite `(- m n)` to `m` inside a call when the hypotheses force `n` to 0 (B, p57), and the report suggested nothing.
-- `?` directly under `induct` is rejected (E020); the guide's table does not say it must be inside a `case` (A).
-- Reports print Int and Nat subtraction the same way (A).
-- `:looped (len-rev drop-all)` with no detail of the cycle (A).
-- No way to annotate a literal's type, as `nil` in a property (B).
-
-**What the benchmark found in the prover** (fixed before the results above):
-- `(drop n nil)` did not open: an undecided top test blocked the def though every call under it was under a test decided false.
-- Two sums that differed only in how they were negated, `(- n (+ 1 k))` and `(+ n -1 (- k))`, were different terms inside a call's arguments.
-- Stuck reports named the wrong variable to split, or none, for a def whose match is under an `if` or nested in another match's clause (`drop`, `zip`).
+**Friction the agents reported:**
+- [x] `have` did not see the property's `implies` hypothesis (B, p85). *Fixed: a have is proved under the case's tests and the property's hypotheses.*
+- [x] `ask (plan ..)` for a def that tests a number before its match (`take`, `drop`) showed one case, `_`, with no `:where`, and named `t` that no pattern binds (A and B). *Fixed: each case shows the test as `:if` and the match as `:where`, and the guide says how to write it.*
+- [x] `auto` did not rewrite `(- m n)` to `m` inside a call when the hypotheses force `n` to 0 (B, p57). *Fixed: two calls of one function are equal when their arguments differ only in numbers the arithmetic shows equal; B's p57 now proves without its `have`.*
+- [x] `?` directly under `induct` was rejected (E020) with no hint (A). *Fixed: the error says the step goes inside a `case` and points at `plan`; so does the guide.*
+- [ ] Reports print Int and Nat subtraction the same way (A).
+- [ ] `:looped (len-rev drop-all)` with no detail of the cycle (A).
+- [ ] No way to annotate a literal's type, as `nil` in a property (B).
