@@ -49,13 +49,13 @@ A `U32` is a `Nat` below 2^32. Each def taking one gets the hypothesis `(< (nat 
 (= (nat (- a b)) (% (- (+ (nat a) 4294967296) (nat b)) 4294967296))
 ```
 
-Base's `:simp` rules rewrite fixed-width operations to these `Nat` forms. `auto` doesn't reason about `%` itself (see `canon guide base`), so Base also has the rule it needs whenever nothing wraps:
+Each fixed-width operation is defined by its `Nat` form, so `auto` opens it like any non-recursive def. `auto` doesn't reason about `%` itself (see `canon guide base`), so Base also has the rule it needs whenever nothing wraps:
 
 ```lisp
-(defprop mod-below ((x Nat) (m Nat)) (implies (< x m) (= (% x m) x)) :simp)
+(defprop mod-below ((x Nat) (m Nat)) (implies (< x m) (= (% x m) x)))
 ```
 
-So the usual way to prove no overflow is to state the bound as a hypothesis and let `auto` remove the `%`:
+So the usual way to prove no overflow is to state the bound as a hypothesis and cite `mod-below`, whose condition the hypothesis closes:
 
 ```lisp
 (defun add3 ((a U32) (b U32) (c U32)) U32 (+ a b c))
@@ -63,7 +63,7 @@ So the usual way to prove no overflow is to state the bound as a hypothesis and 
 (defprop add3-exact ((a U32) (b U32) (c U32))
   (implies (< (+ (nat a) (nat b) (nat c)) 4294967296)
            (= (nat (add3 a b c)) (+ (nat a) (nat b) (nat c)))))
-(defproof add3-exact)
+(defproof add3-exact (use mod-below))
 ```
 
 `auto` treats `(* x y)` as opaque unless one side is a constant, so a bound on a product is your lemma.

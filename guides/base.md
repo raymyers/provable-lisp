@@ -64,7 +64,7 @@ A numeric literal takes its type from where it is used, and is a `Nat` when noth
 
 The checker proves facts about each def's result type by itself: `(len xs)` is a natural number, and `(append xs ys)` is a list of whatever `xs` and `ys` hold. So these never need lemmas.
 
-Base has no `:simp` properties yet. Facts such as `(= (len (append xs ys)) (+ (len xs) (len ys)))` are one-line lemmas: `(defproof len-append (induct))`.
+Base has no properties yet. Facts such as `(= (len (append xs ys)) (+ (len xs) (len ys)))` are one-line lemmas: `(defproof len-append (induct))`.
 
 ## Order
 

@@ -48,25 +48,25 @@ None of these rules matter to the logic, where arrays are values like any other.
 
 ## Proving things about arrays
 
-Base's `:simp` properties rewrite each operation to the list operation it stands for:
+Base's properties relate each operation to the list operation it stands for. Like any property, one applies only in a proof that cites it:
 
 ```lisp
-(defprop alen-def ((a (Array A))) (= (alen a) (len (to-list a))) :simp)
-(defprop aget-def ((a (Array A)) (i Nat)) (= (aget a i) (nth (to-list a) i)) :simp)
+(defprop alen-def ((a (Array A))) (= (alen a) (len (to-list a))))
+(defprop aget-def ((a (Array A)) (i Nat)) (= (aget a i) (nth (to-list a) i)))
 (defprop aset-list ((a (Array A)) (i Nat) (v A))
-  (= (to-list (aset a i v)) (list-set (to-list a) i v)) :simp)
+  (= (to-list (aset a i v)) (list-set (to-list a) i v)))
 (defprop apush-list ((a (Array A)) (v A))
-  (= (to-list (apush a v)) (append (to-list a) (list v))) :simp)
-(defprop array-from-list ((xs (List A))) (= (to-list (array-from xs)) xs) :simp)
-(defprop alen-aset ((a (Array A)) (i Nat) (v A)) (= (alen (aset a i v)) (alen a)) :simp)
+  (= (to-list (apush a v)) (append (to-list a) (list v))))
+(defprop array-from-list ((xs (List A))) (= (to-list (array-from xs)) xs))
+(defprop alen-aset ((a (Array A)) (i Nat) (v A)) (= (alen (aset a i v)) (alen a)))
 ```
 
-So `auto` turns an array goal into a list goal, and the lemmas you need are about lists. `alen-aset` keeps the length of a written array known, so a loop over an index with `:measure (- (alen a) i)`, like `fill`, is admitted by `auto`, and so is a proof by `(induct (fill a i v))`:
+So `(use alen-def aget-def aset-list)` turns an array goal into a list goal, and the lemmas you need are about lists. `alen-aset` keeps the length of a written array known: a loop over an index with `:measure (- (alen a) i)`, like `fill`, is admitted once its obligation cites it, `(defproof fill.measure.1 (use alen-aset))`, and so is a proof by `(induct (fill a i v))` that cites it:
 
 ```lisp
 (defprop fill-alen ((a (Array Nat)) (i Nat) (v Nat))
   (= (alen (fill a i v)) (alen a)))
-(defproof fill-alen (induct (fill a i v)))
+(defproof fill-alen (use alen-aset) (induct (fill a i v)))
 
 (defprop fill-get ((a (Array Nat)) (i Nat) (j Nat) (v Nat))
   (implies (and (<= i j) (< j (alen a)))

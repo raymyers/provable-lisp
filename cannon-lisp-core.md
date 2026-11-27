@@ -94,15 +94,22 @@ A property is a named Bool term that must be `true` for every value of its param
   (= (len (append xs ys)) (+ (len xs) (len ys))))
 
 (defprop len-map ((f (-> A B)) (xs (List A)))
-  (= (len (map f xs)) (len xs))
-  :simp)
+  (= (len (map f xs)) (len xs)))
 ```
 
-Hypotheses are written with `(implies hyp concl)`. A property used as a rewrite rule works like this: a conclusion `(= l r)` rewrites `l` to `r`, a conclusion `(not P)` rewrites `P` to `false`, any other conclusion `P` rewrites `P` to `true`, and each hypothesis becomes a condition that must simplify to `true` first. A variable that occurs only in the hypotheses, like `b` in `(implies (and (all-lt t b) (>= x b)) (not (in x t)))`, is found by matching a hypothesis that mentions it, here `(all-lt t b)`, against the facts of the goal. A rule also fires on a hypothesis of the goal, using the other hypotheses whatever their order. A rule about a `cons`, such as `(implies (ordered (cons a s)) (ordered s))`, also applies to a list known to be a `cons`: `(ordered xs)` matches with `a` as the head of `xs`. Conditions are relieved through up to three rules in a chain. A left side may contain a call of a non-recursive def, such as `(len (twice xs))` or `(decode (push x rs))`: such a rule is tried before the call opens, including when the call appears by unfolding, as `(decode (encode (cons h t)))` becomes `(decode (push h (encode t)))`. A conclusion that is an inequality, such as `(<= (len (small xs)) (len xs))`, is also a fact for `auto`'s arithmetic about every instance of its side that mentions all the variables, here each `(len (small ...))`.
+Hypotheses are written with `(implies hyp concl)`.
 
-`:simp` makes `auto` use the property in every proof in its own file. Other files opt in with `(use name)`, and Base's `:simp` rules apply everywhere. Keeping rules local means a new rule cannot silently break proofs elsewhere.
+**Rules.** A proof uses a property only when it cites it, with `(use name)` or `(use (name args))`. There are no global or file-wide rules.
 
-**Only proven properties are rules.** An open `:simp` property is not used, so no proof quietly depends on it. A proof that cites an unproven property with `use` is reported `blocked`, waiting on it, and is checked once the property is proven.
+- **A bare name is a rewrite rule.** A conclusion `(= l r)` rewrites `l` to `r`, a conclusion `(not P)` rewrites `P` to `false`, and any other conclusion `P` rewrites `P` to `true`.
+- **A rule's hypotheses are conditions**, and a condition must close without any other rule. `auto` simplifies it by definitions and the built-in facts, then checks it against the goal's hypotheses with propositional logic, equality and linear arithmetic. A condition that needs another lemma is not closed: cite that lemma's instance, or the rule's own instance.
+- **Every variable of a rule must occur in its left side.** In `(implies (and (all-lt t b) (>= x b)) (not (in x t)))`, `b` occurs only in the hypotheses, so the bare name never fires. Cite an instance instead: `(use (all-lt-not-in x v l))`.
+- **Rules rewrite the goal, not the hypotheses against each other.** To use a rule about a hypothesis, cite its instance; the instance is then a hypothesis itself.
+- **A left side may contain a call of a non-recursive def,** such as `(len (twice xs))` or `(decode (push x rs))`. Such a rule is tried before the call opens, including when the call appears by unfolding: `(decode (encode (cons h t)))` becomes `(decode (push h (encode t)))`.
+- **An inequality is also a fact for the arithmetic.** A conclusion such as `(<= (len (small xs)) (len xs))` is a fact about every instance of its side that mentions all the variables, here each `(len (small ...))`, under the same rule for conditions.
+- **An instance is a hypothesis.** `(use (name args))` adds the property at those arguments as a hypothesis of the goal, and its own hypotheses are then part of what the case must satisfy.
+
+**Only proven properties are rules.** A proof that cites an unproven property with `use` is reported `blocked`, waiting on it, and is checked once the property is proven.
 
 There is no `exists`. State existence by writing the function that finds the witness and saying what it returns:
 
@@ -124,7 +131,7 @@ A proof is `(defproof name step ...)`. The steps run in order, and **whatever go
 
 | Step | Meaning |
 | --- | --- |
-| `(use h ...)` | Adds hints for the rest of this scope. A property with all its arguments, like `(O.total x h)`, is added as a hypothesis. A bare property name is added as a rewrite rule. Before `induct`, an instance is a hypothesis of each case's goal, at that case's variables; it is not part of what is inducted on. |
+| `(use h ...)` | Adds hints for the rest of this scope. A property with all its arguments, like `(O.total x h)`, is added as a hypothesis. A bare property name is added as a rewrite rule (see Rules under Properties). Before `induct`, an instance is a hypothesis of each case's goal, at that case's variables; it is not part of what is inducted on. Inside a `(case ...)`, it is a hypothesis of that case only. |
 | `(induct)` | Induction, closing every case with `auto`. With no argument it follows the first recursive call in the conclusion whose shrinking arguments are variables. `(induct xs)` picks a variable; `(induct (f a b))` follows a call. |
 | `(cases e)` | Splits on a datatype value (one case per constructor) or a Bool. |
 | `(case pattern :if guard step ...)` | Inside `induct` or `cases`: extra steps for one case, which is written as it appears in the function followed. Cases you don't list are closed by `auto`. |
@@ -137,13 +144,14 @@ A proof is `(defproof name step ...)`. The steps run in order, and **whatever go
 
 Inside an induction, `ih` is the property itself, citable at smaller arguments. Its parameters are the property's, in order. Under `(induct x)`, any argument whose `x` position is a strict subterm of `x` is allowed, so a tree proof can use both `(use (ih l))` and `(use (ih r))`. Under `(induct (f ...))`, any arguments where `f`'s measure is smaller are allowed, and `auto` checks that. `auto` uses `ih` at the recursive calls' arguments by itself; cite it elsewhere when the other parameters must change, as in `(use (ih t (+ acc h)))` for an accumulator. A def whose order is over several arguments, such as `merge`, which recurses on either list (a lexicographic order, or a `:measure` over several parameters), is the exception: under `(induct (merge xs ys))` the induction hypotheses are at its own calls only, and `ih` can't be cited (E022).
 
-**What `auto` does**, deterministically:
+**What `auto` does**, completely. Nothing outside this list runs:
 
-1. It rewrites with definitions, `:simp` properties, hints and hypotheses. A recursive def unfolds only when its `match` picks a single branch without testing a variable. So `(len (cons h t))` opens, but `(len t)` does not, and neither does `(sorted O (cons h (insert O x t)))`, whose pattern would have to test the unknown tail. A test of the def's own recursive result is no obstacle: `(encode (cons h t))` opens to `(push h (encode t))` though `push` matches on `(encode t)`. An `if` in the body is no obstacle: `(insert O x (cons h t))` opens, and step 3 splits on `(O.le x h)`.
-2. It applies built-in facts: Bool and `if` simplification, constructors injective and distinct, and arithmetic normalized. A rule that only permutes its arguments, such as commutativity, fires only when the result is smaller in a fixed term order. After 10,000 rewrites with properties, `auto` stops and reports `:looped` with the rules that cycled.
-3. It splits on each remaining `if` and `match`, and finishes each case with linear arithmetic over `Nat` and `Int`. The arithmetic uses every hypothesis, whatever the goal, so contradictory hypotheses such as `(= (+ 1 (len t)) 0)` close the case; an integer `(not (= a b))` is split into `(< a b)` and `(> a b)`. `Nat` subtraction becomes `(if (>= a b) (- a b) 0)` over `Int` first, so obligations like `:measure (- hi lo)` go through.
+1. **Unfold definitions** by Canon's rule. A recursive def unfolds only when its `match` picks a single branch without testing a variable. So `(len (cons h t))` opens, but `(len t)` does not, and neither does `(sorted O (cons h (insert O x t)))`, whose pattern would have to test the unknown tail. A test of the def's own recursive result is no obstacle: `(encode (cons h t))` opens to `(push h (encode t))` though `push` matches on `(encode t)`. An `if` in the body is no obstacle: `(insert O x (cons h t))` opens, and step 3 splits on `(O.le x h)`. Non-recursive defs always open.
+2. **Rewrite with the cited rules only**, left to right, each condition closed as Rules describes. Built-in facts apply too: Bool and `if` simplification, constructors injective and distinct, equalities among the hypotheses, and arithmetic normalized. A rule that only permutes its arguments, such as commutativity, fires only when the result is smaller in a fixed term order. When rewriting with properties does not end, `auto` stops and reports `:looped` with the rules that cycled.
+3. **Split** on each remaining `if` and `match`.
+4. **Decide** each case by propositional logic, equality and linear arithmetic over `Nat` and `Int`, using every hypothesis, whatever the goal. Contradictory hypotheses such as `(= (+ 1 (len t)) 0)` close the case, and an integer `(not (= a b))` is split into `(< a b)` and `(> a b)`. `Nat` subtraction becomes `(if (>= a b) (- a b) 0)` over `Int` first, so obligations like `:measure (- hi lo)` go through.
 
-It never invents a lemma, never generalizes, and treats `(* x y)` as an opaque term unless one side is a constant. When it gets stuck, the report says why (next section). Every run leaves a certificate that the kernel replays, so automation is never trusted.
+It never invents a lemma, never generalizes, never chains rules, and treats `(* x y)` as an opaque term unless one side is a constant. When it gets stuck, the report shows the case exactly as left after step 3 (next section). Every run leaves a certificate that the kernel replays, so automation is never trusted.
 
 **Why structured.** The agent chooses inductions, case splits and generalizations; `auto` stays simple, so its behaviour is easy to predict. A bare `(defproof name)` means "automation decides". Today that is `auto`. If automation later gains automatic induction or generalization, existing proofs keep working.
 
@@ -172,7 +180,7 @@ When `auto` cannot close a goal, it prints one case that fails, after simplifica
 - **`:blocked`** names each call that could not unfold, and why. When the goal is `false` (the hypotheses should contradict), these are the hypotheses' calls.
 - **`:near-misses`** lists rules whose left side matched a term but whose condition failed, with the condition that failed. This is the usual sign that a hypothesis or lemma is missing.
 - **`:counterexample`** is a search on the stuck goal with its hypotheses. Finding one means this route fails, though the property may still be true. Typically the induction hypothesis is too weak and a more general lemma is needed.
-- **`:suggest`** lists fixes the checker has tested but not proven, best first. They are case splits on blocking variables (not on a value already split), near-miss conditions to prove, and candidate lemmas. For a call blocked on a def that tests its argument with `if`, such as `(repeat (+ 1 n) x)`, a candidate is the equation for one step of it, `(= (repeat (+ 1 n) x) (cons x (repeat n x)))`. A candidate lemma comes from generalizing the stuck term, or the induction hypothesis's call, as `(implies (sorted O ys) (sorted O (insert O h ys)))` for `(sorted O (insert O h (isort O t)))`. When a near-miss condition differs from a hypothesis in one term, the candidate is the equation between the two, such as `(= (app xs nil) xs)`. A candidate is kept only if it survives 2,000 test cases and says something (a conclusion `(= t t)` does not), for example `(lemma (= (len (rev x)) (len x)) :tested 2000)`. Proving a suggestion is still your job.
+- **`:suggest`** lists fixes the checker has tested but not proven, best first. They are case splits on blocking variables (not on a value already split), a split on a Bool call in a near-miss condition that no hypothesis decides, such as `(cases (in x t))`, near-miss conditions to prove, and candidate lemmas. For a call blocked on a def that tests its argument with `if`, such as `(repeat (+ 1 n) x)`, a candidate is the equation for one step of it, `(= (repeat (+ 1 n) x) (cons x (repeat n x)))`. A candidate lemma comes from generalizing the stuck term, or the induction hypothesis's call, as `(implies (sorted O ys) (sorted O (insert O h ys)))` for `(sorted O (insert O h (isort O t)))`. When a near-miss condition differs from a hypothesis in one term, the candidate is the equation between the two, such as `(= (app xs nil) xs)`. A candidate is kept only if it survives 2,000 test cases and says something (a conclusion `(= t t)` does not), for example `(lemma (= (len (rev x)) (len x)) :tested 2000)`. Proving a suggestion is still your job.
 
 ### Queries
 
@@ -181,7 +189,7 @@ When `auto` cannot close a goal, it prints one case that fails, after simplifica
 | Query | Answer |
 | --- | --- |
 | `(eval term)` | The value. |
-| `(simp term)` | The normal form, plus the rules used. |
+| `(simp term)` | The normal form, plus the rules used (without hints: definitions and built-in facts only). |
 | `(test prop-or-term)` | Pass, or a shrunk counterexample. |
 | `(plan prop)` | The induction `(induct)` would choose, and each case: its pattern (with `:where` for nested matches), the induction hypotheses at the def's actual recursive calls, and the goal. |
 | `(rules f)` | Every definition and property that rewrites calls of `f`. |
