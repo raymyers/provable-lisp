@@ -1,5 +1,5 @@
 //! The `canon` command:
-//!   canon run FILE | check FILE [--verdict] [-o CERT] | ask FILE 'QUERY' | audit SPEC | explain CODE | guide TOPIC
+//!   canon run FILE | check FILE [--verdict] [-o CERT] [--only NAME,...] | ask FILE 'QUERY' | audit SPEC | explain CODE | guide TOPIC
 
 use canon::ask::{ask, Answer};
 use canon::elab::{FileId, FsSource, Program};
@@ -19,9 +19,9 @@ fn load(file: &str) -> canon::syntax::Result<(Program, FileId)> {
 }
 
 fn check(args: &[String]) -> u8 {
-  let file = args.iter().enumerate().find(|(i, a)| !a.starts_with('-') && (*i == 0 || args[i - 1] != "-o")).map(|(_, a)| a.clone());
+  let file = args.iter().enumerate().find(|(i, a)| !a.starts_with('-') && (*i == 0 || (args[i - 1] != "-o" && args[i - 1] != "--only"))).map(|(_, a)| a.clone());
   let Some(file) = file else {
-    eprintln!("usage: canon check FILE [--verdict] [-o CERT]");
+    eprintln!("usage: canon check FILE [--verdict] [-o CERT] [--only NAME,...]");
     return 2;
   };
   let (prog, id) = match load(&file) {
@@ -35,6 +35,7 @@ fn check(args: &[String]) -> u8 {
   let opts = canon::gate::GateOptions {
     verdict: args.iter().any(|a| a == "--verdict"),
     cert: args.iter().position(|a| a == "-o").and_then(|i| args.get(i + 1)).cloned(),
+    only: args.iter().position(|a| a == "--only").and_then(|i| args.get(i + 1)).map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()),
   };
   let r = canon::gate::gate_with(&prog, id, &opts, &mut |x| print(x));
   if r.proven { 0 } else { 1 }

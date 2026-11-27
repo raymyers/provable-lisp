@@ -190,6 +190,12 @@ pub struct Prover<'a, 'p> {
   pub insts: Vec<(u32, Vec<E>, Vec<P>, Vec<E>)>,
   /// The cited rules that rewrote most recently (the last 64), for `:looped`.
   pub recent_rules: Vec<String>,
+  /// The last rewrites by cited rules (rule, from, to), for a loop's report.
+  pub recent_rewrites: Vec<(String, E, E)>,
+  /// Per proof: the defs opened, by term, and the case splits made (for a
+  /// report of where the steps went).
+  pub open_counts: HashMap<u32, usize>,
+  pub split_count: usize,
   /// Near-misses: a cited rule that matched a term and whose condition was
   /// not relieved (context id, rule, the term, the condition, how many
   /// conditions were relieved before it). Per rule and term, the attempt
@@ -605,7 +611,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         None => panic!("internal: built-in rule {n} is not of a table rule's shape"),
       }
     }
-    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: vec![], type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, held: Default::default(), nonrec_tried: Default::default(), nonrec_typed: Default::default(), type_held: Default::default(), reopen: false };
+    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: vec![], type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, held: Default::default(), nonrec_tried: Default::default(), nonrec_typed: Default::default(), type_held: Default::default(), reopen: false };
     p.refresh_defs();
     // (division and remainder, when the program uses them: admitted by the prover, as their measure needs proofs)
     let prog = p.lg.prog;
@@ -2431,6 +2437,9 @@ impl<'a, 'p> Prover<'a, 'p> {
       let target = pf::im(env, cx, c.g, eqe)?;
       let r = pf::refl(env, cx, c.g, u)?;
       let p = env.conv(cx, target, r);
+      if name.starts_with("c_") {
+        *self.open_counts.entry(t).or_insert(0) += 1;
+      }
       return Ok(Some((u, p)));
     }
     Ok(None)
@@ -2452,6 +2461,10 @@ impl<'a, 'p> Prover<'a, 'p> {
         self.recent_rules.push(r.name.clone());
         let env = &self.lg.env;
         let to = cx.inst(env, &rhs, &sub, &[])?;
+        if self.recent_rewrites.len() >= 64 {
+          self.recent_rewrites.remove(0);
+        }
+        self.recent_rewrites.push((r.name.clone(), e, to));
         let q = env.use_thm(cx, "holds_EQUAL", &[p], &[], None)?;
         return Ok(Some((to, q)));
       }
@@ -3024,6 +3037,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     }
     let q = pf::a1i(&self.lg.env, cx, q, c.g)?;
     self.last_open = Some(t);
+    *self.open_counts.entry(t).or_insert(0) += 1;
     Ok(Some((body, q)))
   }
 
@@ -3766,6 +3780,7 @@ impl Prover<'_, '_> {
 
   /// `G -> holds goal` by cases on `holds t`.
   fn prove_split_on(&mut self, cx: &mut Ctx, c: &Context, goal: E, t: E) -> KResult<Result<P, E>> {
+    self.split_count += 1;
     if std::env::var("CANON_DEBUG_SPLIT").is_ok() {
       eprintln!("[split] d{} f{} {} | goal size {}", self.depth, c.facts.len(), self.lg.env.show(cx, t).chars().take(120).collect::<String>(), self.lg.env.show(cx, goal).len());
     }

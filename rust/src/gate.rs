@@ -39,6 +39,9 @@ pub fn impl_obligation(prog: &Program, impl_: &str, prop: &str) -> (Vec<Param>, 
 pub struct GateOptions {
   pub verdict: bool,
   pub cert: Option<String>,
+  /// Check only these items (and what they cite, proven on demand): a quick
+  /// run while working on a proof. It ends ITEMS-PROVEN or ITEMS-OPEN.
+  pub only: Option<Vec<String>>,
 }
 
 pub fn gate(prog: &Program, file: usize, print: &mut dyn FnMut(&Sexp)) -> GateResult { gate_with(prog, file, &GateOptions::default(), print) }
@@ -52,7 +55,16 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
     Err(e) => panic!("the base theory: {}", e.0),
   };
   let mut sess = Session::new(&mut lg);
-  for it in prog.items.iter().filter(|it| files.contains(&it.file)) {
+  let wanted = |n: &Sym| opts.only.as_ref().is_none_or(|o| o.iter().any(|x| x.as_str() == &**n));
+  if let Some(o) = &opts.only {
+    for n in o {
+      if !prog.items.iter().any(|it| files.contains(&it.file) && &*it.name == n.as_str()) {
+        let e = CanonError::new(n.as_str(), "E002", format!("--only {n}: no property, measure obligation or impl obligation of that name"));
+        print(&e.to_sexp());
+      }
+    }
+  }
+  for it in prog.items.iter().filter(|it| files.contains(&it.file) && wanted(&it.name)) {
     let l = match &it.kind {
       ItemKind::Prop => {
         let p = &prog.props[&it.name];
@@ -119,7 +131,7 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
   let names: std::collections::HashSet<&Sym> = prog.items.iter().map(|it| &it.name).collect();
   for n in &prog.proof_order {
     let pf = &prog.proofs[n];
-    if !files.contains(&pf.file) || names.contains(n) {
+    if !files.contains(&pf.file) || names.contains(n) || opts.only.is_some() {
       continue;
     }
     let e = CanonError::new(&**n, "E023", format!("{n} is not a property, a measure obligation or an impl obligation"));
@@ -129,6 +141,11 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
   let proven = lines.iter().all(|l| l.as_list().unwrap()[0].is_sym("proven"));
   let mut g = vec![Sexp::sym("gate"), Sexp::sym(&prog.file(file).name)];
   g.extend(lines);
+  if opts.only.is_some() {
+    g.push(Sexp::sym(if proven && g.len() > 2 { "ITEMS-PROVEN" } else { "ITEMS-OPEN" }));
+    print(&Sexp::list(g));
+    return GateResult { proven: false };
+  }
   g.push(Sexp::sym(if proven { "SPEC-PROVEN" } else { "SPEC-OPEN" }));
   print(&Sexp::list(g));
   drop(sess);

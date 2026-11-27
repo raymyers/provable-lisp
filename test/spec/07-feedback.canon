@@ -447,3 +447,17 @@
 (defun fix1 ((t Tree)) Tree (match t (tip tip) ((bin h l k v r) (bin 1 l k v r))))
 (defprop q ((t Tree)) (= (deep (fix1 t)) (deep2 t)))
 (defproof q (cases t))
+
+;;;; case looped-shows-rewrites
+;; feature: stuck reports
+;; Rules that rewrite in a cycle are named, with what each last rewrote.
+;; $ canon check main.canon
+;; expect: (gf (g xs) :to (f xs))
+(defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (f t)))))
+(defun g ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (g t)))))
+(defprop fg ((xs (List Nat))) (= (f xs) (g xs)))
+(defproof fg (induct))
+(defprop gf ((xs (List Nat))) (= (g xs) (f xs)))
+(defproof gf (induct))
+(defprop q ((xs (List Nat)) (ys (List Nat))) (= (+ (f xs) (g ys)) (+ (g ys) (f xs) 0)))
+(defproof q (use fg gf))

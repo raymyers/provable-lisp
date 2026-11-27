@@ -17,6 +17,7 @@ Everything the tool prints is an s-expression in the same language you write: go
 | --- | --- |
 | `canon run FILE` | Runs `main`. |
 | `canon check PROOF.canon` | The gate: ends with SPEC-PROVEN or SPEC-OPEN. |
+| `canon check PROOF.canon --only a,b` | Checks only those items, and what they cite: a quick run while working on a proof. Ends ITEMS-PROVEN or ITEMS-OPEN. |
 | `canon ask FILE 'QUERY'` | Asks the checker a question (see Feedback). |
 | `canon audit SPEC.canon` | Checks how strong the spec is (see Checking the Spec). |
 | `canon explain CODE` | A short page with an example for any error code. |
@@ -179,6 +180,7 @@ When `auto` cannot close a goal, it prints one case that fails, after simplifica
 - **`:where`** gives each value the case has taken apart as a pattern, with names for its fields, nested for records in a list: `((rs (cons (run count item) tail)))`. The hypotheses and goal use those names, so any term in them is valid Canon in that case. The names are the fields' own names unless the followed def's pattern names them. The constructor tests this implies, and `Nat` facts such as `(>= x 0)`, are left out.
 - **`:blocked`** names each call that could not unfold, and why. When the goal is `false` (the hypotheses should contradict), these are the hypotheses' calls.
 - **`:near-misses`** lists rules whose left side matched a term but whose condition failed, with the condition that failed. This is the usual sign that a hypothesis or lemma is missing.
+- **When a proof runs out of steps**, the report says where they went instead: `:opened` names the defs opened most, with counts, and `:splits` the case splits made. A def opened hundreds of times, such as `(ht 348)`, usually wants a lemma about it at the shape the goal builds (the height of a rotated node). Rules that rewrite in a cycle are reported as `:looped` with `:rewrites`, what each last rewrote and to what.
 - **`:counterexample`** is a search on the stuck goal with its hypotheses. Finding one means this route fails, though the property may still be true. Typically the induction hypothesis is too weak and a more general lemma is needed.
 - **`:suggest`** lists fixes the checker has tested but not proven, best first. They are case splits on blocking variables (not on a value already split), a split on a Bool call in a near-miss condition that no hypothesis decides, such as `(cases (in x t))`, near-miss conditions to prove, and candidate lemmas. For a call blocked on a def that tests its argument with `if`, such as `(repeat (+ 1 n) x)`, a candidate is the equation for one step of it, `(= (repeat (+ 1 n) x) (cons x (repeat n x)))`. A candidate lemma comes from generalizing the stuck term, or the induction hypothesis's call, as `(implies (sorted O ys) (sorted O (insert O h ys)))` for `(sorted O (insert O h (isort O t)))`. When a near-miss condition differs from a hypothesis in one term, the candidate is the equation between the two, such as `(= (app xs nil) xs)`. A candidate is kept only if it survives 2,000 test cases and says something (a conclusion `(= t t)` does not), for example `(lemma (= (len (rev x)) (len x)) :tested 2000)`. Proving a suggestion is still your job.
 
@@ -334,6 +336,13 @@ Nothing mentions a concrete ordering, so `(isort NatOrder xs)` gets both propert
 4. When a proof is stuck, read the report: `:suggest` first, then `:near-misses`, then `:blocked`. Test any lemma with `(test ...)` before proving it.
 5. Orient lemmas toward simpler terms, with the complicated side on the left. Prefer several small lemmas that `(induct)` proves outright to one long proof.
 6. Finish when the gate prints SPEC-PROVEN, then run `--verdict`.
+
+**Larger programs.** A program of a few hundred lines needs lemmas in layers, as in any prover:
+- Write helpers (node builders, rotations, rebalancing) as ordinary non-recursive defs. `auto` keeps one closed until a goal needs its value, so it costs nothing where it doesn't matter. Don't restructure code to suit the prover.
+- Prove each fact about a helper once, at the helper, such as `(= (to-list (bal l k v r)) (append (to-list l) (cons (entry k v) (to-list r))))`, then cite it where the recursive operations call the helper.
+- Prove an invariant through a simpler view of the data where one exists: a search tree is one whose `to-list` is sorted, so facts about lists carry over.
+- An inequality lemma, such as a height bound, is an arithmetic fact wherever it is cited, its conditions closed by `auto`.
+- Work on one lemma at a time with `--only`, and run the whole gate at the end.
 
 More in subguides, via `canon guide TOPIC` (the files in `guides/`). Only `base` describes the tool as it is. The others are **planned** features: their pages are designs, and the forms they describe are errors today.
 

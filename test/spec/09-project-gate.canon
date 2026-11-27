@@ -185,3 +185,16 @@
 (defprop q ((xs (List Nat)) (x Nat))
   (implies (= xs (list x)) (= (small (small xs)) (small xs))))
 (defproof q (use small-idem) (have (= (small (small xs)) (small xs))))
+
+;;;; case check-only
+;; feature: gate
+;; `--only` checks the named items, and what they cite, and nothing else; it
+;; ends ITEMS-PROVEN or ITEMS-OPEN, never the gate's verdict.
+;; $ canon check main.canon --only b
+;; expect: (gate main.canon (proven b :uses (a)) ITEMS-PROVEN)
+(defun ln ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defprop a ((xs (List Nat)) (ys (List Nat))) (= (ln (append xs ys)) (+ (ln xs) (ln ys))))
+(defproof a (induct))
+(defprop b ((xs (List Nat))) (= (ln (append xs xs)) (+ (ln xs) (ln xs))))
+(defproof b (use a))
+(defprop c ((xs (List Nat))) (= (ln xs) (ln xs)))

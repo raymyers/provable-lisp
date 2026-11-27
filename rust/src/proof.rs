@@ -533,6 +533,9 @@ impl<'a, 'p> Session<'a, 'p> {
       self.pr.budget = 200_000;
       self.pr.stuck_at = None;
       self.pr.recent_rules.clear();
+      self.pr.recent_rewrites.clear();
+      self.pr.open_counts.clear();
+      self.pr.split_count = 0;
       self.pr.near.clear();
       let attempt = (|| -> R<Result<P, E>> {
         Ok(match &h.induct {
@@ -559,6 +562,11 @@ impl<'a, 'p> Session<'a, 'p> {
         }
         Ok(Err(s)) => r = Err(s),
         Err(_) if lazy => {}
+        Err(Fail::Kernel(e)) if e.0.contains("too many steps") || e.0.contains("recursed too deeply") => {
+          let rep = self.steps_report(cx, plan, &e.0);
+          self.reports.push(rep);
+          return Err(Fail::Open("E021"));
+        }
         Err(e) => return Err(e),
       }
     }
@@ -582,6 +590,61 @@ impl<'a, 'p> Session<'a, 'p> {
         Err(Fail::Open("E021"))
       }
     }
+  }
+
+  /// The report of a proof that ran out of steps or depth: the rules that
+  /// rewrote in a cycle, with what each last rewrote; otherwise the defs that
+  /// opened most and the case splits made, where the steps went.
+  fn steps_report(&mut self, cx: &Ctx, plan: &Plan, msg: &str) -> Sexp {
+    use crate::report::{self as rp, Names};
+    let prog0: &Program = self.pr.lg.prog;
+    let env = &self.pr.lg.env;
+    let mut names = Names::new(prog0, &self.pr.lg);
+    for (n, v, t) in &plan.vars {
+      if let Some(s) = rp::tree(env, cx, *v, &HashMap::new()).as_sym() {
+        names.var(s, n.clone(), t.clone());
+      }
+    }
+    names.template_params(&plan.tparams);
+    let none = HashMap::new();
+    let show = |e: E| names.decode(&rp::tree(env, cx, e, &HashMap::new()), &none);
+    let mut r = vec![Sexp::sym("stuck"), Sexp::Sym(plan.prop.name.clone()), Sexp::sym(":code"), Sexp::sym("E021")];
+    let recent = &self.pr.recent_rules;
+    let mut looped: Vec<String> = vec![];
+    for n in recent {
+      if !looped.contains(n) && recent.iter().filter(|m| *m == n).count() > 2 {
+        looped.push(n.clone());
+      }
+    }
+    if !looped.is_empty() {
+      r.extend([Sexp::sym(":looped"), Sexp::list(looped.iter().map(|n| Sexp::sym(n)).collect())]);
+      // what each rule of the cycle last rewrote, and to what
+      let mut rw = vec![];
+      for n in &looped {
+        if let Some((_, from, to)) = self.pr.recent_rewrites.iter().rev().find(|(m, _, _)| m == n) {
+          rw.push(Sexp::list(vec![Sexp::sym(n), show(*from), Sexp::sym(":to"), show(*to)]));
+        }
+      }
+      if !rw.is_empty() {
+        r.extend([Sexp::sym(":rewrites"), Sexp::list(rw)]);
+      }
+    } else {
+      r.extend([Sexp::sym(":message"), Sexp::str(msg)]);
+      let mut opened: Vec<(u32, usize)> = self.pr.open_counts.iter().map(|(&t, &n)| (t, n)).collect();
+      opened.sort_by(|a, b| b.1.cmp(&a.1));
+      let canon_name = |t: u32| -> Sexp {
+        match self.pr.lg.defs.iter().find(|(_, d)| d.term == t) {
+          Some((n, _)) => Sexp::Sym(n.clone()),
+          None => Sexp::sym(&env.terms[t as usize].name.to_lowercase()),
+        }
+      };
+      let top: Vec<Sexp> = opened.iter().filter(|(t, _)| !env.terms[*t as usize].name.starts_with("p_")).take(4).map(|&(t, n)| Sexp::list(vec![canon_name(t), Sexp::num(n as u64)])).collect();
+      if !top.is_empty() {
+        r.extend([Sexp::sym(":opened"), Sexp::list(top)]);
+      }
+      r.extend([Sexp::sym(":splits"), Sexp::num(self.pr.split_count as u64)]);
+    }
+    Sexp::list(r)
   }
 
   /// The stuck report of a goal the closing step could not prove: in Canon
