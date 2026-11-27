@@ -36,6 +36,16 @@ The spec suite passes 161 of 161 against the Rust binary (56 before the prover),
 - **Reports by type.** The decoder carries the datatype a value has: NIL is that type's constant constructor (`tip`, not `false`), and a cons is its constructor, fields not spelled out taken from the value its tail comes from: `(CONS 1 (CDR l))` is `(bin 1 l2 k2 v2 r2)`.
 - **Inequality rules' conditions.** A cited inequality whose condition is no fact had silently dropped out of the arithmetic; the condition is now recorded and, as for type conditions, proved by the closing step (rules off), and the arithmetic retried with it.
 
+**Program-sized goals** (`bench/store/`, from the store trial's 72 minutes): facts about a rebalancing `bal` built from non-recursive helpers, which ACL2 proves in seconds, had run out of steps even at 100 times the budget.
+- **Lazy helpers.** A proof runs first with the non-recursive defs that have type lemmas held (`type_held`, `set_lazy`): such a call opens only where something needs its value, as the argument a recursive call matches on, or under `CAR`/`CDR`/`CONSP` (`open_held_arg`), or on closed arguments; a type predicate of it is answered by its type lemma. If that run fails, the proof runs again opening every def as met, and the report is that run's.
+- **IF lifting.** A recursive call blocked by an `IF` argument, and `CAR`/`CDR`/`CONSP` of an `IF`, become the `IF` of the calls (`lift_if`), so each branch opens and drops what it does not use (the heights, for `cnt`).
+- **Memo.** `simp` is memoized by context, fact count, term and mode (`simp_memo`); rule conditions that failed in a context are not retried there, and proved ones are reused (`relieve_failed`, `relieve_ok`).
+- **Helper type lemmas** see a `CONSP` fact reopen the type facts about its term (`reopen_types`, only there: elsewhere the facts grow too fast), keep typed helpers closed even while relieving conditions, and are proved by `prove_case` (hypotheses assumed). A goal that is a fact as it stands is proved before it is simplified.
+- **An `if` inside an arithmetic hypothesis** is split on (`fact_disjunction`).
+- **Large proofs.** A theorem whose proof would overflow mm0-c's heap (2^16 entries) has its large subproofs proved first as local lemmas over the same variables (`split_proof`), so the kernel accepts it.
+
+`bench/store/goals.canon` proves its five goals with the kernel in about 1.4 seconds; ACL2 proves the three it states (`acl2.lisp`) in about 12.
+
 ## Milestone 4: proofs (design B)
 
 The logic is `acl2.mm0`: untyped ACL2 objects. Canon uses only part of it: integers, conses, symbols as constructor tags, and Bool as `T`/`NIL`. Port only that part. The JS references are `src/canon/prover.js` (the encoding), `src/prover.js` (`defn`, the simplifier, `induct`) and `src/logic/acl2.js` and `src/logic/linear.js` (arithmetic).

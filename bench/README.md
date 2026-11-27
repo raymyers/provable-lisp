@@ -41,3 +41,12 @@ So all 86 prove: 73 with no thought, 13 with an agent's lemmas in at most 5 chec
 - [ ] Reports print Int and Nat subtraction the same way (A).
 - [ ] `:looped (len-rev drop-all)` with no detail of the cycle (A).
 - [ ] No way to annotate a literal's type, as `nil` in a property (B).
+
+## Store goals (`store/`)
+
+Goals from the program-sized trial (`docs/trials/2026-11-27-store/`) that need no lemma of their own: the node count and in-order list after AVL rebalancing (the latter citing `append` associativity), an `if` inside a hypothesis, and record eta. `goals.canon` states them in Canon and `acl2.lisp` the tree and `if` goals in ACL2.
+
+| | Canon | ACL2 8.6 |
+| --- | --- | --- |
+| Before (commit 4ce5b68d) | `cnt-bal` and `tl-bal` out of steps (also at 100 times the budget), `if-hyp` stuck | all proven |
+| Now | all five proven with the kernel, about 1.4 s | its three proven, about 12 s |

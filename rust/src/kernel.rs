@@ -75,6 +75,9 @@ pub struct Thm {
   pub var_names: Vec<String>,
 }
 
+/// The heap mm0-c checks a theorem in (its HEAP_SIZE, 2^16), less a margin.
+const HEAP_LIMIT: usize = 60_000;
+
 /// A new statement, for output.
 struct Stmt {
   cmd: u8,
@@ -426,7 +429,10 @@ impl Env {
   /// The proof stream body of a theorem (hypotheses, proof, end) or of a
   /// definition's value. Every distinct expression is built once and saved
   /// on the heap.
-  fn emit(&self, cx: &mut Ctx, root: Emit) -> KResult<Vec<u8>> {
+  fn emit(&self, cx: &mut Ctx, root: Emit) -> KResult<Vec<u8>> { Ok(self.emit_n(cx, root)?.0) }
+
+  /// The proof stream, and the number of heap entries it uses.
+  fn emit_n(&self, cx: &mut Ctx, root: Emit) -> KResult<(Vec<u8>, u32)> {
     let mut em = Emitter { w: vec![], heap_e: HashMap::new(), heap_p: HashMap::new(), next: 0 };
     for i in 0..cx.vars.len() {
       let v = cx.var(i);
@@ -448,7 +454,7 @@ impl Env {
       }
     }
     em.w.push(0);
-    Ok(em.w)
+    Ok((em.w, em.next))
   }
 
   // -------------------------------------------------------------------------
@@ -552,7 +558,16 @@ impl Env {
     hyps_t.reverse();
     u.push(0);
     let args = Env::args_of(cx);
-    let body = self.emit(cx, Emit::Thm(pf))?;
+    let (mut body, mut n) = self.emit_n(cx, Emit::Thm(pf))?;
+    // (mm0-c checks a theorem in a heap of HEAP_LIMIT entries: a larger proof
+    // has its large parts proved first, as local lemmas over the same variables)
+    let mut chunk = HEAP_LIMIT / 3;
+    let mut parts = 0;
+    while n as usize > HEAP_LIMIT && chunk > 500 {
+      let pf2 = self.split_proof(name, cx, pf, chunk, &mut parts)?;
+      (body, n) = self.emit_n(cx, Emit::Thm(pf2))?;
+      chunk /= 2;
+    }
     let mm0 = (!local).then(|| {
       let hyps: String = cx.hyps.iter().enumerate().map(|(i, &h)| format!(" (h{}: $ {} $)", i + 1, self.show_mm0(cx, h, true, &[]))).collect();
       format!("theorem {name}{}{hyps}:\n  $ {} $;", self.binders(cx, &[]), self.show_mm0(cx, concl, true, &[]))
@@ -567,6 +582,88 @@ impl Env {
     self.thm_ids.insert(name.into(), id);
     self.new.push(Stmt { cmd: if local { cmd::STMT_LOCAL_THM } else { cmd::STMT_THM }, entry: (true, id), table_data, body, mm0 });
     Ok(id)
+  }
+
+  /// `pf` with each subproof larger than `chunk` (by an estimate that counts
+  /// shared parts again) whose statement mentions no dummy variable replaced
+  /// by a local lemma proving it, over the theorem's variables and hypotheses.
+  fn split_proof(&mut self, name: &str, cx: &mut Ctx, pf: P, chunk: usize, parts: &mut usize) -> KResult<P> {
+    fn esize(cx: &Ctx, e: E, memo: &mut HashMap<E, usize>) -> usize {
+      if let Some(&n) = memo.get(&e) {
+        return n;
+      }
+      let n = match cx.node(e) {
+        Node::App(_, xs) => xs.iter().fold(1usize, |a, &x| a.saturating_add(esize(cx, x, memo))).min(1 << 40),
+        _ => 1,
+      };
+      memo.insert(e, n);
+      n
+    }
+    fn psize(cx: &Ctx, p: P, memo: &mut HashMap<P, usize>, em: &mut HashMap<E, usize>) -> usize {
+      if let Some(&n) = memo.get(&p) {
+        return n;
+      }
+      let n = match cx.pnode(p).clone() {
+        PNode::Thm { hyps, subst, concl, .. } => {
+          let mut n = 1usize.saturating_add(esize(cx, concl, em));
+          for &s in subst.iter() {
+            n = n.saturating_add(esize(cx, s, em));
+          }
+          for &q in hyps.iter() {
+            n = n.saturating_add(psize(cx, q, memo, em));
+          }
+          n.min(1 << 40)
+        }
+        PNode::Conv { concl, p: q } => 1usize.saturating_add(esize(cx, concl, em)).saturating_add(psize(cx, q, memo, em)).min(1 << 40),
+        PNode::Hyp(_) => 1,
+      };
+      memo.insert(p, n);
+      n
+    }
+    let mut memo = HashMap::new();
+    let mut em = HashMap::new();
+    let mut done: HashMap<P, P> = HashMap::new();
+    #[allow(clippy::too_many_arguments)]
+    fn shrink(env: &mut Env, name: &str, cx: &mut Ctx, p: P, chunk: usize, parts: &mut usize, memo: &mut HashMap<P, usize>, em: &mut HashMap<E, usize>, done: &mut HashMap<P, P>, top: bool) -> KResult<P> {
+      if let Some(&q) = done.get(&p) {
+        return Ok(q);
+      }
+      if psize(cx, p, memo, em) <= chunk {
+        return Ok(p);
+      }
+      let concl = cx.concl(p);
+      let extractable = !top && !matches!(cx.pnode(p), PNode::Hyp(_)) && cx.to_tmpl(concl).1.is_empty();
+      let r = if extractable {
+        *parts += 1;
+        let lname = format!("{name}_part{parts}");
+        let id = env.add_thm(&lname, cx, p, true)?;
+        let subst: Vec<E> = (0..cx.vars.len()).map(|i| cx.var(i)).collect();
+        let hyps: Vec<P> = (0..cx.hyps.len()).map(|i| cx.hyp_proof(i)).collect();
+        cx.add_proof(PNode::Thm { thm: id, subst: subst.into(), hyps: hyps.into(), concl })
+      } else {
+        match cx.pnode(p).clone() {
+          PNode::Thm { thm, subst, hyps, concl } => {
+            let mut hs = vec![];
+            for &q in hyps.iter() {
+              hs.push(shrink(env, name, cx, q, chunk, parts, memo, em, done, false)?);
+            }
+            if hs.iter().zip(hyps.iter()).all(|(a, b)| a == b) {
+              p
+            } else {
+              cx.add_proof(PNode::Thm { thm, subst, hyps: hs.into(), concl })
+            }
+          }
+          PNode::Conv { concl, p: q } => {
+            let q2 = shrink(env, name, cx, q, chunk, parts, memo, em, done, false)?;
+            if q2 == q { p } else { cx.add_proof(PNode::Conv { concl, p: q2 }) }
+          }
+          PNode::Hyp(_) => p,
+        }
+      };
+      done.insert(p, r);
+      Ok(r)
+    }
+    shrink(self, name, cx, pf, chunk, parts, &mut memo, &mut em, &mut done, true)
   }
 
   fn show_mm0(&self, cx: &Ctx, e: E, top: bool, dummies: &[(u32, u8)]) -> String {
