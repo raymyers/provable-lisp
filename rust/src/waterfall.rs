@@ -18,6 +18,7 @@
 //! fails, the driver inducts on the original goal (abandon and induct).
 
 use crate::hints::ThmSpec;
+use crate::induct::Cand;
 use crate::kernel::{Ctx, Env, KResult, Node, VarInfo, E, P};
 use crate::proof::{used_thms, At, Fail, Plan, Session, R};
 use crate::proofs::{self as pf, Context};
@@ -139,14 +140,18 @@ impl<'a, 'p> Session<'a, 'p> {
     // Process::Induct on the original goal, hook (Process::Push) on
     let cands = self.pr.induction_candidates(cx, goal, plan.hyps.len())?;
     let try_all = std::env::var("CANON_WF_TRYALL").is_ok();
+    if dbg {
+      let shown: Vec<String> = cands.iter().map(|c| c.show(self.pr.lg, cx)).collect();
+      eprintln!("[wf] {name} cands: {}", shown.join("; "));
+    }
     let mut ind = None;
-    for (i, (f, args)) in cands.iter().enumerate() {
+    for (i, cand) in cands.iter().enumerate() {
       if i > 0 && !try_all {
         break;
       }
-      ind = Some((*f, args.clone()));
+      ind = Some((cand.f, cand.args.clone()));
       self.pr.wf.on = std::env::var("CANON_WF_NOPOOL").is_err();
-      let r = self.wf_attempt(cx, goal, Some((*f, args)));
+      let r = self.wf_attempt(cx, goal, Some(cand));
       self.pr.wf.on = false;
       if dbg {
         for l in self.pr.wf.log.drain(..) {
@@ -157,7 +162,7 @@ impl<'a, 'p> Session<'a, 'p> {
       match r {
         Ok(Ok(p)) => {
           if dbg {
-            eprintln!("[wf] {name} induct cand {} of {}: {}", i, cands.len(), self.pr.lg.env.terms[*f as usize].name);
+            eprintln!("[wf] {name} induct cand {} of {}: {}", i, cands.len(), self.pr.lg.env.terms[cand.f as usize].name);
           }
           used_thms(cx, p, &mut plan.used);
           return Ok(p);
@@ -189,7 +194,7 @@ impl<'a, 'p> Session<'a, 'p> {
 
   /// One attempt: simplify (`ind` None) or induct by `ind`; first with the
   /// helpers that have type lemmas kept closed, then opening every def.
-  fn wf_attempt(&mut self, cx: &mut Ctx, goal: E, ind: Option<(u32, &Vec<E>)>) -> R<Result<P, E>> {
+  fn wf_attempt(&mut self, cx: &mut Ctx, goal: E, ind: Option<&Cand>) -> R<Result<P, E>> {
     let mut r = Err(goal);
     for lazy in [true, false] {
       if lazy && !self.pr.has_lazy() {
@@ -206,7 +211,7 @@ impl<'a, 'p> Session<'a, 'p> {
       self.pr.wf.dead = false;
       let attempt = (|| -> R<Result<P, E>> {
         Ok(match ind {
-          Some((f, args)) => self.pr.induct_def(cx, goal, f, args)?,
+          Some(c) => self.pr.induct_cand(cx, goal, c)?,
           None => {
             let tru = cx.app_n(&self.pr.lg.env, "tru", &[])?;
             let c0 = Context::of(&self.pr.lg.env, cx, tru)?;
@@ -363,8 +368,8 @@ impl<'a, 'p> Prover<'a, 'p> {
       }
       // Process::Induct on the pushed clause, hook on
       let cands = self.induction_candidates(&mut cx2, goal2, 0)?;
-      let Some((f, args)) = cands.first().cloned() else { return Ok(None) };
-      Ok(self.induct_def(&mut cx2, goal2, f, &args)?.ok())
+      let Some(c) = cands.first() else { return Ok(None) };
+      Ok(self.induct_cand(&mut cx2, goal2, c)?.ok())
     })();
     self.wf.depth -= 1;
     self.unisolate(saved);

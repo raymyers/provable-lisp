@@ -151,7 +151,7 @@ pub struct Prover<'a, 'p> {
   /// Built-in rules by the head of their left side: (theorem, lhs, rhs).
   shell: HashMap<u32, Vec<Shell>>,
   /// Recursive defs (by term) to their `_def` theorems.
-  rec_defs: HashMap<u32, u32>,
+  pub(crate) rec_defs: HashMap<u32, u32>,
   /// Steps left: every rewrite costs one, and a proof that runs out stops.
   pub budget: usize,
   depth: usize,
@@ -4108,94 +4108,6 @@ impl Prover<'_, '_> {
       }
       None => ihp,
     }))
-  }
-
-  /// The induction candidates of a goal `(IMPLIES h .. c)`: the calls of
-  /// recursive defs whose measured argument is a variable (by a lexicographic
-  /// order: all distinct variables), the conclusion's first, then the
-  /// hypotheses' from `nty` on, then the first `nty` (the type hypotheses).
-  /// Best first, by ACL2's score: the fraction of the call's value arguments
-  /// that the recursion changes and that are variables; then how many; then position.
-  pub fn induction_candidates(&mut self, cx: &mut Ctx, goal: E, nty: usize) -> KResult<Vec<(u32, Vec<E>)>> {
-    let imp = self.lg.env.term_id("IMPLIES");
-    let mut hyps = vec![];
-    let mut g = goal;
-    while let Node::App(t, xs) = cx.node(g).clone() {
-      if t != imp {
-        break;
-      }
-      hyps.push(xs[0]);
-      g = xs[1];
-    }
-    let mut out: Vec<(u32, Vec<E>)> = vec![];
-    fn go(lg: &Logic, cx: &Ctx, e: E, out: &mut Vec<(u32, Vec<E>)>) {
-      if let Node::App(f, xs) = cx.node(e) {
-        let ok = if let Some(&k) = lg.measured.get(f) {
-          matches!(cx.node(xs[k]), Node::Var(_))
-        } else if lg.lex.contains_key(f) || lg.explicit.contains_key(f) {
-          let nf = lg.nfun.get(f).copied().unwrap_or(0);
-          xs[nf..].iter().enumerate().all(|(i, a)| matches!(cx.node(*a), Node::Var(_)) && !xs[nf..nf + i].contains(a))
-        } else {
-          false
-        };
-        if ok && !out.iter().any(|(g, a)| g == f && a[..] == xs[..]) {
-          out.push((*f, xs.to_vec()));
-        }
-        for &a in xs.iter() {
-          go(lg, cx, a, out);
-        }
-      }
-    }
-    let nty = nty.min(hyps.len());
-    go(self.lg, cx, g, &mut out);
-    for &h in hyps[nty..].iter() {
-      go(self.lg, cx, h, &mut out);
-    }
-    for &h in hyps[..nty].iter() {
-      go(self.lg, cx, h, &mut out);
-    }
-    if std::env::var("CANON_WF_NOSCORE").is_ok() {
-      return Ok(out);
-    }
-    let mut scored = vec![];
-    for (i, (f, args)) in out.into_iter().enumerate() {
-      let ch = self.changing(f)?;
-      let nf = self.lg.nfun.get(&f).copied().unwrap_or(0);
-      let nv = args.len().saturating_sub(nf).max(1);
-      let k = (nf..args.len()).filter(|&j| ch.get(j).copied().unwrap_or(false) && matches!(cx.node(args[j]), Node::Var(_))).count();
-      scored.push((k * 1000 / nv, k, i, f, args));
-    }
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
-    Ok(scored.into_iter().map(|(_, _, _, f, a)| (f, a)).collect())
-  }
-
-  /// For recursive def `f`: per argument position, whether some recursive
-  /// call changes it (its controllers and accumulators).
-  pub fn changing(&mut self, f: u32) -> KResult<Vec<bool>> {
-    self.refresh_defs();
-    let Some(&def_thm) = self.rec_defs.get(&f) else { return Ok(vec![]) };
-    let env = &self.lg.env;
-    let thm = &env.thms[def_thm as usize];
-    let n = thm.var_names.len();
-    let vars: Vec<VarInfo> = thm.var_names.iter().enumerate().map(|(i, nm)| VarInfo { name: nm.clone(), sort: thm.args[i].sort, bound: false }).collect();
-    let mut cx2 = Ctx::new(env, vars);
-    let formals: Vec<E> = (0..n).map(|i| cx2.var(i)).collect();
-    let sub: Vec<(&str, E)> = thm.var_names.iter().map(|s| s.as_str()).zip(formals.iter().copied()).collect();
-    let eqn = env.use_thm(&mut cx2, &thm.name.clone(), &[], &sub, None)?;
-    let body = cx2.concl_rhs(eqn, env);
-    fn collect(cx: &Ctx, e: E, f: u32, out: &mut Vec<Vec<E>>) {
-      if let Node::App(t, xs) = cx.node(e) {
-        if *t == f {
-          out.push(xs.to_vec());
-        }
-        for &a in xs.iter() {
-          collect(cx, a, f, out);
-        }
-      }
-    }
-    let mut calls = vec![];
-    collect(&cx2, body, f, &mut calls);
-    Ok((0..n).map(|i| calls.iter().any(|c| c.get(i) != Some(&formals[i]))).collect())
   }
 
   /// The arguments to generalize in an induction following f at `args`: a

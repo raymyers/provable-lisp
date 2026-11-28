@@ -9,6 +9,7 @@ pub mod elab;
 pub mod eval;
 pub mod gate;
 pub mod hints;
+pub mod induct;
 pub mod kernel;
 pub mod linear;
 pub mod logic;
