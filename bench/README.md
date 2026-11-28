@@ -60,6 +60,10 @@ Goals from the program-sized trial (`docs/trials/2026-11-27-store/`) that need n
 | Before (commit 4ce5b68d) | `cnt-bal` and `tl-bal` out of steps (also at 100 times the budget), `if-hyp` stuck | all proven |
 | Now | all five proven with the kernel, about 1.4 s | its three proven, about 12 s |
 
+## Generalization (`generalize/`)
+
+Theorems ACL2 proves with no helper lemma, by destructor elimination, cross-fertilization with the induction hypothesis and generalization in a nested induction (plan 0003, M5): `(rev (rev xs)) = xs`, and `len`, `sum`, `count`, `elem` of `(rev xs)` without the lemma about `append`. `rev.canon` states them in Canon, each `:rule-classes nil` so that none helps another; `acl2.lisp` in ACL2, and `acl2.out` is ACL2 8.7's transcript (all five proven). M5 is done when all five prove here; baseline `baseline/generalize.tsv`.
+
 ## The `defthm` benchmarks (`defthm.sh`, ADR 0003)
 
 What the committed waterfall proves with no hints, each proof checked by mm0-c. `test/waterfall-gate.sh` runs them against `baseline/*.tsv` (a ratchet: a theorem listed `proven` may not stop proving; `--bless` rewrites the baselines when more proves).
@@ -67,7 +71,7 @@ What the committed waterfall proves with no hints, each proof checked by mm0-c. 
 ```sh
 bench/defthm.sh iso  bench/isaplanner                 # each property alone in its file: no other theorem is a rule
 bench/defthm.sh cum  bench/isaplanner                 # all in one file, in order: earlier theorems are rules (NORULE=p04 gets :rule-classes nil)
-bench/defthm.sh file bench/isaplanner/lemmas/A.canon  # one file of defthms (also lemmas/B.canon, store/types.canon)
+bench/defthm.sh file bench/isaplanner/lemmas/A.canon  # one file of defthms (also lemmas/B.canon, store/types.canon, generalize/rev.canon)
 CANON_WF_DEBUG=1 bench/defthm.sh iso bench/isaplanner # the third column says how each was proved
 ```
 
