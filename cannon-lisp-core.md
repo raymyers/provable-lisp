@@ -2,7 +2,7 @@
 
 Canon is a typed Lisp for writing programs, the spec they must meet, and proofs that they meet it. Its logic is Boyer and Moore's (NQTHM, ACL2): total first-order functions over datatypes, with induction. Each property in a spec is an ordinary Bool term, so every property can be run and tested.
 
-**Status:** the core in this guide is implemented by the `canon` command in this directory, with mm0-c as the kernel; `test/spec/` has a case for each feature. Only the `base` subguide is implemented. `io`, `arrays`, `par` and `ints` are **planned, not implemented**: their pages are designs for future work. Until they land, the only action is `print`, there is no input, and there are no arrays, parallel calls, fixed-width integers or `Nat`/`Int` conversions. This tab is v2. Compared with v1 (the next tab), the syntax is s-expressions, the proof language is four steps, and the details live in the tool's own feedback rather than in this guide.
+**Status:** the core in this guide is implemented by the `canon` command in this directory, with mm0-c as the kernel; `test/spec/` has a case for each feature. Only the `base` subguide is implemented. `io`, `arrays`, `par` and `ints` are **planned, not implemented**: their pages are designs for future work. Until they land, the only action is `print`, there is no input, and there are no arrays, parallel calls, fixed-width integers or `Nat`/`Int` conversions. This tab is v2. Compared with v1 (the next tab), the syntax is s-expressions, the proof language is four steps, and the details live in the tool's own feedback rather than in this guide. The proof language is being replaced by `defthm` and an ACL2-style waterfall: see Theorems.
 
 Everything the tool prints is an s-expression in the same language you write: goals, counterexamples, suggested lemmas, certificates. Copy a stuck term straight into a lemma. When this guide is silent, ask the tool (see Feedback).
 
@@ -100,7 +100,7 @@ A property is a named Bool term that must be `true` for every value of its param
 
 Hypotheses are written with `(implies hyp concl)`.
 
-**Rules.** A proof uses a property only when it cites it, with `(use name)` or `(use (name args))`. There are no global or file-wide rules.
+**Rules.** A proof uses a property only when it cites it, with `(use name)` or `(use (name args))`. There are no global or file-wide rules. (That is `defprop`'s rule. For `defthm`, every proved theorem is a rule for the ones after it: see Theorems.)
 
 - **A bare name is a rewrite rule.** A conclusion `(= l r)` rewrites `l` to `r`, a conclusion `(not P)` rewrites `P` to `false`, and any other conclusion `P` rewrites `P` to `true`.
 - **A rule's hypotheses are conditions**, and a condition must close without any other rule. `auto` simplifies it by definitions and the built-in facts, then checks it against the goal's hypotheses with propositional logic, equality and linear arithmetic. A condition that needs another lemma is not closed: cite that lemma's instance, or the rule's own instance.
@@ -124,7 +124,7 @@ A "for all" inside a hypothesis becomes a predicate such as `(all (fn (x) (> x 0
 
 ## Proofs
 
-A proof is `(defproof name step ...)`. The steps run in order, and **whatever goal remains at the end is closed by `auto`**. Most proofs are one line:
+A proof is `(defproof name step ...)`. (A `defthm` has no proof steps; see Theorems.) The steps run in order, and **whatever goal remains at the end is closed by `auto`**. Most proofs are one line:
 
 ```lisp
 (defproof len-append (induct))
@@ -155,6 +155,164 @@ Inside an induction, `ih` is the property itself, citable at smaller arguments. 
 It never invents a lemma, never generalizes, never chains rules, and treats `(* x y)` as an opaque term unless one side is a constant. When it gets stuck, the report shows the case exactly as left after step 3 (next section). Every run leaves a certificate that the kernel replays, so automation is never trusted.
 
 **Why structured.** The agent chooses inductions, case splits and generalizations; `auto` stays simple, so its behaviour is easy to predict. A bare `(defproof name)` means "automation decides". Today that is `auto`. If automation later gains automatic induction or generalization, existing proofs keep working.
+
+## Theorems
+
+**Status:** `defthm` is replacing `defprop` and `defproof` (`docs/adr/0003-committed-waterfall.md`). Both work today, and one file may use both, but a name belongs to one of them (E011). The two sections above describe the old forms and stay until `defthm` has replaced them. This section describes `defthm` as implemented: global rules, theories, hints on `"Goal"`, and a waterfall that simplifies, inducts and pushes. Goal names, hints on subgoals, checkpoint reports and generalization are planned. Names follow ACL2, and each difference from ACL2 known so far is listed where it applies.
+
+A theorem is stated and proved in one form. It has no proof steps:
+
+```lisp
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+
+(defthm append-nil ((xs (List A))) (= (append xs nil) xs))
+(defthm append-assoc ((xs (List A)) (ys (List A)) (zs (List A)))
+  (= (append (append xs ys) zs) (append xs (append ys zs))))
+(defthm rev-append ((xs (List A)) (ys (List A)))
+  (= (rev (append xs ys)) (append (rev ys) (rev xs))))
+(defthm rev-rev ((xs (List A))) (= (rev (rev xs)) xs))
+```
+
+```lisp
+(gate main.canon
+  (proven append-nil)
+  (proven append-assoc)
+  (proven rev-append)
+  (proven rev-rev)
+  SPEC-PROVEN)
+```
+
+- **The form** is `(defthm name ((param Type) ...) body option ...)`. The parameters and body are a property's, with `implies` for hypotheses, so a theorem is tested before it is proved: a false one is `(false name :counterexample ...)`.
+- **Nothing is cited.** `rev-rev` used `rev-append` as a rule, and `rev-append` used `append-assoc`. Theorems are proved in file order, and each sees the rules of the theorems before it. Move `rev-rev` to the top and it is stuck.
+- **The gate** prints `(proven name)` and the other statuses as for properties. `:uses` lists only the theorems given by a `:use` hint, not the rules the proof used.
+- **A failure** prints one stuck report, as under Feedback, for the first case the waterfall could not close. The item is then `(open name :code E021)`.
+- **`--only` does not yet bring the theorems before an item.** A `defthm` cites nothing, so `--only rev-rev` checks `rev-rev` without the three rules, and it is stuck. Check the whole file.
+- **`canon ask` does not see rules yet.** `(simp term)` uses no theorems, and `(plan name)` shows the induction `(induct)` would choose, which need not be the waterfall's.
+
+| Option | Meaning |
+| --- | --- |
+| `:hints (("Goal" hint ...))` | Advice for the proof (Hints below). |
+| `:rule-classes :rewrite` | The default. `(:rewrite)` is the same. |
+| `:rule-classes nil` | Proved, but no rule. |
+| `:otf-flg t` | Read, and accepted, but it has no effect yet. |
+
+A misspelt option, hint or rule class, such as `:rule-classes :linear`, is an E020 error naming it. After that error the gate checks nothing in the file and prints `(gate main.canon SPEC-OPEN)`.
+
+### Rules
+
+Every proved `defthm` is a `:rewrite` rule for the theorems after it, unless it has `:rule-classes nil`.
+
+- **The conclusion's form decides the rule.** `(= l r)` rewrites `l` to `r`. `(= x r)`, with `x` a variable, rewrites `r` to `x`. Any other conclusion `P` rewrites `P` to `true` in the goal, including in an `if` test. **A conclusion `(not P)` does not rewrite `P` to `false` yet** (ACL2's does): write it as `(= P false)`.
+- **Hypotheses are conditions,** relieved as for cited rules (Properties), without other rules. A condition that needs another rule fails, and the rule is listed in `:near-misses`. ACL2 backchains: it relieves a condition by rewriting it with the other rules.
+- **Every variable must occur in the left side,** or in the conclusion if the rule is not an equation. Otherwise the theorem is proved but is no rule, and nothing says so. In `(implies (and (all-lt xs b) (>= x b)) (= (mem x xs) false))`, `b` is such a variable: give the instance with `:use` (Hints). ACL2 makes the rule and binds `b` by searching the hypotheses.
+- **Order.** At each term the rules are tried before the term's def opens, in the order the theorems were proved. ACL2 tries the newest first.
+- **Permutative rules** are rules whose two sides are the same up to renaming variables, such as commutativity. One applies only when its result is smaller in a fixed total order on terms (ACL2's loop-stopper), so it rewrites one way and never back:
+
+  ```lisp
+  (defun mx ((a Nat) (b Nat)) Nat
+    :measure a
+    (if (= a 0) b (if (= b 0) a (+ 1 (mx (- a 1) (- b 1))))))
+  (defthm mx-comm ((a Nat) (b Nat)) (= (mx a b) (mx b a)))
+  (defthm mx-swap ((f (-> Nat Nat)) (a Nat) (b Nat))
+    (= (f (mx b a)) (f (mx a b))))
+  ```
+
+  `mx-swap` is proved by simplification: `mx-comm` rewrites one side into the other.
+- **A rule whose right side contains an instance of its left side loops.** `(defthm len-rev ((xs (List A))) (= (len xs) (len (rev xs))))` is proved, but as a rule it rewrites `(len xs)` into a bigger `len` term. The next theorem that mentions `len` is stuck with `:looped (len-rev)`, and its `:rewrites` show the growing term. (ACL2 loops on it too.) Turn the equation round. If the theorem must keep this form, give it `:rule-classes nil` and use instances where they are needed:
+
+  ```lisp
+  (defthm len-rev ((xs (List A)))
+    (= (len xs) (len (rev xs)))
+    :rule-classes nil)
+  (defthm len-rev-rev ((xs (List A)))
+    (= (len (rev (rev xs))) (len xs))
+    :hints (("Goal" :use (len-rev (:instance len-rev (xs (rev xs)))))))
+  ```
+
+- **W002: a rule about a non-recursive def.** A non-recursive def below the head of a rule's left side opens before the rule is tried there, so the rule may never fire. Such a rule gets ACL2's warning:
+
+  ```lisp
+  (defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
+  (defthm max2-assoc ((a Nat) (b Nat) (c Nat))
+    (= (max2 (max2 a b) c) (max2 a (max2 b c))))
+  ```
+
+  ```lisp
+  (warning max2-assoc
+    :code W002
+    "the rule's left side calls the non-recursive def max2, which opens before the rule can match there"
+    :defs (max2))
+  ```
+
+  To use the rule, disable the def (Theories). A def at the head, as in `(= (max2 a b) (max2 b a))`, gets no warning, since the rules at a term are tried before its def opens. ACL2 warns there too.
+
+### Theories
+
+The event `(in-theory (disable name ...))` disables names for the theorems after it in the file. `(in-theory (enable name ...))` enables them again. A name is a theorem, meaning its rule, or a def, meaning its unfolding.
+
+- **A disabled theorem** is no rule.
+- **A disabled def** does not open, whether it is recursive or not, except on constant arguments, which are still evaluated. That evaluation is ACL2's executable counterpart, which `(disable f)` leaves enabled.
+- **The hint `:in-theory`** takes the same two forms and changes the theory for one proof only.
+- **Other theory expressions** (`(current-theory ..)`, `deftheory` and the rest) are E020 errors. So is a name that is not a theorem or def defined before that point.
+
+```lisp
+(defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
+(defthm max2-assoc ((a Nat) (b Nat) (c Nat))
+  (= (max2 (max2 a b) c) (max2 a (max2 b c))))
+(defthm max2-comm ((a Nat) (b Nat)) (= (max2 a b) (max2 b a)))
+(in-theory (disable max2))
+
+(defthm max2-ge ((a Nat) (b Nat)) (<= a (max2 a b)))
+(defthm max2-ge-2 ((a Nat) (b Nat)) (<= a (max2 a b))
+  :hints (("Goal" :in-theory (enable max2))))
+(defthm max2-3 () (= (max2 3 5) 5))
+(defthm f-max2 ((f (-> Nat Nat)) (a Nat) (b Nat) (c Nat))
+  (= (f (max2 a (max2 c b))) (f (max2 (max2 a b) c))))
+```
+
+- `max2-ge` is stuck at `(not (< (max2 a b) a))`, because `max2` stays closed.
+- `max2-ge-2` and `max2-3` are proved.
+- `f-max2` is proved by `max2-assoc` and `max2-comm`, without opening `max2`.
+- The order matters, because rules are tried in the order they were proved. With `max2-comm` proved before `max2-assoc`, `f-max2` is stuck. ACL2, trying the newest first, wants them the other way round.
+
+**Not yet as in ACL2:**
+- A disabled non-recursive def stays closed as a term, but it still opens where a recursive def needs its value. Take `app`, which is `append` at `(List Nat)`, and `(defun dbl ((xs (List Nat))) (List Nat) (app xs xs))`, and disable `dbl`. Then `(= (dbl xs) (app xs xs))` is stuck, but `(= (len (dbl xs)) (* 2 (len xs)))` is proved by opening `dbl`.
+- A rule about a call of a disabled def can fail on the call's type condition, and the near-miss then shows the condition as `true`. This happens when the prover has no type lemma for the def. For example, with `dbl` written with Base's generic `append` instead of `app`, `len-dbl` does not rewrite `(len (dbl (dbl xs)))`.
+
+### Hints
+
+Hints go on the goal named `"Goal"`, which is the theorem itself. The name ignores case.
+
+| Hint | Meaning |
+| --- | --- |
+| `:induct (f a ...)` | Induct at once, without simplifying first, by `f`'s scheme, as `(induct (f ...))` does (Proofs). `f` must be recursive (E020). |
+| `:induct x` | Induct at once on the variable's type. |
+| `:induct t` | Induct at once, on the call `(induct)` with no argument would choose. That need not be the waterfall's own best candidate: for `(= (append xs nil) xs)` it is `append`'s scheme, where the waterfall takes the list induction on `xs`. ACL2's `:induct t` takes the waterfall's choice. |
+| `:use (item ...)` | Each item is a theorem name, or `(:instance name (var term) ...)`. Each becomes a hypothesis of the goal. A variable left unbound is this theorem's variable of the same name. Binding a name that is not a variable of the used theorem is E020. Theorems with `:rule-classes nil` can be used. |
+| `:in-theory (enable ...)`, `(disable ...)` | The theory for this proof (Theories). |
+
+`:expand`, `:cases`, `:do-not` and `:do-not-induct` parse, and so does a hint on any other goal name, such as `"Subgoal *1/2"`. None of them is implemented yet, so instead of ignoring the hint, the gate leaves the theorem open with E016 (`the hint :expand on "Goal" is not implemented yet`) and checks the rest of the file.
+
+### What the waterfall does
+
+A theorem goes through these steps, in order, and nothing outside this list runs:
+
+1. **Test.** A counterexample stops it with `false`.
+2. **Simplify** the whole goal: `auto`'s four steps (Proofs), with the enabled rules and the theory in place of cited rules. If every case closes, the theorem is proved.
+3. **Induct on the original goal**, not on the cases simplification left. Each call of a recursive def whose measured argument is a variable suggests a scheme, and so does a parameter's type. Each candidate is scored by the share of its arguments that are variables the recursion changes. Candidates that change a common variable to the same term, and agree on every variable both change, are merged into one scheme with all their substitutions (only defs with one recursive call merge). A candidate that changes a variable another call holds fixed is flawed, and comes after the rest. **Only the best-scored candidate is tried.** In `(= (take n (zip xs ys)) (zip (take n xs) (take n ys)))`, the calls of `zip` and `take` merge into one scheme, which changes `n`, `xs` and `ys` together, and it proves the theorem. ACL2 also inducts on the original goal once it has split the goal and pushed a subgoal, unless `:otf-flg t` is given.
+4. **Each induction case is simplified.** A case that simplification cannot close is **pushed**:
+   - Its clause (the case's hypotheses and goal) is cleaned. Literals that add nothing are dropped: `true`, exact repeats, conjunctions of other literals, and facts about a variable that occurs nowhere else.
+   - The parts `(car x)` and `(cdr x)` of a variable become fresh variables.
+   - The clause is then proved on its own, by steps 2 and 3. A pushed clause may push once more, two levels in all. In `(implies (>= n (len xs)) (= (take n xs) xs))`, the case `(= n 0)` is `(= nil xs)` under `(<= (len xs) 0)`, which is pushed and proved by an induction of its own.
+   - If a pushed clause is not proved, the theorem fails. No other candidate is tried.
+5. **On failure,** the gate prints the stuck report for the case of step 4 that failed, or for the goal of step 2 if no induction was possible.
+
+A rewriting loop is reported with `:looped`, as under Feedback. `CANON_WF_DEBUG=1` prints on stderr the candidates with their scores, each pushed clause in the kernel's syntax, and which step proved each theorem. Its format is not fixed.
+
+**Not in the waterfall yet** (planned, as in ACL2): destructor elimination, fertilization, generalization and eliminating irrelevant hypotheses; goal names (`Subgoal *1/2`) and hints on them; checkpoint reports in place of the stuck report.
+- Until then, the fresh variables of a push lose their link to the variable they came from. `rev-rev` without `rev-append` pushes a clause about `(car xs)` and `(cdr xs)` that no longer says they make up `xs`. That clause is false, so the push fails.
+- ACL2 proves `(implies (true-listp x) (equal (rev (rev x)) x))` with no lemma. It generalizes `(rev (cdr x))` to a fresh variable and inducts again. Canon needs `rev-append`.
 
 ## Feedback
 
