@@ -25,13 +25,13 @@ bench() {  # name, then the arguments of bench/defthm.sh
   local name=$1; shift
   local base=bench/baseline/$name.tsv new; new=$(mktemp)
   bench/defthm.sh "$@" 2>"$new.err" | cut -f1,2 > "$new"
-  grep -q REJECTED "$new.err" && { echo "FAIL: $name: mm0-c rejected a proof"; fail=1; }
+  local rej=; grep -q REJECTED "$new.err" && { echo "FAIL: $name: mm0-c rejected a proof"; fail=1; rej=1; }
   local lost; lost=$(join -t$'\t' <(sort "$base") <(sort "$new") | awk -F'\t' '$2=="proven" && $3!="proven"{print $1}' | tr '\n' ' ')
   local won; won=$(join -t$'\t' <(sort "$base") <(sort "$new") | awk -F'\t' '$2!="proven" && $3=="proven"{print $1}' | tr '\n' ' ')
   echo "$name: $(grep -c '	proven$' "$new") of $(wc -l < "$new" | tr -d ' ') proven (baseline $(grep -c '	proven$' "$base"))${won:+; newly proven: $won}${lost:+; LOST: $lost}"
   [ -n "$lost" ] && fail=1
   [ "$(wc -l < "$new")" -lt "$(wc -l < "$base")" ] && { echo "FAIL: $name: fewer theorems than the baseline"; fail=1; }
-  [ "$MODE" = --bless ] && [ -z "$lost" ] && cp "$new" "$base"
+  [ "$MODE" = --bless ] && [ -z "$lost" ] && [ -z "$rej" ] && cp "$new" "$base"
   rm -f "$new" "$new.err"
 }
 bench isaplanner-iso iso bench/isaplanner

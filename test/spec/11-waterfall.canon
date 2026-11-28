@@ -333,3 +333,40 @@
   (match xs (nil acc) ((cons h t) (rva t (cons h acc)))))
 (defthm rva-ln ((xs (List A)) (ys (List A)) (zs (List A)))
   (= (ln (rva xs (app ys zs))) (+ (ln xs) (ln (app ys zs)))))
+
+;;;; case defthm-pushed-clause-is-cleaned
+;; feature: push
+;; The pushed clause keeps 4 of its 12 literals: duplicates, T, double
+;; negations, conjunctions of literals and the type facts of a variable equal
+;; to a constant go (M3.1). The debug line counts them.
+;; $ CANON_WF_DEBUG=1 canon check main.canon --verdict 2>&1
+;; contains: pushed and proved (depth 1, 4 literals)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun tk ((n Nat) (xs (List A))) (List A)
+  (if (= n 0)
+      nil
+      (match xs (nil nil) ((cons h t) (cons h (tk (- n 1) t))))))
+(defthm tk-all ((n Nat) (xs (List A)))
+  (implies (>= n (ln xs)) (= (tk n xs) xs)))
+
+;;;; case defthm-push-under-interface-laws
+;; feature: push
+;; A theorem with an interface parameter has the interface's laws as
+;; hypotheses; a pushed clause takes them along as hypotheses of its lemma.
+;; $ canon check main.canon --verdict
+;; expect: (proven tk-all-o)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun tk ((n Nat) (xs (List A))) (List A)
+  (if (= n 0)
+      nil
+      (match xs (nil nil) ((cons h t) (cons h (tk (- n 1) t))))))
+(defun mx ((O (Order T)) (d T) (xs (List T))) T
+  (match xs
+    (nil d)
+    ((cons h t) (if (O.le h (mx O d t)) (mx O d t) h))))
+(defthm tk-all-o ((O (Order T)) (d T) (n Nat) (xs (List T)))
+  (implies (>= n (ln xs)) (= (mx O d (tk n xs)) (mx O d xs))))

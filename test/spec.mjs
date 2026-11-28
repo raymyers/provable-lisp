@@ -153,7 +153,8 @@ function runCase(c) {
       mkdirSync(dirname(join(dir, name)), { recursive: true });
       writeFileSync(join(dir, name), text);
     }
-    const cmd = c.cmd.replace(/^canon\b/, CANON);
+    // (leading VAR=value assignments are allowed before canon)
+    const cmd = c.cmd.replace(/^((?:\w+=\S*\s+)*)canon\b/, (_, env) => env + CANON);
     const r = spawnSync('sh', ['-c', cmd], { cwd: dir, encoding: 'utf8', timeout: 60000 });
     const stdout = r.stdout ?? '', stderr = (r.stderr ?? '') + (r.error ? String(r.error) : '');
     let forms = null, parseError = null;

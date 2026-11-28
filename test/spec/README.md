@@ -26,6 +26,7 @@ defaults to `node src/canon.js`.
 ;; todo                                   ; not implemented yet (optionally `todo: reason`)
 ;; Free comment lines are allowed here.
 ;; $ canon check main.canon               ; the command, run with sh in the case's directory
+                                          ; (VAR=value assignments may come before canon)
 ;; expect: (open range.measure.1 :code E030 ...)
 ;; expect-not: (proven range.measure.1 ...)
 (defun range ...)                         ; the case's files (main.canon unless named)

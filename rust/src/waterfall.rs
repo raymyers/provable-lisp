@@ -324,6 +324,105 @@ impl<'a, 'p> Prover<'a, 'p> {
     })
   }
 
+  /// Clause cleanup before a push (ACL2's preprocess, plan M3.1). Every step
+  /// only drops literals, so the cleaned clause implies the original (the
+  /// lemma is stronger, and its instance is discharged by fewer facts):
+  /// - `T` (and `(NOT NIL)`) literals;
+  /// - duplicates up to negation (`(NOT (NOT x))` is `x`, `(IF a NIL T)` is
+  ///   `(NOT a)`), keeping the first, as hypotheses were assumed;
+  /// - a conjunction `(AND a b)` / `(IF a b NIL)` whose conjuncts are all literals;
+  /// - a literal about one variable that occurs nowhere else in the clause
+  ///   (type facts of variables the clause is not about);
+  /// - a literal about one variable `v` when `(EQUAL v c)`, `c` closed, is one:
+  ///   it is true at `c`, or the clause is vacuous (and then the push fails).
+  pub(crate) fn preprocess(&self, cx: &Ctx, lits: Vec<(E, bool, P)>, g: E) -> Vec<(E, bool, P)> {
+    let (not_t, if_t, and_t) = (self.tid("NOT"), self.tid("IF"), self.tid("AND"));
+    let (tt, nil) = (self.tid("T"), self.tid("NIL"));
+    let is = |e: E, t: u32| matches!(cx.node(e), Node::App(h, xs) if *h == t && xs.is_empty());
+    // (term, negated) with the negations taken off
+    let norm = |mut e: E, mut neg: bool| -> (E, bool) {
+      loop {
+        match cx.node(e) {
+          Node::App(h, xs) if *h == not_t && xs.len() == 1 => e = xs[0],
+          Node::App(h, xs) if *h == if_t && xs.len() == 3 && is(xs[1], nil) && is(xs[2], tt) => e = xs[0],
+          _ => return (e, neg),
+        }
+        neg = !neg;
+      }
+    };
+    fn conjuncts(cx: &Ctx, e: E, if_t: u32, and_t: u32, is_nil: &dyn Fn(E) -> bool, out: &mut Vec<E>) {
+      match cx.node(e) {
+        Node::App(h, xs) if (*h == and_t && xs.len() == 2) || (*h == if_t && xs.len() == 3 && is_nil(xs[2])) => {
+          conjuncts(cx, xs[0], if_t, and_t, is_nil, out);
+          conjuncts(cx, xs[1], if_t, and_t, is_nil, out);
+        }
+        _ => out.push(e),
+      }
+    }
+    let is_nil = |e: E| is(e, nil);
+    let mut kept: Vec<((E, bool), (E, bool, P))> = vec![];
+    for (a, neg, p) in lits {
+      let n = norm(a, neg);
+      if (is(n.0, tt) && !n.1) || (is(n.0, nil) && n.1) {
+        continue;
+      }
+      if kept.iter().any(|(m, _)| *m == n) {
+        continue;
+      }
+      kept.push((n, (a, neg, p)));
+    }
+    // conjunctions whose parts are literals
+    let keys: Vec<(E, bool)> = kept.iter().map(|(n, _)| *n).collect();
+    kept.retain(|((e, neg), _)| {
+      if *neg {
+        return true;
+      }
+      let mut cs = vec![];
+      conjuncts(cx, *e, if_t, and_t, &is_nil, &mut cs);
+      !(cs.len() > 1 && cs.iter().all(|&c| keys.contains(&norm(c, false))))
+    });
+    // literals about one variable that is nowhere else
+    fn leaves(cx: &Ctx, e: E, out: &mut Vec<E>) {
+      match cx.node(e) {
+        Node::App(_, xs) => xs.iter().for_each(|&a| leaves(cx, a, out)),
+        _ => {
+          if !out.contains(&e) {
+            out.push(e)
+          }
+        }
+      }
+    }
+    let vs: Vec<Vec<E>> = kept.iter().map(|((e, _), _)| {
+      let mut o = vec![];
+      leaves(cx, *e, &mut o);
+      o
+    }).collect();
+    let mut gv = vec![];
+    leaves(cx, g, &mut gv);
+    // variables equal to a closed term: (EQUAL v c)
+    let eq_t = self.tid("EQUAL");
+    let pinned: Vec<(usize, E)> = kept.iter().enumerate().filter_map(|(i, ((e, neg), _))| match cx.node(*e) {
+      Node::App(h, xs) if !*neg && *h == eq_t && xs.len() == 2 => {
+        let closed = |x: E| { let mut o = vec![]; leaves(cx, x, &mut o); o.is_empty() };
+        let leaf = |x: E| !matches!(cx.node(x), Node::App(..));
+        if leaf(xs[0]) && closed(xs[1]) { Some((i, xs[0])) } else if leaf(xs[1]) && closed(xs[0]) { Some((i, xs[1])) } else { None }
+      }
+      _ => None,
+    }).collect();
+    let keep: Vec<bool> = (0..kept.len()).map(|i| {
+      if vs[i].len() != 1 {
+        return true;
+      }
+      let v = vs[i][0];
+      // (true at the constant, or the clause is vacuous)
+      if pinned.iter().any(|&(j, w)| j != i && w == v) {
+        return false;
+      }
+      gv.contains(&v) || (0..kept.len()).any(|j| j != i && vs[j].len() > 1 && vs[j].contains(&v))
+    }).collect();
+    kept.into_iter().zip(keep).filter(|(_, k)| *k).map(|(x, _)| x.1).collect()
+  }
+
   /// Process::Push: `G -> holds g` for a clause the simplifier is stuck at, as
   /// an instance of a lemma proved on its own: the clause (the facts as
   /// hypotheses, `g` the conclusion) over fresh variables, the parts
@@ -331,7 +430,7 @@ impl<'a, 'p> Prover<'a, 'p> {
   /// simplification and then the best induction.
   fn push(&mut self, cx: &mut Ctx, cl: Clause) -> KResult<Outcome> {
     let (c, g) = (cl.ctx, cl.goal);
-    if !self.wf.on || self.wf.dead || self.relieving > 0 || self.quiet || self.wf.depth >= MAX_PUSH_DEPTH || !self.law_hyps.is_empty() || c.absurd {
+    if !self.wf.on || self.wf.dead || self.relieving > 0 || self.quiet || self.wf.depth >= MAX_PUSH_DEPTH || c.absurd {
       return Ok(Outcome::Miss);
     }
     let (holds_t, not_t, car, cdr) = (self.tid("holds"), self.tid("not"), self.tid("CAR"), self.tid("CDR"));
@@ -357,6 +456,8 @@ impl<'a, 'p> Prover<'a, 'p> {
       return Ok(Outcome::Miss);
     }
     lits.retain(|(a, _, _)| !binder(cx, *a, lam));
+    let lits = self.preprocess(cx, lits, g);
+    let nlits = lits.len();
     // the leaves, and the parts of leaves, become the lemma's variables
     fn is_leaf(cx: &Ctx, e: E) -> bool { !matches!(cx.node(e), Node::App(..)) }
     let mut map: HashMap<E, usize> = HashMap::new();
@@ -393,7 +494,19 @@ impl<'a, 'p> Prover<'a, 'p> {
     for (a, _, _) in &lits {
       scan(cx, *a, car, cdr, &mut map, &mut origs);
     }
-    let vars: Vec<VarInfo> = origs.iter().enumerate().map(|(i, &e)| VarInfo { name: format!("s{i}"), sort: cx.sort(e), bound: false }).collect();
+    // the interface laws: hypotheses of the lemma too (their bound variables
+    // become the lemma's, after the others)
+    let laws = self.law_hyps.clone();
+    for (st, _) in &laws {
+      scan(cx, *st, car, cdr, &mut map, &mut origs);
+    }
+    // (a bound variable of a law's binder; dummies are marked bound too, and stay free here)
+    let bound = |e: E| cx.is_bound(e) && matches!(cx.node(e), Node::Var(_));
+    origs.sort_by_key(|&e| bound(e));
+    for (i, &e) in origs.iter().enumerate() {
+      map.insert(e, i);
+    }
+    let vars: Vec<VarInfo> = origs.iter().enumerate().map(|(i, &e)| VarInfo { name: format!("s{i}"), sort: cx.sort(e), bound: bound(e) }).collect();
     if vars.iter().any(|v| v.sort != obj && v.sort != self.lg.env.sort_id("fun")) {
       return Ok(Outcome::Miss);
     }
@@ -415,6 +528,12 @@ impl<'a, 'p> Prover<'a, 'p> {
       Ok(r)
     }
     let mut memo = HashMap::new();
+    let mut laws2 = vec![];
+    for (st, _) in &laws {
+      let s2 = tr(&self.lg.env, cx, &mut cx2, *st, &map, &mut memo)?;
+      let h = cx2.add_hyp(s2);
+      laws2.push((s2, h));
+    }
     let mut goal2 = tr(&self.lg.env, cx, &mut cx2, g, &map, &mut memo)?;
     let mut hyps2 = vec![];
     for (a, neg, _) in &lits {
@@ -434,6 +553,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     let saved = self.isolate();
     self.rules = rules;
     self.held = held;
+    let saved_laws = std::mem::replace(&mut self.law_hyps, laws2);
     self.wf.depth += 1;
     self.budget = PUSH_BUDGET;
     let r = (|| -> KResult<Option<P>> {
@@ -452,23 +572,25 @@ impl<'a, 'p> Prover<'a, 'p> {
       Ok(self.induct_cand(&mut cx2, goal2, c)?.ok())
     })();
     self.wf.depth -= 1;
+    self.law_hyps = saved_laws;
     self.unisolate(saved);
     let p2 = match r {
       Ok(Some(p)) => p,
       Ok(None) | Err(_) => {
-        self.wf.log.push(format!("pushed, not proved (depth {}): {}", self.wf.depth + 1, shown.chars().take(400).collect::<String>()));
+        self.wf.log.push(format!("pushed, not proved (depth {}, {nlits} literals): {}", self.wf.depth + 1, shown.chars().take(400).collect::<String>()));
         self.wf.dead = true;
         return Ok(Outcome::Miss);
       }
     };
-    self.wf.log.push(format!("pushed and proved (depth {}): {}", self.wf.depth + 1, shown.chars().take(400).collect::<String>()));
+    self.wf.log.push(format!("pushed and proved (depth {}, {nlits} literals): {}", self.wf.depth + 1, shown.chars().take(400).collect::<String>()));
     // the parent from the child: add it as a theorem, instantiate, discharge the literals
     let name = format!("t_pushed_{}", self.lg.env.thms.len());
     self.lg.env.add_thm(&name, &mut cx2, p2, false)?;
     let sub: Vec<(String, E)> = origs.iter().enumerate().map(|(i, &e)| (format!("s{i}"), e)).collect();
     let sub: Vec<(&str, E)> = sub.iter().map(|(a, b)| (a.as_str(), *b)).collect();
     let env = &self.lg.env;
-    let mut p = env.use_thm(cx, &name, &[], &sub, None)?;
+    let law_ps: Vec<P> = laws.iter().map(|&(_, p)| p).collect();
+    let mut p = env.use_thm(cx, &name, &law_ps, &sub, None)?;
     p = pf::a1i(env, cx, p, c.g)?;
     for (_, neg, fp) in &lits {
       let hp = if *neg { env.use_thm(cx, "nhd_NOT", &[*fp], &[], None)? } else { *fp };
