@@ -567,3 +567,61 @@
   :rule-classes nil)
 (defthm app-assoc ((a (List A)) (b (List A)) (c (List A))) (= (app (app a b) c) (app a (app b c))))
 (defthm len-rv ((x (List A))) (= (len (rv x)) (len x)))
+
+;;;; case defthm-otf-flg-pushes-the-split-goal
+;; feature: hints
+;; Simplification splits the goal on (null ys); with :otf-flg t each case is
+;; pushed (*1, *2) and proved by its own induction (IsaPlanner p49).
+;; $ canon check main.canon --verdict
+;; expect: (proven bl-concat)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun null ((xs (List A))) Bool
+  (match xs (nil true) (_ false)))
+(defun butlast ((xs (List A))) (List A)
+  (match xs
+    (nil nil)
+    ((cons _ nil) nil)
+    ((cons x t) (cons x (butlast t)))))
+(defun butlast-concat ((xs (List A)) (ys (List A))) (List A)
+  (if (null ys) (butlast xs) (append xs (butlast ys))))
+(defthm bl-concat ((xs (List Nat)) (ys (List Nat)))
+  (= (butlast (append xs ys)) (butlast-concat xs ys))
+  :otf-flg t)
+
+;;;; case defthm-without-otf-flg-abandons-the-split
+;; feature: hints
+;; Without :otf-flg the split goal is abandoned for an induction on the
+;; original, which fails.
+;; $ canon check main.canon --verdict
+;; expect: (open bl-concat :code E021)
+(defun null ((xs (List A))) Bool
+  (match xs (nil true) (_ false)))
+(defun butlast ((xs (List A))) (List A)
+  (match xs
+    (nil nil)
+    ((cons _ nil) nil)
+    ((cons x t) (cons x (butlast t)))))
+(defun butlast-concat ((xs (List A)) (ys (List A))) (List A)
+  (if (null ys) (butlast xs) (append xs (butlast ys))))
+(defthm bl-concat ((xs (List Nat)) (ys (List Nat)))
+  (= (butlast (append xs ys)) (butlast-concat xs ys)))
+
+;;;; case defthm-do-not-induct
+;; feature: hints
+;; :do-not-induct t: simplification is stuck and no induction is tried.
+;; $ canon check main.canon --verdict
+;; expect: (stuck bl-concat ...)
+;; expect: (open bl-concat :code E021)
+(defun null ((xs (List A))) Bool
+  (match xs (nil true) (_ false)))
+(defun butlast ((xs (List A))) (List A)
+  (match xs
+    (nil nil)
+    ((cons _ nil) nil)
+    ((cons x t) (cons x (butlast t)))))
+(defun butlast-concat ((xs (List A)) (ys (List A))) (List A)
+  (if (null ys) (butlast xs) (append xs (butlast ys))))
+(defthm bl-concat ((xs (List Nat)) (ys (List Nat)))
+  (= (butlast (append xs ys)) (butlast-concat xs ys))
+  :otf-flg t
+  :hints (("Goal" :do-not-induct t)))

@@ -76,6 +76,8 @@ pub struct Pool {
   pub next_label: Option<String>,
   /// The name of the clause being proved (`Goal`, `Subgoal *1/2` ..).
   pub case: String,
+  /// Clauses pushed from the top-level simplification (`:otf-flg t`): `*1`, `*2` ..
+  pub top_pushed: usize,
 }
 
 /// An induction in progress: its label, how many cases, how many begun, how
@@ -132,6 +134,7 @@ impl<'a, 'p> Session<'a, 'p> {
   fn waterfall1(&mut self, cx: &mut Ctx, plan: &mut Plan, goal: E, spec: &ThmSpec) -> R<P> {
     // the hints: on "Goal", :induct, :use (M1.5) and :in-theory (M1.6); the rest are later tasks
     let mut induct: Option<Option<Sexp>> = None;
+    let mut do_not_induct = false;
     let mut cited = Hints::default();
     let mut disabled = spec.disabled.clone();
     for g in &spec.hints {
@@ -141,6 +144,7 @@ impl<'a, 'p> Session<'a, 'p> {
             let prog = &self.prog;
             crate::hints::apply_theory(x, &mut disabled, |n| prog.props.contains_key(n) || prog.defs.contains_key(n)).map_err(|m| Fail::Canon(CanonError::new(&*plan.prop.name, "E020", format!("defthm {}: :in-theory: {m}", plan.prop.name))))?;
           }
+          Hint::DoNotInduct if g.goal.eq_ignore_ascii_case("Goal") => do_not_induct = true,
           Hint::Induct(a) if g.goal.eq_ignore_ascii_case("Goal") => induct = Some(if a.is_sym("t") { None } else { Some(a.clone()) }),
           Hint::Use(us) if g.goal.eq_ignore_ascii_case("Goal") => {
             for u in us {
@@ -199,8 +203,20 @@ impl<'a, 'p> Session<'a, 'p> {
         Err(e) => Err(e),
       };
     }
-    // Process::Simplify on the whole goal, hook off
-    let mut last = match self.wf_attempt(cx, goal, None) {
+    // Process::Simplify on the whole goal: hook off (a stuck goal is
+    // abandoned, and the original goal inducted on), or with `:otf-flg t` on
+    // (each stuck clause is pushed, and the theorem stands or falls by them)
+    let otf = spec.otf_flg && !do_not_induct;
+    self.pr.wf.on = otf;
+    let r = self.wf_attempt(cx, goal, None);
+    self.pr.wf.on = false;
+    if dbg {
+      for l in self.pr.wf.log.drain(..) {
+        eprintln!("[wf] {name} {l}");
+      }
+    }
+    self.pr.wf.log.clear();
+    let mut last = match r {
       Ok(Ok(p)) => {
         if dbg {
           eprintln!("[wf] {name} simplify");
@@ -212,6 +228,23 @@ impl<'a, 'p> Session<'a, 'p> {
       Err(Fail::Kernel(_)) => None,
       Err(e) => return Err(e),
     };
+    // `:do-not-induct t`, or `:otf-flg t` (its pushes were the inductions): no induction on the original
+    if do_not_induct || otf {
+      if dbg {
+        eprintln!("[wf] {name} FAILED: {}", if otf { "a pushed clause was not proved (:otf-flg t)" } else { "simplification is stuck, and induction is forbidden (:do-not-induct t)" });
+      }
+      match last {
+        Some(stuck) => {
+          let r = self.stuck(cx, plan, stuck, &At::default(), None, false);
+          self.reports.push(r);
+        }
+        None => {
+          let rep = self.steps_report(cx, plan, "too many steps");
+          self.reports.push(rep);
+        }
+      }
+      return Err(Fail::Open("E021"));
+    }
     // Process::Induct on the original goal, hook (Process::Push) on
     let cands = self.pr.induction_candidates(cx, goal, plan.hyps.len())?;
     if dbg {
@@ -320,6 +353,7 @@ impl<'a, 'p> Session<'a, 'p> {
       self.pr.near.clear();
       self.pr.wf.dead = false;
       self.pr.wf.frames.clear();
+      self.pr.wf.top_pushed = 0;
       self.pr.wf.case = "Goal".into();
       self.pr.wf.next_label = ind.map(|_| "*1".to_string());
       if ind.is_some() {
@@ -626,7 +660,10 @@ impl<'a, 'p> Prover<'a, 'p> {
         fr.pushed += 1;
         (format!("{}'", self.wf.case), format!("{}.{}", fr.label.as_ref().unwrap(), fr.pushed))
       }
-      None => (format!("{}'", self.wf.case), "*1".to_string()),
+      None => {
+        self.wf.top_pushed += 1;
+        (format!("{}'", self.wf.case), format!("*{}", self.wf.top_pushed))
+      }
     };
     // proved on its own: the rules stay, the rest of the proof's state is put aside
     let rules = self.rules.clone();
