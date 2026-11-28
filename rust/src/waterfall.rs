@@ -17,14 +17,14 @@
 //! ([`Pool::dead`]). The top-level simplify pass runs with the hook off; if it
 //! fails, the driver inducts on the original goal (abandon and induct).
 
-use crate::hints::ThmSpec;
+use crate::hints::{Hint, ThmSpec};
 use crate::induct::Cand;
 use crate::kernel::{Ctx, Env, KResult, Node, VarInfo, E, P};
-use crate::proof::{used_thms, At, Fail, Plan, Session, R};
+use crate::proof::{used_thms, At, Fail, Hints, Plan, Session, R};
 use crate::proofs::{self as pf, Context};
 use crate::logic::mangle;
 use crate::prover::{rule_of, Prover};
-use crate::syntax::{CanonError, Sexp, Sym};
+use crate::syntax::{show, CanonError, Sexp, Sym};
 use std::collections::HashMap;
 
 fn kerr<T>(msg: impl Into<String>) -> KResult<T> { Err(crate::kernel::KernelError(msg.into())) }
@@ -104,19 +104,68 @@ impl<'a, 'p> Session<'a, 'p> {
   /// The driver: simplify with every proven theorem as a rule; failing that,
   /// induct on the original goal by the best-scored candidate, with pushes on.
   pub(crate) fn waterfall(&mut self, cx: &mut Ctx, plan: &mut Plan, goal: E, spec: &ThmSpec) -> R<P> {
-    if let Some(h) = spec.hints.iter().find_map(|g| g.hints.first().map(|h| (h.key(), &g.goal))) {
-      return Err(Fail::Canon(CanonError::new(&*plan.prop.name, "E016", format!("defthm {}: the hint {} on \"{}\" is not implemented yet", plan.prop.name, h.0, h.1))));
+    // the hints: on "Goal", :induct and :use (M1.5); the rest are later tasks
+    let mut induct: Option<Option<Sexp>> = None;
+    let mut cited = Hints::default();
+    for g in &spec.hints {
+      for h in &g.hints {
+        match h {
+          Hint::Induct(a) if g.goal.eq_ignore_ascii_case("Goal") => induct = Some(if a.is_sym("t") { None } else { Some(a.clone()) }),
+          Hint::Use(us) if g.goal.eq_ignore_ascii_case("Goal") => {
+            for u in us {
+              let x = self.use_instance(plan, u)?;
+              self.hint(cx, plan, &x, &mut cited, &At::default())?;
+            }
+          }
+          _ => return Err(Fail::Canon(CanonError::new(&*plan.prop.name, "E016", format!("defthm {}: the hint {} on \"{}\" is not implemented yet", plan.prop.name, h.key(), g.goal)))),
+        }
+      }
     }
     let rules = if std::env::var("CANON_WF_NORULES").is_ok() { vec![] } else { self.global_rules.enabled_rules() };
     self.pr.set_global_rules(rules);
-    self.pr.insts = vec![];
-    self.pr.law_insts = vec![];
+    self.pr.insts = cited.insts.clone();
+    self.pr.law_insts = cited.law_insts.clone();
     self.pr.law_hyps = plan.law_hyps.clone();
     self.pr.splits = vec![];
     self.pr.ih_cites = vec![];
     self.pr.ih_vars = plan.vars.iter().map(|(_, v, _)| *v).collect();
     let dbg = debug();
     let name = plan.prop.name.clone();
+    // `:induct` on "Goal": that scheme, at once
+    if let Some(arg) = induct {
+      let (_, f, args, _) = self.induction(cx, plan, arg.as_ref(), goal)?;
+      let cand = Cand { f, args: args.clone(), merged: vec![], subst: None, changed: vec![], fixed: vec![], flawed: false, score: 0, k: 0, pos: 0 };
+      self.pr.wf.on = std::env::var("CANON_WF_NOPOOL").is_err();
+      let r = self.wf_attempt(cx, goal, Some(&cand));
+      self.pr.wf.on = false;
+      if dbg {
+        for l in self.pr.wf.log.drain(..) {
+          eprintln!("[wf] {name} {l}");
+        }
+      }
+      self.pr.wf.log.clear();
+      let ind = Some((f, args.clone()));
+      return match r {
+        Ok(Ok(p)) => {
+          if dbg {
+            eprintln!("[wf] {name} induct hint: {}", self.pr.lg.env.terms[f as usize].name);
+          }
+          used_thms(cx, p, &mut plan.used);
+          Ok(p)
+        }
+        Ok(Err(stuck)) => {
+          let r = self.stuck(cx, plan, stuck, &At::default(), ind.as_ref(), true);
+          self.reports.push(r);
+          Err(Fail::Open("E021"))
+        }
+        Err(Fail::Kernel(e)) => {
+          let rep = self.steps_report(cx, plan, &e.0);
+          self.reports.push(rep);
+          Err(Fail::Open("E021"))
+        }
+        Err(e) => Err(e),
+      };
+    }
     // Process::Simplify on the whole goal, hook off
     let mut last = match self.wf_attempt(cx, goal, None) {
       Ok(Ok(p)) => {
@@ -183,6 +232,44 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     }
     Err(Fail::Open("E021"))
+  }
+
+  /// A `:use` item as a citation `(thm arg ..)`: `thm` alone or
+  /// `(:instance thm (v term) ..)`; a variable not bound is the variable of
+  /// the same name in this theorem.
+  fn use_instance(&self, plan: &Plan, u: &Sexp) -> R<Sexp> {
+    let bad = |m: String| Fail::Canon(CanonError::new(&*plan.prop.name, "E020", format!("defthm {}: :use {}: {m}", plan.prop.name, show(u))));
+    let (thm, binds): (&str, &[Sexp]) = match (u.as_sym(), u.as_list()) {
+      (Some(n), _) => (n, &[]),
+      (_, Some(l)) if l.first().is_some_and(|h| h.is_sym(":instance")) => match l.get(1).and_then(Sexp::as_sym) {
+        Some(n) => (n, &l[2..]),
+        None => return Err(bad("expected (:instance name (var term) ..)".into())),
+      },
+      _ => return Err(bad("expected a theorem name or (:instance name (var term) ..)".into())),
+    };
+    let Some(q) = self.prog.props.get(thm) else { return Err(bad(format!("{thm} is not a theorem"))) };
+    let mut sub: Vec<(&str, &Sexp)> = vec![];
+    for b in binds {
+      match b.as_list() {
+        Some([v, t]) if v.as_sym().is_some() => {
+          let v = v.as_sym().unwrap();
+          if !q.params.iter().any(|p| &*p.name == v) {
+            return Err(bad(format!("{v} is not a variable of {thm}")));
+          }
+          sub.push((v, t));
+        }
+        _ => return Err(bad(format!("expected a binding (var term), not {}", show(b)))),
+      }
+    }
+    let mut out = vec![Sexp::sym(thm)];
+    for p in &q.params {
+      match sub.iter().find(|(v, _)| *v == &*p.name) {
+        Some((_, t)) => out.push((*t).clone()),
+        None if plan.vars.iter().any(|(n, _, _)| *n == p.name) || plan.tparams.iter().any(|(n, _)| *n == p.name) => out.push(Sexp::Sym(p.name.clone())),
+        None => return Err(bad(format!("the variable {} of {thm} is not bound; bind it with ({} term)", p.name, p.name))),
+      }
+    }
+    Ok(Sexp::list(out))
   }
 
   /// One attempt: simplify (`ind` None) or induct by `ind`; first with the

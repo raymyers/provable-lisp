@@ -243,3 +243,93 @@
 (defthm ln-dbl ((xs (List A)))
   (= (ln (dbl xs)) (* 2 (ln xs))))
 (defthm twice-2 ((n Nat)) (= (twice n) (* 2 n)))
+
+;;;; case defthm-use-instance
+;; feature: hints
+;; app-ln is no rule; the goal needs its instance at ys := xs, given by :use.
+;; $ canon check main.canon --verdict
+;; expect: (proven ln-dbl :uses (app-ln))
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defthm app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys)))
+  :rule-classes nil)
+(defthm ln-dbl ((xs (List A)))
+  (= (ln (app xs xs)) (* 2 (ln xs)))
+  :hints (("Goal" :use ((:instance app-ln (ys xs))))))
+
+;;;; case defthm-without-use-is-stuck
+;; feature: hints
+;; The same theorem without the :use hint.
+;; $ canon check main.canon
+;; expect: (stuck ln-dbl ...)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defthm app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys)))
+  :rule-classes nil)
+(defthm ln-dbl ((xs (List A)))
+  (= (ln (app xs xs)) (* 2 (ln xs))))
+
+;;;; case defthm-use-unbound-variable
+;; feature: hints
+;; An instance binds only the lemma's variables.
+;; $ canon check main.canon
+;; expect: (error ln-dbl :code E020 ...)
+;; contains: zs is not a variable of app-ln
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defthm app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys)))
+  :rule-classes nil)
+(defthm ln-dbl ((xs (List A)))
+  (= (ln (app xs xs)) (* 2 (ln xs)))
+  :hints (("Goal" :use ((:instance app-ln (zs xs))))))
+
+;;;; case defthm-induct-not-recursive
+;; feature: hints
+;; :induct names a call of a recursive def.
+;; $ canon check main.canon
+;; expect: (error twice-2 :code E020 ...)
+;; contains: not recursive
+(defun twice ((n Nat)) Nat (+ n n))
+(defthm twice-2 ((n Nat)) (= (twice n) (* 2 n))
+  :hints (("Goal" :induct (twice n))))
+
+;;;; case defthm-induct-hint-chooses-the-scheme
+;; feature: hints
+;; The default scheme (ln xs, best scored: rva's accumulator is no variable)
+;; fails; rva's own induction, with the accumulator generalized, proves it.
+;; $ canon check main.canon --verdict
+;; expect: (proven rva-ln)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun rva ((xs (List A)) (acc (List A))) (List A)
+  (match xs (nil acc) ((cons h t) (rva t (cons h acc)))))
+(defthm rva-ln ((xs (List A)) (ys (List A)) (zs (List A)))
+  (= (ln (rva xs (app ys zs))) (+ (ln xs) (ln (app ys zs))))
+  :hints (("Goal" :induct (rva xs ys))))
+
+;;;; case defthm-induct-default-scheme-fails
+;; feature: hints
+;; The same theorem without the hint.
+;; $ canon check main.canon --verdict
+;; expect: (open rva-ln :code E021)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun rva ((xs (List A)) (acc (List A))) (List A)
+  (match xs (nil acc) ((cons h t) (rva t (cons h acc)))))
+(defthm rva-ln ((xs (List A)) (ys (List A)) (zs (List A)))
+  (= (ln (rva xs (app ys zs))) (+ (ln xs) (ln (app ys zs)))))

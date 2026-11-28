@@ -23,7 +23,7 @@
 // A theorem whose right side contains an instance of its left side, which as
 // a rewrite rule would loop, gets :rule-classes nil.
 //
-//   --bare   no :hints (what today's canon checks; hints are task M1.2/M1.5)
+//   --bare   no :hints at all
 //   -o DIR   write every converted file under DIR, at its path relative to the
 //            files' common directory; without it the converted FILE goes to stdout
 //            (and it is an error if an imported file changed)
@@ -255,7 +255,9 @@ for (const [name, prop] of props) {
   // the defprop's own text, without a :simp option (every defthm is a rule)
   let src = text.slice(f.start, f.list[3].end).replace(/^\(defprop/, '(defthm');
   let tail = '';
-  if (hints.length && !bare) tail += `\n  :hints (("Goal" ${hints.join(' ')}))`;
+  // (a proof that needs a person gets no hints: its top-level steps alone are a
+  // partial proof, and a partial :induct can do worse than the waterfall's own choice)
+  if (hints.length && !bare && !h.person.length) tail += `\n  :hints (("Goal" ${hints.join(' ')}))`;
   if (loops(name)) tail += '\n  ; to-defthm: as a rule its right side contains its left side\n  :rule-classes nil';
   const thm = src + tail + ')';
   let block = thm;

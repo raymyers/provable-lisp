@@ -46,7 +46,7 @@ pub(crate) type R<T> = Result<T, Fail>;
 pub struct Session<'a, 'p> {
   pub pr: Prover<'a, 'p>,
   /// A copy of the program, for elaborating the terms written in proofs.
-  prog: Program,
+  pub(crate) prog: Program,
   results: HashMap<Sym, Status>,
   thm_of: HashMap<Sym, u32>,
   stack: Vec<Sym>,
@@ -62,19 +62,19 @@ pub struct Session<'a, 'p> {
 
 /// What a proof's steps ask for.
 #[derive(Default, Clone)]
-struct Hints {
-  rules: Vec<crate::prover::Rule>,
+pub(crate) struct Hints {
+  pub(crate) rules: Vec<crate::prover::Rule>,
   /// Cited instances: theorem, full substitution, proofs of its hypotheses
   /// (laws), and the tests of the case that cites it.
-  insts: Vec<(u32, Vec<E>, Vec<P>, Vec<E>)>,
+  pub(crate) insts: Vec<(u32, Vec<E>, Vec<P>, Vec<E>)>,
   /// Cited instances of interface laws: the law's hypothesis proof, its bound variables, the arguments.
-  law_insts: Vec<(P, Vec<E>, Vec<E>)>,
+  pub(crate) law_insts: Vec<(P, Vec<E>, Vec<E>)>,
   /// `(induct)`: Some(None); `(induct x)` or `(induct (f ..))`: Some(Some(arg)).
-  induct: Option<Option<Sexp>>,
-  splits: Vec<E>,
+  pub(crate) induct: Option<Option<Sexp>>,
+  pub(crate) splits: Vec<E>,
   /// `(ih a ..)` citations: the property's value parameters at those arguments.
   /// With the tests of the case that cites each.
-  ih_cites: Vec<(Vec<E>, Vec<E>)>,
+  pub(crate) ih_cites: Vec<(Vec<E>, Vec<E>)>,
 }
 
 /// Where the steps are: the names bound by case patterns, and the case's tests.
@@ -862,7 +862,7 @@ impl<'a, 'p> Session<'a, 'p> {
   fn goal_src(&self, plan: &Plan) -> Sexp { plan.prop.src.as_list().and_then(|l| l.get(3)).cloned().unwrap_or(Sexp::sym("?")) }
 
   /// A hint: a bare name cites a rule; (name args) an instance.
-  fn hint(&mut self, cx: &mut Ctx, plan: &mut Plan, x: &Sexp, h: &mut Hints, at: &At) -> R<()> {
+  pub(crate) fn hint(&mut self, cx: &mut Ctx, plan: &mut Plan, x: &Sexp, h: &mut Hints, at: &At) -> R<()> {
     if let Some(n) = x.as_sym() {
       let thm = self.ensure(plan, n)?;
       let Some(rule) = rule_of(&self.pr.lg.env, thm, n) else {
@@ -1290,7 +1290,7 @@ impl<'a, 'p> Session<'a, 'p> {
   }
 
   /// The induction asked for: variable, def followed, its arguments, measured position.
-  fn induction(&mut self, cx: &mut Ctx, plan: &Plan, arg: Option<&Sexp>, _goal: E) -> R<(E, u32, Vec<E>, usize)> {
+  pub(crate) fn induction(&mut self, cx: &mut Ctx, plan: &Plan, arg: Option<&Sexp>, _goal: E) -> R<(E, u32, Vec<E>, usize)> {
     let call: E = match arg {
       Some(a) if a.as_sym().is_some() => {
         let n = a.as_sym().unwrap();
