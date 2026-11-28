@@ -88,9 +88,11 @@
 
 ;;;; case guide-rules-free-variable
 ;; feature: guide-rules
-;; b occurs only in the hypotheses of all-lt-not-mem, so it is no rule (and
-;; nothing says so): below-5 is stuck, and proves with the instance.
+;; b occurs only in the hypotheses of all-lt-not-mem, so it is no rule, and
+;; W003 says so: below-5 is stuck, and proves with the instance.
 ;; $ canon check main.canon
+;; expect: (warning all-lt-not-mem :code W003 _ :vars (b))
+;; expect-not: (warning below-5-2 ...)
 ;; expect: (proven all-lt-not-mem)
 ;; expect: (checkpoint below-5 ...)
 ;; expect: (proven below-5-2 :uses (all-lt-not-mem))

@@ -501,6 +501,13 @@ impl<'a, 'p> Session<'a, 'p> {
     self.thm_of.insert(name.into(), id);
     if spec.as_ref().map_or(true, |s| !s.rule_classes.is_empty()) {
       self.add_rule(id, name);
+      // (a defthm that is no rule only for want of free-variable matching, R3, says so)
+      let free: Vec<String> = crate::rules::unbound_vars(&self.pr.lg.env, id).into_iter().map(|k| plan.prop.params.iter().find(|q| format!("v_{}", mangle(&q.name)) == k).map_or(k, |q| q.name.to_string())).collect();
+      if spec.is_some() && !free.is_empty() {
+        let msg = format!("the rule's left side does not mention {}, so the theorem is no rule; give an instance with :use, or state it with {} in the left side", free.join(", "), if free.len() == 1 { "it" } else { "them" });
+        let w = vec![Sexp::sym("warning"), Sexp::sym(name), Sexp::sym(":code"), Sexp::sym("W003"), Sexp::str(&msg), Sexp::sym(":vars"), Sexp::list(free.iter().map(|v| Sexp::sym(v)).collect())];
+        self.reports.push(Sexp::list(w));
+      }
     }
     let me: Sym = name.into();
     let mut uses: Vec<Sym> = vec![];

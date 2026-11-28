@@ -65,7 +65,17 @@ fn tmpl_vars(t: &Tmpl, out: &mut Vec<u32>) {
 
 /// The rule of theorem `thm`, or None if it is not of that form or its
 /// pattern does not bind every variable (no free-variable search yet: R3).
-pub fn rule_of(env: &Env, thm: u32, name: &str) -> Option<Rule> {
+pub fn rule_of(env: &Env, thm: u32, name: &str) -> Option<Rule> { rule_parts(env, thm, name).filter(|(_, free)| free.is_empty()).map(|(r, _)| r) }
+
+/// The variables of theorem `thm` (by name) that its rule's pattern does not
+/// bind, when its conclusion has a rule's form: the reason it is no rule (W003).
+pub fn unbound_vars(env: &Env, thm: u32) -> Vec<String> {
+  let th = &env.thms[thm as usize];
+  rule_parts(env, thm, "").map_or(vec![], |(_, free)| free.into_iter().map(|i| th.var_names[i as usize].clone()).collect())
+}
+
+/// The rule of `thm` and the variables its pattern leaves unbound.
+fn rule_parts(env: &Env, thm: u32, name: &str) -> Option<(Rule, Vec<u32>)> {
   let th = &env.thms[thm as usize];
   let Tmpl::App(h, xs) = &th.concl else { return None };
   if *h != env.term_id("holds") {
@@ -95,11 +105,9 @@ pub fn rule_of(env: &Env, thm: u32, name: &str) -> Option<Rule> {
   let mut vs = vec![];
   tmpl_vars(key, &mut vs);
   // (the bound variables of interface laws, hypotheses of a generic theorem, are bound by matching them)
-  if (0..th.args.len() as u32).any(|i| !vs.contains(&i) && !th.args[i as usize].bound) {
-    return None;
-  }
+  let free: Vec<u32> = (0..th.args.len() as u32).filter(|&i| !vs.contains(&i) && !th.args[i as usize].bound).collect();
   let perm = eq.as_ref().is_some_and(|(l, r)| variant(l, r));
-  Some(Rule { thm, hyps, concl: c, eq, name: name.into(), perm, flip, neg })
+  Some((Rule { thm, hyps, concl: c, eq, name: name.into(), perm, flip, neg }, free))
 }
 
 /// `a` and `b` are the same template up to a one-to-one renaming of variables.

@@ -342,7 +342,8 @@ Found while writing the guide (P2, 2026-11-28); each is a gap the guide or a `13
 - [ ] **H5** `canon check --only NAME` drops the theorems before NAME, so their rules are missing (rev-rev is stuck alone, proved in the full check).
 - [ ] **H6** A disabled non-recursive def still opens under a recursive call (`(len (dbl xs))` proves with `dbl` disabled; probably the lazy/second pass bypasses the `disabled` check at "4. definitions" in `prover.rs`).
 - [ ] **H7** A rule about a disabled def whose body calls a generic def (Base's `append`) cannot fire: its type condition fails (the near-miss shows it as `true`). Likely M2.
-- [ ] **H8** A theorem whose left side does not bind every variable becomes no rule silently; 3.3 says warn until R3.
+- [x] **H8** A theorem whose left side does not bind every variable becomes no rule silently; 3.3 says warn until R3.
+  Done: W003 `(warning NAME :code W003 ".." :vars (b))` for a `defthm` (not a `defprop`) whose rule `rules::unbound_vars` finds variables its pattern leaves unbound (`proof.rs`, after `add_rule`). Case `guide-rules-free-variable` in `test/spec/13-theorems.canon`.
 - [ ] **H9** Rules are tried oldest first; ACL2 tries the newest first (the max2 case needs `max2-assoc` before `max2-comm`). Changing the order moves baselines: measure.
 - [ ] **H10** An E020 in a `defthm`'s options stops the whole file (`(gate main.canon SPEC-OPEN)` with no items); a bad option should open only that theorem.
 - [ ] **H11** Reports and queries: `:looped`'s `:rewrites` prints terms uncapped (thousands of nested `rev`); the gate's `:uses` lists only `:use` instances, not the rules a proof used; `ask (simp ..)` ignores global rules, `ask (plan ..)` shows the old default induction, `ask (rules f)` lists defthms as `(defprop name)`.
