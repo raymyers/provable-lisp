@@ -399,6 +399,8 @@ pub struct Program {
   pub impls: HashMap<Sym, Impl>,
   pub props: HashMap<Sym, Prop>,
   pub proofs: HashMap<Sym, Proof>,
+  /// The `defthm`s: their options and hints (their proofs are the waterfall's).
+  pub thms: HashMap<Sym, crate::hints::ThmSpec>,
   /// The order defs were defined (or first declared) in.
   pub def_order: Vec<Sym>,
   /// The order impls were defined in (testing tries them in this order).
@@ -978,14 +980,14 @@ impl Program {
     }
   }
 
-  /// `(defthm name (params) body [:hints ..] [:rule-classes ..])`: a property
-  /// proved by the waterfall (ADR 0003). Its proof is the marker step
-  /// `(:waterfall option ...)`.
+  /// `(defthm name (params) body [:hints ..] [:rule-classes ..] [:otf-flg ..])`:
+  /// a property proved by the waterfall (ADR 0003), with its options in `thms`.
   fn defthm(&mut self, f: &[Sexp], file: FileId) -> Result<()> {
+    let name: Sym = f.get(1).and_then(Sexp::as_sym).unwrap_or("?").into();
+    let spec = crate::hints::parse(&name, &f[4.min(f.len())..])?;
     let prop = self.defprop(&f[..4.min(f.len())], file, None)?;
-    let mut steps = vec![Sexp::sym(":waterfall")];
-    steps.extend(f[4.min(f.len())..].iter().cloned());
-    self.proofs.insert(prop.name.clone(), Proof { name: prop.name.clone(), steps: vec![Sexp::list(steps)], file, src: Sexp::list(f.to_vec()) });
+    self.proofs.insert(prop.name.clone(), Proof { name: prop.name.clone(), steps: vec![], file, src: Sexp::list(f.to_vec()) });
+    self.thms.insert(prop.name.clone(), spec);
     Ok(())
   }
 

@@ -488,10 +488,14 @@ impl<'a, 'p> Session<'a, 'p> {
     self.pr.refresh_defs();
     let goal = self.implies(cx, &hyps, body)?;
     let mut plan = Plan { prop, vars, hyps, uses: vec![], lemmas: 0, tparams, tsc, laws, law_hyps, used: HashSet::new() };
-    let p = self.prove_goal(cx, &mut plan, goal, &steps, &At::default(), &Hints::default())?;
+    let spec = self.prog.thms.get(name).cloned();
+    let p = match &spec {
+      Some(spec) => self.waterfall(cx, &mut plan, goal, spec)?,
+      None => self.prove_goal(cx, &mut plan, goal, &steps, &At::default(), &Hints::default())?,
+    };
     let id = self.pr.lg.env.add_thm(&format!("t_{}", mangle(name)), cx, p, false)?;
     self.thm_of.insert(name.into(), id);
-    if !steps.first().is_some_and(|s| s.as_list().is_some_and(|l| l.windows(2).any(|w| w[0].is_sym(":rule-classes") && w[1].is_sym("nil")))) {
+    if spec.as_ref().map_or(true, |s| !s.rule_classes.is_empty()) {
       self.add_rule(id, name);
     }
     let me: Sym = name.into();
@@ -513,9 +517,6 @@ impl<'a, 'p> Session<'a, 'p> {
 
   /// `holds goal` (closed) by the steps, starting from inherited hints.
   fn prove_goal(&mut self, cx: &mut Ctx, plan: &mut Plan, goal: E, steps: &[Sexp], at: &At, inherit: &Hints) -> R<P> {
-    if steps.first().is_some_and(|s| s.head() == Some(":waterfall")) {
-      return self.waterfall(cx, plan, goal);
-    }
     let mut h = Hints { rules: inherit.rules.clone(), ..Hints::default() };
     self.steps(cx, plan, steps, &mut h, at)?;
     self.pr.set_rules(h.rules.clone());

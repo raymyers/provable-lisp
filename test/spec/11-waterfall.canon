@@ -128,3 +128,59 @@
 ;; expect: (error ... :code E011 ...)
 (defprop p ((n Nat)) (= n n))
 (defthm p ((n Nat)) (= n n))
+
+;;;; case defthm-options-full-form
+;; feature: defthm-options
+;; :rule-classes as a list and :otf-flg parse; the theorem is a rule for the next.
+;; $ canon check main.canon --verdict
+;; expect: (proven app-ln)
+;; expect: (proven rv-ln)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun rv ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rv t) (list h)))))
+
+(defthm app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys)))
+  :rule-classes (:rewrite)
+  :otf-flg nil
+  :hints nil)
+(defthm rv-ln ((xs (List A)))
+  (= (ln (rv xs)) (ln xs))
+  :otf-flg t)
+
+;;;; case defthm-unknown-hint
+;; feature: defthm-options
+;; A misspelt hint is an error naming it, not silently ignored.
+;; $ canon check main.canon
+;; expect: (error ln-zero :code E020 ... :unknown :indcut)
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defthm ln-zero ((xs (List A)))
+  (= (= (ln xs) 0) (= xs nil))
+  :hints (("Goal" :indcut (ln xs))))
+
+;;;; case defthm-unknown-option
+;; feature: defthm-options
+;; $ canon check main.canon
+;; expect: (error ln-zero :code E020 ... :unknown :rule-class)
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defthm ln-zero ((xs (List A)))
+  (= (= (ln xs) 0) (= xs nil))
+  :rule-class nil)
+
+;;;; case defthm-malformed-hints
+;; feature: defthm-options
+;; A hint's goal name is a string.
+;; $ canon check main.canon
+;; expect: (error ln-zero :code E020 _ ...)
+;; contains: goal name in quotes
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defthm ln-zero ((xs (List A)))
+  (= (= (ln xs) 0) (= xs nil))
+  :hints ((Goal :induct (ln xs))))

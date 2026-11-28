@@ -17,10 +17,12 @@
 //! ([`Pool::dead`]). The top-level simplify pass runs with the hook off; if it
 //! fails, the driver inducts on the original goal (abandon and induct).
 
+use crate::hints::ThmSpec;
 use crate::kernel::{Ctx, Env, KResult, Node, VarInfo, E, P};
 use crate::proof::{used_thms, At, Fail, Plan, Session, R};
 use crate::proofs::{self as pf, Context};
 use crate::prover::{rule_of, Prover};
+use crate::syntax::CanonError;
 use std::collections::HashMap;
 
 fn kerr<T>(msg: impl Into<String>) -> KResult<T> { Err(crate::kernel::KernelError(msg.into())) }
@@ -103,7 +105,10 @@ impl<'a, 'p> Session<'a, 'p> {
 
   /// The driver: simplify with every proven theorem as a rule; failing that,
   /// induct on the original goal by the best-scored candidate, with pushes on.
-  pub(crate) fn waterfall(&mut self, cx: &mut Ctx, plan: &mut Plan, goal: E) -> R<P> {
+  pub(crate) fn waterfall(&mut self, cx: &mut Ctx, plan: &mut Plan, goal: E, spec: &ThmSpec) -> R<P> {
+    if let Some(h) = spec.hints.iter().find_map(|g| g.hints.first().map(|h| (h.key(), &g.goal))) {
+      return Err(Fail::Canon(CanonError::new(&*plan.prop.name, "E016", format!("defthm {}: the hint {} on \"{}\" is not implemented yet", plan.prop.name, h.0, h.1))));
+    }
     let rules = if std::env::var("CANON_WF_NORULES").is_ok() { vec![] } else { self.global_rules.clone() };
     self.pr.set_rules(rules);
     // (as ACL2: an enabled non-recursive def opens before a rule about it can match)
