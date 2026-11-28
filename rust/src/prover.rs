@@ -4254,6 +4254,11 @@ impl Prover<'_, '_> {
       let ps: Vec<String> = self.pending.iter().map(|&p| self.lg.env.show(cx, p).chars().take(100).collect()).collect();
       eprintln!("[leaf] {} ihs; pending {:?}", ihs.len(), ps);
     }
+    // (a type lemma proved by the typing walk closes its cases by the walk: typing.rs, M2)
+    if let Some(r) = crate::typing::leaf_hook(self, cx, &c2, st.f, st.px) {
+      self.pending.truncate(n0);
+      return r;
+    }
     let r = self.prove_leaf(cx, &c2, st.px);
     if std::env::var("CANON_DEBUG_INST").is_ok() {
       eprintln!("[leaf] done {:?}", r.as_ref().map(|x| x.is_ok()));
@@ -4491,7 +4496,7 @@ impl Prover<'_, '_> {
   /// `a != b` for ground values the logic builds differently (constructor
   /// tags: symbols with different names; their strings, characters and
   /// numerals); None when it cannot tell.
-  fn ground_ne(&mut self, cx: &mut Ctx, a: E, b: E) -> KResult<Option<P>> {
+  pub(crate) fn ground_ne(&mut self, cx: &mut Ctx, a: E, b: E) -> KResult<Option<P>> {
     if a == b {
       return Ok(None);
     }

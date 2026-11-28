@@ -1,0 +1,972 @@
+//! Type lemmas from the typing derivation (ADR 0003 decision 6; plan 0003,
+//! section 3.4 and M2).
+//!
+//! The type lemma of a def `f` with parameters `x1 .. xn` is
+//! `holds (IMPLIES (p1 x1) .. (IMPLIES (pn xn) (p (f x1 .. xn))))`, the `pi`
+//! and `p` the predicates of the declared types (`Logic::type_hyp`; a
+//! parameter whose type has none is left out). It is proved by a walk over
+//! the def's typed body (`elab::ExprK`), one step per form, instead of by the
+//! prover's search (`Prover::infer_type`, `infer_nonrec_types`,
+//! `type_instance`):
+//!
+//! - a variable: a fact of the context (a hypothesis, a pattern's field, a `let`);
+//! - a constructor, a primitive: a fixed lemma per constructor (per operator),
+//!   instantiated, its hypotheses the arguments' type facts;
+//! - `if`, and a `match` clause's test: both branches, each under its test;
+//! - a `match` clause's fields: a fixed lemma per field, from the scrutinee's
+//!   type fact and its constructor test;
+//! - a call: the callee's type lemma (by the walk, at the call's instance),
+//!   or for a recursive call the induction hypothesis;
+//! - the def itself: its defining equation (or definition, if not recursive).
+//!
+//! A recursive def's case structure comes from `Prover::induct_def`: its
+//! leaves are handed to the walk by [`leaf_hook`].
+//!
+//! M2.1 (spike): driven by hand, from [`Typing::type_lemma`]; nothing calls it
+//! from the prover yet. A field's lemma is derived from the predicate's
+//! definition; the constructor, literal and primitive lemmas are proved once
+//! each by the prover's closing step (Nat division and remainder by the
+//! induction following them), small goals about variables, not per def. The
+//! findings are in the plan under M2.1.
+
+use crate::elab::{Clause, Def, Expr, ExprK, Pat, Prim};
+use crate::kernel::{Ctx, KResult, KernelError, Node, VarInfo, E, P};
+use crate::logic::{mangle, Logic, Scope, Shape};
+use crate::proofs::{self as pf, Context};
+use crate::prover::Prover;
+use crate::syntax::Sym;
+use crate::types::{subst, Ty};
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+/// A type instance: the def's type variables to types.
+pub type Inst = HashMap<Sym, Ty>;
+
+fn kerr<T>(m: impl Into<String>) -> KResult<T> { Err(KernelError(m.into())) }
+
+/// The type lemmas proved by the walk, and the fixed lemmas they use.
+#[derive(Default)]
+pub struct Typing {
+  /// By def and instance (see [`inst_key`]): the theorem.
+  pub lemmas: HashMap<String, u32>,
+  /// The fixed lemmas, by key (`ctor/..`, `field/..`, `prim/..`, `lit/..`).
+  pub fixed: HashMap<String, u32>,
+  /// The steps of the walk: one per form walked.
+  pub steps: usize,
+}
+
+/// The key of a def at an instance: `append@A=Entry`.
+pub fn inst_key(name: &str, m: &Inst) -> String {
+  let mut v: Vec<String> = m.iter().map(|(a, t)| format!("{a}={}", Logic::type_key(t))).collect();
+  v.sort();
+  if v.is_empty() { name.to_string() } else { format!("{name}@{}", v.join(",")) }
+}
+
+/// A walk in progress: the def whose lemma is proved, at an instance.
+struct Spec<'p> {
+  def: &'p Def,
+  f: u32,
+  m: Inst,
+}
+
+/// The type lemmas whose induction is running, innermost last: the def's term
+/// and the walk's state while the induction runs (taken by [`leaf_hook`]).
+struct Running {
+  f: u32,
+  name: Sym,
+  m: Inst,
+  ty: Option<Typing>,
+}
+
+thread_local! {
+  static RUNNING: RefCell<Vec<Running>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Called by `Prover::ind_split` at each case of an induction: when the
+/// induction proves a type lemma of the walk (on `f`), the case is closed by
+/// the walk (`goal` is the lemma at the case's arguments, the context has the
+/// case's tests and induction hypotheses). None otherwise.
+pub fn leaf_hook(p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, f: u32, goal: E) -> Option<KResult<Result<P, E>>> {
+  let (name, m, mut ty) = RUNNING.with(|r| {
+    let mut r = r.borrow_mut();
+    let top = r.last_mut()?;
+    if top.f != f {
+      return None;
+    }
+    let ty = top.ty.take()?;
+    Some((top.name.clone(), top.m.clone(), ty))
+  })?;
+  let prog = p.lg.prog;
+  let sp = Spec { def: &prog.defs[&name], f, m };
+  let r = ty.close(p, cx, c, goal, &sp);
+  RUNNING.with(|r| r.borrow_mut().last_mut().unwrap().ty = Some(ty));
+  Some(r.map(Ok))
+}
+
+impl Typing {
+  /// The type lemma of a def, proved by the walk (non-generic use).
+  pub fn type_lemma(&mut self, p: &mut Prover<'_, '_>, name: &str) -> KResult<u32> { self.type_lemma_at(p, name, &Inst::new()) }
+
+  /// The type lemma of a def at an instance of its type variables.
+  pub fn type_lemma_at(&mut self, p: &mut Prover<'_, '_>, name: &str, m: &Inst) -> KResult<u32> {
+    let key = inst_key(name, m);
+    if let Some(&id) = self.lemmas.get(&key) {
+      return Ok(id);
+    }
+    let info = p.admit(name)?;
+    let f = info.term;
+    let prog = p.lg.prog;
+    let d: &Def = &prog.defs[name];
+    if p.lg.nfun.get(&f).copied().unwrap_or(0) > 0 {
+      return kerr(format!("{name}: a def with function or interface parameters (not in the walk yet)"));
+    }
+    let obj = p.lg.obj();
+    let vars: Vec<VarInfo> = d.value_params().map(|q| VarInfo { name: format!("v_{}", mangle(&q.name)), sort: obj, bound: false }).collect();
+    let mut cx = Ctx::new(&p.lg.env, vars);
+    let args: Vec<E> = (0..d.value_params().count()).map(|i| cx.var(i)).collect();
+    let (_, _, goal) = statement(p, &mut cx, f, d, m, &args)?;
+    let sp = Spec { def: d, f, m: m.clone() };
+    let pr = if !info.recursive {
+      let tru = cx.app_n(&p.lg.env, "tru", &[])?;
+      let c0 = Context::of(&p.lg.env, &mut cx, tru)?;
+      let pr = self.close(p, &mut cx, &c0, goal, &sp)?;
+      p.lg.env.use_thm(&mut cx, "trud", &[pr], &[], None)?
+    } else {
+      // the induction following the def; its cases come back through leaf_hook
+      RUNNING.with(|r| r.borrow_mut().push(Running { f, name: name.into(), m: m.clone(), ty: Some(std::mem::take(self)) }));
+      let r = p.induct_def(&mut cx, goal, f, &args);
+      let top = RUNNING.with(|r| r.borrow_mut().pop().unwrap());
+      *self = top.ty.ok_or_else(|| KernelError("internal: the walk's state was not given back".into()))?;
+      match r? {
+        Ok(pr) => pr,
+        Err(st) => return kerr(format!("{name}: the induction is stuck at {}", p.lg.env.show(&cx, st))),
+      }
+    };
+    let tn = p.lg.env.terms[f as usize].name.clone();
+    let suffix = if m.is_empty() { String::new() } else { format!("_{}", mangle(&key.split('@').nth(1).unwrap_or("").replace([',', '='], "_"))) };
+    let id = p.lg.env.add_thm(&format!("{tn}_tyw{suffix}"), &mut cx, pr, false)?;
+    self.lemmas.insert(key, id);
+    Ok(id)
+  }
+
+  /// `G -> holds goal` for the lemma `goal` at some arguments (a def's own
+  /// variables, or an induction case's terms): its hypotheses assumed, the
+  /// def opened, its body walked.
+  fn close(&mut self, p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, goal: E, sp: &Spec<'_>) -> KResult<P> {
+    let imp = p.lg.env.term_id("IMPLIES");
+    let nh = {
+      let mut n = 0;
+      let x = cx.var(0);
+      for q in sp.def.value_params() {
+        if p.lg.type_hyp(cx, &subst(&q.ty, &sp.m), x)?.is_some() {
+          n += 1;
+        }
+      }
+      n
+    };
+    let mut stack = vec![];
+    let mut c = c.clone();
+    let mut g = goal;
+    for _ in 0..nh {
+      let Node::App(t, xs) = cx.node(g).clone() else { return kerr("internal: a type lemma's hypotheses") };
+      if t != imp {
+        return kerr("internal: a type lemma's hypotheses");
+      }
+      let ha = pf::holds(&p.lg.env, cx, xs[0])?;
+      let c2 = c.extend(&p.lg.env, cx, ha)?;
+      stack.push((c, xs[0], xs[1]));
+      c = c2;
+      g = xs[1];
+    }
+    // the call: in the conclusion (the predicate of the result type at it)
+    fn find(cx: &Ctx, e: E, f: u32) -> Option<E> {
+      match cx.node(e) {
+        Node::App(t, xs) => if *t == f { Some(e) } else { xs.iter().find_map(|&a| find(cx, a, f)) },
+        _ => None,
+      }
+    }
+    let call = find(cx, g, sp.f).ok_or_else(|| KernelError("internal: no call in a type lemma".into()))?;
+    let Node::App(_, args) = cx.node(call).clone() else { unreachable!() };
+    let mut pr = self.body(p, cx, &c, sp, call, &args)?;
+    while let Some((c0, a, b)) = stack.pop() {
+      pr = implies_intro(p, cx, &c0, a, b, pr)?;
+    }
+    Ok(pr)
+  }
+
+  /// `G -> holds (p (f args))`: the body walked, the def opened.
+  fn body(&mut self, p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, sp: &Spec<'_>, call: E, args: &[E]) -> KResult<P> {
+    let d = sp.def;
+    let body = d.body.as_ref().ok_or_else(|| KernelError(format!("{} has no body", d.name)))?;
+    let recursive = p.lg.defs[&d.name].recursive;
+    let (opened, eq) = if recursive {
+      let thm = format!("{}_def", p.lg.env.terms[sp.f as usize].name);
+      let th = &p.lg.env.thms[p.lg.env.thm_id(&thm) as usize];
+      let sub: Vec<(String, E)> = th.var_names.iter().cloned().zip(args.iter().copied()).collect();
+      let sub: Vec<(&str, E)> = sub.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+      let eqn = p.lg.env.use_thm(cx, &thm, &[], &sub, None)?;
+      let rhs = cx.concl_rhs(eqn, &p.lg.env);
+      (rhs, Some(pf::a1i(&p.lg.env, cx, eqn, c.g)?))
+    } else {
+      (p.lg.env.unfold(cx, call, None)?, None)
+    };
+    // the scope: the parameters, or (a def admitted by a measure) the
+    // parameters fixed by their types, as the defining equation has them
+    let params: Vec<_> = d.value_params().collect();
+    let mut chosen = None;
+    for mode in 0..3 {
+      let mut sc: Scope = vec![];
+      for (q, &a) in params.iter().zip(args) {
+        let fix = match mode {
+          0 => false,
+          1 => q.ty.is_con("Nat"),
+          _ => true,
+        };
+        let e = if fix { p.lg.fix_typed(cx, &q.ty, a)? } else { a };
+        sc.push((q.name.clone(), e));
+      }
+      if p.lg.term(cx, body, &sc, &[])? == opened {
+        chosen = Some(sc);
+        break;
+      }
+    }
+    let Some(sc) = chosen else { return kerr(format!("{}: the walk's term is not the def's body", d.name)) };
+    let mut w = Walk { ty: self, sp, term_only: false };
+    let (t, pt) = w.expr(p, cx, c, body, &sc, &[])?;
+    debug_assert_eq!(t, opened);
+    let pt = pt.ok_or_else(|| KernelError(format!("{}: the body has no type fact", d.name)))?;
+    let ret = subst(&d.ret, &sp.m);
+    match eq {
+      Some(eq) => transport(p, cx, c, &ret, call, opened, eq, pt),
+      None => {
+        let h = p.lg.type_hyp(cx, &ret, call)?.unwrap();
+        let hh = pf::holds(&p.lg.env, cx, h)?;
+        let target = pf::im(&p.lg.env, cx, c.g, hh)?;
+        Ok(p.lg.env.conv(cx, target, pt))
+      }
+    }
+  }
+
+  /// The fixed lemma of a field: `(IMPLIES (p x) [(IMPLIES (test x)] (pk (field_k x))))`,
+  /// by the predicate's definition at `x` (its unfolding), the test deciding
+  /// its cases, the field's conjunct taken.
+  #[allow(clippy::too_many_arguments)]
+  fn field_lemma(&mut self, p: &mut Prover<'_, '_>, key: &str, cn: &str, k: usize, ty: &Ty, fty: &Ty, single: bool) -> KResult<u32> {
+    if let Some(&id) = self.fixed.get(key) {
+      return Ok(id);
+    }
+    let obj = p.lg.obj();
+    let mut cx = Ctx::new(&p.lg.env, vec![VarInfo { name: "x0".into(), sort: obj, bound: false }]);
+    let cx = &mut cx;
+    let x = cx.var(0);
+    let h = p.lg.type_hyp(cx, ty, x)?.unwrap();
+    let test = p.lg.ctor_test(cx, cn, x)?;
+    let fx = p.lg.field(cx, cn, k, x)?;
+    let target = p.lg.type_hyp(cx, fty, fx)?.unwrap();
+    let env = &p.lg.env;
+    let tru = cx.app_n(env, "tru", &[])?;
+    let c0 = Context::of(env, cx, tru)?;
+    let hh = pf::holds(env, cx, h)?;
+    let c1 = c0.extend(env, cx, hh)?;
+    let c2 = if single { c1.clone() } else {
+      let ht = pf::holds(env, cx, test)?;
+      c1.extend(env, cx, ht)?
+    };
+    // holds (body of p at x)
+    let Node::App(pid, _) = cx.node(h).clone() else { return kerr("internal: a predicate") };
+    let pname = env.terms[pid as usize].name.clone();
+    let ph = c2.find(hh).unwrap();
+    let (mut cur, mut q) = if env.has_thm(&format!("{pname}_def")) {
+      let th = &env.thms[env.thm_id(&format!("{pname}_def")) as usize];
+      let vn = th.var_names[0].clone();
+      let eqn = env.use_thm(cx, &format!("{pname}_def"), &[], &[(vn.as_str(), x)], None)?;
+      let body = cx.concl_rhs(eqn, env);
+      let eqn = pf::a1i(env, cx, eqn, c2.g)?;
+      let eqc = env.use_thm(cx, "eqcomd", &[eqn], &[], None)?;
+      (body, env.use_thm(cx, "holds_eq", &[eqc, ph], &[], None)?)
+    } else {
+      let body = env.unfold(cx, h, None)?;
+      let hb = pf::holds(env, cx, body)?;
+      let tg = pf::im(env, cx, c2.g, hb)?;
+      (body, env.conv(cx, tg, ph))
+    };
+    let if_t = env.term_id("IF");
+    let mut c3 = c2.clone();
+    let found = loop {
+      let env = &p.lg.env;
+      let hc = pf::holds(env, cx, cur)?;
+      c3.facts.push((hc, q));
+      if let Some(r) = c3.holds_fact(env, cx, target)? {
+        break r;
+      }
+      let Node::App(t, xs) = cx.node(cur).clone() else { return kerr(format!("the fixed lemma {key}: no case of the predicate gives the field")) };
+      if t != if_t {
+        return kerr(format!("the fixed lemma {key}: no case of the predicate gives the field"));
+      }
+      if let Some(pa) = c3.holds_fact(env, cx, xs[0])? {
+        q = env.use_thm(cx, "IF_mp", &[q, pa], &[], None)?;
+        cur = xs[1];
+        continue;
+      }
+      let ha = pf::holds(env, cx, xs[0])?;
+      let na = pf::not(env, cx, ha)?;
+      if let Some(pn) = c3.find(na) {
+        q = env.use_thm(cx, "IF_nmp", &[q, pn], &[], None)?;
+        cur = xs[2];
+        continue;
+      }
+      // another constructor's tag: `(EQUAL (CAR x) 'lit)` where the test says
+      // `(EQUAL (CAR x) 'add)`, false as the symbols differ
+      let tag = p.lg.tag(cx, cn)?;
+      let car = cx.app_n(&p.lg.env, "CAR", &[x])?;
+      let is = cx.app_n(&p.lg.env, "EQUAL", &[car, tag])?;
+      let other = match cx.node(xs[0]).clone() {
+        Node::App(e, ys) if e == p.lg.env.term_id("EQUAL") && ys[0] == car => ys[1],
+        _ => return kerr(format!("the fixed lemma {key}: the predicate's case is not decided by the test")),
+      };
+      let pis = c3.holds_fact(&p.lg.env, cx, is)?.ok_or_else(|| KernelError(format!("the fixed lemma {key}: no tag fact")))?;
+      let Some(tne) = p.ground_ne(cx, tag, other)? else { return kerr(format!("the fixed lemma {key}: the tags are not shown distinct")) };
+      let env = &p.lg.env;
+      let pcar = env.use_thm(cx, "holds_EQUAL", &[pis], &[], None)?;
+      let rw: HashMap<E, (E, P)> = [(car, (tag, pcar))].into();
+      let (_, e1) = pf::congr(env, cx, c3.g, xs[0], &rw)?.ok_or_else(|| KernelError("internal: tag congruence".into()))?;
+      let e2 = env.use_mp(cx, "EQUAL_f", &[tne])?;
+      let e2 = pf::a1i(env, cx, e2, c3.g)?;
+      let e = env.use_thm(cx, "eqtrd", &[e1, e2], &[], None)?;
+      let hn = env.use_thm(cx, "NOT_holds", &[e], &[], None)?;
+      let pn = env.use_thm(cx, "NOT_hd", &[hn], &[], None)?;
+      q = env.use_thm(cx, "IF_nmp", &[q, pn], &[], None)?;
+      cur = xs[2];
+    };
+    // the hypotheses discharged, innermost first
+    let mut pr = found;
+    if !single {
+      let imp = cx.app_n(&p.lg.env, "IMPLIES", &[test, target])?;
+      pr = implies_intro(p, cx, &c1, test, target, pr)?;
+      pr = implies_intro(p, cx, &c0, h, imp, pr)?;
+    } else {
+      pr = implies_intro(p, cx, &c0, h, target, pr)?;
+    }
+    let pr = p.lg.env.use_thm(cx, "trud", &[pr], &[], None)?;
+    let id = p.lg.env.add_thm(&format!("tyw_{}", mangle(key)), cx, pr, false)?;
+    self.fixed.insert(key.into(), id);
+    Ok(id)
+  }
+
+  /// A fixed lemma: `goal` over `n` variables, proved once by the closing
+  /// step (with `induct`, by the induction following that def at the variables).
+  fn fixed(&mut self, p: &mut Prover<'_, '_>, key: &str, n: usize, induct: Option<u32>, build: &dyn Fn(&mut Logic<'_>, &mut Ctx, &[E]) -> KResult<E>) -> KResult<u32> {
+    if let Some(&id) = self.fixed.get(key) {
+      return Ok(id);
+    }
+    let obj = p.lg.obj();
+    let vars: Vec<VarInfo> = (0..n).map(|i| VarInfo { name: format!("x{i}"), sort: obj, bound: false }).collect();
+    let mut cx = Ctx::new(&p.lg.env, vars);
+    let xs: Vec<E> = (0..n).map(|i| cx.var(i)).collect();
+    let goal = build(p.lg, &mut cx, &xs)?;
+    let tru = cx.app_n(&p.lg.env, "tru", &[])?;
+    let c0 = Context::of(&p.lg.env, &mut cx, tru)?;
+    let saved = p.isolate();
+    p.budget = 50_000;
+    let r = match induct {
+      Some(f) => p.induct_def(&mut cx, goal, f, &xs),
+      None => p.prove_leaf(&mut cx, &c0, goal),
+    };
+    p.unisolate(saved);
+    match r? {
+      Ok(pr) => {
+        let pr = if induct.is_some() { pr } else { p.lg.env.use_thm(&mut cx, "trud", &[pr], &[], None)? };
+        let id = p.lg.env.add_thm(&format!("tyw_{}", mangle(key)), &mut cx, pr, false)?;
+        self.fixed.insert(key.into(), id);
+        Ok(id)
+      }
+      Err(st) => kerr(format!("the fixed lemma {key} is stuck at {}", p.lg.env.show(&cx, st))),
+    }
+  }
+}
+
+/// The lemma's statement at `args`: the hypotheses (per value parameter), the
+/// conclusion, and the whole `(IMPLIES h1 .. c)`.
+fn statement(p: &mut Prover<'_, '_>, cx: &mut Ctx, f: u32, d: &Def, m: &Inst, args: &[E]) -> KResult<(Vec<Option<E>>, E, E)> {
+  let call = cx.app(&p.lg.env, f, args)?;
+  let Some(concl) = p.lg.type_hyp(cx, &subst(&d.ret, m), call)? else { return kerr(format!("{}: its result type has no predicate", d.name)) };
+  let mut hyps = vec![];
+  for (q, &a) in d.value_params().zip(args) {
+    hyps.push(p.lg.type_hyp(cx, &subst(&q.ty, m), a)?);
+  }
+  let mut g = concl;
+  for &h in hyps.iter().rev().flatten() {
+    g = cx.app_n(&p.lg.env, "IMPLIES", &[h, g])?;
+  }
+  Ok((hyps, concl, g))
+}
+
+/// `G -> holds c` from a closed lemma `holds (IMPLIES h1 .. c)` at `args` and
+/// the proofs of `G -> holds hi`.
+fn apply(p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, thm: u32, args: &[E], hps: &[P]) -> KResult<P> {
+  let env = &p.lg.env;
+  let th = &env.thms[thm as usize];
+  let sub: Vec<(String, E)> = th.var_names.iter().cloned().zip(args.iter().copied()).collect();
+  let sub: Vec<(&str, E)> = sub.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+  let q = env.use_thm(cx, &th.name.clone(), &[], &sub, None)?;
+  let q = pf::a1i(env, cx, q, c.g)?;
+  mp_chain(p, cx, q, hps)
+}
+
+fn mp_chain(p: &mut Prover<'_, '_>, cx: &mut Ctx, mut q: P, hps: &[P]) -> KResult<P> {
+  for &h in hps {
+    q = p.lg.env.use_thm(cx, "IMPLIES_mp", &[q, h], &[], None)?;
+  }
+  Ok(q)
+}
+
+/// `G -> holds (p to)` from `G -> to = from` and `G -> holds (p from)`, `p` the predicate of `ty`.
+#[allow(clippy::too_many_arguments)]
+fn transport(p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, ty: &Ty, to: E, from: E, eq: P, pfrom: P) -> KResult<P> {
+  let hto = p.lg.type_hyp(cx, ty, to)?.unwrap();
+  let hfrom = p.lg.type_hyp(cx, ty, from)?.unwrap();
+  let env = &p.lg.env;
+  let rw: HashMap<E, (E, P)> = [(to, (from, eq))].into();
+  let Some((h2, peq)) = pf::congr(env, cx, c.g, hto, &rw)? else { return kerr("internal: transport") };
+  if h2 != hfrom {
+    return kerr("internal: transport to another predicate");
+  }
+  env.use_thm(cx, "holds_eq", &[peq, pfrom], &[], None)
+}
+
+/// `G -> holds (IMPLIES a b)` from a proof of `holds b` under `G /\ holds a`
+/// (as `Prover::implies_intro`).
+fn implies_intro(p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, a: E, b: E, pb: P) -> KResult<P> {
+  let env = &p.lg.env;
+  let (tru, nil) = (cx.app_n(env, "T", &[])?, cx.app_n(env, "NIL", &[])?);
+  let x = cx.app_n(env, "IF", &[b, tru, nil])?;
+  let ha = pf::holds(env, cx, a)?;
+  let nha = pf::not(env, cx, ha)?;
+  let fa = env.use_thm(cx, "anr", &[], &[("a", c.g), ("b", ha)], None)?;
+  let e1 = env.use_thm(cx, "IF_hd", &[pb], &[("b", tru), ("c", nil)], None)?;
+  let e2 = env.use_thm(cx, "IF_hd", &[fa], &[("b", x), ("c", tru)], None)?;
+  let e = pf::eqtrd(env, cx, Some(e2), Some(e1))?.unwrap();
+  let h1 = env.use_thm(cx, "holds_eqT", &[e], &[], None)?;
+  let fna = env.use_thm(cx, "anr", &[], &[("a", c.g), ("b", nha)], None)?;
+  let e3 = env.use_thm(cx, "IF_nhd", &[fna], &[("b", x), ("c", tru)], None)?;
+  let h2 = env.use_thm(cx, "holds_eqT", &[e3], &[], None)?;
+  let et = env.use_thm(cx, "exp", &[h1], &[], None)?;
+  let ef = env.use_thm(cx, "exp", &[h2], &[], None)?;
+  let r = env.use_thm(cx, "casesd", &[et, ef], &[], None)?;
+  let imp = cx.app_n(env, "IMPLIES", &[a, b])?;
+  let h = pf::holds(env, cx, imp)?;
+  let target = pf::im(env, cx, c.g, h)?;
+  Ok(env.conv(cx, target, r))
+}
+
+/// The instance of a callee's type variables at a call: its parameter types
+/// and result type matched against the call's.
+fn match_ty(pat: &Ty, t: &Ty, m: &mut Inst) -> bool {
+  match (pat, t) {
+    (Ty::Tv(v), _) => match m.get(v) {
+      Some(u) => u == t,
+      None => {
+        m.insert(v.clone(), t.clone());
+        true
+      }
+    },
+    (Ty::Con(a, xs), Ty::Con(b, ys)) => a == b && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| match_ty(x, y, m)),
+    _ => pat == t,
+  }
+}
+
+struct Walk<'w, 's> {
+  ty: &'w mut Typing,
+  sp: &'w Spec<'s>,
+  /// Only the terms (a branch that a fact rules out).
+  term_only: bool,
+}
+
+impl Walk<'_, '_> {
+  fn hyp(&self, p: &mut Prover<'_, '_>, cx: &mut Ctx, ty: &Ty, t: E) -> KResult<Option<E>> { p.lg.type_hyp(cx, &subst(ty, &self.sp.m), t) }
+
+  fn fact(&self, p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, h: E) -> KResult<Option<P>> { c.holds_fact(&p.lg.env, cx, h) }
+
+  /// The test `t` decided by a fact: `holds t` (true) or `~ holds t` (false).
+  fn decided(&self, p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, t: E) -> KResult<Option<(bool, P)>> {
+    let env = &p.lg.env;
+    if let Some(q) = c.holds_fact(env, cx, t)? {
+      return Ok(Some((true, q)));
+    }
+    let ht = pf::holds(env, cx, t)?;
+    let nt = pf::not(env, cx, ht)?;
+    if let Some(q) = c.find(nt) {
+      return Ok(Some((false, q)));
+    }
+    let n = cx.app_n(env, "NOT", &[t])?;
+    if let Some(q) = c.holds_fact(env, cx, n)? {
+      return Ok(Some((false, env.use_thm(cx, "NOT_hd", &[q], &[], None)?)));
+    }
+    Ok(None)
+  }
+
+  /// The term of `e` and, if its type has a predicate, `G -> holds (p term)`.
+  fn expr(&mut self, p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, e: &Expr, sc: &Scope, known: &[(E, Sym)]) -> KResult<(E, Option<P>)> {
+    if self.term_only {
+      return Ok((p.lg.term(cx, e, sc, known)?, None));
+    }
+    self.ty.steps += 1;
+    // (a type with no predicate: nothing to prove)
+    let dummy = p.lg.bool(cx, false)?;
+    if self.hyp(p, cx, &e.ty, dummy)?.is_none() {
+      return Ok((p.lg.term(cx, e, sc, known)?, None));
+    }
+    match &e.k {
+      ExprK::Var(n) => {
+        let t = sc.iter().rev().find(|(m, _)| m == n).map(|(_, e)| *e).ok_or_else(|| KernelError(format!("unbound variable {n}")))?;
+        let h = self.hyp(p, cx, &e.ty, t)?.unwrap();
+        if let Some(q) = self.fact(p, cx, c, h)? {
+          return Ok((t, Some(q)));
+        }
+        // a parameter fixed by its type (a def admitted by a measure): (IF (p v) v d)
+        if let Node::App(i, xs) = cx.node(t).clone() {
+          if i == p.lg.env.term_id("IF") && self.hyp(p, cx, &e.ty, xs[1])? == Some(xs[0]) {
+            if let Some(q) = self.fact(p, cx, c, xs[0])? {
+              let eq = p.lg.env.use_thm(cx, "IF_hd", &[q], &[("b", xs[1]), ("c", xs[2])], None)?;
+              return Ok((t, Some(transport(p, cx, c, &subst(&e.ty, &self.sp.m), t, xs[1], eq, q)?)));
+            }
+          }
+        }
+        kerr(format!("{}: no type fact for the variable {n}", self.sp.def.name))
+      }
+      ExprK::Num(_) | ExprK::Bool(_) => {
+        let t = p.lg.term(cx, e, sc, known)?;
+        let ty = subst(&e.ty, &self.sp.m);
+        let key = format!("lit/{}/{}", Logic::type_key(&ty), p.lg.env.show(cx, t));
+        let lit = e.clone();
+        let id = self.ty.fixed(p, &key, 0, None, &|lg, cx, _| {
+          let t = lg.term(cx, &lit, &vec![], &[])?;
+          Ok(lg.type_hyp(cx, &ty, t)?.unwrap())
+        })?;
+        Ok((t, Some(apply(p, cx, c, id, &[], &[])?)))
+      }
+      ExprK::Str(_) => kerr("strings are not in the logic yet"),
+      ExprK::Ctor { name, args } => {
+        let mut xs = vec![];
+        let mut pfs = vec![];
+        for a in args {
+          let (x, q) = self.expr(p, cx, c, a, sc, known)?;
+          xs.push(x);
+          pfs.push(q);
+        }
+        // a value rebuilt from its own fields is the value (as Logic::term)
+        for (y, cn) in known {
+          if cn == name && !xs.is_empty() {
+            let mut same = true;
+            for (k, &a) in xs.iter().enumerate() {
+              if p.lg.field(cx, cn, k, *y)? != a {
+                same = false;
+                break;
+              }
+            }
+            if same {
+              let h = self.hyp(p, cx, &e.ty, *y)?.unwrap();
+              let q = self.fact(p, cx, c, h)?.ok_or_else(|| KernelError(format!("{}: no type fact for a rebuilt value", self.sp.def.name)))?;
+              return Ok((*y, Some(q)));
+            }
+          }
+        }
+        let t = p.lg.ctor_term(cx, name, &xs)?;
+        let ety = subst(&e.ty, &self.sp.m);
+        let ftys = field_types(p.lg, name, &ety);
+        let key = format!("ctor/{}/{name}", Logic::type_key(&ety));
+        let (cn, ety2, ftys2) = (name.clone(), ety.clone(), ftys.clone());
+        let id = self.ty.fixed(p, &key, xs.len(), None, &|lg, cx, vs| {
+          let t = lg.ctor_term(cx, &cn, vs)?;
+          let mut g = lg.type_hyp(cx, &ety2, t)?.unwrap();
+          for (k, fty) in ftys2.iter().enumerate().rev() {
+            if let Some(h) = lg.type_hyp(cx, fty, vs[k])? {
+              g = cx.app_n(&lg.env, "IMPLIES", &[h, g])?;
+            }
+          }
+          Ok(g)
+        })?;
+        let mut hps = vec![];
+        for (k, fty) in ftys.iter().enumerate() {
+          if p.lg.type_hyp(cx, fty, xs[k])?.is_some() {
+            hps.push(pfs[k].ok_or_else(|| KernelError(format!("{}: no type fact for field {k} of {name}", self.sp.def.name)))?);
+          }
+        }
+        Ok((t, Some(apply(p, cx, c, id, &xs, &hps)?)))
+      }
+      ExprK::If(cnd, a, b) => {
+        let tc = p.lg.term(cx, cnd, sc, known)?;
+        let ty = subst(&e.ty, &self.sp.m);
+        self.split(p, cx, c, &ty, tc, &mut |w, p, cx, c, br| {
+          let x = if br { a } else { b };
+          w.expr(p, cx, c, x, sc, known)
+        })
+      }
+      ExprK::Let { name, value, body } => {
+        let (v, pv) = self.expr(p, cx, c, value, sc, known)?;
+        let mut sc2 = sc.clone();
+        sc2.push((name.clone(), v));
+        let mut c2 = c.clone();
+        if let Some(q) = pv {
+          let h = self.hyp(p, cx, &value.ty, v)?.unwrap();
+          let hh = pf::holds(&p.lg.env, cx, h)?;
+          c2.facts.push((hh, q));
+        }
+        self.expr(p, cx, &c2, body, &sc2, known)
+      }
+      ExprK::Match { scrut, clauses } => {
+        let (s, ps) = self.expr(p, cx, c, scrut, sc, known)?;
+        let mut c1 = c.clone();
+        if let Some(q) = ps {
+          let h = self.hyp(p, cx, &scrut.ty, s)?.unwrap();
+          let hh = pf::holds(&p.lg.env, cx, h)?;
+          c1.facts.push((hh, q));
+        }
+        let ty = subst(&e.ty, &self.sp.m);
+        self.clauses(p, cx, &c1, &ty, s, clauses, 0, sc, known)
+      }
+      ExprK::Call { name, targs, args } => {
+        if !targs.is_empty() {
+          return kerr(format!("{}: a call of {name} with function or interface arguments (not in the walk yet)", self.sp.def.name));
+        }
+        let mut xs = vec![];
+        let mut pfs = vec![];
+        for a in args {
+          let (x, q) = self.expr(p, cx, c, a, sc, known)?;
+          xs.push(x);
+          pfs.push(q);
+        }
+        let prog = p.lg.prog;
+        let g: &Def = &prog.defs[name];
+        let (thm_or_ih, m2, gterm) = if *name == self.sp.def.name {
+          (None, self.sp.m.clone(), self.sp.f)
+        } else {
+          let mut m2 = Inst::new();
+          for (q, a) in g.value_params().zip(args) {
+            if !match_ty(&q.ty, &subst(&a.ty, &self.sp.m), &mut m2) {
+              return kerr(format!("{}: the call of {name} is not at an instance of its type", self.sp.def.name));
+            }
+          }
+          let _ = match_ty(&g.ret, &subst(&e.ty, &self.sp.m), &mut m2);
+          let id = self.ty.type_lemma_at(p, name, &m2)?;
+          (Some(id), m2, p.lg.defs[name].term)
+        };
+        let (hyps, _, goal) = statement(p, cx, gterm, g, &m2, &xs)?;
+        let mut hps = vec![];
+        for (k, h) in hyps.iter().enumerate() {
+          if h.is_some() {
+            hps.push(pfs[k].ok_or_else(|| KernelError(format!("{}: no type fact for argument {} of {name}", self.sp.def.name, k + 1)))?);
+          }
+        }
+        let t = cx.app(&p.lg.env, gterm, &xs)?;
+        let q = match thm_or_ih {
+          Some(id) => apply(p, cx, c, id, &xs, &hps)?,
+          None => {
+            // the induction hypothesis at this call
+            let hg = pf::holds(&p.lg.env, cx, goal)?;
+            let ih = c.find(hg).ok_or_else(|| KernelError(format!("{}: no induction hypothesis at the recursive call {}", self.sp.def.name, p.lg.env.show(cx, t))))?;
+            mp_chain(p, cx, ih, &hps)?
+          }
+        };
+        Ok((t, Some(q)))
+      }
+      ExprK::Prim { op: Prim::Size | Prim::Print, .. } => kerr(format!("{}: {} (not in the walk yet)", self.sp.def.name, match &e.k {
+        ExprK::Prim { op, .. } => op.name(),
+        _ => unreachable!(),
+      })),
+      ExprK::Prim { op, args, nty } => {
+        let mut xs = vec![];
+        let mut pfs = vec![];
+        for a in args {
+          let (x, q) = self.expr(p, cx, c, a, sc, known)?;
+          xs.push(x);
+          pfs.push(q);
+        }
+        let ety = subst(&e.ty, &self.sp.m);
+        let nat = subst(nty.as_ref().unwrap_or(&e.ty), &self.sp.m).is_con("Nat");
+        if matches!(op, Prim::Div | Prim::Mod) && nat {
+          p.ensure_div(*op == Prim::Div)?;
+        }
+        let t = p.lg.prim(cx, *op, &xs, nat)?;
+        let atys: Vec<Ty> = args.iter().map(|a| subst(&a.ty, &self.sp.m)).collect();
+        let key = format!("prim/{}/{nat}/{}/{}", op.name(), atys.iter().map(Logic::type_key).collect::<Vec<_>>().join(","), Logic::type_key(&ety));
+        let (op2, atys2, ety2) = (*op, atys.clone(), ety.clone());
+        // (Nat division and remainder: by the induction following them)
+        let induct = if matches!(op, Prim::Div | Prim::Mod) && nat { p.lg.divs.get(&(*op == Prim::Div)).copied() } else { None };
+        let id = self.ty.fixed(p, &key, xs.len(), induct, &|lg, cx, vs| {
+          let t = lg.prim(cx, op2, vs, nat)?;
+          let mut g = lg.type_hyp(cx, &ety2, t)?.unwrap();
+          for (k, aty) in atys2.iter().enumerate().rev() {
+            if let Some(h) = lg.type_hyp(cx, aty, vs[k])? {
+              g = cx.app_n(&lg.env, "IMPLIES", &[h, g])?;
+            }
+          }
+          Ok(g)
+        })?;
+        let mut hps = vec![];
+        for (k, aty) in atys.iter().enumerate() {
+          if p.lg.type_hyp(cx, aty, xs[k])?.is_some() {
+            hps.push(pfs[k].ok_or_else(|| KernelError(format!("{}: no type fact for argument {} of {}", self.sp.def.name, k + 1, op.name())))?);
+          }
+        }
+        Ok((t, Some(apply(p, cx, c, id, &xs, &hps)?)))
+      }
+      ExprK::TCall { param, .. } => kerr(format!("{}: a call of the function parameter {param} (not in the walk yet)", self.sp.def.name)),
+      ExprK::ICall { param, method, .. } => kerr(format!("{}: a call of the method {param}.{method} (not in the walk yet)", self.sp.def.name)),
+    }
+  }
+
+  /// `(IF t a b)` of type `ty`: each branch under its test (one, when a fact
+  /// decides the test); `branch(true)` gives `a`, `branch(false)` gives `b`.
+  #[allow(clippy::type_complexity)]
+  fn split(
+    &mut self,
+    p: &mut Prover<'_, '_>,
+    cx: &mut Ctx,
+    c: &Context,
+    ty: &Ty,
+    t: E,
+    branch: &mut dyn FnMut(&mut Self, &mut Prover<'_, '_>, &mut Ctx, &Context, bool) -> KResult<(E, Option<P>)>,
+  ) -> KResult<(E, Option<P>)> {
+    if self.term_only {
+      let (a, _) = branch(self, p, cx, c, true)?;
+      let (b, _) = branch(self, p, cx, c, false)?;
+      return Ok((cx.app_n(&p.lg.env, "IF", &[t, a, b])?, None));
+    }
+    let env = &p.lg.env;
+    let ht = pf::holds(env, cx, t)?;
+    let nht = pf::not(env, cx, ht)?;
+    if let Some((v, q)) = self.decided(p, cx, c, t)? {
+      // (the other branch: its term only)
+      let (x, px) = branch(self, p, cx, c, v)?;
+      let other = self.other_term(p, cx, c, v, branch)?;
+      let (a, b) = if v { (x, other) } else { (other, x) };
+      let te = cx.app_n(&p.lg.env, "IF", &[t, a, b])?;
+      let eq = p.lg.env.use_thm(cx, if v { "IF_hd" } else { "IF_nhd" }, &[q], &[("b", a), ("c", b)], None)?;
+      let px = px.ok_or_else(|| KernelError("internal: a branch without a type fact".into()))?;
+      return Ok((te, Some(transport(p, cx, c, ty, te, x, eq, px)?)));
+    }
+    let ct = c.extend(&p.lg.env, cx, ht)?;
+    let (a, pa) = branch(self, p, cx, &ct, true)?;
+    let cf = c.extend(&p.lg.env, cx, nht)?;
+    let (b, pb) = branch(self, p, cx, &cf, false)?;
+    let te = cx.app_n(&p.lg.env, "IF", &[t, a, b])?;
+    let (pa, pb) = (pa.ok_or_else(|| KernelError("internal: a branch without a type fact".into()))?, pb.ok_or_else(|| KernelError("internal: a branch without a type fact".into()))?);
+    let qa = ct.find(ht).unwrap();
+    let ea = p.lg.env.use_thm(cx, "IF_hd", &[qa], &[("b", a), ("c", b)], None)?;
+    let qa = transport(p, cx, &ct, ty, te, a, ea, pa)?;
+    let qb = cf.find(nht).unwrap();
+    let eb = p.lg.env.use_thm(cx, "IF_nhd", &[qb], &[("b", a), ("c", b)], None)?;
+    let qb = transport(p, cx, &cf, ty, te, b, eb, pb)?;
+    let env = &p.lg.env;
+    let et = env.use_thm(cx, "exp", &[qa], &[], None)?;
+    let ef = env.use_thm(cx, "exp", &[qb], &[], None)?;
+    Ok((te, Some(env.use_thm(cx, "casesd", &[et, ef], &[], None)?)))
+  }
+
+  /// The term of the branch not taken (walked in a context where nothing is
+  /// required of it: its proof is dropped, its failures ignored for the term).
+  fn other_term(
+    &mut self,
+    p: &mut Prover<'_, '_>,
+    cx: &mut Ctx,
+    c: &Context,
+    v: bool,
+    branch: &mut dyn FnMut(&mut Self, &mut Prover<'_, '_>, &mut Ctx, &Context, bool) -> KResult<(E, Option<P>)>,
+  ) -> KResult<E> {
+    // the walk of the other branch may fail (its facts are contradictory, an
+    // induction hypothesis is missing there); the term is what matters
+    let steps = self.ty.steps;
+    let saved = std::mem::replace(&mut self.term_only, true);
+    let r = branch(self, p, cx, c, !v);
+    self.term_only = saved;
+    self.ty.steps = steps;
+    Ok(r?.0)
+  }
+
+  #[allow(clippy::too_many_arguments)]
+  fn clauses(&mut self, p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, ty: &Ty, s: E, clauses: &[Clause], i: usize, sc: &Scope, known: &[(E, Sym)]) -> KResult<(E, Option<P>)> {
+    let cl = &clauses[i];
+    let mut binds = sc.clone();
+    let mut kn = known.to_vec();
+    let test = p.lg.pat_test(cx, &cl.pat, s, &mut binds, &mut kn)?;
+    let last_tagged = matches!(&cl.pat, Pat::Ctor(cn, args, _) if !args.is_empty() && p.lg.shape(&p.lg.prog.ctors[cn].ty_name) == Shape::Tagged);
+    match test {
+      Some(t) if i + 1 < clauses.len() || last_tagged => self.split(p, cx, c, ty, t, &mut |w, p, cx, c, br| {
+        if br {
+          let cb = w.bind(p, cx, c, &cl.pat, s)?;
+          w.expr(p, cx, &cb, &cl.body, &binds, &kn)
+        } else if i + 1 < clauses.len() {
+          w.clauses(p, cx, c, ty, s, clauses, i + 1, sc, known)
+        } else {
+          // past the last case of a tagged type: NIL, which no value of the type reaches
+          let nil = p.lg.bool(cx, false)?;
+          if w.term_only {
+            return Ok((nil, None));
+          }
+          let h = p.lg.type_hyp(cx, ty, nil)?.unwrap();
+          let saved = p.isolate();
+          p.budget = 20_000;
+          let r = p.prove(cx, c, h);
+          p.unisolate(saved);
+          match r? {
+            Ok(q) => Ok((nil, Some(q))),
+            Err(_) => kerr(format!("{}: the cases of a match are not shown exhaustive", w.sp.def.name)),
+          }
+        }
+      }),
+      _ => {
+        let cb = self.bind(p, cx, c, &cl.pat, s)?;
+        self.expr(p, cx, &cb, &cl.body, &binds, &kn)
+      }
+    }
+  }
+
+  /// The context with the type facts of a pattern's fields at `x`.
+  fn bind(&mut self, p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, pat: &Pat, x: E) -> KResult<Context> {
+    let mut c2 = c.clone();
+    self.bind_into(p, cx, &mut c2, pat, x)?;
+    Ok(c2)
+  }
+
+  fn bind_into(&mut self, p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &mut Context, pat: &Pat, x: E) -> KResult<()> {
+    let Pat::Ctor(cn, args, pty) = pat else { return Ok(()) };
+    if args.iter().all(|q| matches!(q, Pat::Wild(_))) {
+      return Ok(());
+    }
+    let ty = subst(pty, &self.sp.m);
+    let ftys = field_types(p.lg, cn, &ty);
+    let tname = p.lg.prog.ctors[cn].ty_name.clone();
+    let single = p.lg.prog.types[&tname].ctors.len() == 1;
+    for (k, q) in args.iter().enumerate() {
+      if matches!(q, Pat::Wild(_)) {
+        continue;
+      }
+      let fx = p.lg.field(cx, cn, k, x)?;
+      if p.lg.type_hyp(cx, &ftys[k], fx)?.is_some() && !self.term_only {
+        let Some(h) = p.lg.type_hyp(cx, &ty, x)? else { return kerr(format!("{}: a field of a value with no type predicate", self.sp.def.name)) };
+        let px = c.holds_fact(&p.lg.env, cx, h)?.ok_or_else(|| KernelError(format!("{}: no type fact for the value matched by {cn}", self.sp.def.name)))?;
+        let mut hps = vec![px];
+        if !single {
+          let test = p.lg.ctor_test(cx, cn, x)?;
+          hps.push(c.holds_fact(&p.lg.env, cx, test)?.ok_or_else(|| KernelError(format!("{}: no fact that the value is a {cn}", self.sp.def.name)))?);
+        }
+        let key = format!("field/{}/{cn}/{k}", Logic::type_key(&ty));
+        let id = self.ty.field_lemma(p, &key, cn, k, &ty, &ftys[k], single)?;
+        let q2 = apply(p, cx, c, id, &[x], &hps)?;
+        let hf = p.lg.type_hyp(cx, &ftys[k], fx)?.unwrap();
+        let hh = pf::holds(&p.lg.env, cx, hf)?;
+        c.facts.push((hh, q2));
+      }
+      self.bind_into(p, cx, c, q, fx)?;
+    }
+    Ok(())
+  }
+}
+
+/// The field types of constructor `cn` at the datatype instance `ty`.
+fn field_types(lg: &Logic<'_>, cn: &str, ty: &Ty) -> Vec<Ty> {
+  let ctor = &lg.prog.ctors[cn];
+  let d = &lg.prog.types[&ctor.ty_name];
+  let targs: Vec<Ty> = match ty {
+    Ty::Con(_, a) => a.to_vec(),
+    _ => vec![],
+  };
+  let mm: Inst = d.params.iter().cloned().zip(targs).collect();
+  ctor.fields.iter().map(|f| subst(&f.ty, &mm)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::elab::{Program, Source};
+  use crate::logic::Logic;
+  use std::path::{Path, PathBuf};
+
+  struct Mem(String);
+  impl Source for Mem {
+    fn read(&self, _: &Path) -> Option<String> { Some(self.0.clone()) }
+  }
+
+  fn program(src: &str) -> Program {
+    let mut prog = Program::new();
+    prog.load_base().unwrap();
+    prog.load_file(&PathBuf::from("/t/main.canon"), &Mem(src.into())).unwrap();
+    prog
+  }
+
+  /// The type lemmas of `names` by the walk, then mm0-c's verdict on all of it.
+  fn walk_and_check(prog: &Program, names: &[&str]) -> Vec<(String, Result<String, String>)> {
+    let mut lg = Logic::new(prog).unwrap();
+    // The type predicates first. Built inside one of the prover's own
+    // type-lemma attempts that fails, a predicate is rolled back from the
+    // kernel but stays in `Logic`'s cache, and its id is later another term's
+    // (`c_mk: expected 4 args, got 1`): see the plan, M2.1.
+    let mut tys: Vec<Ty> = prog.defs.values().flat_map(|d| d.value_params().map(|q| q.ty.clone()).chain([d.ret.clone()])).collect();
+    tys.sort_by_key(Logic::type_key);
+    for t in tys {
+      if matches!(&t, Ty::Con(n, _) if prog.types.get(n).is_some_and(|d| !d.opaque)) {
+        lg.recognizer(&t).unwrap();
+      }
+    }
+    let mut out = vec![];
+    {
+      let mut p = Prover::new(&mut lg);
+      let mut ty = Typing::default();
+      for &n in names {
+        let r = ty.type_lemma(&mut p, n).map(|id| p.lg.env.describe_thm(&p.lg.env.thms[id as usize].name.clone())).map_err(|e| e.0);
+        out.push((n.to_string(), r));
+      }
+      if std::env::var("CANON_DEBUG").is_ok() {
+        eprintln!("[typing] {} steps; fixed lemmas {:?}", ty.steps, ty.fixed.keys().collect::<Vec<_>>());
+        for (n, r) in &out {
+          eprintln!("[typing] {n}: {r:?}");
+        }
+      }
+    }
+    let dir = std::env::temp_dir().join(format!("canon-typing-test-{}-{}", std::process::id(), names.join("-")));
+    let v = crate::verify::check(&lg.env.mmb_bytes(), &lg.env.mm0_text(), &dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(v.ok, "mm0-c rejected: {}", v.output);
+    out
+  }
+
+  /// M2.1: the type lemmas of the rebalancing helper `bal` and of `put`, a
+  /// recursive def that calls it on its recursive result
+  /// (`bench/store/types.canon`), by the walk; mm0-c accepts them.
+  #[test]
+  fn store_type_lemmas_by_the_walk() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../bench/store/types.canon")).unwrap();
+    let prog = program(&src);
+    let out = walk_and_check(&prog, &["bal", "put", "rm-min", "ins-min", "from-list", "keys", "cnt"]);
+    for (n, r) in &out {
+      let s = r.as_ref().unwrap_or_else(|e| panic!("{n}: {e}"));
+      assert!(s.contains("p_Tree"), "{n}: {s}");
+    }
+  }
+
+  /// The risks of plan 3.4, one def each: what the walk does (an `Err` is a
+  /// form it does not handle yet). Printed with CANON_DEBUG=1.
+  #[test]
+  fn walk_risks() {
+    let prog = program(
+      "(deftype Entry (entry (key Nat) (val Nat)))
+       (defun dec ((a Nat) (b Nat)) Nat (- a b))
+       (defun halve ((a Nat)) Nat (/ a 2))
+       (defun rem3 ((a Nat)) Nat (% a 3))
+       (deftype Ex (lit (n Nat)) (add (a Ex) (b Ex)) (neg (e Ex)))
+       (defun simp ((e Ex)) Ex (match e ((lit n) (lit n)) ((add a b) (add (simp a) (simp b))) ((neg x) (simp x))))
+       (defun cdown ((n Nat)) (List Nat) (if (= n 0) nil (cons n (cdown (- n 1)))))
+       (defun keys ((m (List Entry))) (List Nat) (match m (nil nil) ((cons (entry k _) rest) (cons k (keys rest)))))
+       (defun rv ((xs (List A))) (List A) (match xs (nil nil) ((cons h t) (append (rv t) (cons h nil)))))
+       (defun rv-keys ((m (List Entry))) (List Entry) (rv m))
+       (defun range ((lo Nat) (hi Nat)) (List Nat) :measure (- hi lo) (if (>= lo hi) nil (cons lo (range (+ lo 1) hi))))
+       (defun ins ((O (Order T)) (x T) (xs (List T))) (List T)
+         (match xs (nil (list x)) ((cons h t) (if (O.le x h) (cons x xs) (cons h (ins O x t))))))",
+    );
+    let names = ["dec", "halve", "rem3", "simp", "cdown", "keys", "rv", "rv-keys", "range", "ins"];
+    let out = walk_and_check(&prog, &names);
+    let ok: Vec<&str> = out.iter().filter(|(_, r)| r.is_ok()).map(|(n, _)| n.as_str()).collect();
+    assert_eq!(ok, ["dec", "halve", "rem3", "simp", "cdown", "keys", "rv", "rv-keys", "range"], "{out:#?}");
+  }
+}

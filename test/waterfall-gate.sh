@@ -38,6 +38,7 @@ bench isaplanner-iso iso bench/isaplanner
 bench isaplanner-cum cum bench/isaplanner
 bench lemmas-A file bench/isaplanner/lemmas/A.canon
 bench lemmas-B file bench/isaplanner/lemmas/B.canon
+bench store-types file bench/store/types.canon
 td=$(node test/to-defthm.test.mjs) || { echo "FAIL: test/to-defthm.test.mjs"; fail=1; }; echo "$td" | head -1
 [ $fail = 0 ] && echo "GATE OK" || echo "GATE FAILED"
 exit $fail

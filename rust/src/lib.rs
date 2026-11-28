@@ -21,5 +21,6 @@ pub mod prover;
 pub mod syntax;
 pub mod testing;
 pub mod types;
+pub mod typing;
 pub mod verify;
 pub mod waterfall;

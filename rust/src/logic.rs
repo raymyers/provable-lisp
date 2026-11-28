@@ -302,7 +302,7 @@ impl<'p> Logic<'p> {
   }
 
   /// The test of a pattern against `x`, binding its variables.
-  fn pat_test(&mut self, cx: &mut Ctx, p: &Pat, x: E, binds: &mut Scope, known: &mut Vec<(E, Sym)>) -> KResult<Option<E>> {
+  pub fn pat_test(&mut self, cx: &mut Ctx, p: &Pat, x: E, binds: &mut Scope, known: &mut Vec<(E, Sym)>) -> KResult<Option<E>> {
     match p {
       Pat::Wild(_) => Ok(None),
       Pat::Var(n, _) => {
