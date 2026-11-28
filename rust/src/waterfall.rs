@@ -82,6 +82,12 @@ pub struct Pool {
   pub gate: crate::lossy::Gate,
   /// Hints on "Subgoal *1/k" (M3.5), applied while that case is proved.
   pub subs: Vec<SubHints>,
+  /// The key checkpoints of the theorem (M4.1): the clause simplification
+  /// left before the first induction (`Goal` or `Goal'`) ..
+  pub top: Option<Checkpoint>,
+  /// .. and the clauses that failed under induction, in the order they arose
+  /// (a pushed clause before the clauses of its own induction).
+  pub failed: Vec<Checkpoint>,
 }
 
 /// The hints on one induction case, prepared at "Goal" (their terms are over
@@ -110,6 +116,40 @@ pub struct Restore {
   on: bool,
 }
 
+/// A key checkpoint (plan M4.1): a clause the waterfall could not prove, by
+/// its goal name. The literals and the conclusion are logic trees
+/// ([`crate::report::tree`]) over the theorem's own variables: a clause from
+/// inside a push is translated back through the push's variables.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Checkpoint {
+  pub name: String,
+  /// How many pushes deep the clause arose (0: in the theorem's own induction).
+  pub depth: usize,
+  pub hyps: Vec<Sexp>,
+  pub goal: Sexp,
+  /// The enabled rules that matched a term of the clause and whose condition
+  /// failed: the rule, the term, the condition.
+  pub near: Vec<(String, Sexp, Sexp)>,
+}
+
+impl Checkpoint {
+  fn subst(&mut self, m: &HashMap<String, Sexp>) {
+    fn go(x: &Sexp, m: &HashMap<String, Sexp>) -> Sexp {
+      match x {
+        Sexp::Sym(s) => m.get(&**s).cloned().unwrap_or_else(|| x.clone()),
+        Sexp::List(l) => Sexp::list(l.iter().map(|y| go(y, m)).collect()),
+        _ => x.clone(),
+      }
+    }
+    self.hyps = self.hyps.iter().map(|h| go(h, m)).collect();
+    self.goal = go(&self.goal, m);
+    for (_, a, b) in &mut self.near {
+      *a = go(a, m);
+      *b = go(b, m);
+    }
+  }
+}
+
 /// An induction in progress: its label, how many cases, how many begun, how
 /// many clauses pushed from it.
 pub struct Frame {
@@ -120,6 +160,9 @@ pub struct Frame {
   /// What the current case's hints replaced.
   pub restore: Option<Restore>,
 }
+
+/// A term with a binder (`lam`): such terms stay out of pushed clauses.
+fn binder(cx: &Ctx, e: E, lam: u32) -> bool { matches!(cx.node(e), Node::App(t, xs) if *t == lam || xs.iter().any(|&a| binder(cx, a, lam))) }
 
 fn debug() -> bool { std::env::var("CANON_WF_DEBUG").is_ok() }
 
@@ -287,6 +330,8 @@ impl<'a, 'p> Session<'a, 'p> {
     self.pr.ih_vars = plan.vars.iter().map(|(_, v, _)| *v).collect();
     let dbg = debug();
     let name = plan.prop.name.clone();
+    self.pr.wf.top = None;
+    self.pr.wf.failed.clear();
     // `:induct` on "Goal": that scheme, at once
     if let Some(arg) = induct {
       // (`:induct t`: the waterfall's own best candidate, as ACL2's heuristic choice)
@@ -320,6 +365,7 @@ impl<'a, 'p> Session<'a, 'p> {
           Ok(p)
         }
         Ok(Err(stuck)) => {
+          self.wf_record_stuck(cx, stuck)?;
           let r = self.stuck(cx, plan, stuck, &At::default(), ind.as_ref(), true);
           self.reports.push(r);
           Err(Fail::Open("E021"))
@@ -353,7 +399,23 @@ impl<'a, 'p> Session<'a, 'p> {
         used_thms(cx, p, &mut plan.used);
         return Ok(p);
       }
-      Ok(Err(s)) => Some(s),
+      Ok(Err(s)) => {
+        // the checkpoint at the top level: Goal, or Goal' when simplification changed it
+        let c = self.stuck_context(cx, s)?;
+        // (the statement under its type hypotheses: unchanged if that is s)
+        let imp = self.pr.lg.env.term_id("IMPLIES");
+        let mut body = goal;
+        for _ in 0..plan.hyps.len() {
+          if let Node::App(t, xs) = cx.node(body) {
+            if *t == imp && xs.len() == 2 {
+              body = xs[1];
+            }
+          }
+        }
+        let cp = self.pr.checkpoint(cx, &c, s, if s == goal || s == body { "Goal".into() } else { "Goal'".into() });
+        self.pr.wf.top = Some(cp);
+        Some(s)
+      }
       Err(Fail::Kernel(_)) => None,
       Err(e) => return Err(e),
     };
@@ -401,7 +463,10 @@ impl<'a, 'p> Session<'a, 'p> {
           used_thms(cx, p, &mut plan.used);
           return Ok(p);
         }
-        Ok(Err(s)) => last = Some(s),
+        Ok(Err(s)) => {
+          self.wf_record_stuck(cx, s)?;
+          last = Some(s)
+        }
         Err(Fail::Kernel(e)) => {
           if dbg {
             eprintln!("[wf] {name} cand {}: {}", i, e.0);
@@ -412,6 +477,10 @@ impl<'a, 'p> Session<'a, 'p> {
     }
     if dbg {
       eprintln!("[wf] {name} FAILED with {} cands", cands.len());
+      for cp in self.pr.wf.top.iter().chain(&self.pr.wf.failed) {
+        let hs: Vec<String> = cp.hyps.iter().map(|h| h.to_string()).collect();
+        eprintln!("[wf] {name} checkpoint {} (depth {}): {} => {}", cp.name, cp.depth, hs.join(" "), cp.goal);
+      }
     }
     match last {
       Some(stuck) => {
@@ -424,6 +493,27 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     }
     Err(Fail::Open("E021"))
+  }
+
+  /// The context the simplifier was stuck in at `s` (its `G` holds the
+  /// clause's hypotheses), or the empty one.
+  fn stuck_context(&mut self, cx: &mut Ctx, s: E) -> R<Context> {
+    if let Some((_, _, c)) = self.pr.stuck_at.as_ref().filter(|(id, g, _)| *id == cx.id && *g == s) {
+      return Ok(c.clone());
+    }
+    let tru = cx.app_n(&self.pr.lg.env, "tru", &[])?;
+    Ok(Context::of(&self.pr.lg.env, cx, tru)?)
+  }
+
+  /// An induction stuck at `s` with no clause recorded as failed (it failed
+  /// where no push was tried): `s` is the checkpoint, in the case last begun.
+  fn wf_record_stuck(&mut self, cx: &mut Ctx, s: E) -> R<()> {
+    if self.pr.wf.failed.is_empty() {
+      let c = self.stuck_context(cx, s)?;
+      let cp = self.pr.checkpoint(cx, &c, s, format!("{}'", self.pr.wf.case));
+      self.pr.wf.failed.push(cp);
+    }
+    Ok(())
   }
 
   /// A `:use` item as a citation `(thm arg ..)`: `thm` alone or
@@ -484,6 +574,7 @@ impl<'a, 'p> Session<'a, 'p> {
       self.pr.wf.frames.clear();
       self.pr.wf.top_pushed = 0;
       self.pr.wf.case = "Goal".into();
+      self.pr.wf.failed.clear();
       self.pr.wf.next_label = ind.map(|_| "*1".to_string());
       if ind.is_some() {
         self.pr.wf.log.push("*1 (the initial Goal) is pushed for proof by induction".into());
@@ -604,6 +695,38 @@ impl<'a, 'p> Prover<'a, 'p> {
     self.wf.frames.last_mut().unwrap().restore = Some(r);
   }
 
+  /// The clause `g` under `c` (of `cx`) as a checkpoint named `name`: its
+  /// literals as a push takes them (the facts, cleaned by preprocess, the
+  /// induction hypotheses among them), conclusion and near-misses.
+  pub(crate) fn checkpoint(&self, cx: &Ctx, c: &Context, g: E, name: String) -> Checkpoint {
+    use crate::report as rp;
+    let env = &self.lg.env;
+    let ren: HashMap<E, E> = self.renames.iter().filter(|(id, _, _)| *id == cx.id).map(|&(_, a, b)| (a, b)).collect();
+    let mut hyps = vec![];
+    for (a, neg, _) in self.literals(cx, c, g) {
+      let t = rp::tree(env, cx, a, &ren);
+      // ((IF a T NIL) is a)
+      let t = match t.as_list() {
+        Some([h, a, x, y]) if h.is_sym("IF") && x.is_sym("T") && y.is_sym("NIL") => a.clone(),
+        _ => t,
+      };
+      let t = if neg { Sexp::list(vec![Sexp::sym("NOT"), t]) } else { t };
+      if !hyps.contains(&t) {
+        hyps.push(t);
+      }
+    }
+    let near = self.near.iter().filter(|(id, ..)| *id == cx.id).map(|(_, r, at, needs, _)| (r.clone(), rp::tree(env, cx, *at, &ren), rp::tree(env, cx, *needs, &ren))).collect();
+    Checkpoint { name, depth: self.wf.depth, hyps, goal: rp::tree(env, cx, g, &ren), near }
+  }
+
+  /// Record a clause that failed under induction, at position `at`; the first
+  /// of a name (the simplifier may come back to a clause it could not push).
+  fn wf_failed(&mut self, at: usize, cp: Checkpoint) {
+    if !self.wf.failed.iter().any(|x| x.name == cp.name) {
+      self.wf.failed.insert(at.min(self.wf.failed.len()), cp);
+    }
+  }
+
   /// The hook: simplification is stuck at `g` under `c`. Runs the processes
   /// after simplify on the clause.
   pub(crate) fn wf_hook(&mut self, cx: &mut Ctx, c: &Context, g: E) -> KResult<Option<P>> {
@@ -712,19 +835,10 @@ impl<'a, 'p> Prover<'a, 'p> {
     kept.into_iter().zip(keep).filter(|(_, k)| *k).map(|(x, _)| x.1).collect()
   }
 
-  /// Process::Push: `G -> holds g` for a clause the simplifier is stuck at, as
-  /// an instance of a lemma proved on its own: the clause (the facts as
-  /// hypotheses, `g` the conclusion) over fresh variables, the parts
-  /// `(CAR x)`, `(CDR x)` of a variable generalized to variables, by
-  /// simplification and then the best induction.
-  fn push(&mut self, cx: &mut Ctx, cl: Clause) -> KResult<Outcome> {
-    let (c, g) = (cl.ctx, cl.goal);
-    if !self.wf.on || self.wf.dead || self.relieving > 0 || self.quiet || self.wf.depth >= MAX_PUSH_DEPTH || c.absurd {
-      return Ok(Outcome::Miss);
-    }
-    let (holds_t, not_t, car, cdr) = (self.tid("holds"), self.tid("not"), self.tid("CAR"), self.tid("CDR"));
-    let (lam, obj) = (self.tid("lam"), self.lg.obj());
-    // the literals: (term, negated, proof of the fact)
+  /// The literals of the clause `g` under `c`: (term, negated, proof of the
+  /// fact), the facts with binders left out, cleaned by [`Self::preprocess`].
+  pub(crate) fn literals(&self, cx: &Ctx, c: &Context, g: E) -> Vec<(E, bool, P)> {
+    let (holds_t, not_t, lam) = (self.tid("holds"), self.tid("not"), self.tid("lam"));
     let mut lits: Vec<(E, bool, P)> = vec![];
     for &(f, p) in &c.facts {
       let (a, neg) = match cx.node(f) {
@@ -739,13 +853,36 @@ impl<'a, 'p> Prover<'a, 'p> {
         lits.push((a, neg, p));
       }
     }
-    // (terms with binders stay out; a goal with one is not pushed)
-    fn binder(cx: &Ctx, e: E, lam: u32) -> bool { matches!(cx.node(e), Node::App(t, xs) if *t == lam || xs.iter().any(|&a| binder(cx, a, lam))) }
-    if binder(cx, g, lam) {
+    lits.retain(|(a, _, _)| !binder(cx, *a, lam));
+    self.preprocess(cx, lits, g)
+  }
+
+  /// Process::Push: `G -> holds g` for a clause the simplifier is stuck at, as
+  /// an instance of a lemma proved on its own: the clause (the facts as
+  /// hypotheses, `g` the conclusion) over fresh variables, the parts
+  /// `(CAR x)`, `(CDR x)` of a variable generalized to variables, by
+  /// simplification and then the best induction.
+  fn push(&mut self, cx: &mut Ctx, cl: Clause) -> KResult<Outcome> {
+    let (c, g) = (cl.ctx, cl.goal);
+    if !self.wf.on || self.wf.dead || self.relieving > 0 || self.quiet || c.absurd {
       return Ok(Outcome::Miss);
     }
-    lits.retain(|(a, _, _)| !binder(cx, *a, lam));
-    let lits = self.preprocess(cx, lits, g);
+    // (a clause that cannot be pushed fails where it is: a checkpoint)
+    let unpushed = |me: &mut Self, cx: &Ctx| {
+      let cp = me.checkpoint(cx, c, g, format!("{}'", me.wf.case));
+      me.wf_failed(usize::MAX, cp);
+      Ok(Outcome::Miss)
+    };
+    if self.wf.depth >= MAX_PUSH_DEPTH {
+      return unpushed(self, cx);
+    }
+    let (car, cdr) = (self.tid("CAR"), self.tid("CDR"));
+    let (lam, obj) = (self.tid("lam"), self.lg.obj());
+    // (a goal with a binder is not pushed)
+    if binder(cx, g, lam) {
+      return unpushed(self, cx);
+    }
+    let lits = self.literals(cx, c, g);
     let nlits = lits.len();
     // the leaves, and the parts of leaves, become the lemma's variables
     fn is_leaf(cx: &Ctx, e: E) -> bool { !matches!(cx.node(e), Node::App(..)) }
@@ -797,7 +934,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     }
     let vars: Vec<VarInfo> = origs.iter().enumerate().map(|(i, &e)| VarInfo { name: format!("s{i}"), sort: cx.sort(e), bound: bound(e) }).collect();
     if vars.iter().any(|v| v.sort != obj && v.sort != self.lg.env.sort_id("fun")) {
-      return Ok(Outcome::Miss);
+      return unpushed(self, cx);
     }
     let mut cx2 = Ctx::new(&self.lg.env, vars);
     fn tr(env: &Env, cx: &Ctx, cx2: &mut Ctx, e: E, map: &HashMap<E, usize>, memo: &mut HashMap<E, E>) -> KResult<E> {
@@ -857,6 +994,9 @@ impl<'a, 'p> Prover<'a, 'p> {
     self.held = held;
     let saved_laws = std::mem::replace(&mut self.law_hyps, laws2);
     let saved_case = self.wf.case.clone();
+    // (the clause, should it fail, goes before the checkpoints of its own proof)
+    let cp = self.checkpoint(cx, c, g, clause_name.clone());
+    let failed_at = self.wf.failed.len();
     self.disabled = disabled;
     self.wf.depth += 1;
     self.budget = PUSH_BUDGET;
@@ -885,11 +1025,21 @@ impl<'a, 'p> Prover<'a, 'p> {
     let p2 = match r {
       Ok(Some(p)) => p,
       Ok(None) | Err(_) => {
+        // the checkpoints of the pushed proof, in this clause's terms
+        let env = &self.lg.env;
+        let ren: HashMap<E, E> = self.renames.iter().filter(|(id, _, _)| *id == cx.id).map(|&(_, a, b)| (a, b)).collect();
+        let m: HashMap<String, Sexp> = origs.iter().enumerate().map(|(i, &e)| (format!("s{i}"), crate::report::tree(env, cx, e, &ren))).collect();
+        for x in &mut self.wf.failed[failed_at..] {
+          x.subst(&m);
+        }
+        self.wf_failed(failed_at, cp);
         self.wf.log.push(format!("pushed, not proved (depth {}, {nlits} literals): {}", self.wf.depth + 1, shown.chars().take(400).collect::<String>()));
         self.wf.dead = true;
         return Ok(Outcome::Miss);
       }
     };
+    // (what failed inside on the way is not a checkpoint)
+    self.wf.failed.truncate(failed_at);
     self.wf.log.push(format!("pushed and proved (depth {}, {nlits} literals): {}", self.wf.depth + 1, shown.chars().take(400).collect::<String>()));
     // the parent from the child: add it as a theorem, instantiate, discharge the literals
     let name = format!("t_pushed_{}", self.lg.env.thms.len());
@@ -905,5 +1055,84 @@ impl<'a, 'p> Prover<'a, 'p> {
       p = env.use_thm(cx, "IMPLIES_mp", &[p, hp], &[], None)?;
     }
     Ok(Outcome::Proved(p))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::elab::{Program, Source};
+  use crate::logic::Logic;
+  use std::path::{Path, PathBuf};
+
+  struct Mem(String);
+  impl Source for Mem {
+    fn read(&self, _: &Path) -> Option<String> { Some(self.0.clone()) }
+  }
+
+  const DEFS: &str = "(defun app ((xs (List A)) (ys (List A))) (List A)
+      (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+    (defun ln ((xs (List A))) Nat
+      (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+    (defun rv ((xs (List A))) (List A)
+      (match xs (nil nil) ((cons h t) (app (rv t) (list h)))))";
+
+  /// Each theorem's checkpoints after the waterfall fails on it: the top
+  /// one, then those under induction.
+  fn checkpoints(src: &str, names: &[&str]) -> Vec<(Option<Checkpoint>, Vec<Checkpoint>)> {
+    let mut prog = Program::new();
+    prog.load_base().unwrap();
+    prog.load_file(&PathBuf::from("/t/main.canon"), &Mem(format!("{DEFS}\n{src}"))).unwrap();
+    let mut lg = Logic::new(&prog).unwrap();
+    let mut sess = Session::new(&mut lg);
+    let mut out = vec![];
+    for n in names {
+      let r = sess.prove_prop(n).unwrap();
+      assert!(!matches!(r, crate::proof::Status::Proven { .. }), "{n} proved");
+      out.push((sess.pr.wf.top.take(), std::mem::take(&mut sess.pr.wf.failed)));
+    }
+    out
+  }
+
+  fn syms(x: &Sexp, out: &mut Vec<String>) {
+    match x {
+      Sexp::Sym(s) => out.push(s.to_string()),
+      Sexp::List(l) => l.iter().for_each(|y| syms(y, out)),
+      _ => {}
+    }
+  }
+
+  #[test]
+  fn checkpoints_of_failing_theorems() {
+    let r = checkpoints(
+      "(defthm rv-ln ((xs (List A))) (= (ln (rv xs)) (ln xs)))
+       (defthm ln-app-sym ((xs (List A)) (ys (List A))) (= (ln (app xs ys)) (ln (app ys xs))))",
+      &["rv-ln", "ln-app-sym"],
+    );
+    let names = |f: &[Checkpoint]| f.iter().map(|c| (c.name.clone(), c.depth)).collect::<Vec<_>>();
+    let s = |x: &str| x.to_string();
+    // rv-ln: simplification leaves the goal as it is; the step case is
+    // pushed as *1.1, whose step case is pushed as *1.1.1 and fails there
+    let (top, failed) = &r[0];
+    let top = top.as_ref().unwrap();
+    assert_eq!(top.name, "Goal");
+    assert_eq!(top.goal.to_string(), "(EQUAL (c_ln (c_rv v_xs)) (c_ln v_xs))");
+    assert_eq!(names(failed), vec![(s("Subgoal *1/1'"), 0), (s("Subgoal *1.1/1'"), 1), (s("Subgoal *1.1.1/1'"), 2)]);
+    // (the induction hypothesis is a literal of the clause)
+    assert!(failed[0].hyps.iter().any(|h| h.to_string() == "(EQUAL (c_ln (c_rv (CDR v_xs))) (c_ln (CDR v_xs)))"), "{:?}", failed[0].hyps);
+    assert_eq!(failed[0].goal.to_string(), "(EQUAL (c_ln (c_app (c_rv (CDR v_xs)) (CONS (CAR v_xs) NIL))) (BINARY_PLUS 1 (c_ln (CDR v_xs))))");
+    // ln-app-sym: the step case of the induction on xs, then of the pushed clause's on ys
+    let (top, failed) = &r[1];
+    assert_eq!(top.as_ref().unwrap().name, "Goal");
+    assert_eq!(names(&failed[..2]), vec![(s("Subgoal *1/2'"), 0), (s("Subgoal *1.1/2'"), 1)]);
+    assert!(failed[1].hyps.contains(&Sexp::list(vec![Sexp::sym("CONSP"), Sexp::sym("v_ys")])), "{:?}", failed[1].hyps);
+    // the clauses from inside pushes are over the theorem's own variables
+    for (_, f) in &r {
+      for c in f {
+        let mut v = vec![];
+        c.hyps.iter().chain([&c.goal]).for_each(|h| syms(h, &mut v));
+        assert!(v.iter().all(|x| !(x.starts_with('s') && x[1..].parse::<u32>().is_ok())), "{}: {v:?}", c.name);
+      }
+    }
   }
 }
