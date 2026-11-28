@@ -203,7 +203,7 @@ A misspelt option, hint or rule class, such as `:rule-classes :linear`, is an E0
 
 Every proved `defthm` is a `:rewrite` rule for the theorems after it, unless it has `:rule-classes nil`.
 
-- **The conclusion's form decides the rule.** `(= l r)` rewrites `l` to `r`. `(= x r)`, with `x` a variable, rewrites `r` to `x`. Any other conclusion `P` rewrites `P` to `true` in the goal, including in an `if` test. **A conclusion `(not P)` does not rewrite `P` to `false` yet** (ACL2's does): write it as `(= P false)`.
+- **The conclusion's form decides the rule.** `(= l r)` rewrites `l` to `r`. `(= x r)`, with `x` a variable, rewrites `r` to `x`. `(not P)` rewrites `P` to `false`, as `(= P false)` does. Any other conclusion `P` rewrites `P` to `true` in the goal, including in an `if` test.
 - **Hypotheses are conditions,** relieved as for cited rules (Properties), without other rules. A condition that needs another rule fails, and the rule is listed in `:near-misses`. ACL2 backchains: it relieves a condition by rewriting it with the other rules.
 - **Every variable must occur in the left side,** or in the conclusion if the rule is not an equation. Otherwise the theorem is proved but is no rule, and nothing says so. In `(implies (and (all-lt xs b) (>= x b)) (= (mem x xs) false))`, `b` is such a variable: give the instance with `:use` (Hints). ACL2 makes the rule and binds `b` by searching the hypotheses.
 - **Order.** At each term the rules are tried before the term's def opens, in the order the theorems were proved. ACL2 tries the newest first.

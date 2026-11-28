@@ -337,7 +337,8 @@ Done when: the suite passes with no `defprop`/`defproof`, and the store trial is
 
 Found while writing the guide (P2, 2026-11-28); each is a gap the guide or a `13-theorems.canon` case states, so fix the case and the guide together:
 
-- [ ] **H4** A `(not P)` conclusion is no usable rule: with `mem` disabled, `(not (mem x nil))` does not reprove itself; `(= (mem x nil) false)` works. ACL2 rewrites `P` to false. (`rules::rule_of`.)
+- [x] **H4** A `(not P)` conclusion is no usable rule: with `mem` disabled, `(not (mem x nil))` does not reprove itself; `(= (mem x nil) false)` works. ACL2 rewrites `P` to false. (`rules::rule_of`.)
+  Done: `rule_of` makes `(not P)`, `P` not a variable, the equation `P = NIL` (`Rule::neg`); `cited_eq` turns the rule's `holds (NOT P)` into `P = NIL` by `NOT_e` (one line in `prover.rs`). Case `guide-rules-not-conclusion` in `test/spec/13-theorems.canon`.
 - [ ] **H5** `canon check --only NAME` drops the theorems before NAME, so their rules are missing (rev-rev is stuck alone, proved in the full check).
 - [ ] **H6** A disabled non-recursive def still opens under a recursive call (`(len (dbl xs))` proves with `dbl` disabled; probably the lazy/second pass bypasses the `disabled` check at "4. definitions" in `prover.rs`).
 - [ ] **H7** A rule about a disabled def whose body calls a generic def (Base's `append`) cannot fire: its type condition fails (the near-miss shows it as `true`). Likely M2.

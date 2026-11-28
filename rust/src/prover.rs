@@ -2461,7 +2461,7 @@ impl<'a, 'p> Prover<'a, 'p> {
           self.recent_rewrites.remove(0);
         }
         self.recent_rewrites.push((r.name.clone(), e, to));
-        let q = env.use_thm(cx, "holds_EQUAL", &[p], &[], None)?;
+        let q = env.use_thm(cx, if r.neg { "NOT_e" } else { "holds_EQUAL" }, &[p], &[], None)?;
         let q = if r.flip { env.use_thm(cx, "eqcomd", &[q], &[], None)? } else { q };
         return Ok(Some((to, q)));
       }

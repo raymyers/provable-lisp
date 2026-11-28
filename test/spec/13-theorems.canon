@@ -70,18 +70,19 @@
 
 ;;;; case guide-rules-not-conclusion
 ;; feature: guide-rules
-;; A gap the guide states: a conclusion (not P) does not rewrite P to false
-;; (ACL2's does), so with mem disabled mem-nil does not even prove its own
-;; statement again; written (= P false) it does.
-;; $ canon check main.canon
-;; expect: (checkpoint again ... :goal (not (mem x nil)) ...)
+;; A conclusion (not P) rewrites P to false, as in ACL2: with mem disabled,
+;; mem-nil proves its own statement again, and so does the form (= P false).
+;; $ canon check main.canon --verdict
+;; expect: (proven again)
 ;; expect: (proven again-2)
+;; expect: (verdict main.canon SPEC-PROVEN)
 (defun mem ((x Nat) (xs (List Nat))) Bool
   (match xs (nil false) ((cons h t) (or (= x h) (mem x t)))))
 (defthm mem-nil ((x Nat)) (not (mem x nil)))
 (defthm mem-nil-2 ((x Nat)) (= (mem x nil) false))
 (in-theory (disable mem mem-nil-2))
 (defthm again ((x Nat)) (not (mem x nil)))
+(in-theory (disable mem-nil again))
 (in-theory (enable mem-nil-2))
 (defthm again-2 ((x Nat)) (not (mem x nil)))
 

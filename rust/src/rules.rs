@@ -2,8 +2,8 @@
 //!
 //! - A [`Rule`] is made from a proved theorem by [`rule_of`]: an equation
 //!   rewrites its left side to its right side, except that `(= x term)`, `x` a
-//!   variable, rewrites the term to `x`; any other conclusion proves that
-//!   term (`:rewrite` is the only class so far).
+//!   variable, rewrites the term to `x`; `(not P)` rewrites `P` to `NIL`; any
+//!   other conclusion proves that term (`:rewrite` is the only class so far).
 //! - The [`RuleBase`] holds the global rules (every proved `defthm` that is not
 //!   `:rule-classes nil`). The enabled set is per theorem: the names disabled
 //!   by the `in-theory` events before it (`ThmSpec::disabled`), changed by its
@@ -24,7 +24,8 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 
 /// A theorem `holds (IMPLIES h1 .. (IMPLIES hn c))` as a rule: when `c` is
-/// `(EQUAL l r)`, it rewrites `l` to `r`; otherwise it proves a test `c`.
+/// `(EQUAL l r)`, it rewrites `l` to `r`; when `c` is `(NOT p)`, `p` to `NIL`;
+/// otherwise it proves a test `c`.
 #[derive(Clone, Debug)]
 pub struct Rule {
   pub thm: u32,
@@ -41,6 +42,8 @@ pub struct Rule {
   /// theorem's equation turned round (a term rewrites to a variable, never a
   /// variable into a term).
   pub flip: bool,
+  /// The theorem is `(not P)`: `eq` is `P = NIL` (ACL2 rewrites `P` to false).
+  pub neg: bool,
 }
 
 impl Rule {
@@ -79,10 +82,11 @@ pub fn rule_of(env: &Env, thm: u32, name: &str) -> Option<Rule> {
     let next = ys[1].clone();
     c = next;
   }
-  let (eq, flip) = match &c {
-    Tmpl::App(t, ys) if *t == env.term_id("EQUAL") && matches!(ys[0], Tmpl::App(..)) => (Some((ys[0].clone(), ys[1].clone())), false),
-    Tmpl::App(t, ys) if *t == env.term_id("EQUAL") && matches!(ys[0], Tmpl::Var(_)) && matches!(ys[1], Tmpl::App(..)) => (Some((ys[1].clone(), ys[0].clone())), true),
-    _ => (None, false),
+  let (eq, flip, neg) = match &c {
+    Tmpl::App(t, ys) if *t == env.term_id("EQUAL") && matches!(ys[0], Tmpl::App(..)) => (Some((ys[0].clone(), ys[1].clone())), false, false),
+    Tmpl::App(t, ys) if *t == env.term_id("EQUAL") && matches!(ys[0], Tmpl::Var(_)) && matches!(ys[1], Tmpl::App(..)) => (Some((ys[1].clone(), ys[0].clone())), true, false),
+    Tmpl::App(t, ys) if *t == env.term_id("NOT") && matches!(ys[0], Tmpl::App(..)) => (Some((ys[0].clone(), Tmpl::App(env.term_id("NIL"), vec![].into()))), false, true),
+    _ => (None, false, false),
   };
   let key = eq.as_ref().map_or(&c, |e| &e.0);
   if !matches!(key, Tmpl::App(..)) {
@@ -95,7 +99,7 @@ pub fn rule_of(env: &Env, thm: u32, name: &str) -> Option<Rule> {
     return None;
   }
   let perm = eq.as_ref().is_some_and(|(l, r)| variant(l, r));
-  Some(Rule { thm, hyps, concl: c, eq, name: name.into(), perm, flip })
+  Some(Rule { thm, hyps, concl: c, eq, name: name.into(), perm, flip, neg })
 }
 
 /// `a` and `b` are the same template up to a one-to-one renaming of variables.
