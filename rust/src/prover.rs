@@ -1699,6 +1699,13 @@ impl<'a, 'p> Prover<'a, 'p> {
           let q = env.use_thm(cx, "holds_EQUAL", &[p], &[], None)?;
           let fq = consequent(cx, q);
           self.add_fact(cx, c, fq, q, depth)?;
+        } else if t == env.term_id("EQUAL") && ys[0] != ys[1] && pf::contains(cx, ys[1], ys[0]) {
+          // (= x (f x)), as an induction hypothesis of (= xs (id xs)): the
+          // term rewrites to its part, never the part into the term (H3)
+          let q = env.use_thm(cx, "holds_EQUAL", &[p], &[], None)?;
+          let q = env.use_thm(cx, "eqcomd", &[q], &[], None)?;
+          let fq = consequent(cx, q);
+          self.add_fact(cx, c, fq, q, depth)?;
         }
       }
     }
@@ -2417,6 +2424,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
         self.recent_rewrites.push((r.name.clone(), e, to));
         let q = env.use_thm(cx, "holds_EQUAL", &[p], &[], None)?;
+        let q = if r.flip { env.use_thm(cx, "eqcomd", &[q], &[], None)? } else { q };
         return Ok(Some((to, q)));
       }
     }
@@ -2501,10 +2509,13 @@ impl<'a, 'p> Prover<'a, 'p> {
       return Ok(None);
     }
     let cons = self.tid("CONS");
-    let mut rw: HashMap<E, (E, P)> = HashMap::new();
+    // (one map per side: a part rewritten everywhere would also rewrite it
+    // inside the other side, `x = (CONS (CAR x) (CDR x))` there too, and the
+    // simplifier undoes that and comes back here: H3)
+    let (mut rx, mut ry): (HashMap<E, (E, P)>, HashMap<E, (E, P)>) = Default::default();
     let mut todo = vec![(x, y)];
     while let Some((a, b)) = todo.pop() {
-      if a == b || rw.len() > 8 {
+      if a == b || rx.len() + ry.len() > 8 {
         continue;
       }
       let ca = matches!(cx.node(a), Node::App(t, _) if *t == cons);
@@ -2517,22 +2528,28 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
         (true, false) => {
           if let Some(r) = self.deep_eta(cx, c, b, a, 0)? {
-            rw.insert(b, r);
+            ry.insert(b, r);
           }
         }
         (false, true) => {
           if let Some(r) = self.deep_eta(cx, c, a, b, 0)? {
-            rw.insert(a, r);
+            rx.insert(a, r);
           }
         }
         _ => {}
       }
     }
-    if rw.is_empty() {
+    if rx.is_empty() && ry.is_empty() {
       return Ok(None);
     }
     let env = &self.lg.env;
-    let Some((e1, p1)) = pf::congr(env, cx, c.g, e, &rw)? else { return Ok(None) };
+    let sx = pf::congr(env, cx, c.g, x, &rx)?;
+    let sy = pf::congr(env, cx, c.g, y, &ry)?;
+    if sx.is_none() && sy.is_none() {
+      return Ok(None);
+    }
+    let Node::App(t, _) = cx.node(e).clone() else { return Ok(None) };
+    let (e1, p1) = pf::cong_app(env, cx, c.g, t, &[x, y], &[sx, sy])?;
     match self.then(cx, c, e1, p1)? {
       Some((t, p)) if self.is(cx, t, "T") => Ok(Some((t, p))),
       _ => Ok(None),
@@ -2566,7 +2583,11 @@ impl<'a, 'p> Prover<'a, 'p> {
     if let Some(x) = sub {
       parts.insert(cdr, x);
     }
-    if let Some(x) = self.simp(cx, c, car)? {
+    let sub = match self.deep_eta(cx, c, car, sx[0], depth + 1)? {
+      Some(x) => Some(x),
+      None => self.simp(cx, c, car)?,
+    };
+    if let Some(x) = sub {
       parts.insert(car, x);
     }
     let env = &self.lg.env;

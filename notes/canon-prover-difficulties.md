@@ -24,10 +24,10 @@ Where the Rust prover stands after the program-sized trial (`docs/trials/2026-11
 
 ## 4. Smaller gaps
 
-- An induction hypothesis of the form `(= term variable)` rewrote the variable into the term until "the simplifier recursed too deeply" (check 62; the agent restated the lemma with `(append xs nil)`).
+- ~~An induction hypothesis of the form `(= term variable)` rewrote the variable into the term until "the simplifier recursed too deeply" (check 62; the agent restated the lemma with `(append xs nil)`).~~ Fixed (plan H3): the loop was the record eta in `equal_by_eta`, not the hypothesis.
 - A `have` does not see an `ih` instance cited at the case level (check 63).
 - An unfolding lemma for `rm-min` at `(bin h l k v r)`, proven by `auto`, did not fire when cited, with no near-miss (checks 66 and 67).
-- `canon check -o CERT` without `--verdict` writes nothing and says nothing (checks 24 and 25).
+- ~~`canon check -o CERT` without `--verdict` writes nothing and says nothing (checks 24 and 25).~~ Fixed (plan H2).
 - A rule whose argument is the literal `tip` reported the near-miss `true` (check 52), likely item 1 again.
 
 ## 5. Measurement notes

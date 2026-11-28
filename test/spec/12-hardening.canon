@@ -32,3 +32,65 @@
 ;; expect: (gate main.canon ... SPEC-PROVEN)
 ;; creates: PROOF.cert
 (defthm ok ((x Nat)) (= (+ x 0) x))
+
+;;;; case ih-term-equals-variable-over-records
+;; feature: hardening
+;; H3 (store rerun check 62): with the induction hypothesis
+;; (= (to-list (from-list rest)) rest), the step's goal
+;; (= (cons (entry k v) rest) xs) was closed by writing xs as the cons of its
+;; parts; that rewrote xs on both sides, the simplifier folded it back, and
+;; the two went round until "the simplifier recursed too deeply". Records in
+;; the list also need the parts written out below the car.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon ... (proven to-list-from-list) ... SPEC-PROVEN)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(deftype Entry (entry (key Nat) (val Nat)))
+(deftype T2 tip (bin (l T2) (k Nat) (v Nat) (r T2)))
+
+(defun to-list ((t T2)) (List Entry)
+  (match t
+    (tip nil)
+    ((bin l k v r) (append (to-list l) (cons (entry k v) (to-list r))))))
+
+(defun ins-min ((k Nat) (v Nat) (t T2)) T2
+  (match t
+    (tip (bin tip k v tip))
+    ((bin l k2 v2 r) (bin (ins-min k v l) k2 v2 r))))
+
+(defun from-list ((m (List Entry))) T2
+  (match m
+    (nil tip)
+    ((cons (entry k v) rest) (ins-min k v (from-list rest)))))
+
+(defthm to-list-ins-min ((k Nat) (v Nat) (t T2))
+  (= (to-list (ins-min k v t)) (cons (entry k v) (to-list t))))
+
+(defthm to-list-from-list ((xs (List Entry)))
+  (= (to-list (from-list xs)) xs)
+  :hints (("Goal" :induct (from-list xs))))
+
+;;;; case ih-variable-equals-term
+;; feature: hardening
+;; H3: an induction hypothesis (= t (id2 t)) has the variable on the left.
+;; It is used as (id2 t) = t, the term rewritten to the variable; it was not
+;; used at all (rewriting t into a term containing t would not end).
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven id2-id) SPEC-PROVEN)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun id2 ((xs (List Nat))) (List Nat)
+  (match xs (nil nil) ((cons x t) (cons x (id2 t)))))
+(defthm id2-id ((xs (List Nat))) (= xs (id2 xs)))
+
+;;;; case rule-variable-equals-term
+;; feature: hardening
+;; H3: a global rule (= xs (app xs nil)) rewrites (app xs nil) to xs; it
+;; was no rule at all (its left side is a variable).
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven app-nil) (proven use-it) SPEC-PROVEN)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun app ((xs (List Nat)) (ys (List Nat))) (List Nat)
+  (match xs (nil ys) ((cons x t) (cons x (app t ys)))))
+(defun rv ((xs (List Nat))) (List Nat)
+  (match xs (nil nil) ((cons x t) (app (rv t) (cons x nil)))))
+(defthm app-nil ((xs (List Nat))) (= xs (app xs nil)))
+(defthm use-it ((xs (List Nat))) (= (rv (app (rv xs) nil)) (rv (rv xs))))
