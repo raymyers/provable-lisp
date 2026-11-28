@@ -1,0 +1,389 @@
+//! The committed waterfall (ADR 0003, plan `docs/plans/0003-waterfall-plan.md`
+//! section 3.2): the driver of `defthm` proofs.
+//!
+//! A **clause** is a `Context` (its facts are the literals, with their proofs)
+//! and a goal `E`; proving it means `G -> holds goal`. A **process** takes a
+//! clause and misses or proves it. The processes, in order:
+//!
+//! - *simplify*: the prover's `prove_leaf` (rewriting with every enabled rule,
+//!   splitting on `IF` tests internally). At each goal it cannot close it calls
+//!   back into the driver ([`Prover::wf_hook`]), which runs the remaining
+//!   processes on that clause.
+//! - *push*: the clause becomes a lemma over fresh variables, proved on its own
+//!   (simplify, then induct), added as a theorem and instantiated.
+//! - *induct*: the best-scored induction scheme of the clause.
+//!
+//! Nothing is undone: the first clause that fails fails the theorem
+//! ([`Pool::dead`]). The top-level simplify pass runs with the hook off; if it
+//! fails, the driver inducts on the original goal (abandon and induct).
+
+use crate::kernel::{Ctx, Env, KResult, Node, VarInfo, E, P};
+use crate::proof::{used_thms, At, Fail, Plan, Session, R};
+use crate::proofs::{self as pf, Context};
+use crate::prover::{rule_of, Prover};
+use std::collections::HashMap;
+
+fn kerr<T>(msg: impl Into<String>) -> KResult<T> { Err(crate::kernel::KernelError(msg.into())) }
+
+/// A clause: the literals are the context's facts, the conclusion `goal`.
+#[derive(Clone, Copy)]
+pub struct Clause<'c> {
+  pub ctx: &'c Context,
+  pub goal: E,
+}
+
+/// What a process does with a clause.
+pub enum Outcome {
+  /// The process does not apply, or failed.
+  Miss,
+  /// `G -> holds goal`.
+  Proved(P),
+}
+
+/// The waterfall's processes, in the order they are tried.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Process {
+  Simplify,
+  Push,
+  Induct,
+}
+
+pub const ORDER: [Process; 3] = [Process::Simplify, Process::Push, Process::Induct];
+
+/// How deep pushed clauses nest.
+pub const MAX_PUSH_DEPTH: usize = 2;
+/// Steps for one attempt at the theorem, and for one pushed clause.
+pub const BUDGET: usize = 200_000;
+pub const PUSH_BUDGET: usize = 100_000;
+
+/// The driver's state inside the prover: whether the hook is on, how deep the
+/// pushes are, whether a pushed clause has failed (the theorem has, then), and
+/// a log for `CANON_WF_DEBUG`.
+#[derive(Default)]
+pub struct Pool {
+  pub on: bool,
+  pub depth: usize,
+  pub dead: bool,
+  pub log: Vec<String>,
+}
+
+fn debug() -> bool { std::env::var("CANON_WF_DEBUG").is_ok() }
+
+impl<'a, 'p> Session<'a, 'p> {
+  /// A proven theorem as a global rule. A permutative rule (commutativity) is
+  /// left out until there is a loop-stopper (M1.3).
+  pub(crate) fn add_rule(&mut self, id: u32, name: &str) {
+    let Some(r) = rule_of(&self.pr.lg.env, id, name) else { return };
+    let perm = r.eq.as_ref().is_some_and(|(l, rr)| {
+      fn sig(t: &crate::kernel::Tmpl, heads: &mut Vec<u32>, vars: &mut Vec<u32>) {
+        match t {
+          crate::kernel::Tmpl::Var(v) => vars.push(*v),
+          crate::kernel::Tmpl::App(h, xs) => {
+            heads.push(*h);
+            xs.iter().for_each(|x| sig(x, heads, vars));
+          }
+          _ => {}
+        }
+      }
+      let (mut h1, mut v1, mut h2, mut v2) = (vec![], vec![], vec![], vec![]);
+      sig(l, &mut h1, &mut v1);
+      sig(rr, &mut h2, &mut v2);
+      h1.sort();
+      h2.sort();
+      v1.sort();
+      v2.sort();
+      h1 == h2 && v1 == v2
+    });
+    if !perm || std::env::var("CANON_WF_PERM").is_ok() {
+      self.global_rules.push(r);
+    } else if debug() {
+      eprintln!("[wf] {name}: permutative, not a rule");
+    }
+  }
+
+  /// The driver: simplify with every proven theorem as a rule; failing that,
+  /// induct on the original goal by the best-scored candidate, with pushes on.
+  pub(crate) fn waterfall(&mut self, cx: &mut Ctx, plan: &mut Plan, goal: E) -> R<P> {
+    let rules = if std::env::var("CANON_WF_NORULES").is_ok() { vec![] } else { self.global_rules.clone() };
+    self.pr.set_rules(rules);
+    // (as ACL2: an enabled non-recursive def opens before a rule about it can match)
+    if std::env::var("CANON_WF_HOLD").is_err() {
+      self.pr.held.clear();
+    }
+    self.pr.insts = vec![];
+    self.pr.law_insts = vec![];
+    self.pr.law_hyps = plan.law_hyps.clone();
+    self.pr.splits = vec![];
+    self.pr.ih_cites = vec![];
+    self.pr.ih_vars = plan.vars.iter().map(|(_, v, _)| *v).collect();
+    let dbg = debug();
+    let name = plan.prop.name.clone();
+    // Process::Simplify on the whole goal, hook off
+    let mut last = match self.wf_attempt(cx, goal, None) {
+      Ok(Ok(p)) => {
+        if dbg {
+          eprintln!("[wf] {name} simplify");
+        }
+        used_thms(cx, p, &mut plan.used);
+        return Ok(p);
+      }
+      Ok(Err(s)) => Some(s),
+      Err(Fail::Kernel(_)) => None,
+      Err(e) => return Err(e),
+    };
+    // Process::Induct on the original goal, hook (Process::Push) on
+    let cands = self.pr.induction_candidates(cx, goal, plan.hyps.len())?;
+    let try_all = std::env::var("CANON_WF_TRYALL").is_ok();
+    let mut ind = None;
+    for (i, (f, args)) in cands.iter().enumerate() {
+      if i > 0 && !try_all {
+        break;
+      }
+      ind = Some((*f, args.clone()));
+      self.pr.wf.on = std::env::var("CANON_WF_NOPOOL").is_err();
+      let r = self.wf_attempt(cx, goal, Some((*f, args)));
+      self.pr.wf.on = false;
+      if dbg {
+        for l in self.pr.wf.log.drain(..) {
+          eprintln!("[wf] {name} {l}");
+        }
+      }
+      self.pr.wf.log.clear();
+      match r {
+        Ok(Ok(p)) => {
+          if dbg {
+            eprintln!("[wf] {name} induct cand {} of {}: {}", i, cands.len(), self.pr.lg.env.terms[*f as usize].name);
+          }
+          used_thms(cx, p, &mut plan.used);
+          return Ok(p);
+        }
+        Ok(Err(s)) => last = Some(s),
+        Err(Fail::Kernel(e)) => {
+          if dbg {
+            eprintln!("[wf] {name} cand {}: {}", i, e.0);
+          }
+        }
+        Err(e) => return Err(e),
+      }
+    }
+    if dbg {
+      eprintln!("[wf] {name} FAILED with {} cands", cands.len());
+    }
+    match last {
+      Some(stuck) => {
+        let r = self.stuck(cx, plan, stuck, &At::default(), ind.as_ref(), ind.is_some());
+        self.reports.push(r);
+      }
+      None => {
+        let rep = self.steps_report(cx, plan, "too many steps");
+        self.reports.push(rep);
+      }
+    }
+    Err(Fail::Open("E021"))
+  }
+
+  /// One attempt: simplify (`ind` None) or induct by `ind`; first with the
+  /// helpers that have type lemmas kept closed, then opening every def.
+  fn wf_attempt(&mut self, cx: &mut Ctx, goal: E, ind: Option<(u32, &Vec<E>)>) -> R<Result<P, E>> {
+    let mut r = Err(goal);
+    for lazy in [true, false] {
+      if lazy && !self.pr.has_lazy() {
+        continue;
+      }
+      self.pr.set_lazy(lazy);
+      self.pr.budget = BUDGET;
+      self.pr.stuck_at = None;
+      self.pr.recent_rules.clear();
+      self.pr.recent_rewrites.clear();
+      self.pr.open_counts.clear();
+      self.pr.split_count = 0;
+      self.pr.near.clear();
+      self.pr.wf.dead = false;
+      let attempt = (|| -> R<Result<P, E>> {
+        Ok(match ind {
+          Some((f, args)) => self.pr.induct_def(cx, goal, f, args)?,
+          None => {
+            let tru = cx.app_n(&self.pr.lg.env, "tru", &[])?;
+            let c0 = Context::of(&self.pr.lg.env, cx, tru)?;
+            match self.pr.prove_leaf(cx, &c0, goal)? {
+              Ok(p) => Ok(self.pr.lg.env.use_thm(cx, "trud", &[p], &[], None)?),
+              Err(stuck) => Err(stuck),
+            }
+          }
+        })
+      })();
+      self.pr.set_lazy(false);
+      match attempt {
+        Ok(Ok(p)) => return Ok(Ok(p)),
+        Ok(Err(s)) => r = Err(s),
+        Err(_) if lazy => {}
+        Err(e) => return Err(e),
+      }
+    }
+    Ok(r)
+  }
+}
+
+impl<'a, 'p> Prover<'a, 'p> {
+  /// The hook: simplification is stuck at `g` under `c`. Runs the processes
+  /// after simplify on the clause.
+  pub(crate) fn wf_hook(&mut self, cx: &mut Ctx, c: &Context, g: E) -> KResult<Option<P>> {
+    Ok(match self.push(cx, Clause { ctx: c, goal: g })? {
+      Outcome::Proved(p) => Some(p),
+      Outcome::Miss => None,
+    })
+  }
+
+  /// Process::Push: `G -> holds g` for a clause the simplifier is stuck at, as
+  /// an instance of a lemma proved on its own: the clause (the facts as
+  /// hypotheses, `g` the conclusion) over fresh variables, the parts
+  /// `(CAR x)`, `(CDR x)` of a variable generalized to variables, by
+  /// simplification and then the best induction.
+  fn push(&mut self, cx: &mut Ctx, cl: Clause) -> KResult<Outcome> {
+    let (c, g) = (cl.ctx, cl.goal);
+    if !self.wf.on || self.wf.dead || self.relieving > 0 || self.quiet || self.wf.depth >= MAX_PUSH_DEPTH || !self.law_hyps.is_empty() || c.absurd {
+      return Ok(Outcome::Miss);
+    }
+    let (holds_t, not_t, car, cdr) = (self.tid("holds"), self.tid("not"), self.tid("CAR"), self.tid("CDR"));
+    let (lam, obj) = (self.tid("lam"), self.lg.obj());
+    // the literals: (term, negated, proof of the fact)
+    let mut lits: Vec<(E, bool, P)> = vec![];
+    for &(f, p) in &c.facts {
+      let (a, neg) = match cx.node(f) {
+        Node::App(h, xs) if *h == holds_t => (xs[0], false),
+        Node::App(h, xs) if *h == not_t => match cx.node(xs[0]) {
+          Node::App(h2, ys) if *h2 == holds_t => (ys[0], true),
+          _ => continue,
+        },
+        _ => continue,
+      };
+      if !lits.iter().any(|(b, n, _)| *b == a && *n == neg) {
+        lits.push((a, neg, p));
+      }
+    }
+    // (terms with binders stay out; a goal with one is not pushed)
+    fn binder(cx: &Ctx, e: E, lam: u32) -> bool { matches!(cx.node(e), Node::App(t, xs) if *t == lam || xs.iter().any(|&a| binder(cx, a, lam))) }
+    if binder(cx, g, lam) {
+      return Ok(Outcome::Miss);
+    }
+    lits.retain(|(a, _, _)| !binder(cx, *a, lam));
+    // the leaves, and the parts of leaves, become the lemma's variables
+    fn is_leaf(cx: &Ctx, e: E) -> bool { !matches!(cx.node(e), Node::App(..)) }
+    let mut map: HashMap<E, usize> = HashMap::new();
+    let mut origs: Vec<E> = vec![];
+    fn scan(cx: &Ctx, e: E, car: u32, cdr: u32, map: &mut HashMap<E, usize>, origs: &mut Vec<E>) {
+      if map.contains_key(&e) {
+        return;
+      }
+      let part = match cx.node(e) {
+        Node::App(t, xs) if (*t == car || *t == cdr) && xs.len() == 1 => {
+          let mut b = xs[0];
+          loop {
+            match cx.node(b) {
+              Node::App(t2, ys) if (*t2 == car || *t2 == cdr) && ys.len() == 1 => b = ys[0],
+              _ => break,
+            }
+          }
+          is_leaf(cx, b)
+        }
+        _ => false,
+      };
+      if is_leaf(cx, e) || part {
+        map.insert(e, origs.len());
+        origs.push(e);
+        return;
+      }
+      if let Node::App(_, xs) = cx.node(e) {
+        for &a in xs.iter() {
+          scan(cx, a, car, cdr, map, origs);
+        }
+      }
+    }
+    scan(cx, g, car, cdr, &mut map, &mut origs);
+    for (a, _, _) in &lits {
+      scan(cx, *a, car, cdr, &mut map, &mut origs);
+    }
+    let vars: Vec<VarInfo> = origs.iter().enumerate().map(|(i, &e)| VarInfo { name: format!("s{i}"), sort: cx.sort(e), bound: false }).collect();
+    if vars.iter().any(|v| v.sort != obj && v.sort != self.lg.env.sort_id("fun")) {
+      return Ok(Outcome::Miss);
+    }
+    let mut cx2 = Ctx::new(&self.lg.env, vars);
+    fn tr(env: &Env, cx: &Ctx, cx2: &mut Ctx, e: E, map: &HashMap<E, usize>, memo: &mut HashMap<E, E>) -> KResult<E> {
+      if let Some(&i) = map.get(&e) {
+        return Ok(cx2.var(i));
+      }
+      if let Some(&r) = memo.get(&e) {
+        return Ok(r);
+      }
+      let Node::App(t, xs) = cx.node(e).clone() else { return kerr("internal: a leaf that is no variable of the pushed goal") };
+      let mut ys = vec![];
+      for &a in xs.iter() {
+        ys.push(tr(env, cx, cx2, a, map, memo)?);
+      }
+      let r = cx2.app(env, t, &ys)?;
+      memo.insert(e, r);
+      Ok(r)
+    }
+    let mut memo = HashMap::new();
+    let mut goal2 = tr(&self.lg.env, cx, &mut cx2, g, &map, &mut memo)?;
+    let mut hyps2 = vec![];
+    for (a, neg, _) in &lits {
+      let mut h = tr(&self.lg.env, cx, &mut cx2, *a, &map, &mut memo)?;
+      if *neg {
+        h = cx2.app_n(&self.lg.env, "NOT", &[h])?;
+      }
+      hyps2.push(h);
+    }
+    for &h in hyps2.iter().rev() {
+      goal2 = cx2.app_n(&self.lg.env, "IMPLIES", &[h, goal2])?;
+    }
+    let shown = self.lg.env.show(&cx2, goal2);
+    // proved on its own: the rules stay, the rest of the proof's state is put aside
+    let rules = self.rules.clone();
+    let held = self.held.clone();
+    let saved = self.isolate();
+    self.rules = rules;
+    self.held = held;
+    self.wf.depth += 1;
+    self.budget = PUSH_BUDGET;
+    let r = (|| -> KResult<Option<P>> {
+      // Process::Simplify on the pushed clause, hook off
+      let tru = cx2.app_n(&self.lg.env, "tru", &[])?;
+      let c0 = Context::of(&self.lg.env, &mut cx2, tru)?;
+      let on = std::mem::replace(&mut self.wf.on, false);
+      let r1 = self.prove_leaf(&mut cx2, &c0, goal2);
+      self.wf.on = on;
+      if let Ok(p) = r1? {
+        return Ok(Some(self.lg.env.use_thm(&mut cx2, "trud", &[p], &[], None)?));
+      }
+      // Process::Induct on the pushed clause, hook on
+      let cands = self.induction_candidates(&mut cx2, goal2, 0)?;
+      let Some((f, args)) = cands.first().cloned() else { return Ok(None) };
+      Ok(self.induct_def(&mut cx2, goal2, f, &args)?.ok())
+    })();
+    self.wf.depth -= 1;
+    self.unisolate(saved);
+    let p2 = match r {
+      Ok(Some(p)) => p,
+      Ok(None) | Err(_) => {
+        self.wf.log.push(format!("pushed, not proved (depth {}): {}", self.wf.depth + 1, shown.chars().take(400).collect::<String>()));
+        self.wf.dead = true;
+        return Ok(Outcome::Miss);
+      }
+    };
+    self.wf.log.push(format!("pushed and proved (depth {}): {}", self.wf.depth + 1, shown.chars().take(400).collect::<String>()));
+    // the parent from the child: add it as a theorem, instantiate, discharge the literals
+    let name = format!("t_pushed_{}", self.lg.env.thms.len());
+    self.lg.env.add_thm(&name, &mut cx2, p2, false)?;
+    let sub: Vec<(String, E)> = origs.iter().enumerate().map(|(i, &e)| (format!("s{i}"), e)).collect();
+    let sub: Vec<(&str, E)> = sub.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+    let env = &self.lg.env;
+    let mut p = env.use_thm(cx, &name, &[], &sub, None)?;
+    p = pf::a1i(env, cx, p, c.g)?;
+    for (_, neg, fp) in &lits {
+      let hp = if *neg { env.use_thm(cx, "nhd_NOT", &[*fp], &[], None)? } else { *fp };
+      p = env.use_thm(cx, "IMPLIES_mp", &[p, hp], &[], None)?;
+    }
+    Ok(Outcome::Proved(p))
+  }
+}

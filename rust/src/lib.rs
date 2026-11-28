@@ -19,3 +19,4 @@ pub mod syntax;
 pub mod testing;
 pub mod types;
 pub mod verify;
+pub mod waterfall;

@@ -120,7 +120,7 @@ impl Shell {
 const OPENABLE: &[&str] = &["NOT", "AND", "OR", "IMPLIES", "IFF", "BOOLEANP"];
 
 /// The state of a proof in progress, set aside while a lemma is proved on its own.
-struct Isolated {
+pub(crate) struct Isolated {
   rules: Vec<Rule>,
   insts: Vec<(u32, Vec<E>, Vec<P>, Vec<E>)>,
   splits: Vec<E>,
@@ -160,7 +160,7 @@ pub struct Prover<'a, 'p> {
   /// The def the last root step opened, if any.
   last_open: Option<u32>,
   /// While deciding a guard: recursive defs do not open.
-  quiet: bool,
+  pub(crate) quiet: bool,
   /// Recursive defs proved to return numbers: term to the theorem `holds (ACL2_NUMBERP (f xs))`.
   num_thms: HashMap<u32, u32>,
   /// Nested case splits on disjunctions among the facts.
@@ -182,7 +182,7 @@ pub struct Prover<'a, 'p> {
   /// Generated type lemmas: always on, also when relieving conditions.
   pub type_rules: Vec<Rule>,
   /// Relieving a rule's condition: cited rules are off.
-  relieving: usize,
+  pub(crate) relieving: usize,
   /// Cited instances (theorem, arguments): hypotheses of every leaf goal.
   /// Cited instances: theorem, substitution, hypothesis proofs, and the
   /// citing case's tests (an instance is left out of a case that decides
@@ -246,13 +246,8 @@ pub struct Prover<'a, 'p> {
   /// changes with the rules and held defs.
   simp_memo: HashMap<(u64, E, usize, E, bool, bool, usize, u64), Option<(E, P)>>,
   simp_gen: u64,
-  /// SPIKE (ADR 0003): a goal the simplifier cannot close is pushed: proved
-  /// as a lemma of its own by a further induction, up to a fixed depth.
-  pub pool_on: bool,
-  pool_depth: usize,
-  /// A pushed goal failed: the proof has failed (nothing is undone).
-  pub pool_dead: bool,
-  pub pool_log: Vec<String>,
+  /// The waterfall driver's state (`waterfall.rs`): pushed clauses.
+  pub wf: crate::waterfall::Pool,
 }
 
 /// A theorem `holds (IMPLIES h1 .. (IMPLIES hn c))` as a rule: when `c` is
@@ -618,7 +613,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         None => panic!("internal: built-in rule {n} is not of a table rule's shape"),
       }
     }
-    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: vec![], type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, pool_on: false, pool_depth: 0, pool_dead: false, pool_log: vec![], held: Default::default(), nonrec_tried: Default::default(), nonrec_typed: Default::default(), type_held: Default::default(), reopen: false };
+    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: vec![], type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), nonrec_tried: Default::default(), nonrec_typed: Default::default(), type_held: Default::default(), reopen: false };
     p.refresh_defs();
     // (division and remainder, when the program uses them: admitted by the prover, as their measure needs proofs)
     let prog = p.lg.prog;
@@ -1228,7 +1223,7 @@ impl<'a, 'p> Prover<'a, 'p> {
 
   /// The state of the proof in progress, taken away so that a lemma (a type
   /// lemma, proved on demand) is proved on its own; `unisolate` puts it back.
-  fn isolate(&mut self) -> Isolated {
+  pub(crate) fn isolate(&mut self) -> Isolated {
     self.simp_gen += 1;
     Isolated {
       rules: std::mem::take(&mut self.rules),
@@ -1253,7 +1248,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     }
   }
 
-  fn unisolate(&mut self, s: Isolated) {
+  pub(crate) fn unisolate(&mut self, s: Isolated) {
     self.simp_gen += 1;
     self.rules = s.rules;
     self.insts = s.insts;
@@ -1576,7 +1571,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     Ok(())
   }
 
-  fn tid(&self, n: &str) -> u32 { self.lg.env.term_id(n) }
+  pub(crate) fn tid(&self, n: &str) -> u32 { self.lg.env.term_id(n) }
   fn is(&self, cx: &Ctx, e: E, n: &str) -> bool { matches!(cx.node(e), Node::App(t, _) if *t == self.tid(n)) }
 
   // -------------------------------------------------------------------------
@@ -3190,7 +3185,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     };
     let found = match found {
       Some(f) => Some(f),
-      None => self.push_subgoal(cx, c, g2)?,
+      None => self.wf_hook(cx, c, g2)?,
     };
     let found = match found {
       Some(f) => f,
@@ -4172,159 +4167,6 @@ impl Prover<'_, '_> {
     }
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
     Ok(scored.into_iter().map(|(_, _, _, f, a)| (f, a)).collect())
-  }
-
-  /// SPIKE (ADR 0003, push and nested induction): `G -> holds g` for a goal
-  /// the simplifier is stuck at, as an instance of a lemma proved on its own:
-  /// the clause (the facts as hypotheses, `g` the conclusion) over fresh
-  /// variables, the parts `(CAR x)`, `(CDR x)` of a variable generalized to
-  /// variables, by simplification and then the best induction.
-  fn push_subgoal(&mut self, cx: &mut Ctx, c: &Context, g: E) -> KResult<Option<P>> {
-    if !self.pool_on || self.pool_dead || self.relieving > 0 || self.quiet || self.pool_depth >= 2 || !self.law_hyps.is_empty() || c.absurd {
-      return Ok(None);
-    }
-    let (holds_t, not_t, car, cdr) = (self.tid("holds"), self.tid("not"), self.tid("CAR"), self.tid("CDR"));
-    let (lam, obj) = (self.tid("lam"), self.lg.obj());
-    // the literals: (term, negated, proof of the fact)
-    let mut lits: Vec<(E, bool, P)> = vec![];
-    for &(f, p) in &c.facts {
-      let (a, neg) = match cx.node(f) {
-        Node::App(h, xs) if *h == holds_t => (xs[0], false),
-        Node::App(h, xs) if *h == not_t => match cx.node(xs[0]) {
-          Node::App(h2, ys) if *h2 == holds_t => (ys[0], true),
-          _ => continue,
-        },
-        _ => continue,
-      };
-      if !lits.iter().any(|(b, n, _)| *b == a && *n == neg) {
-        lits.push((a, neg, p));
-      }
-    }
-    // (terms with binders stay out; a goal with one is not pushed)
-    fn binder(cx: &Ctx, e: E, lam: u32) -> bool { matches!(cx.node(e), Node::App(t, xs) if *t == lam || xs.iter().any(|&a| binder(cx, a, lam))) }
-    if binder(cx, g, lam) {
-      return Ok(None);
-    }
-    lits.retain(|(a, _, _)| !binder(cx, *a, lam));
-    // the leaves, and the parts of leaves, become the lemma's variables
-    fn is_leaf(cx: &Ctx, e: E) -> bool { !matches!(cx.node(e), Node::App(..)) }
-    let mut map: HashMap<E, usize> = HashMap::new();
-    let mut origs: Vec<E> = vec![];
-    fn scan(cx: &Ctx, e: E, car: u32, cdr: u32, map: &mut HashMap<E, usize>, origs: &mut Vec<E>) {
-      if map.contains_key(&e) {
-        return;
-      }
-      let part = match cx.node(e) {
-        Node::App(t, xs) if (*t == car || *t == cdr) && xs.len() == 1 => {
-          let mut b = xs[0];
-          loop {
-            match cx.node(b) {
-              Node::App(t2, ys) if (*t2 == car || *t2 == cdr) && ys.len() == 1 => b = ys[0],
-              _ => break,
-            }
-          }
-          is_leaf(cx, b)
-        }
-        _ => false,
-      };
-      if is_leaf(cx, e) || part {
-        map.insert(e, origs.len());
-        origs.push(e);
-        return;
-      }
-      if let Node::App(_, xs) = cx.node(e) {
-        for &a in xs.iter() {
-          scan(cx, a, car, cdr, map, origs);
-        }
-      }
-    }
-    scan(cx, g, car, cdr, &mut map, &mut origs);
-    // (only the literals about the goal's variables, or sharing one with such a literal)
-    let n_goal = origs.len();
-    for (a, _, _) in &lits {
-      scan(cx, *a, car, cdr, &mut map, &mut origs);
-    }
-    let _ = n_goal;
-    let vars: Vec<VarInfo> = origs.iter().enumerate().map(|(i, &e)| VarInfo { name: format!("s{i}"), sort: cx.sort(e), bound: false }).collect();
-    if vars.iter().any(|v| v.sort != obj && v.sort != self.lg.env.sort_id("fun")) {
-      return Ok(None);
-    }
-    let mut cx2 = Ctx::new(&self.lg.env, vars);
-    fn tr(env: &Env, cx: &Ctx, cx2: &mut Ctx, e: E, map: &HashMap<E, usize>, memo: &mut HashMap<E, E>) -> KResult<E> {
-      if let Some(&i) = map.get(&e) {
-        return Ok(cx2.var(i));
-      }
-      if let Some(&r) = memo.get(&e) {
-        return Ok(r);
-      }
-      let Node::App(t, xs) = cx.node(e).clone() else { return kerr("internal: a leaf that is no variable of the pushed goal") };
-      let mut ys = vec![];
-      for &a in xs.iter() {
-        ys.push(tr(env, cx, cx2, a, map, memo)?);
-      }
-      let r = cx2.app(env, t, &ys)?;
-      memo.insert(e, r);
-      Ok(r)
-    }
-    let mut memo = HashMap::new();
-    let mut goal2 = tr(&self.lg.env, cx, &mut cx2, g, &map, &mut memo)?;
-    let mut hyps2 = vec![];
-    for (a, neg, _) in &lits {
-      let mut h = tr(&self.lg.env, cx, &mut cx2, *a, &map, &mut memo)?;
-      if *neg {
-        h = cx2.app_n(&self.lg.env, "NOT", &[h])?;
-      }
-      hyps2.push(h);
-    }
-    for &h in hyps2.iter().rev() {
-      goal2 = cx2.app_n(&self.lg.env, "IMPLIES", &[h, goal2])?;
-    }
-    let shown = self.lg.env.show(&cx2, goal2);
-    // proved on its own: the rules stay, the rest of the proof's state is put aside
-    let rules = self.rules.clone();
-    let held = self.held.clone();
-    let saved = self.isolate();
-    self.rules = rules;
-    self.held = held;
-    self.pool_depth += 1;
-    self.budget = 100_000;
-    let r = (|| -> KResult<Option<P>> {
-      let tru = cx2.app_n(&self.lg.env, "tru", &[])?;
-      let c0 = Context::of(&self.lg.env, &mut cx2, tru)?;
-      let on = std::mem::replace(&mut self.pool_on, false);
-      let r1 = self.prove_leaf(&mut cx2, &c0, goal2);
-      self.pool_on = on;
-      if let Ok(p) = r1? {
-        return Ok(Some(self.lg.env.use_thm(&mut cx2, "trud", &[p], &[], None)?));
-      }
-      let cands = self.induction_candidates(&mut cx2, goal2, 0)?;
-      let Some((f, args)) = cands.first().cloned() else { return Ok(None) };
-      Ok(self.induct_def(&mut cx2, goal2, f, &args)?.ok())
-    })();
-    self.pool_depth -= 1;
-    self.unisolate(saved);
-    let p2 = match r {
-      Ok(Some(p)) => p,
-      Ok(None) | Err(_) => {
-        self.pool_log.push(format!("pushed, not proved (depth {}): {}", self.pool_depth + 1, shown.chars().take(400).collect::<String>()));
-        self.pool_dead = true;
-        return Ok(None);
-      }
-    };
-    self.pool_log.push(format!("pushed and proved (depth {}): {}", self.pool_depth + 1, shown.chars().take(400).collect::<String>()));
-    let name = format!("t_pushed_{}", self.lg.env.thms.len());
-    let id = self.lg.env.add_thm(&name, &mut cx2, p2, false)?;
-    let _ = id;
-    let sub: Vec<(String, E)> = origs.iter().enumerate().map(|(i, &e)| (format!("s{i}"), e)).collect();
-    let sub: Vec<(&str, E)> = sub.iter().map(|(a, b)| (a.as_str(), *b)).collect();
-    let env = &self.lg.env;
-    let mut p = env.use_thm(cx, &name, &[], &sub, None)?;
-    p = pf::a1i(env, cx, p, c.g)?;
-    for (_, neg, fp) in &lits {
-      let hp = if *neg { env.use_thm(cx, "nhd_NOT", &[*fp], &[], None)? } else { *fp };
-      p = env.use_thm(cx, "IMPLIES_mp", &[p, hp], &[], None)?;
-    }
-    Ok(Some(p))
   }
 
   /// For recursive def `f`: per argument position, whether some recursive
