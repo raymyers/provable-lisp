@@ -1,0 +1,25 @@
+; Hardening (docs/plans/0003-waterfall-plan.md, "Hardening"): crashes and
+; other faults found in trials, one case each.
+
+;;;; case type-predicate-survives-failed-type-lemma
+;; feature: hardening
+;; H1 (store rerun checks 18 and 28): the type lemma of the plain hgt fails
+;; after building Tree's predicate, and its rollback dropped the predicate
+;; but left it cached; mk's type lemma then used the stale term and the
+;; kernel panicked (index out of bounds).
+;; $ canon ask main.canon '(simp (mk l k v tip))'
+;; expect: (simp _ ...)
+(deftype Tree
+  tip
+  (bin (h Nat) (l Tree) (k Nat) (v Nat) (r Tree)))
+
+(defun hgt ((t Tree)) Nat
+  (match t
+    (tip 0)
+    ((bin h _ _ _ _) h)))
+
+(defun mx ((a Nat) (b Nat)) Nat
+  (if (< a b) b a))
+
+(defun mk ((l Tree) (k Nat) (v Nat) (r Tree)) Tree
+  (bin (+ 1 (mx (hgt l) (hgt r))) l k v r))

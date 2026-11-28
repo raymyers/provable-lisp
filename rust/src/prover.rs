@@ -1275,7 +1275,7 @@ impl<'a, 'p> Prover<'a, 'p> {
   /// (type rules, Bool and number lemmas, instances), so that nothing refers
   /// to a theorem that is gone.
   fn restore_env(&mut self, snap: (usize, usize, usize)) {
-    self.lg.env.restore(snap);
+    self.lg.restore(snap);
     let n = snap.1 as u32;
     self.type_rules.retain(|r| r.thm < n);
     self.bool_thms.retain(|_, t| *t < n);

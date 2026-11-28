@@ -284,7 +284,8 @@ Done when: the suite passes with no `defprop`/`defproof`, and the store trial is
 
 ### Hardening (any time)
 
-- [ ] **H1** Reproduce and fix the `kernel.rs:1061` index panic (`canon check --only dblr.measure.1,dbll.measure.1,to-list-rotr` on the store rerun; `ask (simp (mk l k v tip))`).
+- [x] **H1** Reproduce and fix the `kernel.rs:1061` index panic (`canon check --only dblr.measure.1,dbll.measure.1,to-list-rotr` on the store rerun; `ask (simp (mk l k v tip))`).
+  Done: a failed type lemma (plain `hgt`) built `Tree`'s predicate inside a snapshot and its rollback dropped the term but left `Logic::preds` caching it; the next def's type lemma applied the stale id. `Logic::restore` now also forgets the logic's caches past the snapshot (`prover.rs` `restore_env` calls it, one line). Case `type-predicate-survives-failed-type-lemma` in `test/spec/12-hardening.canon`.
 - [ ] **H2** `canon check -o CERT` without `--verdict` writes nothing and says nothing (difficulties item 4).
 - [ ] **H3** An induction hypothesis `(= term variable)` rewrites the variable into the term until the depth limit (difficulties item 4); with global rules this can come from any rule. Orient equations between a term and a variable toward the variable.
 

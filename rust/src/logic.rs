@@ -1058,7 +1058,7 @@ impl<'p> Logic<'p> {
       match self.try_admit_rec(key, mname, &fn_name, params, meas, &[], n, obj, fun, body) {
         Ok(info) => return Ok(info),
         Err(e) => {
-          self.env.restore(snap);
+          self.restore(snap);
           self.tags = tags;
           if last_err.is_none() || matches!(meas, Measure::Count(_)) {
             last_err = Some(e);
@@ -1661,8 +1661,28 @@ impl<'p> Logic<'p> {
   /// A checkpoint of the logic (to undo a failed admission).
   pub fn checkpoint(&self) -> ((usize, usize, usize), HashMap<String, u32>) { (self.env.snapshot(), self.tags.clone()) }
   pub fn rollback(&mut self, c: ((usize, usize, usize), HashMap<String, u32>)) {
-    self.env.restore(c.0);
+    self.restore(c.0);
     self.tags = c.1;
+  }
+
+  /// Undo the terms and theorems added since `snap` (an [`Env::snapshot`]),
+  /// and forget what this logic built among them: defs, type predicates, size
+  /// functions, tags, measures. A cache kept past the rollback would name a
+  /// term that is gone (a type predicate first built inside a failed proof
+  /// attempt, then applied by the next one).
+  pub fn restore(&mut self, snap: (usize, usize, usize)) {
+    self.env.restore(snap);
+    let (nt, nh) = (snap.0 as u32, snap.1 as u32);
+    self.tags.retain(|_, t| *t < nt);
+    self.defs.retain(|_, d| d.term < nt);
+    self.measured.retain(|t, _| *t < nt);
+    self.pred_types.retain(|(_, t)| *t < nt);
+    self.nfun.retain(|t, _| *t < nt);
+    self.lex.retain(|t, _| *t < nt);
+    self.explicit.retain(|t, m| *t < nt && !matches!(m, Measure::Nat { thms, .. } | Measure::Expr { thms, .. } if thms.iter().any(|h| *h >= nh)));
+    self.preds.retain(|_, p| p.is_none_or(|p| p < nt));
+    self.sizes.retain(|_, s| s.is_none_or(|(t, _)| t < nt));
+    self.divs.retain(|_, t| *t < nt);
   }
 
   /// A recursive call under the Nat measure: `G -> g @ t = R @ t`, its
