@@ -23,6 +23,7 @@ use crate::kernel::{Ctx, Env, KResult, Node, VarInfo, E, P};
 use crate::proof::{used_thms, At, Fail, Hints, Plan, Session, R};
 use crate::proofs::{self as pf, Context};
 use crate::logic::mangle;
+use crate::lossy::Elim;
 use crate::prover::{rule_of, Prover};
 use crate::syntax::{show, CanonError, Sexp, Sym};
 use std::collections::HashMap;
@@ -866,8 +867,9 @@ impl<'a, 'p> Prover<'a, 'p> {
 
   /// Process::Push: `G -> holds g` for a clause the simplifier is stuck at, as
   /// an instance of a lemma proved on its own: the clause (the facts as
-  /// hypotheses, `g` the conclusion) over fresh variables, the parts
-  /// `(CAR x)`, `(CDR x)` of a variable generalized to variables, by
+  /// hypotheses, `g` the conclusion) over fresh variables, with destructors
+  /// eliminated (a variable `x` known to be a cons whose `(CAR x)` or
+  /// `(CDR x)` occurs is `(CONS a d)` throughout: `lossy::Elim`), by
   /// simplification and then the best induction.
   fn push(&mut self, cx: &mut Ctx, cl: Clause) -> KResult<Outcome> {
     let (c, g) = (cl.ctx, cl.goal);
@@ -883,55 +885,52 @@ impl<'a, 'p> Prover<'a, 'p> {
     if self.wf.depth >= MAX_PUSH_DEPTH {
       return unpushed(self, cx);
     }
-    let (car, cdr) = (self.tid("CAR"), self.tid("CDR"));
     let (lam, obj) = (self.tid("lam"), self.lg.obj());
     // (a goal with a binder is not pushed)
     if binder(cx, g, lam) {
       return unpushed(self, cx);
     }
-    let lits = self.literals(cx, c, g);
-    let nlits = lits.len();
-    // the leaves, and the parts of leaves, become the lemma's variables
-    fn is_leaf(cx: &Ctx, e: E) -> bool { !matches!(cx.node(e), Node::App(..)) }
-    let mut map: HashMap<E, usize> = HashMap::new();
-    let mut origs: Vec<E> = vec![];
-    fn scan(cx: &Ctx, e: E, car: u32, cdr: u32, map: &mut HashMap<E, usize>, origs: &mut Vec<E>) {
-      if map.contains_key(&e) {
-        return;
-      }
-      let part = match cx.node(e) {
-        Node::App(t, xs) if (*t == car || *t == cdr) && xs.len() == 1 => {
-          let mut b = xs[0];
-          loop {
-            match cx.node(b) {
-              Node::App(t2, ys) if (*t2 == car || *t2 == cdr) && ys.len() == 1 => b = ys[0],
-              _ => break,
-            }
-          }
-          is_leaf(cx, b)
-        }
-        _ => false,
-      };
-      if is_leaf(cx, e) || part {
-        map.insert(e, origs.len());
-        origs.push(e);
-        return;
-      }
-      if let Node::App(_, xs) = cx.node(e) {
-        for &a in xs.iter() {
-          scan(cx, a, car, cdr, map, origs);
-        }
-      }
-    }
-    scan(cx, g, car, cdr, &mut map, &mut origs);
-    for (a, _, _) in &lits {
-      scan(cx, *a, car, cdr, &mut map, &mut origs);
-    }
+    let mut lits = self.literals(cx, c, g);
     // the interface laws: hypotheses of the lemma too (their bound variables
     // become the lemma's, after the others)
     let laws = self.law_hyps.clone();
+    // destructor elimination (M5.1): the eliminated terms are conses of fresh
+    // variables; their `(CONSP x)` literals are true there and dropped
+    let law_sts: Vec<E> = laws.iter().map(|l| l.0).collect();
+    let el = self.elim_destructors(cx, c, &lits, g, &law_sts)?;
+    let (not_u, consp) = (self.tid("NOT"), self.tid("CONSP"));
+    lits.retain(|(a, neg, _)| !el.is_test(cx, not_u, consp, *a, *neg));
+    let nlits = lits.len();
+    // the leaves, and the parts of eliminated terms, become the lemma's variables
+    let mut map: HashMap<E, usize> = HashMap::new();
+    let mut origs: Vec<E> = vec![];
+    fn scan(cx: &Ctx, e: E, el: &Elim, map: &mut HashMap<E, usize>, origs: &mut Vec<E>) {
+      if map.contains_key(&e) {
+        return;
+      }
+      if let Some((a, d)) = el.parts(e) {
+        scan(cx, a, el, map, origs);
+        scan(cx, d, el, map, origs);
+        return;
+      }
+      match cx.node(e) {
+        Node::App(_, xs) if !el.is_part(e) => {
+          for &a in xs.iter() {
+            scan(cx, a, el, map, origs);
+          }
+        }
+        _ => {
+          map.insert(e, origs.len());
+          origs.push(e);
+        }
+      }
+    }
+    scan(cx, g, &el, &mut map, &mut origs);
+    for (a, _, _) in &lits {
+      scan(cx, *a, &el, &mut map, &mut origs);
+    }
     for (st, _) in &laws {
-      scan(cx, *st, car, cdr, &mut map, &mut origs);
+      scan(cx, *st, &el, &mut map, &mut origs);
     }
     // (a bound variable of a law's binder; dummies are marked bound too, and stay free here)
     let bound = |e: E| cx.is_bound(e) && matches!(cx.node(e), Node::Var(_));
@@ -944,17 +943,21 @@ impl<'a, 'p> Prover<'a, 'p> {
       return unpushed(self, cx);
     }
     let mut cx2 = Ctx::new(&self.lg.env, vars);
-    fn tr(env: &Env, cx: &Ctx, cx2: &mut Ctx, e: E, map: &HashMap<E, usize>, memo: &mut HashMap<E, E>) -> KResult<E> {
+    fn tr(env: &Env, cx: &Ctx, cx2: &mut Ctx, e: E, map: &HashMap<E, usize>, memo: &mut HashMap<E, E>, el: &Elim) -> KResult<E> {
       if let Some(&i) = map.get(&e) {
         return Ok(cx2.var(i));
       }
       if let Some(&r) = memo.get(&e) {
         return Ok(r);
       }
-      let Node::App(t, xs) = cx.node(e).clone() else { return kerr("internal: a leaf that is no variable of the pushed goal") };
+      let (t, xs): (u32, Vec<E>) = match (el.parts(e), cx.node(e).clone()) {
+        (Some((a, d)), _) => (env.term_id("CONS"), vec![a, d]),
+        (None, Node::App(t, xs)) => (t, xs.to_vec()),
+        _ => return kerr("internal: a leaf that is no variable of the pushed goal"),
+      };
       let mut ys = vec![];
       for &a in xs.iter() {
-        ys.push(tr(env, cx, cx2, a, map, memo)?);
+        ys.push(tr(env, cx, cx2, a, map, memo, el)?);
       }
       let r = cx2.app(env, t, &ys)?;
       memo.insert(e, r);
@@ -963,14 +966,14 @@ impl<'a, 'p> Prover<'a, 'p> {
     let mut memo = HashMap::new();
     let mut laws2 = vec![];
     for (st, _) in &laws {
-      let s2 = tr(&self.lg.env, cx, &mut cx2, *st, &map, &mut memo)?;
+      let s2 = tr(&self.lg.env, cx, &mut cx2, *st, &map, &mut memo, &el)?;
       let h = cx2.add_hyp(s2);
       laws2.push((s2, h));
     }
-    let mut goal2 = tr(&self.lg.env, cx, &mut cx2, g, &map, &mut memo)?;
+    let mut goal2 = tr(&self.lg.env, cx, &mut cx2, g, &map, &mut memo, &el)?;
     let mut hyps2 = vec![];
     for (a, neg, _) in &lits {
-      let mut h = tr(&self.lg.env, cx, &mut cx2, *a, &map, &mut memo)?;
+      let mut h = tr(&self.lg.env, cx, &mut cx2, *a, &map, &mut memo, &el)?;
       if *neg {
         h = cx2.app_n(&self.lg.env, "NOT", &[h])?;
       }
@@ -1057,6 +1060,25 @@ impl<'a, 'p> Prover<'a, 'p> {
     let law_ps: Vec<P> = laws.iter().map(|&(_, p)| p).collect();
     let mut p = env.use_thm(cx, &name, &law_ps, &sub, None)?;
     p = pf::a1i(env, cx, p, c.g)?;
+    if !el.elim.is_empty() {
+      // the instance has each eliminated x as (CONS (CAR x) (CDR x)): back to x
+      let Node::App(_, hs) = cx.node(cx.concl(p)).clone() else { return kerr("internal: pushed instance") };
+      let Node::App(_, s) = cx.node(hs[1]).clone() else { return kerr("internal: pushed instance") };
+      let (s2, p2) = self.elim_restore(cx, c.g, &el, s[0], p)?;
+      let env = &self.lg.env;
+      let mut want = g;
+      for (a, neg, _) in lits.iter().rev() {
+        let h = if *neg { cx.app_n(env, "NOT", &[*a])? } else { *a };
+        want = cx.app_n(env, "IMPLIES", &[h, want])?;
+      }
+      if s2 != want {
+        // (the clause had a (CONS (CAR x) (CDR x)) of its own)
+        self.wf.log.push("destructor elimination: the instance does not give the clause back".into());
+        return Ok(Outcome::Miss);
+      }
+      p = p2;
+    }
+    let env = &self.lg.env;
     for (_, neg, fp) in &lits {
       let hp = if *neg { env.use_thm(cx, "nhd_NOT", &[*fp], &[], None)? } else { *fp };
       p = env.use_thm(cx, "IMPLIES_mp", &[p, hp], &[], None)?;

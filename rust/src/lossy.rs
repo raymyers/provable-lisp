@@ -22,8 +22,8 @@
 //! parent under the constructor test it eliminates on) and is not gated.
 
 use crate::elab::Program;
-use crate::kernel::{Ctx, Env, Node, E};
-use crate::proofs::Context;
+use crate::kernel::{Ctx, Env, KResult, Node, E, P};
+use crate::proofs::{self as pf, Context};
 use crate::prover::Prover;
 use crate::report::{self as rp, Names};
 use crate::syntax::{Sexp, Sym};
@@ -337,6 +337,154 @@ impl<'a, 'p> Prover<'a, 'p> {
     } else {
       (GateResult::Falsified(r.counterexample), clause)
     }
+  }
+}
+
+/// Destructor elimination (plan M5.1): the terms of a clause that are written
+/// as the cons of their parts. A term `v` is eliminated when `(CONSP v)` is a
+/// fact of the clause, `(CAR v)` or `(CDR v)` occurs in it, and `v` is a free
+/// variable or a part of an eliminated term (so `v` and its parts never stand
+/// apart in the child: it is equivalent to the parent). In the child clause `v`
+/// is `(CONS a d)` throughout, with `a` and `d` the parts (fresh variables, or
+/// eliminated in their turn); the type literal of `v` there gives the parts
+/// their types (`(p_List_Nat (CONS a d))` opens to the types of `a` and `d`).
+/// ACL2's `car-cdr-elim`; it is not lossy, and not gated (plan 3.5).
+#[derive(Default)]
+pub struct Elim {
+  /// The eliminated terms of the parent's context, ancestors first, each with
+  /// its parts `(CAR v)`, `(CDR v)` and the proof `G -> (CONS (CAR v) (CDR v)) = v`.
+  pub elim: Vec<(E, E, E, P)>,
+}
+
+impl Elim {
+  /// The parts of `e`, when it is eliminated.
+  pub fn parts(&self, e: E) -> Option<(E, E)> { self.elim.iter().find(|x| x.0 == e).map(|x| (x.1, x.2)) }
+  /// A part of an eliminated term that is not eliminated itself: a fresh variable of the child.
+  pub fn is_part(&self, e: E) -> bool { self.parts(e).is_none() && self.elim.iter().any(|x| x.1 == e || x.2 == e) }
+  /// A `(CONSP v)` literal (under any even number of `NOT`s) about an
+  /// eliminated `v`: true in the child (`v` is a CONS there).
+  pub fn is_test(&self, cx: &Ctx, not_t: u32, consp: u32, mut e: E, mut neg: bool) -> bool {
+    while let Node::App(t, xs) = cx.node(e) {
+      if *t != not_t || xs.len() != 1 {
+        break;
+      }
+      (e, neg) = (xs[0], !neg);
+    }
+    !neg && matches!(cx.node(e), Node::App(t, xs) if *t == consp && xs.len() == 1 && self.parts(xs[0]).is_some())
+  }
+}
+
+impl<'a, 'p> Prover<'a, 'p> {
+  /// The destructor terms of the clause (the literals `lits`, each `(term,
+  /// negated, proof under c)`, and the conclusion `g`) that can be eliminated
+  /// (see [`Elim`]). A variable that occurs in `keep` (the interface laws,
+  /// which the child takes as they are) is not eliminated.
+  pub(crate) fn elim_destructors(&mut self, cx: &mut Ctx, c: &Context, lits: &[(E, bool, P)], g: E, keep: &[E]) -> KResult<Elim> {
+    let (car, cdr, obj, not_t) = (self.tid("CAR"), self.tid("CDR"), self.lg.obj(), self.tid("NOT"));
+    let mut terms: Vec<E> = lits.iter().map(|l| l.0).collect();
+    terms.push(g);
+    // the literals with their NOTs taken off: (CONSP v) as `G -> holds (CONSP v)`
+    let mut pos: Vec<(E, P)> = vec![];
+    for &(mut a, mut neg, mut p) in lits {
+      while let Node::App(t, xs) = cx.node(a).clone() {
+        if t != not_t || xs.len() != 1 {
+          break;
+        }
+        p = self.lg.env.use_thm(cx, if neg { "NOT_nhd" } else { "NOT_hd" }, &[p], &[], None)?;
+        (a, neg) = (xs[0], !neg);
+      }
+      if !neg {
+        pos.push((a, p));
+      }
+    }
+    // the destructor terms of the clause, (CAR e) and (CDR e), outermost first
+    fn chains(cx: &Ctx, e: E, car: u32, cdr: u32, out: &mut Vec<E>, seen: &mut HashSet<E>) {
+      if !seen.insert(e) {
+        return;
+      }
+      if let Node::App(t, xs) = cx.node(e) {
+        if (*t == car || *t == cdr) && xs.len() == 1 {
+          out.push(e);
+        }
+        for &a in xs.iter() {
+          chains(cx, a, car, cdr, out, seen);
+        }
+      }
+    }
+    let (mut ds, mut seen) = (vec![], HashSet::new());
+    for &t in &terms {
+      chains(cx, t, car, cdr, &mut ds, &mut seen);
+    }
+    let mut kept = HashSet::new();
+    for &t in keep {
+      chains(cx, t, car, cdr, &mut vec![], &mut kept);
+    }
+    let arg = |cx: &Ctx, d: E| match cx.node(d) {
+      Node::App(_, xs) => xs[0],
+      _ => d,
+    };
+    let mut el = Elim::default();
+    loop {
+      let mut found = None;
+      for &d in &ds {
+        let v = arg(cx, d);
+        if el.parts(v).is_some() {
+          continue;
+        }
+        // (a free variable of the clause: a variable not bound by a law's binder, or a dummy)
+        let free = match cx.node(v) {
+          Node::Var(_) => !cx.is_bound(v),
+          Node::Dummy(..) => true,
+          Node::App(..) => false,
+        };
+        let root = free && cx.sort(v) == obj && !kept.contains(&v);
+        if !root && !el.is_part(v) {
+          continue;
+        }
+        let consp = cx.app_n(&self.lg.env, "CONSP", &[v])?;
+        let hl = match pos.iter().find(|x| x.0 == consp) {
+          Some(&(_, p)) => Some(p),
+          None => c.holds_fact(&self.lg.env, cx, consp)?,
+        };
+        if let Some(hl) = hl {
+          found = Some((v, hl));
+          break;
+        }
+      }
+      let Some((v, hl)) = found else { break };
+      let env = &self.lg.env;
+      let b0 = env.use_thm(cx, "CONSP_bool", &[], &[("a", v)], None)?;
+      let bp = env.use_thm(cx, "hd_bool", &[b0, hl], &[], None)?;
+      let ci = env.use_thm(cx, "CONS_CAR_CDRi", &[], &[("a", v)], None)?;
+      let q = env.use_thm(cx, "syl", &[ci, bp], &[], None)?;
+      let (a, d) = (cx.app_n(env, "CAR", &[v])?, cx.app_n(env, "CDR", &[v])?);
+      el.elim.push((v, a, d, q));
+    }
+    Ok(el)
+  }
+
+  /// The parent from the child's instance: `G -> holds s'` from `p : G -> holds
+  /// s`, where `s` has each eliminated `v` written `(CONS (CAR v) (CDR v))`
+  /// (its parts likewise), rewritten back to `v` by `CONS_CAR_CDR`.
+  pub(crate) fn elim_restore(&self, cx: &mut Ctx, g: E, el: &Elim, s: E, p: P) -> KResult<(E, P)> {
+    let env = &self.lg.env;
+    let mut rw: HashMap<E, (E, P)> = HashMap::new();
+    let mut ex: HashMap<E, E> = HashMap::new();
+    // innermost first: E(v) = (CONS E(CAR v) E(CDR v))
+    for &(v, a, d, q) in el.elim.iter().rev() {
+      let (ea, ed) = (ex.get(&a).copied().unwrap_or(a), ex.get(&d).copied().unwrap_or(d));
+      let ev = cx.app_n(env, "CONS", &[ea, ed])?;
+      // G -> E(v) = (CONS (CAR v) (CDR v)) = v
+      let q = match pf::congr(env, cx, g, ev, &rw)? {
+        Some((_, r)) => pf::eqtrd(env, cx, Some(r), Some(q))?.unwrap(),
+        None => q,
+      };
+      ex.insert(v, ev);
+      rw.insert(ev, (v, q));
+    }
+    let Some((s2, q)) = pf::congr(env, cx, g, s, &rw)? else { return Ok((s, p)) };
+    let iff = env.use_thm(cx, "holdseqd", &[q], &[], None)?;
+    Ok((s2, env.use_thm(cx, "mpbid", &[iff, p], &[], None)?))
   }
 }
 
