@@ -292,7 +292,9 @@ Hints go on the goal named `"Goal"`, which is the theorem itself. The name ignor
 | `:use (item ...)` | Each item is a theorem name, or `(:instance name (var term) ...)`. Each becomes a hypothesis of the goal. A variable left unbound is this theorem's variable of the same name. Binding a name that is not a variable of the used theorem is E020. Theorems with `:rule-classes nil` can be used. |
 | `:in-theory (enable ...)`, `(disable ...)` | The theory for this proof (Theories). |
 
-`:do-not-induct t` stops after the first simplification: no induction is tried. `:expand`, `:cases` and `:do-not` parse, and so does a hint on any other goal name, such as `"Subgoal *1/2"`. None of them is implemented yet, so instead of ignoring the hint, the gate leaves the theorem open with E016 (`the hint :expand on "Goal" is not implemented yet`) and checks the rest of the file.
+`:do-not-induct t` stops after the first simplification: no induction is tried. `:cases (t ...)` splits every case of the proof on each term (a term of a datatype splits by its constructors, as `(cases t)` in a `defproof`). `:do-not (p ...)` names processes not to use: `induct` is `:do-not-induct t`; `preprocess`, `simplify`, `eliminate-destructors`, `fertilize`, `generalize` and `eliminate-irrelevance` are accepted and have no effect yet, since those processes do not exist yet; any other name is E020.
+
+Hints may also be given on an induction case of the induction on the original goal, `"Subgoal *1/k"`, with the names `CANON_WF_DEBUG=1` prints (the cases are numbered n down to 1 in the def's order, as ACL2 does). There `:use`, `:cases`, `:in-theory`, `:do-not-induct` and `:do-not` apply while that case, and what is pushed from it, is proved. Their terms are written over the theorem's variables, and in the case they stand for the case's values: in the step case of an induction on `xs`, `xs` is the case's list. A hint on a goal the proof never reaches is warning W004. `:expand` anywhere, `:induct` on a case, and hints on other goal names (`"Subgoal *1/2'"`, `"Subgoal *1.1/1"`) parse, but are not implemented yet: the gate leaves the theorem open with E016 (`the hint :expand on "Goal" is not implemented yet`) and checks the rest of the file.
 
 ### What the waterfall does
 
@@ -310,7 +312,7 @@ A theorem goes through these steps, in order, and nothing outside this list runs
 
 A rewriting loop is reported with `:looped`, as under Feedback. `CANON_WF_DEBUG=1` prints on stderr the candidates with their scores, the goal names as ACL2 prints them (`*1 (the initial Goal) is pushed for proof by induction`, `Subgoal *1/2`, `*1.1 (Subgoal *1/1') is pushed for proof by induction`; ACL2 counts simplification steps in primes, `Subgoal *1/1'5'`, where Canon gives the simplified clause one prime), each pushed clause in the kernel's syntax, and which step proved each theorem. Its format is not fixed.
 
-**Not in the waterfall yet** (planned, as in ACL2): destructor elimination, fertilization, generalization and eliminating irrelevant hypotheses; hints on goals other than `"Goal"`; checkpoint reports in place of the stuck report.
+**Not in the waterfall yet** (planned, as in ACL2): destructor elimination, fertilization, generalization and eliminating irrelevant hypotheses; `:expand`, and hints on pushed goals; checkpoint reports in place of the stuck report.
 - Until then, the fresh variables of a push lose their link to the variable they came from. `rev-rev` without `rev-append` pushes a clause about `(car xs)` and `(cdr xs)` that no longer says they make up `xs`. That clause is false, so the push fails.
 - ACL2 proves `(implies (true-listp x) (equal (rev (rev x)) x))` with no lemma. It generalizes `(rev (cdr x))` to a fresh variable and inducts again. Canon needs `rev-append`.
 

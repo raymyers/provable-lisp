@@ -253,7 +253,7 @@ pub struct Prover<'a, 'p> {
   /// Simplified forms by context, fact count, term and mode; `simp_gen`
   /// changes with the rules and held defs.
   simp_memo: HashMap<(u64, E, usize, E, bool, bool, usize, u64), Option<(E, P)>>,
-  simp_gen: u64,
+  pub(crate) simp_gen: u64,
   /// The waterfall driver's state (`waterfall.rs`): pushed clauses.
   pub wf: crate::waterfall::Pool,
 }

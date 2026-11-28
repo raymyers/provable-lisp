@@ -1073,7 +1073,7 @@ impl<'a, 'p> Session<'a, 'p> {
   }
 
   /// A Canon term written in the proof, in the property's scope plus the case's bindings.
-  fn canon_term(&mut self, cx: &mut Ctx, plan: &Plan, x: &Sexp, at: &At) -> R<(E, Ty)> {
+  pub(crate) fn canon_term(&mut self, cx: &mut Ctx, plan: &Plan, x: &Sexp, at: &At) -> R<(E, Ty)> {
     let mut vars: Vec<(Sym, Ty)> = plan.tparams.clone();
     vars.extend(plan.vars.iter().map(|(n, _, t)| (n.clone(), t.clone())));
     vars.extend(at.binds.iter().map(|(n, _, t)| (n.clone(), t.clone())));
@@ -1097,7 +1097,7 @@ impl<'a, 'p> Session<'a, 'p> {
   }
 
   /// The terms `(cases e)` splits on: e itself for a Bool, else the tests of all but the last constructor.
-  fn split_terms(&mut self, cx: &mut Ctx, plan: &Plan, on: &Sexp, x: E, ty: &Ty) -> R<Vec<E>> {
+  pub(crate) fn split_terms(&mut self, cx: &mut Ctx, plan: &Plan, on: &Sexp, x: E, ty: &Ty) -> R<Vec<E>> {
     let t = self.prog.metas.zonk(ty, false);
     match &t {
       Ty::Con(n, _) if &**n == "Bool" => Ok(vec![x]),

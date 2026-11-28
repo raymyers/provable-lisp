@@ -625,3 +625,132 @@
   (= (butlast (append xs ys)) (butlast-concat xs ys))
   :otf-flg t
   :hints (("Goal" :do-not-induct t)))
+
+;;;; case subgoal-hint-in-theory
+;; feature: subgoal-hints
+;; app-ln is disabled; enabling it in the induction step Subgoal *1/1 alone
+;; proves rv-ln. (The cases are numbered as under CANON_WF_DEBUG.)
+;; $ canon check main.canon --verdict
+;; expect: (proven rv-ln)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun rv ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rv t) (list h)))))
+(defthm app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+(in-theory (disable app-ln))
+(defthm rv-ln ((xs (List A))) (= (ln (rv xs)) (ln xs))
+  :hints (("Subgoal *1/1" :in-theory (enable app-ln))))
+
+;;;; case subgoal-hint-on-the-other-case
+;; feature: subgoal-hints
+;; The same hint on the base case Subgoal *1/2 does not help.
+;; $ canon check main.canon
+;; expect: (open rv-ln :code E021)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun rv ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rv t) (list h)))))
+(defthm app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+(in-theory (disable app-ln))
+(defthm rv-ln ((xs (List A))) (= (ln (rv xs)) (ln xs))
+  :hints (("Subgoal *1/2" :in-theory (enable app-ln))))
+
+;;;; case subgoal-hint-use
+;; feature: subgoal-hints
+;; :use on a case: the instance's terms are over the theorem's variables and
+;; are taken into the case (xs is the case's list there).
+;; $ canon check main.canon --verdict
+;; expect: (proven ln-dbl ...)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun rv ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rv t) (list h)))))
+(defthm app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+(in-theory (disable app-ln))
+(defthm ln-dbl ((xs (List A))) (= (ln (app xs xs)) (* 2 (ln xs)))
+  :hints (("Subgoal *1/1" :use ((:instance app-ln (ys xs))))))
+
+;;;; case subgoal-hint-goal-never-appears
+;; feature: subgoal-hints
+;; $ canon check main.canon
+;; expect: (warning rv-ln :code W004 _ :goal-name "Subgoal *1/5")
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun rv ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rv t) (list h)))))
+(defthm app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+(in-theory (disable app-ln))
+(defthm rv-ln ((xs (List A))) (= (ln (rv xs)) (ln xs))
+  :hints (("Subgoal *1/5" :in-theory (enable app-ln))))
+
+;;;; case subgoal-hint-do-not-induct
+;; feature: subgoal-hints
+;; tk-all's case Subgoal *1/3 is pushed to an induction of its own (see
+;; defthm-pushed-clause-is-cleaned); :do-not-induct there forbids it.
+;; $ canon check main.canon
+;; expect: (open tk-all :code E021)
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun tk ((n Nat) (xs (List A))) (List A)
+  (if (= n 0)
+      nil
+      (match xs (nil nil) ((cons h t) (cons h (tk (- n 1) t))))))
+(defthm tk-all ((n Nat) (xs (List A)))
+  (implies (>= n (ln xs)) (= (tk n xs) xs))
+  :hints (("Subgoal *1/3" :do-not-induct t)))
+
+;;;; case subgoal-hint-cases
+;; feature: subgoal-hints
+;; With the case split on xs given, Subgoal *1/3 closes without an induction.
+;; $ canon check main.canon --verdict
+;; expect: (proven tk-all)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun tk ((n Nat) (xs (List A))) (List A)
+  (if (= n 0)
+      nil
+      (match xs (nil nil) ((cons h t) (cons h (tk (- n 1) t))))))
+(defthm tk-all ((n Nat) (xs (List A)))
+  (implies (>= n (ln xs)) (= (tk n xs) xs))
+  :hints (("Subgoal *1/3" :do-not-induct t :cases (xs))))
+
+;;;; case goal-hint-cases
+;; feature: hints
+;; :cases on "Goal" splits every case of the proof; with induction forbidden,
+;; the split on xs is what proves sorted-tail.
+;; $ canon check main.canon
+;; expect: (proven sorted-tail)
+;; expect: (open sorted-tail-2 :code E021)
+(defun sorted ((xs (List Nat))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (<= a b) (sorted (cons b t))))
+    (_ true)))
+(defthm sorted-tail ((a Nat) (xs (List Nat)))
+  (implies (sorted (cons a xs)) (sorted xs))
+  :hints (("Goal" :do-not-induct t :cases (xs))))
+(defthm sorted-tail-2 ((a Nat) (xs (List Nat)))
+  (implies (sorted (cons a xs)) (sorted xs))
+  :hints (("Goal" :do-not-induct t)))
+
+;;;; case hint-do-not-names-processes
+;; feature: hints
+;; $ canon check main.canon
+;; expect: (error a :code E020 ...)
+;; contains: is not a process
+(defthm a ((xs (List A))) (= (append xs nil) xs)
+  :hints (("Goal" :do-not '(generalise))))

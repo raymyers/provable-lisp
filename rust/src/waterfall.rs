@@ -80,6 +80,34 @@ pub struct Pool {
   pub top_pushed: usize,
   /// The tester gate of the lossy processes, with the steps it turned down (`lossy.rs`).
   pub gate: crate::lossy::Gate,
+  /// Hints on "Subgoal *1/k" (M3.5), applied while that case is proved.
+  pub subs: Vec<SubHints>,
+}
+
+/// The hints on one induction case, prepared at "Goal" (their terms are over
+/// the theorem's variables; `Prover::here` takes them into the case).
+#[derive(Default)]
+pub struct SubHints {
+  pub name: String,
+  pub insts: Vec<(u32, Vec<E>, Vec<P>, Vec<E>)>,
+  pub law_insts: Vec<(P, Vec<E>, Vec<E>)>,
+  pub splits: Vec<E>,
+  pub theory: Option<std::collections::BTreeSet<String>>,
+  pub rules: Option<Vec<crate::rules::Rule>>,
+  pub defs: Option<std::collections::HashSet<u32>>,
+  pub do_not_induct: bool,
+  /// The case was reached.
+  pub used: bool,
+}
+
+/// What a case's hints replaced, put back when the case is done.
+pub struct Restore {
+  insts: Vec<(u32, Vec<E>, Vec<P>, Vec<E>)>,
+  law_insts: Vec<(P, Vec<E>, Vec<E>)>,
+  splits: Vec<E>,
+  rules: Option<crate::rules::RuleSet>,
+  defs: Option<std::collections::HashSet<u32>>,
+  on: bool,
 }
 
 /// An induction in progress: its label, how many cases, how many begun, how
@@ -89,6 +117,8 @@ pub struct Frame {
   pub total: usize,
   pub next: usize,
   pub pushed: usize,
+  /// What the current case's hints replaced.
+  pub restore: Option<Restore>,
 }
 
 fn debug() -> bool { std::env::var("CANON_WF_DEBUG").is_ok() }
@@ -130,34 +160,121 @@ impl<'a, 'p> Session<'a, 'p> {
   pub(crate) fn waterfall(&mut self, cx: &mut Ctx, plan: &mut Plan, goal: E, spec: &ThmSpec) -> R<P> {
     let r = self.waterfall1(cx, plan, goal, spec);
     self.pr.disabled.clear();
+    // a hint on a goal that never appeared
+    for sh in std::mem::take(&mut self.pr.wf.subs) {
+      if !sh.used {
+        let n = &plan.prop.name;
+        self.reports.push(Sexp::list(vec![Sexp::sym("warning"), Sexp::Sym(n.clone()), Sexp::sym(":code"), Sexp::sym("W004"), Sexp::str(&format!("the hints on \"{}\" were not used: the proof has no goal of that name", sh.name)), Sexp::sym(":goal-name"), Sexp::str(&sh.name)]));
+      }
+    }
     r
   }
 
   fn waterfall1(&mut self, cx: &mut Ctx, plan: &mut Plan, goal: E, spec: &ThmSpec) -> R<P> {
-    // the hints: on "Goal", :induct, :use (M1.5) and :in-theory (M1.6); the rest are later tasks
+    // the hints (M1.5, M1.6, M3.5): on "Goal" :induct, :use, :in-theory, :cases,
+    // :do-not-induct, :do-not; on "Subgoal *i/k" (a case of the induction on
+    // the original goal) :use, :cases, :in-theory, :do-not-induct, :do-not,
+    // applied while that case is proved
     let mut induct: Option<Option<Sexp>> = None;
     let mut do_not_induct = false;
     let mut cited = Hints::default();
     let mut disabled = spec.disabled.clone();
-    for g in &spec.hints {
+    let pname = plan.prop.name.clone();
+    let thy = |s: &Self, x: &Sexp, d: &mut std::collections::BTreeSet<String>| -> R<()> {
+      let prog = &s.prog;
+      crate::hints::apply_theory(x, d, |n| prog.props.contains_key(n) || prog.defs.contains_key(n)).map_err(|m| Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {}: :in-theory: {m}", pname))))
+    };
+    let unimpl = |h: &Hint, g: &str| Fail::Canon(CanonError::new(&*pname, "E016", format!("defthm {}: the hint {} on \"{}\" is not implemented yet", pname, h.key(), g)));
+    let bad_do_not = |x: &Sexp| Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {}: :do-not: {} is not a process (preprocess, simplify, eliminate-destructors, fertilize, generalize, eliminate-irrelevance, induct)", pname, show(x))));
+    const PROCESSES: [&str; 7] = ["preprocess", "simplify", "eliminate-destructors", "fertilize", "generalize", "eliminate-irrelevance", "induct"];
+    for g in spec.hints.iter().filter(|g| g.goal.eq_ignore_ascii_case("Goal")) {
       for h in &g.hints {
         match h {
-          Hint::InTheory(x) if g.goal.eq_ignore_ascii_case("Goal") => {
-            let prog = &self.prog;
-            crate::hints::apply_theory(x, &mut disabled, |n| prog.props.contains_key(n) || prog.defs.contains_key(n)).map_err(|m| Fail::Canon(CanonError::new(&*plan.prop.name, "E020", format!("defthm {}: :in-theory: {m}", plan.prop.name))))?;
+          Hint::InTheory(x) => thy(self, x, &mut disabled)?,
+          Hint::DoNotInduct => do_not_induct = true,
+          Hint::DoNot(xs) => {
+            for x in xs {
+              match x.as_sym() {
+                Some("induct") => do_not_induct = true,
+                Some(p) if PROCESSES.contains(&p) => {}
+                _ => return Err(bad_do_not(x)),
+              }
+            }
           }
-          Hint::DoNotInduct if g.goal.eq_ignore_ascii_case("Goal") => do_not_induct = true,
-          Hint::Induct(a) if g.goal.eq_ignore_ascii_case("Goal") => induct = Some(if a.is_sym("t") { None } else { Some(a.clone()) }),
-          Hint::Use(us) if g.goal.eq_ignore_ascii_case("Goal") => {
+          Hint::Induct(a) => induct = Some(if a.is_sym("t") { None } else { Some(a.clone()) }),
+          Hint::Use(us) => {
             for u in us {
               let x = self.use_instance(plan, u)?;
               self.hint(cx, plan, &x, &mut cited, &At::default())?;
             }
           }
-          _ => return Err(Fail::Canon(CanonError::new(&*plan.prop.name, "E016", format!("defthm {}: the hint {} on \"{}\" is not implemented yet", plan.prop.name, h.key(), g.goal)))),
+          Hint::Cases(ts) => {
+            for t in ts {
+              let (x, ty) = self.canon_term(cx, plan, t, &At::default())?;
+              let sp = self.split_terms(cx, plan, t, x, &ty)?;
+              cited.splits.extend(sp);
+            }
+          }
+          _ => return Err(unimpl(h, &g.goal)),
         }
       }
     }
+    let mut subs: Vec<SubHints> = vec![];
+    for g in spec.hints.iter().filter(|g| !g.goal.eq_ignore_ascii_case("Goal")) {
+      // "Subgoal *1/2": a case of the induction on the original goal
+      let case = g.goal.strip_prefix("Subgoal *1/").or_else(|| g.goal.strip_prefix("subgoal *1/")).filter(|k| k.parse::<usize>().is_ok());
+      if case.is_none() {
+        return Err(Fail::Canon(CanonError::new(&*plan.prop.name, "E016", format!("defthm {}: hints on \"{}\" are not implemented yet (only \"Goal\" and the induction cases \"Subgoal *1/k\")", plan.prop.name, g.goal))));
+      }
+      let mut sh = SubHints { name: g.goal.clone(), ..Default::default() };
+      let mut own = Hints::default();
+      for h in &g.hints {
+        match h {
+          Hint::InTheory(x) => {
+            let mut d = disabled.clone();
+            thy(self, x, &mut d)?;
+            sh.theory = Some(d);
+          }
+          Hint::DoNotInduct => sh.do_not_induct = true,
+          Hint::DoNot(xs) => {
+            for x in xs {
+              match x.as_sym() {
+                Some("induct") => sh.do_not_induct = true,
+                Some(p) if PROCESSES.contains(&p) => {}
+                _ => return Err(bad_do_not(x)),
+              }
+            }
+          }
+          Hint::Use(us) => {
+            for u in us {
+              let x = self.use_instance(plan, u)?;
+              self.hint(cx, plan, &x, &mut own, &At::default())?;
+            }
+          }
+          Hint::Cases(ts) => {
+            for t in ts {
+              let (x, ty) = self.canon_term(cx, plan, t, &At::default())?;
+              let sp = self.split_terms(cx, plan, t, x, &ty)?;
+              own.splits.extend(sp);
+            }
+          }
+          _ => return Err(unimpl(h, &g.goal)),
+        }
+      }
+      sh.insts = own.insts;
+      sh.law_insts = own.law_insts;
+      sh.splits = own.splits;
+      subs.push(sh);
+    }
+    // (a subgoal's theory as rules and disabled defs)
+    for sh in &mut subs {
+      if let Some(d) = &sh.theory {
+        let env = &self.pr.lg.env;
+        sh.rules = Some(self.global_rules.enabled_rules(d));
+        sh.defs = Some(d.iter().filter(|n| self.prog.defs.contains_key(n.as_str())).map(|n| format!("c_{}", mangle(n))).filter(|t| env.has_term(t)).map(|t| env.term_id(&t)).collect());
+      }
+    }
+    self.pr.wf.subs = subs;
     let rules = self.global_rules.enabled_rules(&disabled);
     let env = &self.pr.lg.env;
     self.pr.disabled = disabled.iter().filter(|n| self.prog.defs.contains_key(n.as_str())).map(|n| format!("c_{}", mangle(n))).filter(|t| env.has_term(t)).map(|t| env.term_id(&t)).collect();
@@ -165,7 +282,7 @@ impl<'a, 'p> Session<'a, 'p> {
     self.pr.insts = cited.insts.clone();
     self.pr.law_insts = cited.law_insts.clone();
     self.pr.law_hyps = plan.law_hyps.clone();
-    self.pr.splits = vec![];
+    self.pr.splits = cited.splits.clone();
     self.pr.ih_cites = vec![];
     self.pr.ih_vars = plan.vars.iter().map(|(_, v, _)| *v).collect();
     let dbg = debug();
@@ -414,23 +531,77 @@ impl<'a, 'p> Prover<'a, 'p> {
     if let Some(l) = &label {
       self.wf.log.push(format!("{l}: induction on {}", self.lg.env.terms[f as usize].name));
     }
-    self.wf.frames.push(Frame { label, total: leaves(cx, body, f, if_t), next: 0, pushed: 0 });
+    self.wf.frames.push(Frame { label, total: leaves(cx, body, f, if_t), next: 0, pushed: 0, restore: None });
   }
 
   pub(crate) fn wf_induction_end(&mut self, proved: bool) {
+    if let Some(r) = self.wf.frames.last_mut().and_then(|f| f.restore.take()) {
+      self.restore_case(r);
+    }
     if let Some(Frame { label: Some(l), .. }) = self.wf.frames.pop() {
       self.wf.log.push(format!("{l} is {}", if proved { "COMPLETED" } else { "not proved" }));
     }
   }
 
-  /// `ind_split` reached a case of the innermost induction.
+  fn restore_case(&mut self, r: Restore) {
+    self.insts = r.insts;
+    self.law_insts = r.law_insts;
+    self.splits = r.splits;
+    if let Some(rs) = r.rules {
+      self.rules = rs;
+      self.simp_gen += 1;
+    }
+    if let Some(d) = r.defs {
+      self.disabled = d;
+      self.simp_gen += 1;
+    }
+    self.wf.on = r.on;
+  }
+
+  /// `ind_split` reached a case of the innermost induction: its name, and the
+  /// hints on that name in force until the next case or the induction's end.
   pub(crate) fn wf_case_begin(&mut self) {
+    if let Some(r) = self.wf.frames.last_mut().and_then(|f| f.restore.take()) {
+      self.restore_case(r);
+    }
     let Some(fr) = self.wf.frames.last_mut() else { return };
     fr.next += 1;
-    if let Some(l) = &fr.label {
-      self.wf.case = format!("Subgoal {l}/{}", fr.total + 1 - fr.next.min(fr.total));
-      self.wf.log.push(self.wf.case.clone());
+    let Some(l) = fr.label.clone() else { return };
+    let k = fr.total + 1 - fr.next.min(fr.total);
+    self.wf.case = format!("Subgoal {l}/{k}");
+    self.wf.log.push(self.wf.case.clone());
+    // (only the induction on the original goal: hint terms are over its variables)
+    if l != "*1" || self.wf.depth > 0 {
+      return;
     }
+    let name = self.wf.case.clone();
+    let Some(i) = self.wf.subs.iter().position(|h| h.name.eq_ignore_ascii_case(&name)) else { return };
+    self.wf.subs[i].used = true;
+    let sh = &self.wf.subs[i];
+    let r = Restore {
+      insts: self.insts.clone(),
+      law_insts: self.law_insts.clone(),
+      splits: self.splits.clone(),
+      rules: sh.rules.as_ref().map(|_| self.rules.clone()),
+      defs: sh.defs.as_ref().map(|_| self.disabled.clone()),
+      on: self.wf.on,
+    };
+    self.insts.extend(sh.insts.iter().cloned());
+    self.law_insts.extend(sh.law_insts.iter().cloned());
+    self.splits.extend(sh.splits.iter().copied());
+    if let Some(rs) = &sh.rules {
+      self.rules = rs.clone().into();
+      self.simp_gen += 1;
+    }
+    if let Some(d) = &sh.defs {
+      self.disabled = d.clone();
+      self.simp_gen += 1;
+    }
+    if sh.do_not_induct {
+      self.wf.on = false;
+    }
+    self.wf.log.push(format!("{name}: its hints are in force"));
+    self.wf.frames.last_mut().unwrap().restore = Some(r);
   }
 
   /// The hook: simplification is stuck at `g` under `c`. Runs the processes
