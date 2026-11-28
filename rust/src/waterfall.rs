@@ -69,6 +69,22 @@ pub struct Pool {
   pub depth: usize,
   pub dead: bool,
   pub log: Vec<String>,
+  /// Goal names (M3.2): the inductions in progress, innermost last.
+  pub frames: Vec<Frame>,
+  /// The label the next induction takes (`*1`, `*1.1` ..); None for an
+  /// induction the driver did not start (a type lemma's), which is not named.
+  pub next_label: Option<String>,
+  /// The name of the clause being proved (`Goal`, `Subgoal *1/2` ..).
+  pub case: String,
+}
+
+/// An induction in progress: its label, how many cases, how many begun, how
+/// many clauses pushed from it.
+pub struct Frame {
+  pub label: Option<String>,
+  pub total: usize,
+  pub next: usize,
+  pub pushed: usize,
 }
 
 fn debug() -> bool { std::env::var("CANON_WF_DEBUG").is_ok() }
@@ -303,6 +319,12 @@ impl<'a, 'p> Session<'a, 'p> {
       self.pr.split_count = 0;
       self.pr.near.clear();
       self.pr.wf.dead = false;
+      self.pr.wf.frames.clear();
+      self.pr.wf.case = "Goal".into();
+      self.pr.wf.next_label = ind.map(|_| "*1".to_string());
+      if ind.is_some() {
+        self.pr.wf.log.push("*1 (the initial Goal) is pushed for proof by induction".into());
+      }
       let attempt = (|| -> R<Result<P, E>> {
         Ok(match ind {
           Some(c) => self.pr.induct_cand(cx, goal, c)?,
@@ -329,6 +351,42 @@ impl<'a, 'p> Session<'a, 'p> {
 }
 
 impl<'a, 'p> Prover<'a, 'p> {
+  /// An induction following `f` on the def body `body` begins (called by
+  /// `induct` and `induct_lex` around `ind_split`): its cases are the leaves of
+  /// the `IF` tree that `ind_split` splits, numbered from the first, n, down to
+  /// 1, as ACL2 numbers `Subgoal *1/n` .. `*1/1`.
+  pub(crate) fn wf_induction_begin(&mut self, cx: &Ctx, body: E, f: u32) {
+    let if_t = self.tid("IF");
+    fn has_call(cx: &Ctx, e: E, f: u32) -> bool { matches!(cx.node(e), Node::App(t, xs) if *t == f || xs.iter().any(|&a| has_call(cx, a, f))) }
+    fn leaves(cx: &Ctx, b: E, f: u32, if_t: u32) -> usize {
+      match cx.node(b) {
+        Node::App(t, xs) if *t == if_t && !has_call(cx, xs[0], f) && (has_call(cx, xs[1], f) || has_call(cx, xs[2], f)) => leaves(cx, xs[1], f, if_t) + leaves(cx, xs[2], f, if_t),
+        _ => 1,
+      }
+    }
+    let label = self.wf.next_label.take();
+    if let Some(l) = &label {
+      self.wf.log.push(format!("{l}: induction on {}", self.lg.env.terms[f as usize].name));
+    }
+    self.wf.frames.push(Frame { label, total: leaves(cx, body, f, if_t), next: 0, pushed: 0 });
+  }
+
+  pub(crate) fn wf_induction_end(&mut self, proved: bool) {
+    if let Some(Frame { label: Some(l), .. }) = self.wf.frames.pop() {
+      self.wf.log.push(format!("{l} is {}", if proved { "COMPLETED" } else { "not proved" }));
+    }
+  }
+
+  /// `ind_split` reached a case of the innermost induction.
+  pub(crate) fn wf_case_begin(&mut self) {
+    let Some(fr) = self.wf.frames.last_mut() else { return };
+    fr.next += 1;
+    if let Some(l) = &fr.label {
+      self.wf.case = format!("Subgoal {l}/{}", fr.total + 1 - fr.next.min(fr.total));
+      self.wf.log.push(self.wf.case.clone());
+    }
+  }
+
   /// The hook: simplification is stuck at `g` under `c`. Runs the processes
   /// after simplify on the clause.
   pub(crate) fn wf_hook(&mut self, cx: &mut Ctx, c: &Context, g: E) -> KResult<Option<P>> {
@@ -561,6 +619,15 @@ impl<'a, 'p> Prover<'a, 'p> {
       goal2 = cx2.app_n(&self.lg.env, "IMPLIES", &[h, goal2])?;
     }
     let shown = self.lg.env.show(&cx2, goal2);
+    // its name: the clause after simplification (a prime), pushed as *1.1 ..
+    let parent = self.wf.frames.iter_mut().rev().find(|f| f.label.is_some());
+    let (clause_name, label) = match parent {
+      Some(fr) => {
+        fr.pushed += 1;
+        (format!("{}'", self.wf.case), format!("{}.{}", fr.label.as_ref().unwrap(), fr.pushed))
+      }
+      None => (format!("{}'", self.wf.case), "*1".to_string()),
+    };
     // proved on its own: the rules stay, the rest of the proof's state is put aside
     let rules = self.rules.clone();
     let held = self.held.clone();
@@ -569,6 +636,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     self.rules = rules;
     self.held = held;
     let saved_laws = std::mem::replace(&mut self.law_hyps, laws2);
+    let saved_case = self.wf.case.clone();
     self.disabled = disabled;
     self.wf.depth += 1;
     self.budget = PUSH_BUDGET;
@@ -585,9 +653,13 @@ impl<'a, 'p> Prover<'a, 'p> {
       // Process::Induct on the pushed clause, hook on
       let cands = self.induction_candidates(&mut cx2, goal2, 0)?;
       let Some(c) = cands.first() else { return Ok(None) };
+      self.wf.log.push(format!("{label} ({clause_name}) is pushed for proof by induction"));
+      self.wf.next_label = Some(label.clone());
       Ok(self.induct_cand(&mut cx2, goal2, c)?.ok())
     })();
     self.wf.depth -= 1;
+    self.wf.next_label = None;
+    self.wf.case = saved_case;
     self.law_hyps = saved_laws;
     self.unisolate(saved);
     let p2 = match r {

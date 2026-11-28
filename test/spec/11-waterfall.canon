@@ -538,3 +538,32 @@
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
 (defthm ln-0 () (= (ln nil) 0)
   :hints (("Goal" :in-theory (enable lnn))))
+
+;;;; case defthm-goal-names-as-acl2
+;; feature: goal-names
+;; The goal names of three theorems of lessons/03-rewrite-rules.md, as ACL2
+;; 8.7 prints them for the lesson's untyped versions (rev as rv): induction
+;; cases numbered n down to 1 in the def's order, a clause pushed from
+;; Subgoal *1/1 as *1.1. (ACL2 counts the simplification steps in primes,
+;; Subgoal *1/1'5'; Canon names the simplified clause with one prime.)
+;; len-rv with len-app no rule, as ACL2's len-rev without len-app: ACL2 proves
+;; *1.1 by generalizing (M5), Canon not yet.
+;; $ CANON_WF_DEBUG=1 canon check main.canon 2>&1
+;; contains: [wf] len-app Subgoal *1/2
+;; contains: [wf] len-app Subgoal *1/1
+;; contains: [wf] len-app *1 is COMPLETED
+;; contains: [wf] app-assoc Subgoal *1/2
+;; contains: [wf] app-assoc Subgoal *1/1
+;; contains: [wf] len-rv Subgoal *1/2
+;; contains: [wf] len-rv Subgoal *1/1
+;; contains: [wf] len-rv *1.1 (Subgoal *1/1') is pushed for proof by induction
+;; contains: [wf] len-rv Subgoal *1.1/2
+;; contains: [wf] len-rv Subgoal *1.1/1
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun rv ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rv t) (list h)))))
+(defthm len-app ((a (List A)) (b (List A))) (= (len (app a b)) (+ (len a) (len b)))
+  :rule-classes nil)
+(defthm app-assoc ((a (List A)) (b (List A)) (c (List A))) (= (app (app a b) c) (app a (app b c))))
+(defthm len-rv ((x (List A))) (= (len (rv x)) (len x)))

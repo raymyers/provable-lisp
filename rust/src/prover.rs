@@ -3889,7 +3889,9 @@ impl Prover<'_, '_> {
     self.renames.extend(subst.iter().map(|&(a, b)| (id, b, a)));
     self.renames.extend(gs.iter().map(|g| (id, g.t, g.u)));
     let saved = std::mem::replace(&mut self.subst_var, subst);
+    self.wf_induction_begin(cx, body, f);
     let hh = self.ind_split(cx, &c0, body, &st);
+    self.wf_induction_end(matches!(hh, Ok(Ok(_))));
     self.subst_var = saved;
     let mut hh = match hh? {
       Ok(p) => p,
@@ -4026,7 +4028,9 @@ impl Prover<'_, '_> {
     let id = cx.id;
     self.renames.extend(subst.iter().map(|&(a, b)| (id, b, a)));
     let saved = std::mem::replace(&mut self.subst_var, subst);
+    self.wf_induction_begin(cx, body, f);
     let hh = self.ind_split(cx, &c0, body, &st);
+    self.wf_induction_end(matches!(hh, Ok(Ok(_))));
     self.subst_var = saved;
     let hh = match hh? {
       Ok(p) => p,
@@ -4164,6 +4168,7 @@ impl Prover<'_, '_> {
       }
     }
     // a case: the recursive calls here, each giving an induction hypothesis
+    self.wf_case_begin();
     let mut calls = vec![];
     fn collect(cx: &Ctx, e: E, f: u32, out: &mut Vec<E>) {
       if let Node::App(t, xs) = cx.node(e) {
