@@ -370,3 +370,171 @@
     ((cons h t) (if (O.le h (mx O d t)) (mx O d t) h))))
 (defthm tk-all-o ((O (Order T)) (d T) (n Nat) (xs (List T)))
   (implies (>= n (ln xs)) (= (mx O d (tk n xs)) (mx O d xs))))
+
+;;;; case in-theory-disable-and-enable-a-rule
+;; feature: theories
+;; (in-theory (disable app-ln)) takes app-ln out of the rules of the theorems
+;; after it: ln-dbl is stuck. (in-theory (enable app-ln)) puts it back.
+;; $ canon check main.canon --verdict
+;; expect: (proven app-ln)
+;; expect: (stuck ln-dbl ...)
+;; expect: (proven ln-dbl-2)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defthm app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+(in-theory (disable app-ln))
+(defthm ln-dbl ((xs (List A)))
+  (= (ln (app xs xs)) (* 2 (ln xs))))
+(in-theory (enable app-ln))
+(defthm ln-dbl-2 ((xs (List A)))
+  (= (ln (app xs xs)) (* 2 (ln xs))))
+
+;;;; case in-theory-hint-enables-a-rule
+;; feature: theories
+;; app-ln is disabled; the hint :in-theory (enable app-ln) enables it for
+;; ln-dbl's proof only (ln-dbl is no rule, else it would prove ln-dbl-2).
+;; $ canon check main.canon --verdict
+;; expect: (proven ln-dbl)
+;; expect: (stuck ln-dbl-2 ...)
+;; expect: (verdict main.canon _)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defthm app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+(in-theory (disable app-ln))
+(defthm ln-dbl ((xs (List A)))
+  (= (ln (app xs xs)) (* 2 (ln xs)))
+  :hints (("Goal" :in-theory (enable app-ln)))
+  :rule-classes nil)
+(defthm ln-dbl-2 ((xs (List A)))
+  (= (ln (app xs xs)) (* 2 (ln xs))))
+
+;;;; case in-theory-disabled-def-lets-its-rule-fire
+;; feature: theories
+;; dbl is disabled when ln-dbl is stated, so there is no W002, and ln-dbl's
+;; proof enables it by a hint. ln-dbl then rewrites (ln (dbl ..)) twice.
+;; (dbl and app are at (List Nat): the rule's hypothesis that (dbl xs) is a
+;; list is relieved by dbl's type lemma, which a def at a type variable does
+;; not get yet, M2. Rules are tried at a term before its def opens, and dbl,
+;; having a type lemma, is kept closed in the first pass anyway, so
+;; ln-dbl-dbl proves with dbl enabled too; the next cases show the def closed.)
+;; $ canon check main.canon --verdict
+;; expect: (proven ln-dbl ...)
+;; expect: (proven ln-dbl-dbl)
+;; expect-not: (warning ln-dbl ...)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun app ((xs (List Nat)) (ys (List Nat))) (List Nat)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun dbl ((xs (List Nat))) (List Nat) (app xs xs))
+(defthm app-ln ((xs (List Nat)) (ys (List Nat)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys)))
+  :rule-classes nil)
+(in-theory (disable dbl))
+(defthm ln-dbl ((xs (List Nat)))
+  (= (ln (dbl xs)) (* 2 (ln xs)))
+  :hints (("Goal" :in-theory (enable dbl) :use ((:instance app-ln (ys xs))))))
+(defthm ln-dbl-dbl ((f (-> Nat Nat)) (xs (List Nat)))
+  (= (f (ln (dbl (dbl xs)))) (f (* 4 (ln xs)))))
+
+;;;; case in-theory-disabled-def-is-stuck-without-its-rule
+;; feature: theories
+;; The same, with the rule disabled as well: (ln (dbl (dbl xs))) is closed
+;; and nothing rewrites it.
+;; $ canon check main.canon
+;; expect: (stuck ln-dbl-dbl ...)
+(defun app ((xs (List Nat)) (ys (List Nat))) (List Nat)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun dbl ((xs (List Nat))) (List Nat) (app xs xs))
+(defthm app-ln ((xs (List Nat)) (ys (List Nat)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys)))
+  :rule-classes nil)
+(in-theory (disable dbl))
+(defthm ln-dbl ((xs (List Nat)))
+  (= (ln (dbl xs)) (* 2 (ln xs)))
+  :hints (("Goal" :in-theory (enable dbl) :use ((:instance app-ln (ys xs))))))
+(in-theory (disable ln-dbl))
+(defthm ln-dbl-dbl ((f (-> Nat Nat)) (xs (List Nat)))
+  (= (f (ln (dbl (dbl xs)))) (f (* 4 (ln xs)))))
+
+;;;; case in-theory-disabled-def-stays-closed
+;; feature: theories
+;; A disabled def does not open, recursive (ln) or not (max2), except on
+;; constants (ln-2: evaluated, as ACL2's executable counterpart); a hint
+;; enables it for one proof.
+;; $ canon check main.canon --verdict
+;; expect: (stuck max2-ge ...)
+;; expect: (stuck ln-cons ...)
+;; expect: (proven ln-2)
+;; expect: (proven max2-ge-2)
+;; expect: (proven ln-cons-2)
+(defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(in-theory (disable max2 ln))
+(defthm max2-ge ((a Nat) (b Nat)) (<= a (max2 a b)))
+(defthm ln-cons ((a A) (xs (List A))) (= (ln (cons a xs)) (+ 1 (ln xs))))
+(defthm ln-2 () (= (ln (list 1 2)) 2))
+(defthm max2-ge-2 ((a Nat) (b Nat)) (<= a (max2 a b))
+  :hints (("Goal" :in-theory (enable max2))))
+(defthm ln-cons-2 ((a A) (xs (List A))) (= (ln (cons a xs)) (+ 1 (ln xs)))
+  :hints (("Goal" :in-theory (enable ln))))
+
+;;;; case in-theory-max2-disabled-needs-both-rules
+;; feature: theories
+;; With max2 disabled it does not open, so f-max2 needs max2-comm and
+;; max2-assoc as rules (M1.3's case, where opening max2 decides it). With
+;; max2-comm disabled too, f-max2-again is stuck (f-max2 is no rule). (Rules are tried in the order
+;; they were proved, so assoc comes first: comm first would turn
+;; (max2 (max2 a b) c) into (max2 c (max2 a b)).)
+;; $ canon check main.canon --verdict
+;; expect: (proven f-max2)
+;; expect: (stuck f-max2-again ...)
+(defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
+(defthm max2-assoc ((a Nat) (b Nat) (c Nat))
+  (= (max2 (max2 a b) c) (max2 a (max2 b c))))
+(defthm max2-comm ((a Nat) (b Nat)) (= (max2 a b) (max2 b a)))
+(in-theory (disable max2))
+(defthm f-max2 ((f (-> Nat Nat)) (a Nat) (b Nat) (c Nat))
+  (= (f (max2 a (max2 c b))) (f (max2 (max2 a b) c)))
+  :rule-classes nil)
+(in-theory (disable max2-comm))
+(defthm f-max2-again ((f (-> Nat Nat)) (a Nat) (b Nat) (c Nat))
+  (= (f (max2 a (max2 c b))) (f (max2 (max2 a b) c))))
+
+;;;; case in-theory-unknown-name
+;; feature: theories
+;; $ canon check main.canon
+;; expect: (error in-theory :code E020 ...)
+;; contains: lnn is not a theorem or def
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(in-theory (disable ln lnn))
+
+;;;; case in-theory-unsupported-expression
+;; feature: theories
+;; Only (disable ..) and (enable ..) are theory expressions so far.
+;; $ canon check main.canon
+;; expect: (error _ :code E020 ...)
+;; contains: (enable name ..) or (disable name ..)
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(in-theory (current-theory :here))
+
+;;;; case in-theory-hint-unknown-name
+;; feature: theories
+;; $ canon check main.canon
+;; expect: (error ln-0 :code E020 ...)
+;; contains: lnn is not a theorem or def
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defthm ln-0 () (= (ln nil) 0)
+  :hints (("Goal" :in-theory (enable lnn))))

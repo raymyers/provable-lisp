@@ -80,6 +80,8 @@ impl<'a, 'p> Session<'a, 'p> {
   /// ACL2's warning (W002): the def opens first, so the rule may never fire.
   pub(crate) fn add_rule(&mut self, id: u32, name: &str) {
     let Some(r) = rule_of(&self.pr.lg.env, id, name) else { return };
+    // (the theory the theorem was stated in decides which defs are enabled)
+    let disabled = self.prog.thms.get(name).map(|s| s.disabled.clone()).unwrap_or_default();
     let env = &self.pr.lg.env;
     let defs = self.pr.lg.prog.defs.keys();
     let mut defs: Vec<&Sym> = defs.collect();
@@ -88,7 +90,7 @@ impl<'a, 'p> Session<'a, 'p> {
     let names: Vec<String> = crate::rules::nonrec_defs_in_lhs(env, &r, rec)
       .into_iter()
       .filter_map(|h| defs.iter().find(|k| format!("c_{}", mangle(k)) == env.terms[h as usize].name).map(|k| k.to_string()))
-      .filter(|n| self.global_rules.enabled(n))
+      .filter(|n| !disabled.contains(n))
       .collect();
     if !names.is_empty() {
       let msg = format!("the rule's left side calls the non-recursive {} {}, which opens before the rule can match there", if names.len() == 1 { "def" } else { "defs" }, names.join(", "));
@@ -103,13 +105,26 @@ impl<'a, 'p> Session<'a, 'p> {
 
   /// The driver: simplify with every proven theorem as a rule; failing that,
   /// induct on the original goal by the best-scored candidate, with pushes on.
+  /// The rules and defs are those enabled by the theory (`spec.disabled`,
+  /// changed by an `:in-theory` hint on "Goal"): a disabled def stays closed.
   pub(crate) fn waterfall(&mut self, cx: &mut Ctx, plan: &mut Plan, goal: E, spec: &ThmSpec) -> R<P> {
-    // the hints: on "Goal", :induct and :use (M1.5); the rest are later tasks
+    let r = self.waterfall1(cx, plan, goal, spec);
+    self.pr.disabled.clear();
+    r
+  }
+
+  fn waterfall1(&mut self, cx: &mut Ctx, plan: &mut Plan, goal: E, spec: &ThmSpec) -> R<P> {
+    // the hints: on "Goal", :induct, :use (M1.5) and :in-theory (M1.6); the rest are later tasks
     let mut induct: Option<Option<Sexp>> = None;
     let mut cited = Hints::default();
+    let mut disabled = spec.disabled.clone();
     for g in &spec.hints {
       for h in &g.hints {
         match h {
+          Hint::InTheory(x) if g.goal.eq_ignore_ascii_case("Goal") => {
+            let prog = &self.prog;
+            crate::hints::apply_theory(x, &mut disabled, |n| prog.props.contains_key(n) || prog.defs.contains_key(n)).map_err(|m| Fail::Canon(CanonError::new(&*plan.prop.name, "E020", format!("defthm {}: :in-theory: {m}", plan.prop.name))))?;
+          }
           Hint::Induct(a) if g.goal.eq_ignore_ascii_case("Goal") => induct = Some(if a.is_sym("t") { None } else { Some(a.clone()) }),
           Hint::Use(us) if g.goal.eq_ignore_ascii_case("Goal") => {
             for u in us {
@@ -121,7 +136,9 @@ impl<'a, 'p> Session<'a, 'p> {
         }
       }
     }
-    let rules = if std::env::var("CANON_WF_NORULES").is_ok() { vec![] } else { self.global_rules.enabled_rules() };
+    let rules = if std::env::var("CANON_WF_NORULES").is_ok() { vec![] } else { self.global_rules.enabled_rules(&disabled) };
+    let env = &self.pr.lg.env;
+    self.pr.disabled = disabled.iter().filter(|n| self.prog.defs.contains_key(n.as_str())).map(|n| format!("c_{}", mangle(n))).filter(|t| env.has_term(t)).map(|t| env.term_id(&t)).collect();
     self.pr.set_global_rules(rules);
     self.pr.insts = cited.insts.clone();
     self.pr.law_insts = cited.law_insts.clone();
@@ -550,10 +567,12 @@ impl<'a, 'p> Prover<'a, 'p> {
     // proved on its own: the rules stay, the rest of the proof's state is put aside
     let rules = self.rules.clone();
     let held = self.held.clone();
+    let disabled = self.disabled.clone();
     let saved = self.isolate();
     self.rules = rules;
     self.held = held;
     let saved_laws = std::mem::replace(&mut self.law_hyps, laws2);
+    self.disabled = disabled;
     self.wf.depth += 1;
     self.budget = PUSH_BUDGET;
     let r = (|| -> KResult<Option<P>> {

@@ -401,6 +401,9 @@ pub struct Program {
   pub proofs: HashMap<Sym, Proof>,
   /// The `defthm`s: their options and hints (their proofs are the waterfall's).
   pub thms: HashMap<Sym, crate::hints::ThmSpec>,
+  /// The names disabled by the `in-theory` events so far (each `defthm`
+  /// keeps a copy in its `ThmSpec`).
+  pub theory: std::collections::BTreeSet<String>,
   /// The order defs were defined (or first declared) in.
   pub def_order: Vec<Sym>,
   /// The order impls were defined in (testing tries them in this order).
@@ -596,6 +599,7 @@ impl Program {
       "definterface" => self.definterface(l, file),
       "defimpl" => self.defimpl(l, file),
       "defthm" => self.defthm(l, file),
+      "in-theory" => self.in_theory(l),
       "defaxiom" | "axiom" => {
         let n = l.get(1).and_then(Sexp::as_sym).unwrap_or(head);
         Err(err(n, "E014", format!("{head}: there are no axioms outside Base; state a defprop and prove it")))
@@ -984,10 +988,31 @@ impl Program {
   /// a property proved by the waterfall (ADR 0003), with its options in `thms`.
   fn defthm(&mut self, f: &[Sexp], file: FileId) -> Result<()> {
     let name: Sym = f.get(1).and_then(Sexp::as_sym).unwrap_or("?").into();
-    let spec = crate::hints::parse(&name, &f[4.min(f.len())..])?;
+    let mut spec = crate::hints::parse(&name, &f[4.min(f.len())..])?;
+    for g in &spec.hints {
+      for h in &g.hints {
+        if let crate::hints::Hint::InTheory(x) = h {
+          crate::hints::apply_theory(x, &mut self.theory.clone(), |n| self.theory_name(n)).map_err(|m| err(&name, "E020", format!("defthm {name}: :in-theory: {m}")))?;
+        }
+      }
+    }
+    spec.disabled = self.theory.clone();
     let prop = self.defprop(&f[..4.min(f.len())], file, None)?;
     self.proofs.insert(prop.name.clone(), Proof { name: prop.name.clone(), steps: vec![], file, src: Sexp::list(f.to_vec()) });
     self.thms.insert(prop.name.clone(), spec);
+    Ok(())
+  }
+
+  /// A name a theory may mention: a theorem (or property) or a def.
+  fn theory_name(&self, n: &str) -> bool { self.props.contains_key(n) || self.defs.get(n).is_some_and(|d| !d.declared_only) }
+
+  /// `(in-theory (disable name ..))`, `(in-theory (enable name ..))`: the
+  /// theory of the `defthm`s after it (`hints::apply_theory`).
+  fn in_theory(&mut self, f: &[Sexp]) -> Result<()> {
+    let [_, x] = f else { return Err(err("in-theory", "E020", format!("in-theory takes one theory expression, as (in-theory (disable name ..))"))) };
+    let mut t = self.theory.clone();
+    crate::hints::apply_theory(x, &mut t, |n| self.theory_name(n)).map_err(|m| err("in-theory", "E020", format!("in-theory: {m}")))?;
+    self.theory = t;
     Ok(())
   }
 

@@ -4,8 +4,9 @@
 //!   rewrites its left side to its right side; any other conclusion proves that
 //!   term (`:rewrite` is the only class so far).
 //! - The [`RuleBase`] holds the global rules (every proved `defthm` that is not
-//!   `:rule-classes nil`) and the enabled set: the names of disabled rules and
-//!   defs (empty until `in-theory`, M1.6).
+//!   `:rule-classes nil`). The enabled set is per theorem: the names disabled
+//!   by the `in-theory` events before it (`ThmSpec::disabled`), changed by its
+//!   `:in-theory` hint (`hints::apply_theory`).
 //! - A [`RuleSet`] is the rules one proof uses, indexed by the head symbol of
 //!   the left side (or of the conclusion, for a rule that is no equation).
 //! - A *permutative* rule (its sides are the same term up to a renaming of the
@@ -19,7 +20,7 @@
 
 use crate::kernel::{Ctx, Env, Node, Tmpl, E};
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 /// A theorem `holds (IMPLIES h1 .. (IMPLIES hn c))` as a rule: when `c` is
 /// `(EQUAL l r)`, it rewrites `l` to `r`; otherwise it proves a test `c`.
@@ -168,21 +169,17 @@ pub fn nonrec_defs_in_lhs(env: &Env, r: &Rule, rec: impl Fn(u32) -> bool) -> Vec
   out
 }
 
-/// The global rules and the enabled set.
+/// The global rules.
 #[derive(Clone, Default)]
 pub struct RuleBase {
   rules: Vec<Rule>,
-  /// Disabled rule and def names (Canon names). Empty until `in-theory` (M1.6).
-  pub disabled: HashSet<String>,
 }
 
 impl RuleBase {
   pub fn add(&mut self, r: Rule) { self.rules.push(r); }
 
-  pub fn enabled(&self, name: &str) -> bool { !self.disabled.contains(name) }
-
-  /// The enabled rules, in the order they were added.
-  pub fn enabled_rules(&self) -> Vec<Rule> { self.rules.iter().filter(|r| self.enabled(&r.name)).cloned().collect() }
+  /// The rules not `disabled` (by name), in the order they were added.
+  pub fn enabled_rules(&self, disabled: &BTreeSet<String>) -> Vec<Rule> { self.rules.iter().filter(|r| !disabled.contains(&r.name)).cloned().collect() }
 }
 
 /// The rules of one proof, indexed by the head symbol of [`Rule::key`].

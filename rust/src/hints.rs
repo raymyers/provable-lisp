@@ -10,8 +10,18 @@
 //!
 //! Every malformed option or hint is an E020 error naming it, so a misspelt
 //! key is never silently ignored.
+//!
+//! Theories (plan M1.6): the event `(in-theory X)` and the hint
+//! `:in-theory X` change the set of disabled names ([`apply_theory`]). Of
+//! ACL2's theory expressions only `(disable name ..)` and `(enable name ..)`
+//! are supported (relative to the current theory); `(current-theory ..)`,
+//! `(union-theories ..)`, `deftheory` and the like are E020 errors. A name is
+//! a theorem (its rule) or a def (its unfolding); disabling a def keeps its
+//! calls closed, except on constant arguments, which are still evaluated (as
+//! ACL2's executable counterpart, which `(disable f)` leaves enabled).
 
 use crate::syntax::{show, CanonError, Sexp};
+use std::collections::BTreeSet;
 
 /// What a `defthm` asks of the waterfall besides its statement.
 #[derive(Clone, Debug)]
@@ -22,10 +32,13 @@ pub struct ThmSpec {
   /// `:otf-flg t`: push subgoals from the start, rather than abandoning a
   /// split goal to induct on the original (M3.4).
   pub otf_flg: bool,
+  /// The names disabled by the `in-theory` events before the theorem (its
+  /// hints may change that for its own proof).
+  pub disabled: BTreeSet<String>,
 }
 
 impl Default for ThmSpec {
-  fn default() -> ThmSpec { ThmSpec { hints: vec![], rule_classes: vec![RuleClass::Rewrite], otf_flg: false } }
+  fn default() -> ThmSpec { ThmSpec { hints: vec![], rule_classes: vec![RuleClass::Rewrite], otf_flg: false, disabled: BTreeSet::new() } }
 }
 
 impl ThmSpec {
@@ -81,6 +94,35 @@ impl Hint {
 }
 
 pub const HINT_KEYS: &[&str] = &[":induct", ":use", ":in-theory", ":expand", ":cases", ":do-not", ":do-not-induct"];
+
+/// Apply the theory expression `x` to the set of disabled names: `(disable
+/// n ..)` adds the names, `(enable n ..)` removes them. Every name must be
+/// `known` (a theorem or def defined before); anything else is an error message.
+pub fn apply_theory(x: &Sexp, disabled: &mut BTreeSet<String>, known: impl Fn(&str) -> bool) -> Result<(), String> {
+  let unsupported = || format!("unsupported theory expression {} (only (enable name ..) or (disable name ..))", show(x));
+  let Some(l) = x.as_list() else { return Err(unsupported()) };
+  let on = match l.first().and_then(Sexp::as_sym) {
+    Some("enable") => true,
+    Some("disable") => false,
+    _ => return Err(unsupported()),
+  };
+  let mut names = vec![];
+  for n in &l[1..] {
+    let Some(n) = n.as_sym() else { return Err(format!("{}: expected a name, not {}", show(x), show(n))) };
+    if !known(n) {
+      return Err(format!("{n} is not a theorem or def defined before this point"));
+    }
+    names.push(n.to_string());
+  }
+  for n in names {
+    if on {
+      disabled.remove(&n);
+    } else {
+      disabled.insert(n);
+    }
+  }
+  Ok(())
+}
 
 fn bad(name: &str, msg: String) -> CanonError { CanonError::new(name, "E020", format!("defthm {name}: {msg}")) }
 
@@ -212,6 +254,20 @@ mod tests {
   use crate::syntax::read;
 
   fn opts(s: &str) -> Vec<Sexp> { read(s, "t").unwrap() }
+
+  #[test]
+  fn theories() {
+    let known = |n: &str| ["f", "g", "thm"].contains(&n);
+    let mut d = BTreeSet::new();
+    apply_theory(&opts("(disable f thm)")[0], &mut d, known).unwrap();
+    apply_theory(&opts("(enable f)")[0], &mut d, known).unwrap();
+    assert_eq!(d.into_iter().collect::<Vec<_>>(), vec!["thm".to_string()]);
+    let mut d = BTreeSet::new();
+    assert!(apply_theory(&opts("(disable f h)")[0], &mut d, known).unwrap_err().contains("h is not a theorem or def"));
+    assert!(d.is_empty(), "an error changes nothing");
+    assert!(apply_theory(&opts("(current-theory :here)")[0], &mut d, known).is_err());
+    assert!(apply_theory(&opts("f")[0], &mut d, known).is_err());
+  }
 
   #[test]
   fn full_form() {

@@ -143,6 +143,7 @@ pub(crate) struct Isolated {
   budget: usize,
   held: std::collections::HashSet<u32>,
   type_held: std::collections::HashSet<u32>,
+  disabled: std::collections::HashSet<u32>,
 }
 
 pub struct Prover<'a, 'p> {
@@ -231,6 +232,9 @@ pub struct Prover<'a, 'p> {
   /// Non-recursive defs inside a cited rule's left side: not unfolded while
   /// the rule is cited (so the rule can match them).
   pub held: std::collections::HashSet<u32>,
+  /// Defs disabled by the theory of a waterfall proof (`in-theory`): not
+  /// unfolded at all, except on constant arguments.
+  pub disabled: std::collections::HashSet<u32>,
   /// Non-recursive defs kept closed even while relieving conditions (in type
   /// lemma proofs: their calls are of their type by their own type lemmas).
   type_held: std::collections::HashSet<u32>,
@@ -556,7 +560,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         None => panic!("internal: built-in rule {n} is not of a table rule's shape"),
       }
     }
-    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), nonrec_tried: Default::default(), nonrec_typed: Default::default(), type_held: Default::default(), reopen: false };
+    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), disabled: Default::default(), nonrec_tried: Default::default(), nonrec_typed: Default::default(), type_held: Default::default(), reopen: false };
     p.refresh_defs();
     // (division and remainder, when the program uses them: admitted by the prover, as their measure needs proofs)
     let prog = p.lg.prog;
@@ -681,7 +685,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     use crate::logic::Measure;
     let rules = self.measure_rules.get(name).cloned().unwrap_or_default();
     let saved = (std::mem::take(&mut self.rules), std::mem::take(&mut self.insts), std::mem::take(&mut self.splits), std::mem::take(&mut self.subst_var), std::mem::take(&mut self.pending), std::mem::take(&mut self.ih_cites));
-    let saved_held = std::mem::take(&mut self.held);
+    let saved_held = (std::mem::take(&mut self.held), std::mem::take(&mut self.disabled));
     self.set_rules(rules);
     let budget = std::mem::replace(&mut self.budget, 100_000);
     let cp = self.lg.checkpoint();
@@ -712,7 +716,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     }
     self.budget = budget;
     (self.rules, self.insts, self.splits, self.subst_var, self.pending, self.ih_cites) = saved;
-    self.held = saved_held;
+    (self.held, self.disabled) = saved_held;
     r
   }
 
@@ -1177,6 +1181,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       budget: self.budget,
       held: std::mem::take(&mut self.held),
       type_held: std::mem::take(&mut self.type_held),
+      disabled: std::mem::take(&mut self.disabled),
     }
   }
 
@@ -1201,6 +1206,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     self.budget = s.budget;
     self.held = s.held;
     self.type_held = s.type_held;
+    self.disabled = s.disabled;
   }
 
   /// Undo the theorems added since `snap`, and forget the lemmas among them
@@ -2347,6 +2353,9 @@ impl<'a, 'p> Prover<'a, 'p> {
     let env = &self.lg.env;
     let name = env.terms[t as usize].name.clone();
     let is_def = env.terms[t as usize].def.is_some();
+    if self.disabled.contains(&t) && !closed_term(cx, e) {
+      return Ok(None);
+    }
     if let Some(&def_thm) = self.rec_defs.get(&t) {
       if self.quiet {
         return Ok(None);
