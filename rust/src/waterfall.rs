@@ -136,7 +136,7 @@ impl<'a, 'p> Session<'a, 'p> {
         }
       }
     }
-    let rules = if std::env::var("CANON_WF_NORULES").is_ok() { vec![] } else { self.global_rules.enabled_rules(&disabled) };
+    let rules = self.global_rules.enabled_rules(&disabled);
     let env = &self.pr.lg.env;
     self.pr.disabled = disabled.iter().filter(|n| self.prog.defs.contains_key(n.as_str())).map(|n| format!("c_{}", mangle(n))).filter(|t| env.has_term(t)).map(|t| env.term_id(&t)).collect();
     self.pr.set_global_rules(rules);
@@ -152,7 +152,7 @@ impl<'a, 'p> Session<'a, 'p> {
     if let Some(arg) = induct {
       let (_, f, args, _) = self.induction(cx, plan, arg.as_ref(), goal)?;
       let cand = Cand { f, args: args.clone(), merged: vec![], subst: None, changed: vec![], fixed: vec![], flawed: false, score: 0, k: 0, pos: 0 };
-      self.pr.wf.on = std::env::var("CANON_WF_NOPOOL").is_err();
+      self.pr.wf.on = true;
       let r = self.wf_attempt(cx, goal, Some(&cand));
       self.pr.wf.on = false;
       if dbg {
@@ -198,18 +198,15 @@ impl<'a, 'p> Session<'a, 'p> {
     };
     // Process::Induct on the original goal, hook (Process::Push) on
     let cands = self.pr.induction_candidates(cx, goal, plan.hyps.len())?;
-    let try_all = std::env::var("CANON_WF_TRYALL").is_ok();
     if dbg {
       let shown: Vec<String> = cands.iter().map(|c| c.show(self.pr.lg, cx)).collect();
       eprintln!("[wf] {name} cands: {}", shown.join("; "));
     }
     let mut ind = None;
-    for (i, cand) in cands.iter().enumerate() {
-      if i > 0 && !try_all {
-        break;
-      }
+    // (committed: the best-scored candidate only; others are the advisor's, M6)
+    for (i, cand) in cands.iter().enumerate().take(1) {
       ind = Some((cand.f, cand.args.clone()));
-      self.pr.wf.on = std::env::var("CANON_WF_NOPOOL").is_err();
+      self.pr.wf.on = true;
       let r = self.wf_attempt(cx, goal, Some(cand));
       self.pr.wf.on = false;
       if dbg {

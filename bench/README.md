@@ -44,7 +44,7 @@ So all 86 prove: 73 with no thought, 13 with an agent's lemmas in at most 5 chec
 
 ## Converting to `defthm` (`to-defthm.mjs`)
 
-`defprop` + `defproof` to `defthm` (ADR 0003, plan task P1). The file and the `.canon` files it imports by relative path are converted together; a theorem goes where its proof was. Steps that map become ACL2 hints on `"Goal"` (`(induct (f x))` to `:induct (f x)`, `(cases e)` to `:cases (e)`, an instance in `use` to `:use ((:instance thm (v term)))`, a bare name to nothing, since proved theorems are rules); the rest is listed on stderr as needing a person, with the reason, and the old proof is kept above the theorem as a comment. `--bare` drops the hints, which today's `canon` does not read yet.
+`defprop` + `defproof` to `defthm` (ADR 0003, plan task P1). The file and the `.canon` files it imports by relative path are converted together; a theorem goes where its proof was. Steps that map become ACL2 hints on `"Goal"` (`(induct (f x))` to `:induct (f x)`, `(cases e)` to `:cases (e)`, an instance in `use` to `:use ((:instance thm (v term)))`, a bare name to nothing, since proved theorems are rules); the rest is listed on stderr as needing a person, with the reason, and the old proof is kept above the theorem as a comment. `--bare` drops the hints. A proof that needs a person gets no hints (a partial `:induct` there did worse than the waterfall's own choice).
 
 ```sh
 node bench/to-defthm.mjs [--bare] -o OUT bench/isaplanner/agents/A/PROOF.canon
@@ -59,3 +59,16 @@ Goals from the program-sized trial (`docs/trials/2026-11-27-store/`) that need n
 | --- | --- | --- |
 | Before (commit 4ce5b68d) | `cnt-bal` and `tl-bal` out of steps (also at 100 times the budget), `if-hyp` stuck | all proven |
 | Now | all five proven with the kernel, about 1.4 s | its three proven, about 12 s |
+
+## The `defthm` benchmarks (`defthm.sh`, ADR 0003)
+
+What the committed waterfall proves with no hints, each proof checked by mm0-c. `test/waterfall-gate.sh` runs them against `baseline/*.tsv` (a ratchet: a theorem listed `proven` may not stop proving; `--bless` rewrites the baselines when more proves).
+
+```sh
+bench/defthm.sh iso  bench/isaplanner                 # each property alone in its file: no other theorem is a rule
+bench/defthm.sh cum  bench/isaplanner                 # all in one file, in order: earlier theorems are rules (NORULE=p04 gets :rule-classes nil)
+bench/defthm.sh file bench/isaplanner/lemmas/A.canon  # one file of defthms (also lemmas/B.canon, store/types.canon)
+CANON_WF_DEBUG=1 bench/defthm.sh iso bench/isaplanner # the third column says how each was proved
+```
+
+Output: one tab-separated line per theorem (name, `proven`/`open`/`false`/`rejected`, how), then a count on stderr. `TIMEOUT` (seconds per file, default 60) bounds each run.

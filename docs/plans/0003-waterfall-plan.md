@@ -112,15 +112,15 @@ For the ADR's author to accept or reject; the plan below assumes them.
 
 ### 2.4 Spike switches
 
-All are for measurement and go away as their task lands.
+All are for measurement and go away as their task lands. `CANON_WF_DEBUG` stays: it is the debug trace (goal names from M3.2).
 
 | Variable | Effect |
 | --- | --- |
 | `CANON_WF_DEBUG=1` | one line per theorem on stderr: `simplify`, `induct cand i of n: f`, `pushed and proved`, `pushed, not proved`; since M1.4 also `cands:` (each candidate with its merged calls, score, number of changed variables, `flawed`); since M1.3 also `NAME: rule` as each rule is added |
-| `CANON_WF_TRYALL=1` | try every induction candidate in order (backtracking; for measuring the heuristic only) |
-| `CANON_WF_NOSCORE=1` | candidates in textual order (since M1.4: also no merging, no flaws) |
-| `CANON_WF_NOPOOL=1` | no pushed subgoals |
-| `CANON_WF_NORULES=1` | no global rules |
+| ~~`CANON_WF_TRYALL=1`~~ | ~~try every induction candidate in order~~ removed in M1.7: the waterfall commits to the best candidate; trying others is the advisor's (M6.3) |
+| ~~`CANON_WF_NOSCORE=1`~~ | ~~candidates in textual order~~ removed in M1.7 (the M1.4 test checks scoring, merging and flaws directly) |
+| ~~`CANON_WF_NOPOOL=1`~~ | ~~no pushed subgoals~~ removed in M1.7 (`:do-not-induct`, M3.4, is the user's way to forbid nested induction) |
+| ~~`CANON_WF_NORULES=1`~~ | ~~no global rules~~ removed in M1.7 (`in-theory`, M1.6, disables rules) |
 | ~~`CANON_WF_HOLD=1`~~ | ~~hold non-recursive defs in rule left sides (the old behaviour)~~ removed in M1.3: waterfall proofs never hold (`Prover::set_global_rules`); W002 warns instead, and `in-theory` (M1.6) disables |
 | ~~`CANON_WF_PERM=1`~~ | ~~keep permutative rules (they loop)~~ removed in M1.3: permutative rules are kept, with the term-order loop-stopper |
 
@@ -232,7 +232,8 @@ Done when: `isaplanner-iso` ≥ 67 with every tier 1 property among them, `lemma
   Not as written: rev-drop's instances in agent A's proof are at the case's variables (`(len-rev t)`, `(take-append-short (len (drop (- i 1) t)) (rev t) (list h))`); on `"Goal"` they would need `(cdr xs)`, which Canon's syntax has no name for. They need a hint on `Subgoal *1/2` (M3.5). Also: the converter (P1) now writes no hints for a proof that needs a person, since a partial `:induct` there did worse than the waterfall's own choice (sorted-insort, and p78 after it, were lost).
 - [x] **M1.6 (F) Events `in-theory`, `enable`, `disable`; hint `:in-theory`.** As ACL2: `(in-theory (disable name …))`, `(in-theory (enable …))`. Names are theorems and defs. *Test:* a rule disabled before the theorem that needs it (stuck), enabled by hint (proven); a non-recursive def disabled so a rule about it fires.
   Done 2026-11-28: the event `(in-theory X)` (elab.rs) changes `Program::theory`, the disabled names; each `defthm` keeps a copy in `ThmSpec::disabled`, so the event applies to the theorems after it in the file whatever order they are proved in. `:in-theory X` on "Goal" changes it for that proof (`Session::waterfall`). `X` is `(disable n ..)` or `(enable n ..)` only (`hints::apply_theory`); other theory expressions, and names that are no theorem or def defined before, are E020. A disabled theorem is left out of `RuleBase::enabled_rules`; a disabled def is in `Prover::disabled` (prover.rs: the field, `Isolated`, `admit_expr`, and one check before "4. definitions"): it does not open, recursive or not, even while relieving hypotheses, except on constant arguments (ACL2's executable counterpart stays enabled). Lemmas proved isolated (type lemmas) do not see the theory; pushed clauses do. W002 uses the theory the rule was stated in. Spec cases `in-theory-*` (8); `cargo test hints::tests::theories`. Each was checked to fail with rule disabling or def disabling turned off. The max2 case (`in-theory-max2-disabled-needs-both-rules`): with max2 disabled, comm and assoc as rules prove `f-max2`, and with comm disabled too it is stuck; it needs assoc proved before comm, since rules are tried in the order they were proved (ACL2 tries the newest first). Not done: a nonrec def without a type lemma (one at a type variable) cannot be disabled usefully yet, since a rule's type hypothesis about its call is then not relieved (M2); and since rules are tried at a term before its def opens and helpers with type lemmas are held in the first pass, disabling a non-recursive def changes less than in ACL2.
-- [ ] **M1.7 (W) Retire the switches**, set the baselines, tick M1. Update `bench/README.md` with the `defthm.sh` modes.
+- [x] **M1.7 (W) Retire the switches**, set the baselines, tick M1. Update `bench/README.md` with the `defthm.sh` modes.
+  Done 2026-11-28: TRYALL, NOSCORE, NOPOOL, NORULES removed (HOLD, PERM went in M1.3); only `CANON_WF_DEBUG` is left. Baselines unchanged by it: iso 72, cum 75, lemmas-A 18, lemmas-B 7 (+store-types 8). M1's done-when holds — iso ≥ 67 with all of tier 1 (72), lemmas-A/B prove p20, p52, p53, p73, p78 (A: 18 of 22, including all five), mm0-c's verdict, no switch needed, the defprop/defproof suite passes — except that the box above (the 2.3 amendments) is the ADR author's to tick; M1 is not ticked until it is.
 
 ### M2. Type facts from the typing derivation
 

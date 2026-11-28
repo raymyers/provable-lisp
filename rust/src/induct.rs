@@ -160,9 +160,6 @@ impl<'a, 'p> Prover<'a, 'p> {
     for (i, (f, args)) in out.into_iter().enumerate() {
       cands.push(self.cand(cx, f, args, i)?);
     }
-    if std::env::var("CANON_WF_NOSCORE").is_ok() {
-      return Ok(cands);
-    }
     let by_score = |a: &Cand, b: &Cand| b.score.cmp(&a.score).then(b.k.cmp(&a.k)).then(a.pos.cmp(&b.pos));
     cands.sort_by(by_score);
     // merge, best first: the better candidate is the primary

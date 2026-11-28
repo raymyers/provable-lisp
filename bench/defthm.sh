@@ -7,7 +7,7 @@
 #   bench/defthm.sh file  bench/isaplanner/lemmas/A.canon   one file of defthms
 #
 # Prints one tab-separated line per theorem: name, result (proven, false, open),
-# and with CANON_WF_DEBUG=1 how it was proved. Then a count line on stderr.
+# and with CANON_WF_DEBUG=1 how it was proved. Then a count line on stderr. See bench/README.md.
 # NORULE: the properties that take `:rule-classes nil` in cum mode (misoriented as rules).
 set -u
 MODE=$1; ARG=$2
