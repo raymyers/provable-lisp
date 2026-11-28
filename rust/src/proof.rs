@@ -55,6 +55,8 @@ pub struct Session<'a, 'p> {
   admitting: Vec<Sym>,
   /// A def's measure: the lemmas its obligations' defproof cites, and those not proven.
   measure_uses: HashMap<Sym, (Vec<Sym>, Vec<Sym>)>,
+  /// Every proven property that can be a rule, in the order proved (ADR 0003: rules are global).
+  global_rules: Vec<crate::prover::Rule>,
 }
 
 /// What a proof's steps ask for.
@@ -114,7 +116,7 @@ fn err(p: &Prop, code: &'static str, msg: impl Into<String>) -> Fail { Fail::Can
 impl<'a, 'p> Session<'a, 'p> {
   pub fn new(lg: &'a mut Logic<'p>) -> Session<'a, 'p> {
     let prog = lg.prog.clone();
-    Session { pr: Prover::new(lg), prog, results: HashMap::new(), thm_of: HashMap::new(), stack: vec![], reports: vec![], admitting: vec![], measure_uses: HashMap::new() }
+    Session { pr: Prover::new(lg), prog, results: HashMap::new(), thm_of: HashMap::new(), stack: vec![], reports: vec![], admitting: vec![], measure_uses: HashMap::new(), global_rules: vec![] }
   }
 
   pub fn take_reports(&mut self) -> Vec<Sexp> { std::mem::take(&mut self.reports) }
@@ -489,6 +491,30 @@ impl<'a, 'p> Session<'a, 'p> {
     let p = self.prove_goal(cx, &mut plan, goal, &steps, &At::default(), &Hints::default())?;
     let id = self.pr.lg.env.add_thm(&format!("t_{}", mangle(name)), cx, p, false)?;
     self.thm_of.insert(name.into(), id);
+    // SPIKE: `:rule-classes nil` keeps a theorem out of the rules; a
+    // permutative rule (commutativity) is left out until there is a loop-stopper
+    let no_rule = steps.first().and_then(|s| s.as_list()).is_some_and(|l| l.windows(2).any(|w| w[0].is_sym(":rule-classes") && w[1].is_sym("nil")));
+    if let Some(r) = rule_of(&self.pr.lg.env, id, name).filter(|_| !no_rule) {
+      let perm = r.eq.as_ref().is_some_and(|(l, rr)| {
+        fn sig(t: &crate::kernel::Tmpl, heads: &mut Vec<u32>, vars: &mut Vec<u32>) {
+          match t {
+            crate::kernel::Tmpl::Var(v) => vars.push(*v),
+            crate::kernel::Tmpl::App(h, xs) => { heads.push(*h); xs.iter().for_each(|x| sig(x, heads, vars)); }
+            _ => {}
+          }
+        }
+        let (mut h1, mut v1, mut h2, mut v2) = (vec![], vec![], vec![], vec![]);
+        sig(l, &mut h1, &mut v1);
+        sig(rr, &mut h2, &mut v2);
+        h1.sort(); h2.sort(); v1.sort(); v2.sort();
+        h1 == h2 && v1 == v2
+      });
+      if !perm || std::env::var("CANON_WF_PERM").is_ok() {
+        self.global_rules.push(r);
+      } else if std::env::var("CANON_WF_DEBUG").is_ok() {
+        eprintln!("[wf] {name}: permutative, not a rule");
+      }
+    }
     let me: Sym = name.into();
     let mut uses: Vec<Sym> = vec![];
     for u in plan.uses {
@@ -508,6 +534,9 @@ impl<'a, 'p> Session<'a, 'p> {
 
   /// `holds goal` (closed) by the steps, starting from inherited hints.
   fn prove_goal(&mut self, cx: &mut Ctx, plan: &mut Plan, goal: E, steps: &[Sexp], at: &At, inherit: &Hints) -> R<P> {
+    if steps.first().is_some_and(|s| s.head() == Some(":waterfall")) {
+      return self.waterfall(cx, plan, goal);
+    }
     let mut h = Hints { rules: inherit.rules.clone(), ..Hints::default() };
     self.steps(cx, plan, steps, &mut h, at)?;
     self.pr.set_rules(h.rules.clone());
@@ -590,6 +619,109 @@ impl<'a, 'p> Session<'a, 'p> {
         Err(Fail::Open("E021"))
       }
     }
+  }
+
+  /// SPIKE (ADR 0003, M1): simplify with every proven property as a rule;
+  /// failing that, induct on the original goal by the first candidate scheme.
+  fn waterfall(&mut self, cx: &mut Ctx, plan: &mut Plan, goal: E) -> R<P> {
+    let rules = if std::env::var("CANON_WF_NORULES").is_ok() { vec![] } else { self.global_rules.clone() };
+    self.pr.set_rules(rules);
+    // (as ACL2: an enabled non-recursive def opens before a rule about it can match)
+    if std::env::var("CANON_WF_HOLD").is_err() {
+      self.pr.held.clear();
+    }
+    self.pr.insts = vec![];
+    self.pr.law_insts = vec![];
+    self.pr.law_hyps = plan.law_hyps.clone();
+    self.pr.splits = vec![];
+    self.pr.ih_cites = vec![];
+    self.pr.ih_vars = plan.vars.iter().map(|(_, v, _)| *v).collect();
+    let dbg = std::env::var("CANON_WF_DEBUG").is_ok();
+    let mut last = match self.wf_attempt(cx, goal, None) {
+      Ok(Ok(p)) => {
+        if dbg { eprintln!("[wf] {} simplify", plan.prop.name); }
+        used_thms(cx, p, &mut plan.used);
+        return Ok(p);
+      }
+      Ok(Err(s)) => Some(s),
+      Err(Fail::Kernel(_)) => None,
+      Err(e) => return Err(e),
+    };
+    let cands = self.pr.induction_candidates(cx, goal, plan.hyps.len())?;
+    let try_all = std::env::var("CANON_WF_TRYALL").is_ok();
+    let mut ind = None;
+    for (i, (f, args)) in cands.iter().enumerate() {
+      if i > 0 && !try_all { break; }
+      ind = Some((*f, args.clone()));
+      self.pr.pool_on = std::env::var("CANON_WF_NOPOOL").is_err();
+      let r = self.wf_attempt(cx, goal, Some((*f, args)));
+      self.pr.pool_on = false;
+      if dbg {
+        for l in self.pr.pool_log.drain(..) { eprintln!("[wf] {} {l}", plan.prop.name); }
+      }
+      self.pr.pool_log.clear();
+      match r {
+        Ok(Ok(p)) => {
+          if dbg { eprintln!("[wf] {} induct cand {} of {}: {}", plan.prop.name, i, cands.len(), self.pr.lg.env.terms[*f as usize].name); }
+          used_thms(cx, p, &mut plan.used);
+          return Ok(p);
+        }
+        Ok(Err(s)) => last = Some(s),
+        Err(Fail::Kernel(e)) => { if dbg { eprintln!("[wf] {} cand {}: {}", plan.prop.name, i, e.0); } }
+        Err(e) => return Err(e),
+      }
+    }
+    if dbg { eprintln!("[wf] {} FAILED with {} cands", plan.prop.name, cands.len()); }
+    match last {
+      Some(stuck) => {
+        let r = self.stuck(cx, plan, stuck, &At::default(), ind.as_ref(), ind.is_some());
+        self.reports.push(r);
+      }
+      None => {
+        let rep = self.steps_report(cx, plan, "too many steps");
+        self.reports.push(rep);
+      }
+    }
+    Err(Fail::Open("E021"))
+  }
+
+  fn wf_attempt(&mut self, cx: &mut Ctx, goal: E, ind: Option<(u32, &Vec<E>)>) -> R<Result<P, E>> {
+    let mut r = Err(goal);
+    for lazy in [true, false] {
+      if lazy && !self.pr.has_lazy() {
+        continue;
+      }
+      self.pr.set_lazy(lazy);
+      self.pr.budget = 200_000;
+      self.pr.stuck_at = None;
+      self.pr.recent_rules.clear();
+      self.pr.recent_rewrites.clear();
+      self.pr.open_counts.clear();
+      self.pr.split_count = 0;
+      self.pr.near.clear();
+      self.pr.pool_dead = false;
+      let attempt = (|| -> R<Result<P, E>> {
+        Ok(match ind {
+          Some((f, args)) => self.pr.induct_def(cx, goal, f, args)?,
+          None => {
+            let tru = cx.app_n(&self.pr.lg.env, "tru", &[])?;
+            let c0 = Context::of(&self.pr.lg.env, cx, tru)?;
+            match self.pr.prove_leaf(cx, &c0, goal)? {
+              Ok(p) => Ok(self.pr.lg.env.use_thm(cx, "trud", &[p], &[], None)?),
+              Err(stuck) => Err(stuck),
+            }
+          }
+        })
+      })();
+      self.pr.set_lazy(false);
+      match attempt {
+        Ok(Ok(p)) => return Ok(Ok(p)),
+        Ok(Err(s)) => r = Err(s),
+        Err(_) if lazy => {}
+        Err(e) => return Err(e),
+      }
+    }
+    Ok(r)
   }
 
   /// The report of a proof that ran out of steps or depth: the rules that

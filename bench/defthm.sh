@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# The benchmark in defthm form (ADR 0003): what the committed waterfall proves
+# with no hints, checked by mm0-c.
+#
+#   bench/defthm.sh iso   bench/isaplanner   each property alone (no other theorem is a rule)
+#   bench/defthm.sh cum   bench/isaplanner   all in one file, in order: earlier theorems are rules
+#   bench/defthm.sh file  bench/isaplanner/lemmas/A.canon   one file of defthms
+#
+# Prints one tab-separated line per theorem: name, result (proven, false, open),
+# and with CANON_WF_DEBUG=1 how it was proved. Then a count line on stderr.
+# NORULE: the properties that take `:rule-classes nil` in cum mode (misoriented as rules).
+set -u
+MODE=$1; ARG=$2
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+CANON=${CANON:-$ROOT/rust/target/release/canon}
+TIMEOUT=${TIMEOUT:-60}
+NORULE=${NORULE:-p04}
+WORK=$(mktemp -d)
+run() { (cd "$(dirname "$1")" && perl -e "alarm $2; exec @ARGV" "$CANON" check "$(basename "$1")" --verdict 2>"$1.err"); }
+status() {  # $1 output, $2 name, $3 the kernel's verdict was SPEC-PROVEN for the whole file
+  if printf '%s' "$1" | grep -q "(false $2[ )]"; then echo false
+  elif printf '%s' "$1" | grep -q "(proven $2[ )]"; then echo proven
+  else echo open; fi
+}
+how() { grep -o "\] $1 simplify\|\] $1 induct cand.*\|\] $1 pushed and proved" "$2" 2>/dev/null | sed "s/^\] $1 //" | sort -u | paste -sd';' - | cut -c1-80; }
+case $MODE in
+iso)
+  SET=$(cd "$ARG" && pwd); cp "$SET/defs.canon" "$WORK/"
+  perl -0ne 'while (/(\(defprop (\S+) \(.*?)(?=\n\(defprop |\n*\z)/sg) { my ($t,$n)=($1,$2); $t =~ s/^\(defprop/(defthm/; open F, ">", "'"$WORK"'/$n.canon"; print F "(import \"defs.canon\")\n$t\n"; close F }' "$SET/props.canon"
+  for f in "$WORK"/p*.canon; do
+    n=$(basename "$f" .canon); out=$(run "$f" "$TIMEOUT")
+    r=$(status "$out" "$n")
+    # (alone in its file: proven only with the kernel's verdict)
+    if [ "$r" = proven ] && ! printf '%s' "$out" | grep -q "(verdict $n.canon SPEC-PROVEN)"; then r=rejected; fi
+    printf '%s\t%s\t%s\n' "$n" "$r" "$(how "$n" "$f.err")"
+  done ;;
+cum|file)
+  if [ "$MODE" = cum ]; then
+    SET=$(cd "$ARG" && pwd); cp "$SET/defs.canon" "$WORK/"; f="$WORK/all.canon"
+    { echo '(import "defs.canon")'; sed 's/^(defprop/(defthm/' "$SET/props.canon"; } |
+      NORULE="$NORULE" perl -0pe 'for my $n (split /,/, $ENV{NORULE}) { s/(\(defthm \Q$n\E .*?)\)(\s*)(?=\n\(defthm |\z)/$1\n  :rule-classes nil)$2/s }' > "$f"
+  else
+    d=$(cd "$(dirname "$ARG")" && pwd); mkdir -p "$WORK/x"; cp "$d/$(basename "$ARG")" "$WORK/x/"; cp "$d"/../defs.canon "$WORK/" 2>/dev/null; f="$WORK/x/$(basename "$ARG")"
+  fi
+  out=$(run "$f" $((TIMEOUT * 10)))
+  for n in $(grep -o '^(defthm [^ ]*' "$f" | cut -d' ' -f2); do
+    printf '%s\t%s\t%s\n' "$n" "$(status "$out" "$n")" "$(how "$n" "$f.err")"
+  done
+  printf '%s' "$out" | grep -q "(rejected" && echo "REJECTED by mm0-c" >&2
+  printf '%s\n' "$out" | grep "^(verdict" >&2 ;;
+*) echo "usage: bench/defthm.sh iso|cum SET | file FILE" >&2; exit 2 ;;
+esac | tee "$WORK/out.tsv"
+echo "proven $(cut -f2 "$WORK/out.tsv" | grep -c '^proven$') of $(wc -l < "$WORK/out.tsv" | tr -d ' ')" >&2
+rm -rf "$WORK"

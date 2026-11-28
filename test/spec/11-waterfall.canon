@@ -1,0 +1,130 @@
+; The waterfall (ADR 0003): defthm, global rules, automatic induction, pushed
+; subgoals. These cases grow with docs/plans/0003-waterfall-plan.md; the
+; defprop/defproof cases of 06 stay as the baseline until M7.
+
+;;;; case defthm-proves-by-induction
+;; feature: defthm
+;; No hints: simplification fails, then the induction the goal suggests.
+;; $ canon check main.canon --verdict
+;; expect: (proven app-ln)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defthm app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+
+;;;; case defthm-proves-by-simplification
+;; feature: defthm
+;; $ canon check main.canon --verdict
+;; expect: (proven twice-2)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun twice ((n Nat)) Nat (+ n n))
+(defthm twice-2 ((n Nat)) (= (twice n) (* 2 n)))
+
+;;;; case defthm-earlier-theorems-are-rules
+;; feature: global-rules
+;; rv-ln needs app-ln; nothing cites it.
+;; $ canon check main.canon --verdict
+;; expect: (proven rv-ln)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun rv ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rv t) (list h)))))
+
+(defthm app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+(defthm rv-ln ((xs (List A)))
+  (= (ln (rv xs)) (ln xs)))
+
+;;;; case defthm-without-the-lemma-is-stuck
+;; feature: global-rules
+;; The same theorem with no app-ln before it: a stuck report, not a proof.
+;; $ canon check main.canon
+;; expect: (stuck rv-ln ...)
+;; expect: (open rv-ln :code E021)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun rv ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rv t) (list h)))))
+
+(defthm rv-ln ((xs (List A)))
+  (= (ln (rv xs)) (ln xs)))
+
+;;;; case defthm-rule-classes-nil-is-no-rule
+;; feature: rule-classes
+;; cnt-cons rewrites toward the def's own unfolding; as a rule it would keep
+;; cnt-app-one from proving.
+;; $ canon check main.canon --verdict
+;; expect: (proven cnt-cons)
+;; expect: (proven cnt-app-one)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun cnt ((n Nat) (xs (List Nat))) Nat
+  (match xs
+    (nil 0)
+    ((cons h t) (if (= n h) (+ 1 (cnt n t)) (cnt n t)))))
+
+(defthm cnt-cons ((n Nat) (xs (List Nat)))
+  (= (+ 1 (cnt n xs)) (cnt n (cons n xs)))
+  :rule-classes nil)
+(defthm cnt-app-one ((n Nat) (xs (List Nat)))
+  (= (cnt n (app xs (list n))) (+ 1 (cnt n xs))))
+
+;;;; case defthm-induction-scheme-by-score
+;; feature: induction
+;; Two candidates, (mp f xs) and (drp n xs): the one that changes more of its
+;; arguments is taken (ACL2's score), and the proof needs it.
+;; $ canon check main.canon --verdict
+;; expect: (proven drp-mp)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun mp ((f (-> A B)) (xs (List A))) (List B)
+  (match xs (nil nil) ((cons h t) (cons (f h) (mp f t)))))
+(defun drp ((n Nat) (xs (List A))) (List A)
+  (if (= n 0)
+      xs
+      (match xs (nil nil) ((cons h t) (drp (- n 1) t)))))
+
+(defthm drp-mp ((n Nat) (f (-> Nat Nat)) (xs (List Nat)))
+  (= (drp n (mp f xs)) (mp f (drp n xs))))
+
+;;;; case defthm-pushed-subgoal-nested-induction
+;; feature: push
+;; The case (= n 0) of the induction on (tk n xs) is (= nil xs) under
+;; (<= (ln xs) 0): pushed, and proved by a second induction.
+;; $ canon check main.canon --verdict
+;; expect: (proven tk-all)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun tk ((n Nat) (xs (List A))) (List A)
+  (if (= n 0)
+      nil
+      (match xs (nil nil) ((cons h t) (cons h (tk (- n 1) t))))))
+
+(defthm tk-all ((n Nat) (xs (List A)))
+  (implies (>= n (ln xs)) (= (tk n xs) xs)))
+
+;;;; case defthm-false-is-refuted-before-proving
+;; feature: defthm
+;; $ canon check main.canon
+;; expect: (false app-comm :counterexample ...)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defthm app-comm ((xs (List Nat)) (ys (List Nat)))
+  (= (app xs ys) (app ys xs)))
+
+;;;; case defthm-and-defprop-share-names
+;; feature: defthm
+;; $ canon check main.canon
+;; expect: (error ... :code E011 ...)
+(defprop p ((n Nat)) (= n n))
+(defthm p ((n Nat)) (= n n))

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# The gate every commit on the waterfall branch passes (docs/plans/0003-waterfall-plan.md):
+#   1. cargo build --release, cargo test
+#   2. the spec suite (the defprop/defproof baseline and the waterfall cases)
+#   3. the defthm benchmarks against bench/baseline/*.tsv: nothing proven there may
+#      stop proving (a ratchet), and mm0-c must accept what is proven.
+#
+#   test/waterfall-gate.sh            all of it (about 3 minutes)
+#   test/waterfall-gate.sh --quick    1 and 2 only
+#   test/waterfall-gate.sh --bless    all of it, then rewrite the baselines when nothing regressed
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
+export PATH="$(rust/toolchain.sh):/nix/store/y4h6rziz1rs4cnxk0jq7q0yqs7vhbrfw-nodejs-18.12.0/bin:/nix/var/nix/profiles/default/bin:$PATH"
+MODE=${1:-}
+fail=0
+(cd rust && cargo build --release 2>&1 | tail -1) || exit 1
+(cd rust && cargo test --release 2>&1 | grep -E "^test result|FAILED|panicked" | sort | uniq -c)
+(cd rust && cargo test --release >/dev/null 2>&1) || { echo "FAIL: cargo test"; fail=1; }
+export CANON=$ROOT/rust/target/release/canon
+spec=$(node test/spec.mjs 2>&1 | tail -1); echo "spec: $spec"
+case "$spec" in *" 0 failed, 0 todo, 0 newly passing"*) ;; *) echo "FAIL: spec suite (run: CANON=\$PWD/rust/target/release/canon node test/spec.mjs | grep -v '^  pass')"; fail=1 ;; esac
+[ "$MODE" = --quick ] && exit $fail
+bench() {  # name, then the arguments of bench/defthm.sh
+  local name=$1; shift
+  local base=bench/baseline/$name.tsv new; new=$(mktemp)
+  bench/defthm.sh "$@" 2>"$new.err" | cut -f1,2 > "$new"
+  grep -q REJECTED "$new.err" && { echo "FAIL: $name: mm0-c rejected a proof"; fail=1; }
+  local lost; lost=$(join -t$'\t' <(sort "$base") <(sort "$new") | awk -F'\t' '$2=="proven" && $3!="proven"{print $1}' | tr '\n' ' ')
+  local won; won=$(join -t$'\t' <(sort "$base") <(sort "$new") | awk -F'\t' '$2!="proven" && $3=="proven"{print $1}' | tr '\n' ' ')
+  echo "$name: $(grep -c '	proven$' "$new") of $(wc -l < "$new" | tr -d ' ') proven (baseline $(grep -c '	proven$' "$base"))${won:+; newly proven: $won}${lost:+; LOST: $lost}"
+  [ -n "$lost" ] && fail=1
+  [ "$(wc -l < "$new")" -lt "$(wc -l < "$base")" ] && { echo "FAIL: $name: fewer theorems than the baseline"; fail=1; }
+  [ "$MODE" = --bless ] && [ -z "$lost" ] && cp "$new" "$base"
+  rm -f "$new" "$new.err"
+}
+bench isaplanner-iso iso bench/isaplanner
+bench isaplanner-cum cum bench/isaplanner
+bench lemmas-A file bench/isaplanner/lemmas/A.canon
+bench lemmas-B file bench/isaplanner/lemmas/B.canon
+[ $fail = 0 ] && echo "GATE OK" || echo "GATE FAILED"
+exit $fail

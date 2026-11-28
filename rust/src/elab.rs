@@ -593,7 +593,8 @@ impl Program {
       "defproof" => self.defproof(l, file),
       "definterface" => self.definterface(l, file),
       "defimpl" => self.defimpl(l, file),
-      "defaxiom" | "axiom" | "defthm" => {
+      "defthm" => self.defthm(l, file),
+      "defaxiom" | "axiom" => {
         let n = l.get(1).and_then(Sexp::as_sym).unwrap_or(head);
         Err(err(n, "E014", format!("{head}: there are no axioms outside Base; state a defprop and prove it")))
       }
@@ -975,6 +976,17 @@ impl Program {
       }
       None => self.ex(x, scope, cx),
     }
+  }
+
+  /// `(defthm name (params) body [:hints ..] [:rule-classes ..])`: a property
+  /// proved by the waterfall (ADR 0003). Its proof is the marker step
+  /// `(:waterfall option ...)`.
+  fn defthm(&mut self, f: &[Sexp], file: FileId) -> Result<()> {
+    let prop = self.defprop(&f[..4.min(f.len())], file, None)?;
+    let mut steps = vec![Sexp::sym(":waterfall")];
+    steps.extend(f[4.min(f.len())..].iter().cloned());
+    self.proofs.insert(prop.name.clone(), Proof { name: prop.name.clone(), steps: vec![Sexp::list(steps)], file, src: Sexp::list(f.to_vec()) });
+    Ok(())
   }
 
   fn defproof(&mut self, f: &[Sexp], file: FileId) -> Result<()> {

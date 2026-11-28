@@ -1,0 +1,10 @@
+zip-nil-right	proven
+len-append	proven
+len-rev	proven
+zip-append-eq	open
+p57	open
+p58	open
+p82	open
+p83	open
+p84	open
+p85	open
