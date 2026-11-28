@@ -42,6 +42,15 @@ So all 86 prove: 73 with no thought, 13 with an agent's lemmas in at most 5 chec
 - [ ] `:looped (len-rev drop-all)` with no detail of the cycle (A).
 - [ ] No way to annotate a literal's type, as `nil` in a property (B).
 
+## Converting to `defthm` (`to-defthm.mjs`)
+
+`defprop` + `defproof` to `defthm` (ADR 0003, plan task P1). The file and the `.canon` files it imports by relative path are converted together; a theorem goes where its proof was. Steps that map become ACL2 hints on `"Goal"` (`(induct (f x))` to `:induct (f x)`, `(cases e)` to `:cases (e)`, an instance in `use` to `:use ((:instance thm (v term)))`, a bare name to nothing, since proved theorems are rules); the rest is listed on stderr as needing a person, with the reason, and the old proof is kept above the theorem as a comment. `--bare` drops the hints, which today's `canon` does not read yet.
+
+```sh
+node bench/to-defthm.mjs [--bare] -o OUT bench/isaplanner/agents/A/PROOF.canon
+node test/to-defthm.test.mjs   # converts agent A's proof and checks it (in the full gate)
+```
+
 ## Store goals (`store/`)
 
 Goals from the program-sized trial (`docs/trials/2026-11-27-store/`) that need no lemma of their own: the node count and in-order list after AVL rebalancing (the latter citing `append` associativity), an `if` inside a hypothesis, and record eta. `goals.canon` states them in Canon and `acl2.lisp` the tree and `if` goals in ACL2.

@@ -276,7 +276,9 @@ Done when: on the store trial's failed checkpoints `canon advise` proposes a lem
 
 Done when: the suite passes with no `defprop`/`defproof`, and the store trial is rerun against ACL2.
 
-- [ ] **P1 (P) Conversion script** `bench/to-defthm.mjs`: `defprop` + `defproof` to `defthm` with hints where the steps map (`induct` → `:induct`, `use` → `:use` or nothing, `cases` → `:cases`), and a list of proofs that need a person. Start now; it is how the spec suite gets ported. *Test:* its output for `bench/isaplanner/agents/A/PROOF.canon` checks.
+- [x] **P1 (P) Conversion script** `bench/to-defthm.mjs`: `defprop` + `defproof` to `defthm` with hints where the steps map (`induct` → `:induct`, `use` → `:use` or nothing, `cases` → `:cases`), and a list of proofs that need a person. Start now; it is how the spec suite gets ported. *Test:* its output for `bench/isaplanner/agents/A/PROOF.canon` checks.
+  Done (`test/to-defthm.test.mjs`, in the full gate). Agent A: 22 theorems, 17 converted mechanically, 5 need a person (sorted-insort, take-all, drop-all, rev-drop, rev-take: steps inside a `case`, which want hints on `Subgoal *1/k`, M3.5); 18 of 22 prove with `--bare` against 22 of 22 for the original, the same 18 as `lemmas/A.canon`'s baseline (rev-drop and rev-take open, so p72 and p74 too). Three of the five that need a person prove anyway. Agent B: 3 of 10 mechanical; the store rerun: 52 of 70.
+  Hints that map are written ACL2-style, `:hints (("Goal" :induct (f x) :cases (e) :use ((:instance thm (v term)))))`; today's `canon` ignores them (M1.2), so `--bare` drops them. A theorem whose right side contains an instance of its left side (p52, p53) gets `:rule-classes nil`.
 - [ ] **P2 (P) The guide.** `cannon-lisp-core.md` rewritten section by section as features land: `defthm`, rules and `in-theory` (from M1), the waterfall and checkpoints (M3–M4), where typed Canon and ACL2 differ. Its examples run in `test/lessons.mjs`.
 - [ ] **M7.1 Port `test/spec/05`–`07`, `10`** and the trials used as benchmarks to `defthm`.
 - [ ] **M7.2 Delete** `proof.rs`'s step interpreter, `defprop`, `defproof`, `ask (plan …)`, the E-codes only they raise, `bench/run.sh`.

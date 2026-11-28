@@ -4,6 +4,7 @@
 #   2. the spec suite (the defprop/defproof baseline and the waterfall cases)
 #   3. the defthm benchmarks against bench/baseline/*.tsv: nothing proven there may
 #      stop proving (a ratchet), and mm0-c must accept what is proven.
+#   4. test/to-defthm.test.mjs: agent A's proof converted to defthm still checks.
 #
 #   test/waterfall-gate.sh            all of it (about 3 minutes)
 #   test/waterfall-gate.sh --quick    1 and 2 only
@@ -37,5 +38,6 @@ bench isaplanner-iso iso bench/isaplanner
 bench isaplanner-cum cum bench/isaplanner
 bench lemmas-A file bench/isaplanner/lemmas/A.canon
 bench lemmas-B file bench/isaplanner/lemmas/B.canon
+td=$(node test/to-defthm.test.mjs) || { echo "FAIL: test/to-defthm.test.mjs"; fail=1; }; echo "$td" | head -1
 [ $fail = 0 ] && echo "GATE OK" || echo "GATE FAILED"
 exit $fail
