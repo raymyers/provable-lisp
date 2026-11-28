@@ -382,6 +382,10 @@ impl<'a, 'p> Session<'a, 'p> {
   }
 
   fn prove_prop1(&mut self, name: &str, prop: Prop, self_impl: Option<Sym>) -> R<Vec<Sym>> {
+    // (a defthm whose options are in error is open with that error)
+    if let Some(e) = self.prog.thm_errors.get(name) {
+      return Err(Fail::Canon(e.clone()));
+    }
     let steps = match self.prog.proofs.get(name) {
       Some(p) => p.steps.clone(),
       // (an impl obligation without a proof: the closing step alone)

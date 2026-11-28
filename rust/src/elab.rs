@@ -401,6 +401,9 @@ pub struct Program {
   pub proofs: HashMap<Sym, Proof>,
   /// The `defthm`s: their options and hints (their proofs are the waterfall's).
   pub thms: HashMap<Sym, crate::hints::ThmSpec>,
+  /// The `defthm`s whose options are in error (E020): each is open with its
+  /// error, and the rest of the file is checked.
+  pub thm_errors: HashMap<Sym, CanonError>,
   /// The names disabled by the `in-theory` events so far (each `defthm`
   /// keeps a copy in its `ThmSpec`).
   pub theory: std::collections::BTreeSet<String>,
@@ -988,14 +991,21 @@ impl Program {
   /// a property proved by the waterfall (ADR 0003), with its options in `thms`.
   fn defthm(&mut self, f: &[Sexp], file: FileId) -> Result<()> {
     let name: Sym = f.get(1).and_then(Sexp::as_sym).unwrap_or("?").into();
-    let mut spec = crate::hints::parse(&name, &f[4.min(f.len())..])?;
-    for g in &spec.hints {
-      for h in &g.hints {
-        if let crate::hints::Hint::InTheory(x) = h {
-          crate::hints::apply_theory(x, &mut self.theory.clone(), |n| self.theory_name(n)).map_err(|m| err(&name, "E020", format!("defthm {name}: :in-theory: {m}")))?;
+    // (an error in the options opens this theorem only: it is no rule, and the gate reports the error)
+    let spec = crate::hints::parse(&name, &f[4.min(f.len())..]).and_then(|spec| {
+      for g in &spec.hints {
+        for h in &g.hints {
+          if let crate::hints::Hint::InTheory(x) = h {
+            crate::hints::apply_theory(x, &mut self.theory.clone(), |n| self.theory_name(n)).map_err(|m| err(&name, "E020", format!("defthm {name}: :in-theory: {m}")))?;
+          }
         }
       }
-    }
+      Ok(spec)
+    });
+    let mut spec = spec.unwrap_or_else(|e| {
+      self.thm_errors.insert(name.clone(), e);
+      crate::hints::ThmSpec { rule_classes: vec![], ..Default::default() }
+    });
     spec.disabled = self.theory.clone();
     let prop = self.defprop(&f[..4.min(f.len())], file, None)?;
     self.proofs.insert(prop.name.clone(), Proof { name: prop.name.clone(), steps: vec![], file, src: Sexp::list(f.to_vec()) });

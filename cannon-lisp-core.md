@@ -197,7 +197,7 @@ A theorem is stated and proved in one form. It has no proof steps:
 | `:rule-classes nil` | Proved, but no rule. |
 | `:otf-flg t` | Push the clauses the first simplification leaves (`*1`, `*2` ..) and prove each by its own induction, instead of abandoning them to induct on the original goal (What the waterfall does, step 3). |
 
-A misspelt option, hint or rule class, such as `:rule-classes :linear`, is an E020 error naming it. After that error the gate checks nothing in the file and prints `(gate main.canon SPEC-OPEN)`.
+A misspelt option, hint or rule class, such as `:rule-classes :linear`, is an E020 error naming it. That theorem is then `(open name :code E020)` and is no rule, and the rest of the file is checked. A theorem that uses it with `:use` is `(blocked name :waits-on (it))`.
 
 ### Rules
 

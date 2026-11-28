@@ -55,18 +55,20 @@
   (= (rev (append xs ys)) (append (rev ys) (rev xs))))
 (defthm rev-rev ((xs (List A))) (= (rev (rev xs)) xs))
 
-;;;; case guide-defthm-option-error-stops-the-file
+;;;; case guide-defthm-option-error-opens-the-theorem
 ;; feature: guide-theorems
-;; An unsupported rule class is E020, and the gate then checks nothing.
+;; An unsupported rule class is E020: that theorem is open, the rest of the
+;; file is checked.
 ;; $ canon check main.canon
 ;; expect: (error ln-rev :code E020 ...)
 ;; contains: unknown rule class :linear
-;; expect: (gate main.canon SPEC-OPEN)
+;; expect: (gate main.canon (proven append-nil) (open ln-rev :code E020) (proven append-nil-2) SPEC-OPEN)
 (defun rev ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
 (defthm append-nil ((xs (List A))) (= (append xs nil) xs))
 (defthm ln-rev ((xs (List A))) (= (len (rev xs)) (len xs))
   :rule-classes :linear)
+(defthm append-nil-2 ((xs (List A))) (= (append xs nil) xs))
 
 ;;;; case guide-rules-not-conclusion
 ;; feature: guide-rules
