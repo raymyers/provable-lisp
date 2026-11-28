@@ -256,6 +256,8 @@ pub struct Prover<'a, 'p> {
   pub(crate) simp_gen: u64,
   /// The waterfall driver's state (`waterfall.rs`): pushed clauses.
   pub wf: crate::waterfall::Pool,
+  /// The type lemmas proved by the typing walk (`typing.rs`, M2; behind `CANON_WF_WALK`).
+  pub walk: crate::typing::Typing,
 }
 
 /// Integer and Nat facts for the arithmetic: the context's, the structure of
@@ -560,7 +562,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         None => panic!("internal: built-in rule {n} is not of a table rule's shape"),
       }
     }
-    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), disabled: Default::default(), nonrec_tried: Default::default(), nonrec_typed: Default::default(), type_held: Default::default(), reopen: false };
+    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), disabled: Default::default(), nonrec_tried: Default::default(), nonrec_typed: Default::default(), type_held: Default::default(), reopen: false, walk: Default::default() };
     p.refresh_defs();
     // (division and remainder, when the program uses them: admitted by the prover, as their measure needs proofs)
     let prog = p.lg.prog;
@@ -892,6 +894,15 @@ impl<'a, 'p> Prover<'a, 'p> {
       if term.args.len() != ptys.len() || term.def.is_none() {
         continue;
       }
+      // (M2.2: by the typing walk instead, behind CANON_WF_WALK)
+      let walk = crate::typing::walk_mode();
+      if walk == crate::typing::WalkMode::On {
+        if let Some(rule) = crate::typing::nonrec_rule(self, &name) {
+          self.type_rules.push(rule);
+          self.nonrec_typed.insert(f);
+        }
+        continue;
+      }
       let vars: Vec<crate::kernel::VarInfo> = pnames.iter().zip(term.args.iter()).map(|(n, a)| crate::kernel::VarInfo { name: n.clone(), sort: a.sort, bound: false }).collect();
       let mut cx = Ctx::new(&self.lg.env, vars);
       let snap = self.lg.env.snapshot();
@@ -947,6 +958,9 @@ impl<'a, 'p> Prover<'a, 'p> {
           self.restore_env(snap)
         }
         _ => self.restore_env(snap),
+      }
+      if walk == crate::typing::WalkMode::Cmp {
+        crate::typing::compare(self, &name);
       }
     }
   }
@@ -1212,9 +1226,10 @@ impl<'a, 'p> Prover<'a, 'p> {
   /// Undo the theorems added since `snap`, and forget the lemmas among them
   /// (type rules, Bool and number lemmas, instances), so that nothing refers
   /// to a theorem that is gone.
-  fn restore_env(&mut self, snap: (usize, usize, usize)) {
+  pub(crate) fn restore_env(&mut self, snap: (usize, usize, usize)) {
     self.lg.restore(snap);
     let n = snap.1 as u32;
+    self.rec_defs.retain(|t, th| (*t as usize) < snap.0 && *th < n);
     self.type_rules.retain(|r| r.thm < n);
     self.bool_thms.retain(|_, t| *t < n);
     self.num_thms.retain(|_, t| *t < n);

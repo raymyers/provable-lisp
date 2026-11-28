@@ -22,12 +22,15 @@
 //! A recursive def's case structure comes from `Prover::induct_def`: its
 //! leaves are handed to the walk by [`leaf_hook`].
 //!
-//! M2.1 (spike): driven by hand, from [`Typing::type_lemma`]; nothing calls it
-//! from the prover yet. A field's lemma is derived from the predicate's
-//! definition; the constructor, literal and primitive lemmas are proved once
-//! each by the prover's closing step (Nat division and remainder by the
-//! induction following them), small goals about variables, not per def. The
-//! findings are in the plan under M2.1.
+//! M2.1 (spike): driven by hand, from [`Typing::type_lemma`]. M2.2: behind
+//! `CANON_WF_WALK` ([`walk_mode`]) the prover's `infer_nonrec_types` takes a
+//! non-recursive def's lemma from the walk instead of its search
+//! ([`nonrec_rule`]), or does both and logs the comparison ([`compare`]).
+//! A field's lemma is derived from the predicate's definition; the
+//! constructor, literal and primitive lemmas are proved once each by the
+//! prover's closing step (Nat division and remainder by the induction
+//! following them), small goals about variables, not per def. The findings
+//! are in the plan under M2.1 and M2.2.
 
 use crate::elab::{Clause, Def, Expr, ExprK, Pat, Prim};
 use crate::kernel::{Ctx, KResult, KernelError, Node, VarInfo, E, P};
@@ -38,6 +41,114 @@ use crate::syntax::Sym;
 use crate::types::{subst, Ty};
 use std::cell::RefCell;
 use std::collections::HashMap;
+
+/// The switch `CANON_WF_WALK` (plan 2.4): `1` proves the type lemmas of
+/// non-recursive defs by the walk instead of the search; `cmp` does both and
+/// logs, per def, whether each proved it and whether the statements agree
+/// (`cmp:PATH` appends the lines to PATH, else stderr).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WalkMode {
+  Off,
+  On,
+  Cmp,
+}
+
+thread_local! {
+  /// The switch's value for this thread, in place of the variable (tests).
+  static MODE: std::cell::Cell<Option<WalkMode>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn walk_mode() -> WalkMode {
+  if let Some(m) = MODE.with(|m| m.get()) {
+    return m;
+  }
+  match std::env::var("CANON_WF_WALK").as_deref() {
+    Ok("1") => WalkMode::On,
+    Ok(v) if v == "cmp" || v.starts_with("cmp:") => WalkMode::Cmp,
+    _ => WalkMode::Off,
+  }
+}
+
+/// The walk's type lemma of a def, in the prover's own `Typing`, on its own
+/// (the proof in progress isolated); the theorems of a failed walk undone.
+pub fn by_walk(p: &mut Prover<'_, '_>, name: &str) -> KResult<u32> {
+  let snap = p.lg.env.snapshot();
+  let saved = p.isolate();
+  let mut ty = std::mem::take(&mut p.walk);
+  let r = ty.type_lemma(p, name);
+  p.walk = ty;
+  p.unisolate(saved);
+  if r.is_err() {
+    p.restore_env(snap);
+  }
+  r
+}
+
+/// The walk's type lemma of a non-recursive def as a type rule (`CANON_WF_WALK=1`).
+pub fn nonrec_rule(p: &mut Prover<'_, '_>, name: &str) -> Option<crate::rules::Rule> {
+  match by_walk(p, name) {
+    Ok(id) => {
+      if std::env::var("CANON_DEBUG").is_ok() {
+        eprintln!("[walk] {name}: proved");
+      }
+      crate::rules::rule_of(&p.lg.env, id, &format!("{name}-type"))
+    }
+    Err(e) => {
+      if std::env::var("CANON_DEBUG").is_ok() {
+        eprintln!("[walk] {name}: {}", e.0);
+      }
+      None
+    }
+  }
+}
+
+/// A theorem's statement without its name (its variables, hypotheses, conclusion).
+pub fn statement_of(p: &Prover<'_, '_>, id: u32) -> String {
+  let env = &p.lg.env;
+  let d = env.describe_thm(&env.thms[id as usize].name.clone());
+  d.split_once(' ').map(|x| x.1.to_string()).unwrap_or(d)
+}
+
+/// The comparison of one def (`CANON_WF_WALK=cmp`): the searched lemma
+/// (`searched`, by the theorem's name) against the walk's. One line:
+/// `def <TAB> search <TAB> walk <TAB> agree` (`-` where either is missing).
+pub fn compare_line(p: &mut Prover<'_, '_>, name: &str, searched: Option<u32>) -> String {
+  let walked = by_walk(p, name);
+  let s = searched.map(|id| statement_of(p, id));
+  let (w, why) = match &walked {
+    Ok(id) => (Some(statement_of(p, *id)), String::new()),
+    Err(e) => (None, e.0.clone()),
+  };
+  let agree = match (&s, &w) {
+    (Some(a), Some(b)) => if a == b { "same" } else { "DIFFERENT" },
+    (None, None) => "neither",
+    (Some(_), None) => "SEARCH-ONLY",
+    (None, Some(_)) => "WALK-ONLY",
+  };
+  format!("{name}\t{}\t{}\t{agree}{}", if s.is_some() { "proved" } else { "-" }, if w.is_some() { "proved" } else { "-" }, if why.is_empty() { String::new() } else { format!("\t{why}") })
+}
+
+/// `CANON_WF_WALK=cmp` for a non-recursive def, after the search has run.
+pub fn compare(p: &mut Prover<'_, '_>, name: &str) {
+  let Some(info) = p.lg.defs.get(name) else { return };
+  let tn = p.lg.env.terms[info.term as usize].name.clone();
+  let thm = format!("{tn}_type");
+  let searched = p.lg.env.has_thm(&thm).then(|| p.lg.env.thm_id(&thm));
+  let line = compare_line(p, name, searched);
+  log_line(&line);
+}
+
+fn log_line(line: &str) {
+  match std::env::var("CANON_WF_WALK").ok().as_deref().and_then(|v| v.strip_prefix("cmp:")) {
+    Some(path) => {
+      use std::io::Write;
+      if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{line}");
+      }
+    }
+    None => eprintln!("[walk-cmp] {line}"),
+  }
+}
 
 /// A type instance: the def's type variables to types.
 pub type Inst = HashMap<Sym, Ty>;
@@ -110,11 +221,15 @@ impl Typing {
   /// The type lemma of a def at an instance of its type variables.
   pub fn type_lemma_at(&mut self, p: &mut Prover<'_, '_>, name: &str, m: &Inst) -> KResult<u32> {
     let key = inst_key(name, m);
-    if let Some(&id) = self.lemmas.get(&key) {
-      return Ok(id);
-    }
     let info = p.admit(name)?;
     let f = info.term;
+    let tn = p.lg.env.terms[f as usize].name.clone();
+    let suffix = if m.is_empty() { String::new() } else { format!("_{}", mangle(&key.split('@').nth(1).unwrap_or("").replace([',', '='], "_"))) };
+    let thm = format!("{tn}_tyw{suffix}");
+    // (the environment is the cache: a theorem rolled back is gone from it)
+    if p.lg.env.has_thm(&thm) {
+      return Ok(p.lg.env.thm_id(&thm));
+    }
     let prog = p.lg.prog;
     let d: &Def = &prog.defs[name];
     if p.lg.nfun.get(&f).copied().unwrap_or(0) > 0 {
@@ -142,9 +257,7 @@ impl Typing {
         Err(st) => return kerr(format!("{name}: the induction is stuck at {}", p.lg.env.show(&cx, st))),
       }
     };
-    let tn = p.lg.env.terms[f as usize].name.clone();
-    let suffix = if m.is_empty() { String::new() } else { format!("_{}", mangle(&key.split('@').nth(1).unwrap_or("").replace([',', '='], "_"))) };
-    let id = p.lg.env.add_thm(&format!("{tn}_tyw{suffix}"), &mut cx, pr, false)?;
+    let id = p.lg.env.add_thm(&thm, &mut cx, pr, false)?;
     self.lemmas.insert(key, id);
     Ok(id)
   }
@@ -252,8 +365,9 @@ impl Typing {
   /// its cases, the field's conjunct taken.
   #[allow(clippy::too_many_arguments)]
   fn field_lemma(&mut self, p: &mut Prover<'_, '_>, key: &str, cn: &str, k: usize, ty: &Ty, fty: &Ty, single: bool) -> KResult<u32> {
-    if let Some(&id) = self.fixed.get(key) {
-      return Ok(id);
+    let thm = format!("tyw_{}", mangle(key));
+    if p.lg.env.has_thm(&thm) {
+      return Ok(p.lg.env.thm_id(&thm));
     }
     let obj = p.lg.obj();
     let mut cx = Ctx::new(&p.lg.env, vec![VarInfo { name: "x0".into(), sort: obj, bound: false }]);
@@ -348,7 +462,7 @@ impl Typing {
       pr = implies_intro(p, cx, &c0, h, target, pr)?;
     }
     let pr = p.lg.env.use_thm(cx, "trud", &[pr], &[], None)?;
-    let id = p.lg.env.add_thm(&format!("tyw_{}", mangle(key)), cx, pr, false)?;
+    let id = p.lg.env.add_thm(&thm, cx, pr, false)?;
     self.fixed.insert(key.into(), id);
     Ok(id)
   }
@@ -356,14 +470,17 @@ impl Typing {
   /// A fixed lemma: `goal` over `n` variables, proved once by the closing
   /// step (with `induct`, by the induction following that def at the variables).
   fn fixed(&mut self, p: &mut Prover<'_, '_>, key: &str, n: usize, induct: Option<u32>, build: &dyn Fn(&mut Logic<'_>, &mut Ctx, &[E]) -> KResult<E>) -> KResult<u32> {
-    if let Some(&id) = self.fixed.get(key) {
-      return Ok(id);
+    let thm = format!("tyw_{}", mangle(key));
+    if p.lg.env.has_thm(&thm) {
+      return Ok(p.lg.env.thm_id(&thm));
     }
     let obj = p.lg.obj();
     let vars: Vec<VarInfo> = (0..n).map(|i| VarInfo { name: format!("x{i}"), sort: obj, bound: false }).collect();
     let mut cx = Ctx::new(&p.lg.env, vars);
     let xs: Vec<E> = (0..n).map(|i| cx.var(i)).collect();
     let goal = build(p.lg, &mut cx, &xs)?;
+    // (a predicate built by the walk is a def the prover learns first)
+    p.refresh_defs();
     let tru = cx.app_n(&p.lg.env, "tru", &[])?;
     let c0 = Context::of(&p.lg.env, &mut cx, tru)?;
     let saved = p.isolate();
@@ -376,7 +493,7 @@ impl Typing {
     match r? {
       Ok(pr) => {
         let pr = if induct.is_some() { pr } else { p.lg.env.use_thm(&mut cx, "trud", &[pr], &[], None)? };
-        let id = p.lg.env.add_thm(&format!("tyw_{}", mangle(key)), &mut cx, pr, false)?;
+        let id = p.lg.env.add_thm(&thm, &mut cx, pr, false)?;
         self.fixed.insert(key.into(), id);
         Ok(id)
       }
@@ -689,27 +806,47 @@ impl Walk<'_, '_> {
         }
         let t = p.lg.prim(cx, *op, &xs, nat)?;
         let atys: Vec<Ty> = args.iter().map(|a| subst(&a.ty, &self.sp.m)).collect();
-        let key = format!("prim/{}/{nat}/{}/{}", op.name(), atys.iter().map(Logic::type_key).collect::<Vec<_>>().join(","), Logic::type_key(&ety));
-        let (op2, atys2, ety2) = (*op, atys.clone(), ety.clone());
+        // (a literal factor of a product stays in the lemma: `(* 2 x)` is
+        // linear, the closing step proves it; `(* x y)` is not)
+        let lits: Vec<Option<Expr>> = args.iter().map(|a| (*op == Prim::Mul && matches!(a.k, ExprK::Num(_))).then(|| a.clone())).collect();
+        let shown: Vec<String> = atys.iter().zip(&lits).zip(&xs).map(|((t, l), &x)| if l.is_some() { p.lg.env.show(cx, x) } else { Logic::type_key(t) }).collect();
+        let key = format!("prim/{}/{nat}/{}/{}", op.name(), shown.join(","), Logic::type_key(&ety));
+        let (op2, atys2, ety2, lits2) = (*op, atys.clone(), ety.clone(), lits.clone());
         // (Nat division and remainder: by the induction following them)
         let induct = if matches!(op, Prim::Div | Prim::Mod) && nat { p.lg.divs.get(&(*op == Prim::Div)).copied() } else { None };
-        let id = self.ty.fixed(p, &key, xs.len(), induct, &|lg, cx, vs| {
-          let t = lg.prim(cx, op2, vs, nat)?;
+        let nv = lits.iter().filter(|l| l.is_none()).count();
+        let id = self.ty.fixed(p, &key, nv, induct, &|lg, cx, vs| {
+          let mut all = vec![];
+          let mut it = vs.iter();
+          for l in &lits2 {
+            all.push(match l {
+              Some(l) => lg.term(cx, l, &vec![], &[])?,
+              None => *it.next().unwrap(),
+            });
+          }
+          let t = lg.prim(cx, op2, &all, nat)?;
           let mut g = lg.type_hyp(cx, &ety2, t)?.unwrap();
           for (k, aty) in atys2.iter().enumerate().rev() {
-            if let Some(h) = lg.type_hyp(cx, aty, vs[k])? {
-              g = cx.app_n(&lg.env, "IMPLIES", &[h, g])?;
+            if lits2[k].is_none() {
+              if let Some(h) = lg.type_hyp(cx, aty, all[k])? {
+                g = cx.app_n(&lg.env, "IMPLIES", &[h, g])?;
+              }
             }
           }
           Ok(g)
         })?;
         let mut hps = vec![];
+        let mut vars = vec![];
         for (k, aty) in atys.iter().enumerate() {
+          if lits[k].is_some() {
+            continue;
+          }
+          vars.push(xs[k]);
           if p.lg.type_hyp(cx, aty, xs[k])?.is_some() {
             hps.push(pfs[k].ok_or_else(|| KernelError(format!("{}: no type fact for argument {} of {}", self.sp.def.name, k + 1, op.name())))?);
           }
         }
-        Ok((t, Some(apply(p, cx, c, id, &xs, &hps)?)))
+        Ok((t, Some(apply(p, cx, c, id, &vars, &hps)?)))
       }
       ExprK::TCall { param, .. } => kerr(format!("{}: a call of the function parameter {param} (not in the walk yet)", self.sp.def.name)),
       ExprK::ICall { param, method, .. } => kerr(format!("{}: a call of the method {param}.{method} (not in the walk yet)", self.sp.def.name)),
@@ -898,17 +1035,6 @@ mod tests {
   /// The type lemmas of `names` by the walk, then mm0-c's verdict on all of it.
   fn walk_and_check(prog: &Program, names: &[&str]) -> Vec<(String, Result<String, String>)> {
     let mut lg = Logic::new(prog).unwrap();
-    // The type predicates first. Built inside one of the prover's own
-    // type-lemma attempts that fails, a predicate is rolled back from the
-    // kernel but stays in `Logic`'s cache, and its id is later another term's
-    // (`c_mk: expected 4 args, got 1`): see the plan, M2.1.
-    let mut tys: Vec<Ty> = prog.defs.values().flat_map(|d| d.value_params().map(|q| q.ty.clone()).chain([d.ret.clone()])).collect();
-    tys.sort_by_key(Logic::type_key);
-    for t in tys {
-      if matches!(&t, Ty::Con(n, _) if prog.types.get(n).is_some_and(|d| !d.opaque)) {
-        lg.recognizer(&t).unwrap();
-      }
-    }
     let mut out = vec![];
     {
       let mut p = Prover::new(&mut lg);
@@ -929,6 +1055,77 @@ mod tests {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(v.ok, "mm0-c rejected: {}", v.output);
     out
+  }
+
+  /// The defs of a file whose type lemma the search tries (as
+  /// `Prover::infer_nonrec_types` chooses them, `rec` false; as `infer_type`, `rec` true).
+  fn searched_defs(prog: &Program, lg: &Logic<'_>, rec: bool) -> Vec<String> {
+    let has_tv = |t: &Ty| format!("{t:?}").contains("Tv(");
+    let simple = |t: &Ty| matches!(t, Ty::Con(n, _) if prog.types.contains_key(n) && !["Bool", "String", "Unit"].contains(&&**n));
+    let mut v: Vec<String> = prog
+      .defs
+      .values()
+      .filter(|d| lg.defs.get(&d.name).is_some_and(|i| i.recursive == rec && lg.nfun.get(&i.term).copied().unwrap_or(0) == 0))
+      .filter(|d| simple(&d.ret) && (rec || (!has_tv(&d.ret) && d.params.iter().all(|q| !q.ty.is_template() && !has_tv(&q.ty)))))
+      .map(|d| d.name.to_string())
+      .collect();
+    v.sort_by_key(|n| lg.defs[n.as_str()].term);
+    v
+  }
+
+  /// The comparison of M2.2 (`CANON_WF_WALK=cmp`) on one file: every def
+  /// admitted as `canon check` does, the search's lemmas made, then per def
+  /// tried by the search the line of [`compare_line`]; mm0-c checks all of it.
+  fn compare_file(path: &str, rec: bool) -> Vec<String> {
+    let path = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).join(path);
+    // (the search as it is without the switch, whatever the environment says)
+    MODE.with(|m| m.set(Some(WalkMode::Off)));
+    let mut prog = Program::new();
+    prog.load_base().unwrap();
+    prog.load_file(&path, &crate::elab::FsSource).unwrap();
+    let mut lg = Logic::new(&prog).unwrap();
+    let mut out = vec![];
+    {
+      let mut p = Prover::new(&mut lg);
+      for n in &prog.def_order {
+        let _ = p.admit(n);
+      }
+      p.refresh_defs();
+      for n in searched_defs(&prog, p.lg, rec) {
+        let tn = p.lg.env.terms[p.lg.defs[n.as_str()].term as usize].name.clone();
+        let thm = format!("{tn}_type");
+        let searched = p.lg.env.has_thm(&thm).then(|| p.lg.env.thm_id(&thm));
+        let line = compare_line(&mut p, &n, searched);
+        // (the walk's reason, when it fails, is not part of the expected table)
+        out.push(line.split('\t').take(4).collect::<Vec<_>>().join(" "));
+      }
+    }
+    let dir = std::env::temp_dir().join(format!("canon-typing-cmp-{}-{}", std::process::id(), path.file_stem().unwrap().to_string_lossy()));
+    let v = crate::verify::check(&lg.env.mmb_bytes(), &lg.env.mm0_text(), &dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(v.ok, "mm0-c rejected: {}", v.output);
+    out
+  }
+
+  /// M2.2: the walk against the search, non-recursive defs. Where both prove
+  /// the lemma the statements are the same; the walk proves every one the
+  /// search does, and the store's helpers the search fails on.
+  #[test]
+  fn walk_vs_search_nonrec_isaplanner() {
+    assert_eq!(compare_file("bench/isaplanner/defs.canon", false), ["last-of-two proved proved same", "max2 proved proved same", "min2 proved proved same"]);
+  }
+
+  #[test]
+  fn walk_vs_search_nonrec_store_types() {
+    let out = compare_file("bench/store/types.canon", false);
+    assert_eq!(out, ["hgt - proved WALK-ONLY", "mx proved proved same", "mk - proved WALK-ONLY", "rotr - proved WALK-ONLY", "rotl - proved WALK-ONLY", "bal - proved WALK-ONLY"]);
+  }
+
+  #[test]
+  fn walk_vs_search_nonrec_trial_store() {
+    let out = compare_file("docs/trials/2026-11-27-store/rerun/store.canon", false);
+    let names = ["mx", "mk", "rotr", "rotl", "bal0", "join", "ekey", "eval"];
+    assert_eq!(out, names.map(|n| format!("{n} proved proved same")));
   }
 
   /// M2.1: the type lemmas of the rebalancing helper `bal` and of `put`, a
@@ -954,6 +1151,7 @@ mod tests {
        (defun dec ((a Nat) (b Nat)) Nat (- a b))
        (defun halve ((a Nat)) Nat (/ a 2))
        (defun rem3 ((a Nat)) Nat (% a 3))
+       (defun dbl ((a Nat)) Nat (* 2 a))
        (deftype Ex (lit (n Nat)) (add (a Ex) (b Ex)) (neg (e Ex)))
        (defun simp ((e Ex)) Ex (match e ((lit n) (lit n)) ((add a b) (add (simp a) (simp b))) ((neg x) (simp x))))
        (defun cdown ((n Nat)) (List Nat) (if (= n 0) nil (cons n (cdown (- n 1)))))
@@ -964,9 +1162,9 @@ mod tests {
        (defun ins ((O (Order T)) (x T) (xs (List T))) (List T)
          (match xs (nil (list x)) ((cons h t) (if (O.le x h) (cons x xs) (cons h (ins O x t))))))",
     );
-    let names = ["dec", "halve", "rem3", "simp", "cdown", "keys", "rv", "rv-keys", "range", "ins"];
+    let names = ["dec", "halve", "rem3", "dbl", "simp", "cdown", "keys", "rv", "rv-keys", "range", "ins"];
     let out = walk_and_check(&prog, &names);
     let ok: Vec<&str> = out.iter().filter(|(_, r)| r.is_ok()).map(|(n, _)| n.as_str()).collect();
-    assert_eq!(ok, ["dec", "halve", "rem3", "simp", "cdown", "keys", "rv", "rv-keys", "range"], "{out:#?}");
+    assert_eq!(ok, ["dec", "halve", "rem3", "dbl", "simp", "cdown", "keys", "rv", "rv-keys", "range"], "{out:#?}");
   }
 }
