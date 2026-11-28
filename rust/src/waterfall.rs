@@ -57,9 +57,12 @@ pub const ORDER: [Process; 3] = [Process::Simplify, Process::Push, Process::Indu
 
 /// How deep pushed clauses nest.
 pub const MAX_PUSH_DEPTH: usize = 2;
-/// Steps for one attempt at the theorem, and for one pushed clause.
-pub const BUDGET: usize = 200_000;
-pub const PUSH_BUDGET: usize = 100_000;
+/// Simplifier steps for one theorem (plan M3.3): one counter, set once per
+/// `defthm` and shared by its attempts (simplify, then induct), both lazy
+/// passes of each, and every clause pushed from them. Proofs the theorem
+/// triggers of lemmas about defs (type lemmas, measures), which are cached and
+/// shared by later theorems, have budgets of their own and do not count here.
+pub const BUDGET: usize = 110_000;
 
 /// The driver's state inside the prover: whether the hook is on, how deep the
 /// pushes are, whether a pushed clause has failed (the theorem has, then), and
@@ -89,6 +92,14 @@ pub struct Pool {
   /// .. and the clauses that failed under induction, in the order they arose
   /// (a pushed clause before the clauses of its own induction).
   pub failed: Vec<Checkpoint>,
+  /// Set when a call of a def with type lemmas was kept closed (the lazy pass
+  /// of `wf_attempt`); if it never was, the eager pass would repeat the lazy one.
+  pub kept_closed: bool,
+  /// The steps the last theorem took, those of them its pushed clauses took,
+  /// and the budget if not [`BUDGET`] (tests).
+  pub steps: usize,
+  pub pushed_steps: usize,
+  pub limit: Option<usize>,
 }
 
 /// The hints on one induction case, prepared at "Goal" (their terms are over
@@ -202,7 +213,14 @@ impl<'a, 'p> Session<'a, 'p> {
   /// The rules and defs are those enabled by the theory (`spec.disabled`,
   /// changed by an `:in-theory` hint on "Goal"): a disabled def stays closed.
   pub(crate) fn waterfall(&mut self, cx: &mut Ctx, plan: &mut Plan, goal: E, spec: &ThmSpec) -> R<P> {
+    let budget = self.pr.wf.limit.unwrap_or(BUDGET);
+    self.pr.budget = budget;
+    self.pr.wf.pushed_steps = 0;
     let r = self.waterfall1(cx, plan, goal, spec);
+    self.pr.wf.steps = budget - self.pr.budget;
+    if debug() {
+      eprintln!("[wf] {} steps {} of {budget}, {}", plan.prop.name, self.pr.wf.steps, if r.is_ok() { "proved" } else { "failed" });
+    }
     self.pr.disabled.clear();
     // a hint on a goal that never appeared
     for sh in std::mem::take(&mut self.pr.wf.subs) {
@@ -560,15 +578,24 @@ impl<'a, 'p> Session<'a, 'p> {
   }
 
   /// One attempt: simplify (`ind` None) or induct by `ind`; first with the
-  /// helpers that have type lemmas kept closed, then opening every def.
+  /// helpers that have type lemmas kept closed, then opening every def. Both
+  /// passes take their steps from the theorem's one budget, and the second
+  /// runs only if the first kept a call closed (otherwise it is the same pass).
   fn wf_attempt(&mut self, cx: &mut Ctx, goal: E, ind: Option<&Cand>) -> R<Result<P, E>> {
     let mut r = Err(goal);
+    let mut lazy_err = None;
     for lazy in [true, false] {
       if lazy && !self.pr.has_lazy() {
         continue;
       }
+      if !lazy && self.pr.has_lazy() && !self.pr.wf.kept_closed {
+        return match lazy_err {
+          Some(e) => Err(e),
+          None => Ok(r),
+        };
+      }
+      self.pr.wf.kept_closed = false;
       self.pr.set_lazy(lazy);
-      self.pr.budget = BUDGET;
       self.pr.stuck_at = None;
       self.pr.recent_rules.clear();
       self.pr.recent_rewrites.clear();
@@ -601,7 +628,7 @@ impl<'a, 'p> Session<'a, 'p> {
       match attempt {
         Ok(Ok(p)) => return Ok(Ok(p)),
         Ok(Err(s)) => r = Err(s),
-        Err(_) if lazy => {}
+        Err(e) if lazy => lazy_err = Some(e),
         Err(e) => return Err(e),
       }
     }
@@ -736,7 +763,11 @@ impl<'a, 'p> Prover<'a, 'p> {
   }
 
   /// The hook: simplification is stuck at `g` under `c`. Runs the processes
-  /// after simplify on the clause.
+  /// after simplify on the clause. The clause has settled down (ACL2's
+  /// settled-down, plan M3.3): `prove` calls the hook only after `simp` has
+  /// rewritten `g` to a fixpoint and `prove_stuck` has split on every `IF` in
+  /// it, so `g` has no `IF` and simplifying it again changes nothing (measured
+  /// on every hook call of the benchmarks).
   pub(crate) fn wf_hook(&mut self, cx: &mut Ctx, c: &Context, g: E) -> KResult<Option<P>> {
     Ok(match self.push(cx, Clause { ctx: c, goal: g })? {
       Outcome::Proved(p) => Some(p),
@@ -1009,7 +1040,9 @@ impl<'a, 'p> Prover<'a, 'p> {
     let failed_at = self.wf.failed.len();
     self.disabled = disabled;
     self.wf.depth += 1;
-    self.budget = PUSH_BUDGET;
+    let before = self.budget;
+    // (the pushed clause's steps come from the theorem's budget: `unisolate`
+    // puts back the budget before the push, so what is left is kept)
     let r = (|| -> KResult<Option<P>> {
       // Process::Simplify on the pushed clause, hook off
       let tru = cx2.app_n(&self.lg.env, "tru", &[])?;
@@ -1031,7 +1064,12 @@ impl<'a, 'p> Prover<'a, 'p> {
     self.wf.next_label = None;
     self.wf.case = saved_case;
     self.law_hyps = saved_laws;
+    let left = self.budget;
+    if self.wf.depth == 0 {
+      self.wf.pushed_steps += before - left;
+    }
     self.unisolate(saved);
+    self.budget = left;
     let p2 = match r {
       Ok(Some(p)) => p,
       Ok(None) | Err(_) => {
@@ -1092,6 +1130,7 @@ mod tests {
   use super::*;
   use crate::elab::{Program, Source};
   use crate::logic::Logic;
+  use crate::proof::{Session, Status};
   use std::path::{Path, PathBuf};
 
   struct Mem(String);
@@ -1163,5 +1202,49 @@ mod tests {
         assert!(v.iter().all(|x| !(x.starts_with('s') && x[1..].parse::<u32>().is_ok())), "{}: {v:?}", c.name);
       }
     }
+  }
+
+  const SRC: &str = "(defun app ((xs (List A)) (ys (List A))) (List A)
+      (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+    (defun rv ((xs (List A))) (List A)
+      (match xs (nil nil) ((cons h t) (app (rv t) (list h)))))
+    (defun ln ((xs (List A))) Nat
+      (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+    (defun tk ((n Nat) (xs (List A))) (List A)
+      (if (= n 0) nil (match xs (nil nil) ((cons h t) (cons h (tk (- n 1) t))))))
+    (defthm tk-all ((n Nat) (xs (List A))) (implies (>= n (ln xs)) (= (tk n xs) xs)))
+    (defthm rv-app ((a (List A)) (b (List A))) (= (rv (app a b)) (app (rv b) (rv a))))";
+
+  /// Proved?, and the steps of `name` in a fresh session (fresh hash seeds),
+  /// with the budget `limit` (default [`super::BUDGET`]).
+  fn run(name: &str, limit: Option<usize>) -> (bool, usize, usize) {
+    let mut prog = Program::new();
+    prog.load_base().unwrap();
+    prog.load_file(&PathBuf::from("/t/main.canon"), &Mem(SRC.into())).unwrap();
+    let mut lg = Logic::new(&prog).unwrap();
+    let mut sess = Session::new(&mut lg);
+    sess.pr.wf.limit = limit;
+    let st = sess.prove_prop(name).unwrap();
+    (matches!(st, Status::Proven { .. }), sess.pr.wf.steps, sess.pr.wf.pushed_steps)
+  }
+
+  /// M3.3: one deterministic step counter per theorem, shared by its pushes.
+  /// rv-app (no lemmas) fails after pushing `*1.1` and `*1.1.1`, in the same
+  /// number of steps every time. tk-all proves in n steps, k of them in the
+  /// clause it pushes (`*1.1`): with a budget of n it proves, with n - 1 it
+  /// does not, nor with n - k (which suffices if a pushed clause gets a budget
+  /// of its own, as before M3.3).
+  #[test]
+  fn budget_shared_and_deterministic() {
+    let a = run("rv-app", None);
+    assert!(!a.0 && a.1 > a.2 && a.2 > 0 && a.1 < super::BUDGET, "{a:?}");
+    for _ in 0..3 {
+      assert_eq!(run("rv-app", None), a);
+    }
+    let (ok, n, k) = run("tk-all", None);
+    assert!(ok && n > k && k > 0, "{n} {k}");
+    assert_eq!(run("tk-all", Some(n)), (true, n, k));
+    assert!(!run("tk-all", Some(n - 1)).0);
+    assert!(!run("tk-all", Some(n - k)).0);
   }
 }

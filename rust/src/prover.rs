@@ -2420,6 +2420,8 @@ impl<'a, 'p> Prover<'a, 'p> {
       // and drop what it does not use, as (cnt (bal l k r)) the heights
       return self.lift_if(cx, c, e);
     }
+    // (the waterfall's lazy pass kept a call closed that the eager one opens)
+    self.wf.kept_closed |= self.type_held.contains(&t) && !closed_term(cx, e);
     if is_def && (OPENABLE.contains(&name.as_str()) || name.starts_with("c_") || name.starts_with("p_")) && !name.ends_with("_fn") && !(self.relieving == 0 && self.held.contains(&t)) && (!self.type_held.contains(&t) || closed_term(cx, e)) {
       let u = env.unfold(cx, e, None)?;
       let eqe = pf::eq(env, cx, e, u)?;
