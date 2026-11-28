@@ -979,6 +979,14 @@ impl<'a, 'p> Prover<'a, 'p> {
     if !matches!(&ret, crate::types::Ty::Con(n, _) if self.lg.prog.types.contains_key(n) && !["Bool", "String", "Unit"].contains(&&**n)) {
       return;
     }
+    // (M2.3: by the typing walk instead, behind CANON_WF_WALK)
+    let walk = crate::typing::walk_mode();
+    if walk == crate::typing::WalkMode::On {
+      if let Some((_, rule)) = crate::typing::walk_rule(self, &cname, &HashMap::new()) {
+        self.type_rules.push(rule);
+      }
+      return;
+    }
     let def_thm = self.rec_defs[&f];
     let obj = self.lg.obj();
     let names = self.lg.env.thms[def_thm as usize].var_names.clone();
@@ -1011,8 +1019,11 @@ impl<'a, 'p> Prover<'a, 'p> {
     }
     for goal in goals {
       if self.infer_type_goal(f, &cname, &mut cx, &args, goal) {
-        return;
+        break;
       }
+    }
+    if walk == crate::typing::WalkMode::Cmp {
+      crate::typing::compare(self, &cname);
     }
   }
 
@@ -1084,7 +1095,7 @@ impl<'a, 'p> Prover<'a, 'p> {
   /// The type lemma of a generic def at an instance, `(p_List_Instr (append
   /// x y))` from `(p_List_Instr x)` and `(p_List_Instr y)`, by induction
   /// following the def (the generic lemma only says a list of anything).
-  fn type_instance(&mut self, f: u32, pred: u32) -> Option<u32> {
+  pub(crate) fn type_instance(&mut self, f: u32, pred: u32) -> Option<u32> {
     let Some(cname) = self.lg.defs.iter().find(|(_, d)| d.term == f).map(|(n, _)| n.clone()) else { return None };
     let d = &self.lg.prog.defs[&cname];
     if self.lg.nfun.get(&f).copied().unwrap_or(0) > 0 || d.tvs.is_empty() {
@@ -1108,6 +1119,13 @@ impl<'a, 'p> Prover<'a, 'p> {
     let mut m = HashMap::new();
     if !mat(&d.ret, &target, &mut m) || matches!(target, crate::types::Ty::Con(_, ref a) if a.iter().any(|x| matches!(x, crate::types::Ty::Tv(_)))) {
       return None;
+    }
+    // (M2.3: by the typing walk instead, behind CANON_WF_WALK)
+    let walk = crate::typing::walk_mode();
+    if walk == crate::typing::WalkMode::On {
+      let (id, rule) = crate::typing::walk_rule(self, &cname, &m)?;
+      self.type_rules.push(rule);
+      return Some(id);
     }
     let ptys: Vec<crate::types::Ty> = d.value_params().map(|q| crate::types::subst(&q.ty, &m)).collect();
     let Some(&def_thm) = self.rec_defs.get(&f) else { return None };
@@ -1149,6 +1167,11 @@ impl<'a, 'p> Prover<'a, 'p> {
       }
     })();
     self.unisolate(saved);
+    if walk == crate::typing::WalkMode::Cmp {
+      // (when the search failed, the walk's theorems are undone with its own, below)
+      let searched = r.as_ref().ok().copied().flatten();
+      crate::typing::compare_at(self, &cname, &m, searched);
+    }
     match r {
       Ok(Some(id)) => {
         if std::env::var("CANON_DEBUG").is_ok() {
