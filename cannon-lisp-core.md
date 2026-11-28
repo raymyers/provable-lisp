@@ -195,7 +195,7 @@ A theorem is stated and proved in one form. It has no proof steps:
 | `:hints (("Goal" hint ...))` | Advice for the proof (Hints below). |
 | `:rule-classes :rewrite` | The default. `(:rewrite)` is the same. |
 | `:rule-classes nil` | Proved, but no rule. |
-| `:otf-flg t` | Read, and accepted, but it has no effect yet. |
+| `:otf-flg t` | Push the clauses the first simplification leaves (`*1`, `*2` ..) and prove each by its own induction, instead of abandoning them to induct on the original goal (What the waterfall does, step 3). |
 
 A misspelt option, hint or rule class, such as `:rule-classes :linear`, is an E020 error naming it. After that error the gate checks nothing in the file and prints `(gate main.canon SPEC-OPEN)`.
 
@@ -288,11 +288,11 @@ Hints go on the goal named `"Goal"`, which is the theorem itself. The name ignor
 | --- | --- |
 | `:induct (f a ...)` | Induct at once, without simplifying first, by `f`'s scheme, as `(induct (f ...))` does (Proofs). `f` must be recursive (E020). |
 | `:induct x` | Induct at once on the variable's type. |
-| `:induct t` | Induct at once, on the call `(induct)` with no argument would choose. That need not be the waterfall's own best candidate: for `(= (append xs nil) xs)` it is `append`'s scheme, where the waterfall takes the list induction on `xs`. ACL2's `:induct t` takes the waterfall's choice. |
+| `:induct t` | Induct at once, by the waterfall's own best candidate (step 3 below), skipping the first simplification, as ACL2's `:induct t`. |
 | `:use (item ...)` | Each item is a theorem name, or `(:instance name (var term) ...)`. Each becomes a hypothesis of the goal. A variable left unbound is this theorem's variable of the same name. Binding a name that is not a variable of the used theorem is E020. Theorems with `:rule-classes nil` can be used. |
 | `:in-theory (enable ...)`, `(disable ...)` | The theory for this proof (Theories). |
 
-`:expand`, `:cases`, `:do-not` and `:do-not-induct` parse, and so does a hint on any other goal name, such as `"Subgoal *1/2"`. None of them is implemented yet, so instead of ignoring the hint, the gate leaves the theorem open with E016 (`the hint :expand on "Goal" is not implemented yet`) and checks the rest of the file.
+`:do-not-induct t` stops after the first simplification: no induction is tried. `:expand`, `:cases` and `:do-not` parse, and so does a hint on any other goal name, such as `"Subgoal *1/2"`. None of them is implemented yet, so instead of ignoring the hint, the gate leaves the theorem open with E016 (`the hint :expand on "Goal" is not implemented yet`) and checks the rest of the file.
 
 ### What the waterfall does
 
@@ -300,7 +300,7 @@ A theorem goes through these steps, in order, and nothing outside this list runs
 
 1. **Test.** A counterexample stops it with `false`.
 2. **Simplify** the whole goal: `auto`'s four steps (Proofs), with the enabled rules and the theory in place of cited rules. If every case closes, the theorem is proved.
-3. **Induct on the original goal**, not on the cases simplification left. Each call of a recursive def whose measured argument is a variable suggests a scheme, and so does a parameter's type. Each candidate is scored by the share of its arguments that are variables the recursion changes. Candidates that change a common variable to the same term, and agree on every variable both change, are merged into one scheme with all their substitutions (only defs with one recursive call merge). A candidate that changes a variable another call holds fixed is flawed, and comes after the rest. **Only the best-scored candidate is tried.** In `(= (take n (zip xs ys)) (zip (take n xs) (take n ys)))`, the calls of `zip` and `take` merge into one scheme, which changes `n`, `xs` and `ys` together, and it proves the theorem. ACL2 also inducts on the original goal once it has split the goal and pushed a subgoal, unless `:otf-flg t` is given.
+3. **Induct on the original goal**, not on the cases simplification left. Each call of a recursive def whose measured argument is a variable suggests a scheme, and so does a parameter's type. Each candidate is scored by the share of its arguments that are variables the recursion changes. Candidates that change a common variable to the same term, and agree on every variable both change, are merged into one scheme with all their substitutions (only defs with one recursive call merge). A candidate that changes a variable another call holds fixed is flawed, and comes after the rest. **Only the best-scored candidate is tried.** In `(= (take n (zip xs ys)) (zip (take n xs) (take n ys)))`, the calls of `zip` and `take` merge into one scheme, which changes `n`, `xs` and `ys` together, and it proves the theorem. ACL2 also inducts on the original goal once it has split the goal and pushed a subgoal, unless `:otf-flg t` is given. With `:otf-flg t` Canon does the same as ACL2: each clause the first simplification leaves is pushed (as `*1`, `*2` ..) and proved by its own induction, and the original goal is not inducted on. `(= (butlast (append xs ys)) (butlast-concat xs ys))`, which splits on `(null ys)`, proves this way and not without it.
 4. **Each induction case is simplified.** A case that simplification cannot close is **pushed**:
    - Its clause (the case's hypotheses and goal) is cleaned. Literals that add nothing are dropped: `true`, exact repeats, conjunctions of other literals, and facts about a variable that occurs nowhere else.
    - The parts `(car x)` and `(cdr x)` of a variable become fresh variables.
@@ -308,9 +308,9 @@ A theorem goes through these steps, in order, and nothing outside this list runs
    - If a pushed clause is not proved, the theorem fails. No other candidate is tried.
 5. **On failure,** the gate prints the stuck report for the case of step 4 that failed, or for the goal of step 2 if no induction was possible.
 
-A rewriting loop is reported with `:looped`, as under Feedback. `CANON_WF_DEBUG=1` prints on stderr the candidates with their scores, each pushed clause in the kernel's syntax, and which step proved each theorem. Its format is not fixed.
+A rewriting loop is reported with `:looped`, as under Feedback. `CANON_WF_DEBUG=1` prints on stderr the candidates with their scores, the goal names as ACL2 prints them (`*1 (the initial Goal) is pushed for proof by induction`, `Subgoal *1/2`, `*1.1 (Subgoal *1/1') is pushed for proof by induction`; ACL2 counts simplification steps in primes, `Subgoal *1/1'5'`, where Canon gives the simplified clause one prime), each pushed clause in the kernel's syntax, and which step proved each theorem. Its format is not fixed.
 
-**Not in the waterfall yet** (planned, as in ACL2): destructor elimination, fertilization, generalization and eliminating irrelevant hypotheses; goal names (`Subgoal *1/2`) and hints on them; checkpoint reports in place of the stuck report.
+**Not in the waterfall yet** (planned, as in ACL2): destructor elimination, fertilization, generalization and eliminating irrelevant hypotheses; hints on goals other than `"Goal"`; checkpoint reports in place of the stuck report.
 - Until then, the fresh variables of a push lose their link to the variable they came from. `rev-rev` without `rev-append` pushes a clause about `(car xs)` and `(cdr xs)` that no longer says they make up `xs`. That clause is false, so the push fails.
 - ACL2 proves `(implies (true-listp x) (equal (rev (rev x)) x))` with no lemma. It generalizes `(rev (cdr x))` to a fresh variable and inducts again. Canon needs `rev-append`.
 

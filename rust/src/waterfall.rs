@@ -172,8 +172,18 @@ impl<'a, 'p> Session<'a, 'p> {
     let name = plan.prop.name.clone();
     // `:induct` on "Goal": that scheme, at once
     if let Some(arg) = induct {
-      let (_, f, args, _) = self.induction(cx, plan, arg.as_ref(), goal)?;
-      let cand = Cand { f, args: args.clone(), merged: vec![], subst: None, changed: vec![], fixed: vec![], flawed: false, score: 0, k: 0, pos: 0 };
+      // (`:induct t`: the waterfall's own best candidate, as ACL2's heuristic choice)
+      let cand = match arg {
+        None => match self.pr.induction_candidates(cx, goal, plan.hyps.len())?.into_iter().next() {
+          Some(c) => c,
+          None => return Err(Fail::Canon(CanonError::new(&*plan.prop.name, "E020", format!("defthm {}: :induct t: the goal suggests no induction", plan.prop.name)))),
+        },
+        Some(a) => {
+          let (_, f, args, _) = self.induction(cx, plan, Some(&a), goal)?;
+          Cand { f, args, merged: vec![], subst: None, changed: vec![], fixed: vec![], flawed: false, score: 0, k: 0, pos: 0 }
+        }
+      };
+      let (f, args) = (cand.f, cand.args.clone());
       self.pr.wf.on = true;
       let r = self.wf_attempt(cx, goal, Some(&cand));
       self.pr.wf.on = false;

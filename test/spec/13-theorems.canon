@@ -269,10 +269,10 @@
 
 ;;;; case guide-hints-induct-t
 ;; feature: guide-hints
-;; :induct t takes (induct)'s default call, append here; the waterfall's own
-;; best candidate is xs's list induction (merged with append's).
+;; :induct t takes the waterfall's own best candidate, as ACL2 does: xs's list
+;; induction (merged with append's), not (induct)'s default call (append's).
 ;; $ CANON_WF_DEBUG=1 canon check main.canon 2>&1
-;; contains: [wf] a1 induct hint: c_append
+;; contains: [wf] a1 induct hint: p_List__
 ;; contains: [wf] a2 induct cand 0 of 1: p_List__
 ;; expect: (proven a1)
 ;; expect: (proven a2)
