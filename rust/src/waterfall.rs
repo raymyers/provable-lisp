@@ -78,6 +78,8 @@ pub struct Pool {
   pub case: String,
   /// Clauses pushed from the top-level simplification (`:otf-flg t`): `*1`, `*2` ..
   pub top_pushed: usize,
+  /// The tester gate of the lossy processes, with the steps it turned down (`lossy.rs`).
+  pub gate: crate::lossy::Gate,
 }
 
 /// An induction in progress: its label, how many cases, how many begun, how

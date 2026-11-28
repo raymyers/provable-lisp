@@ -13,6 +13,7 @@ pub mod induct;
 pub mod kernel;
 pub mod linear;
 pub mod logic;
+pub mod lossy;
 pub mod proofs;
 pub mod proof;
 pub mod report;
