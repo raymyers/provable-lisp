@@ -39,12 +39,15 @@
 (defthm rev-append ((xs (List A)) (ys (List A)))
   (= (rev (append xs ys)) (append (rev ys) (rev xs))))
 
-;;;; case guide-defthm-only-skips-earlier-theorems
+;;;; case guide-defthm-only-proves-earlier-theorems
 ;; feature: guide-theorems
-;; A gap the guide states: --only checks the theorem without the theorems
-;; before it, so their rules are missing and rev-rev is stuck.
+;; --only proves the theorems before a defthm too, silently, so that their
+;; rules are there as in the full check: rev-rev proves alone. A theorem
+;; after it is not checked, and nothing but rev-rev is printed.
 ;; $ canon check main.canon --only rev-rev
-;; expect: (gate main.canon (open rev-rev :code E021) ITEMS-OPEN)
+;; expect: (gate main.canon (proven rev-rev) ITEMS-PROVEN)
+;; expect-not: (proven append-nil)
+;; expect-not: (false bad ...)
 (defun rev ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
 
@@ -54,6 +57,7 @@
 (defthm rev-append ((xs (List A)) (ys (List A)))
   (= (rev (append xs ys)) (append (rev ys) (rev xs))))
 (defthm rev-rev ((xs (List A))) (= (rev (rev xs)) xs))
+(defthm bad ((xs (List A))) (= (rev xs) xs))
 
 ;;;; case guide-defthm-option-error-opens-the-theorem
 ;; feature: guide-theorems

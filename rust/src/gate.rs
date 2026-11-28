@@ -39,8 +39,9 @@ pub fn impl_obligation(prog: &Program, impl_: &str, prop: &str) -> (Vec<Param>, 
 pub struct GateOptions {
   pub verdict: bool,
   pub cert: Option<String>,
-  /// Check only these items (and what they cite, proven on demand): a quick
-  /// run while working on a proof. It ends ITEMS-PROVEN or ITEMS-OPEN.
+  /// Check only these items (and what they cite, proven on demand; for a
+  /// `defthm`, the properties before it, for their rules): a quick run while
+  /// working on a proof. It ends ITEMS-PROVEN or ITEMS-OPEN.
   pub only: Option<Vec<String>>,
 }
 
@@ -64,7 +65,19 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
       }
     }
   }
-  for it in prog.items.iter().filter(|it| files.contains(&it.file) && wanted(&it.name)) {
+  // (--only and a defthm: every property before the last such item is
+  // tested and proved first, silently, as in the full check, so that the
+  // rules of the theorems before it are there; their results are not printed)
+  let mine: Vec<&crate::elab::Item> = prog.items.iter().filter(|it| files.contains(&it.file)).collect();
+  let before = opts.only.as_ref().and_then(|_| mine.iter().rposition(|it| wanted(&it.name) && prog.thms.contains_key(&it.name))).unwrap_or(0);
+  for it in mine[..before].iter().filter(|it| !wanted(&it.name) && matches!(it.kind, ItemKind::Prop) && prog.proofs.contains_key(&it.name)) {
+    let p = &prog.props[&it.name];
+    if matches!(tester.test(&p.params, &p.body, Options::default()), Ok(t) if t.ok) {
+      let _ = sess.prove_prop(&it.name);
+    }
+    let _ = sess.take_reports();
+  }
+  for it in mine.into_iter().filter(|it| wanted(&it.name)) {
     let l = match &it.kind {
       ItemKind::Prop => {
         let p = &prog.props[&it.name];

@@ -17,7 +17,7 @@ Everything the tool prints is an s-expression in the same language you write: go
 | --- | --- |
 | `canon run FILE` | Runs `main`. |
 | `canon check PROOF.canon` | The gate: ends with SPEC-PROVEN or SPEC-OPEN. |
-| `canon check PROOF.canon --only a,b` | Checks only those items, and what they cite: a quick run while working on a proof. Ends ITEMS-PROVEN or ITEMS-OPEN. |
+| `canon check PROOF.canon --only a,b` | Checks only those items, and what they cite (for a `defthm`, every property before it: Theorems): a quick run while working on a proof. Ends ITEMS-PROVEN or ITEMS-OPEN. |
 | `canon ask FILE 'QUERY'` | Asks the checker a question (see Feedback). |
 | `canon audit SPEC.canon` | Checks how strong the spec is (see Checking the Spec). |
 | `canon explain CODE` | A short page with an example for any error code. |
@@ -187,7 +187,7 @@ A theorem is stated and proved in one form. It has no proof steps:
 - **Nothing is cited.** `rev-rev` used `rev-append` as a rule, and `rev-append` used `append-assoc`. Theorems are proved in file order, and each sees the rules of the theorems before it. Move `rev-rev` to the top and it is stuck.
 - **The gate** prints `(proven name)` and the other statuses as for properties. `:uses` lists only the theorems given by a `:use` hint, not the rules the proof used.
 - **A failure** prints the theorem's key checkpoints, as ACL2 does: `(checkpoint name :goal-name "Goal" ...)` for the goal the first simplification left, then one for each clause that failed under the induction (`:goal-name "Subgoal *1/1'"`), with the fields of a stuck report (Feedback): `:where`, `:hyps` (now with the induction hypothesis), `:goal`, `:blocked`, `:near-misses` (every enabled rule whose condition failed there, up to 8), `:counterexample`, `:suggest`. A rewriting loop or running out of steps still prints a stuck report with `:looped`. The item is then `(open name :code E021)`.
-- **`--only` does not yet bring the theorems before an item.** A `defthm` cites nothing, so `--only rev-rev` checks `rev-rev` without the three rules, and it is stuck. Check the whole file.
+- **`--only` proves the theorems before a `defthm` too.** A `defthm` cites nothing, so `--only rev-rev` first tests and proves every property before `rev-rev` in the file, as the full check does, without printing them, and `rev-rev` has their rules. The items after it are not checked. It takes as long as checking the file up to that item.
 - **`canon ask` does not see rules yet.** `(simp term)` uses no theorems, and `(plan name)` shows the induction `(induct)` would choose, which need not be the waterfall's.
 
 | Option | Meaning |
