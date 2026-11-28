@@ -23,3 +23,12 @@
 
 (defun mk ((l Tree) (k Nat) (v Nat) (r Tree)) Tree
   (bin (+ 1 (mx (hgt l) (hgt r))) l k v r))
+
+;;;; case certificate-written-without-verdict
+;; feature: hardening
+;; H2 (store rerun checks 24 and 25): -o without --verdict wrote nothing and
+;; said nothing. The guide: every run leaves a certificate, and -o writes it.
+;; $ canon check main.canon -o PROOF.cert
+;; expect: (gate main.canon ... SPEC-PROVEN)
+;; creates: PROOF.cert
+(defthm ok ((x Nat)) (= (+ x 0) x))

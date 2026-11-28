@@ -149,9 +149,20 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
   g.push(Sexp::sym(if proven { "SPEC-PROVEN" } else { "SPEC-OPEN" }));
   print(&Sexp::list(g));
   drop(sess);
+  if !opts.verdict && opts.cert.is_none() {
+    return GateResult { proven };
+  }
+  let mmb = lg.env.mmb_bytes();
+  let text = lg.env.mm0_text();
+  // every run with -o leaves its certificate, checked or not (the guide, "Kernel")
+  let mut wrote = true;
+  if let Some(cert) = &opts.cert {
+    if let Err(e) = std::fs::write(cert, &mmb).and_then(|_| std::fs::write(format!("{cert}.mm0"), &text)) {
+      eprintln!("canon: could not write the certificate {cert}: {e}");
+      wrote = false; // the exit status says the run did not do what was asked
+    }
+  }
   if opts.verdict {
-    let mmb = lg.env.mmb_bytes();
-    let text = lg.env.mm0_text();
     let dir = std::env::temp_dir().join(format!("canon-verdict-{}", std::process::id()));
     let (ok, mut v) = match crate::verify::check(&mmb, &text, &dir) {
       Ok(r) if r.ok => (true, vec![]),
@@ -159,17 +170,13 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
       Err(e) => (false, vec![Sexp::list(vec![Sexp::sym("rejected"), Sexp::str(&format!("could not run mm0-c: {e}"))])]),
     };
     let _ = std::fs::remove_dir_all(&dir);
-    if let Some(cert) = &opts.cert {
-      let _ = std::fs::write(cert, &mmb);
-      let _ = std::fs::write(format!("{cert}.mm0"), &text);
-    }
     let mut l = vec![Sexp::sym("verdict"), Sexp::sym(&prog.file(file).name)];
     l.append(&mut v);
     l.push(Sexp::sym(if proven && ok { "SPEC-PROVEN" } else { "SPEC-OPEN" }));
     print(&Sexp::list(l));
-    return GateResult { proven: proven && ok };
+    return GateResult { proven: proven && ok && wrote };
   }
-  GateResult { proven }
+  GateResult { proven: proven && wrote }
 }
 
 /// An impl of the interface whose laws are all proven (an impl in a base file counts).
