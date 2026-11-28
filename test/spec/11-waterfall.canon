@@ -44,9 +44,9 @@
 
 ;;;; case defthm-without-the-lemma-is-stuck
 ;; feature: global-rules
-;; The same theorem with no app-ln before it: a stuck report, not a proof.
+;; The same theorem with no app-ln before it: checkpoints, not a proof.
 ;; $ canon check main.canon
-;; expect: (stuck rv-ln ...)
+;; expect: (checkpoint rv-ln ...)
 ;; expect: (open rv-ln :code E021)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -265,7 +265,7 @@
 ;; feature: hints
 ;; The same theorem without the :use hint.
 ;; $ canon check main.canon
-;; expect: (stuck ln-dbl ...)
+;; expect: (checkpoint ln-dbl ...)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun ln ((xs (List A))) Nat
@@ -377,7 +377,7 @@
 ;; after it: ln-dbl is stuck. (in-theory (enable app-ln)) puts it back.
 ;; $ canon check main.canon --verdict
 ;; expect: (proven app-ln)
-;; expect: (stuck ln-dbl ...)
+;; expect: (checkpoint ln-dbl ...)
 ;; expect: (proven ln-dbl-2)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -398,7 +398,7 @@
 ;; ln-dbl's proof only (ln-dbl is no rule, else it would prove ln-dbl-2).
 ;; $ canon check main.canon --verdict
 ;; expect: (proven ln-dbl)
-;; expect: (stuck ln-dbl-2 ...)
+;; expect: (checkpoint ln-dbl-2 ...)
 ;; expect: (verdict main.canon _)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -448,7 +448,7 @@
 ;; The same, with the rule disabled as well: (ln (dbl (dbl xs))) is closed
 ;; and nothing rewrites it.
 ;; $ canon check main.canon
-;; expect: (stuck ln-dbl-dbl ...)
+;; expect: (checkpoint ln-dbl-dbl ...)
 (defun app ((xs (List Nat)) (ys (List Nat))) (List Nat)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun ln ((xs (List A))) Nat
@@ -471,8 +471,8 @@
 ;; constants (ln-2: evaluated, as ACL2's executable counterpart); a hint
 ;; enables it for one proof.
 ;; $ canon check main.canon --verdict
-;; expect: (stuck max2-ge ...)
-;; expect: (stuck ln-cons ...)
+;; expect: (checkpoint max2-ge ...)
+;; expect: (checkpoint ln-cons ...)
 ;; expect: (proven ln-2)
 ;; expect: (proven max2-ge-2)
 ;; expect: (proven ln-cons-2)
@@ -497,7 +497,7 @@
 ;; (max2 (max2 a b) c) into (max2 c (max2 a b)).)
 ;; $ canon check main.canon --verdict
 ;; expect: (proven f-max2)
-;; expect: (stuck f-max2-again ...)
+;; expect: (checkpoint f-max2-again ...)
 (defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
 (defthm max2-assoc ((a Nat) (b Nat) (c Nat))
   (= (max2 (max2 a b) c) (max2 a (max2 b c))))
@@ -568,6 +568,82 @@
 (defthm app-assoc ((a (List A)) (b (List A)) (c (List A))) (= (app (app a b) c) (app a (app b c))))
 (defthm len-rv ((x (List A))) (= (len (rv x)) (len x)))
 
+;;;; case defthm-checkpoints-as-acl2
+;; feature: checkpoints
+;; A failed defthm reports its key checkpoints (M4.2), as ACL2 8.7 does for
+;; the untyped rv-ln without app-ln: "Key checkpoint at the top level: Goal"
+;; and, under the induction, the step case after simplification, with the
+;; induction hypothesis among the hypotheses (ACL2: Subgoal *1/2'', its
+;; (CONSP X) here the :where pattern). Canon numbers that case *1/1 (M3.2).
+;; $ canon check main.canon
+;; expect: (checkpoint rv-ln :goal-name "Goal" :goal (= (ln (rv xs)) (ln xs)) ...)
+;; expect: (checkpoint rv-ln :goal-name "Subgoal *1/1'" :where ((xs (cons h t)))
+;;   :hyps ((= (ln (rv t)) (ln t))) :goal (= (ln (app (rv t) (cons h nil))) (+ 1 (ln t)))
+;;   :blocked _ :near-misses () :counterexample (none :tested 2000) ...)
+;; expect-not: (stuck rv-ln ...)
+;; expect: (open rv-ln :code E021)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun rv ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rv t) (list h)))))
+(defthm rv-ln ((xs (List A)))
+  (= (ln (rv xs)) (ln xs)))
+
+;;;; case defthm-checkpoint-near-misses-every-rule
+;; feature: checkpoints
+;; Every enabled rule whose condition failed at the checkpoint is a
+;; near-miss (up to 8; a stuck report lists 4).
+;; $ canon check main.canon
+;; expect: (checkpoint f-zero :goal-name "Goal" :goal (= (f n) 0) :blocked ()
+;;   :near-misses ((f-1 (< n 5)) (f-2 (= n 7)) (f-3 (< 9 n)) (f-4 (= n 6)) (f-5 (= n 8))) ...)
+(defun f ((n Nat)) Nat (if (< n 5) 0 (if (= n 7) 0 0)))
+(defthm f-1 ((n Nat)) (implies (< n 5) (= (f n) 0)))
+(defthm f-2 ((n Nat)) (implies (= n 7) (= (f n) 0)))
+(defthm f-3 ((n Nat)) (implies (< 9 n) (= (f n) 0)))
+(defthm f-4 ((n Nat)) (implies (= n 6) (= (f n) 0)))
+(defthm f-5 ((n Nat)) (implies (= n 8) (= (f n) 0)))
+(in-theory (disable f))
+(defthm f-zero ((n Nat)) (= (f n) 0))
+
+;;;; case defthm-checkpoint-names-the-parts-of-a-call
+;; feature: checkpoints
+;; Hypotheses about the parts of a call's value use the names of a pattern
+;; for the call in :where, not accessors (difficulties item 3: the store
+;; trial's (consp (car (cdr (put k v l))))).
+;; $ canon check main.canon
+;; expect: (checkpoint sz-lft-ins :goal-name "Goal'" :where (((ins x t) (node l v r)))
+;;   :hyps (... (not (= l tip))) :goal (not (< (sz t) (sz l))) ...)
+;; expect-not: (car _)
+;; expect-not: (cdr _)
+;; expect-not: (consp _)
+(deftype Tree (tip) (node (l Tree) (v Nat) (r Tree)))
+(defun ins ((x Nat) (t Tree)) Tree
+  (match t
+    (tip (node tip x tip))
+    ((node l v r) (if (< x v) (node (ins x l) v r) (node l v (ins x r))))))
+(defun sz ((t Tree)) Nat (match t (tip 0) ((node l _ r) (+ 1 (+ (sz l) (sz r))))))
+(defun lft ((t Tree)) Tree (match t (tip tip) ((node l _ _) l)))
+(defun leaf ((t Tree)) Bool (match t (tip true) ((node _ _ _) false)))
+(defthm sz-lft-ins ((x Nat) (t Tree))
+  (implies (not (leaf (lft (ins x t))))
+           (<= (sz (lft (ins x t))) (sz t))))
+
+;;;; case defthm-looped-rewrites-name-fields
+;; feature: checkpoints
+;; A rule pair that loops: :rewrites shows the terms in the names of the
+;; value taken apart, with its :where (difficulties item 3), not (cdr xs).
+;; $ canon check main.canon
+;; expect: (stuck p :code E021 :where ((xs (cons head tail))) :looped (f-g g-f)
+;;   :rewrites ((f-g (f (tl tail)) :to (g (tl tail))) (g-f (g (tl tail)) :to (f (tl tail)))))
+(defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (f t)))))
+(defun g ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (g t)))))
+(defthm f-g ((xs (List Nat))) (= (f xs) (g xs)))
+(defthm g-f ((xs (List Nat))) (= (g xs) (f xs)))
+(defun tl ((xs (List Nat))) (List Nat) (match xs (nil nil) ((cons _ t) t)))
+(defthm p ((xs (List Nat))) (>= (f (tl xs)) 0))
+
 ;;;; case defthm-otf-flg-pushes-the-split-goal
 ;; feature: hints
 ;; Simplification splits the goal on (null ys); with :otf-flg t each case is
@@ -610,7 +686,7 @@
 ;; feature: hints
 ;; :do-not-induct t: simplification is stuck and no induction is tried.
 ;; $ canon check main.canon --verdict
-;; expect: (stuck bl-concat ...)
+;; expect: (checkpoint bl-concat :goal-name "Goal'" ...)
 ;; expect: (open bl-concat :code E021)
 (defun null ((xs (List A))) Bool
   (match xs (nil true) (_ false)))

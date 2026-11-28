@@ -639,6 +639,9 @@ pub struct Shapes {
   pub nats: HashSet<Sym>,
   /// The types of the fields named (by the text of their logic terms).
   pub types: HashMap<String, Ty>,
+  /// Calls whose values the terms take apart, as the variables of `where_`:
+  /// the call (a logic term) and its pattern.
+  pub calls: Vec<(Sexp, Sexp)>,
 }
 
 /// For each variable of a datatype whose fields the terms take apart with
@@ -673,7 +676,7 @@ pub fn shape_names(names: &Names<'_>, terms: &[Sexp], fields: &mut HashMap<Strin
       used.insert(s.into());
     }
   }
-  let mut sh = Shapes { where_: vec![], implied: HashSet::new(), nats: HashSet::new(), types: HashMap::new() };
+  let mut sh = Shapes { where_: vec![], implied: HashSet::new(), nats: HashSet::new(), types: HashMap::new(), calls: vec![] };
   // the variables of the property
   let mut roots: Vec<String> = vec![];
   for t in terms {
@@ -699,8 +702,60 @@ pub fn shape_names(names: &Names<'_>, terms: &[Sexp], fields: &mut HashMap<Strin
       sh.where_.push((n, p));
     }
   }
+  // calls of defs whose parts are taken apart, as `(CAR (CDR (put k v l)))`
+  // (difficulties item 3): outermost first, each once
+  let mut calls: Vec<Sexp> = vec![];
+  for t in terms {
+    walk_sexp(t, &mut |x| {
+      let call = x.head().is_some_and(|h| names.defs.contains_key(h));
+      if call && !calls.contains(x) && (keys.contains(&format!("(CAR {})", key(x))) || keys.contains(&format!("(CDR {})", key(x)))) {
+        calls.push(x.clone());
+      }
+    });
+  }
+  for c in calls {
+    // (inside a part already named, as a call in a field of another)
+    if fields.contains_key(&key(&c)) {
+      continue;
+    }
+    let Some(t) = names.var_ty(&c).cloned() else { continue };
+    if let Some(p) = expand(names, &c, &t, 0, &keys, &eqs, fields, &mut used, &mut sh) {
+      sh.calls.push((c, p));
+    }
+  }
   let _ = prog;
   sh
+}
+
+/// The names a pattern binds.
+pub fn pattern_names(p: &Sexp) -> Vec<Sym> {
+  let mut out = vec![];
+  fn go(p: &Sexp, out: &mut Vec<Sym>) {
+    match p {
+      Sexp::Sym(s) if &**s != "_" => out.push(s.clone()),
+      Sexp::List(l) => l.iter().skip(1).for_each(|q| go(q, out)),
+      _ => {}
+    }
+  }
+  go(p, &mut out);
+  out
+}
+
+/// Whether `x` mentions one of the names.
+pub fn mentions_any(x: &Sexp, names: &[Sym]) -> bool {
+  let mut hit = false;
+  walk_sexp(x, &mut |y| {
+    if y.as_sym().is_some_and(|s| names.iter().any(|n| &**n == s)) {
+      hit = true;
+    }
+  });
+  hit
+}
+
+/// `t` with the names of `pattern` bound by matching `call`: `(match call
+/// (pattern t) (_ true))`.
+pub fn match_call(call: &Sexp, pattern: &Sexp, t: Sexp) -> Sexp {
+  app("match", vec![call.clone(), list(vec![pattern.clone(), t]), list(vec![sym("_"), sym("true")])])
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -789,6 +844,8 @@ pub fn tidy(x: &Sexp, nats: &HashSet<Sym>) -> Sexp {
   match head {
     // (if a false true) is (not a)
     "if" if y.len() == 4 && y[2].is_sym("false") && y[3].is_sym("true") => tidy(&app("not", vec![y[1].clone()]), nats),
+    // (a type test, decoded as true: (if true a b) is a)
+    "if" if y.len() == 4 && y[1].is_sym("true") => y[2].clone(),
     "and" => {
       let items: Vec<Sexp> = y[1..].iter().flat_map(|a| if a.head() == Some("and") { a.as_list().unwrap()[1..].to_vec() } else { vec![a.clone()] }).filter(|a| !a.is_sym("true")).collect();
       if items.iter().any(|a| a.is_sym("false")) {

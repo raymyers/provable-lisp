@@ -186,7 +186,7 @@ A theorem is stated and proved in one form. It has no proof steps:
 - **The form** is `(defthm name ((param Type) ...) body option ...)`. The parameters and body are a property's, with `implies` for hypotheses, so a theorem is tested before it is proved: a false one is `(false name :counterexample ...)`.
 - **Nothing is cited.** `rev-rev` used `rev-append` as a rule, and `rev-append` used `append-assoc`. Theorems are proved in file order, and each sees the rules of the theorems before it. Move `rev-rev` to the top and it is stuck.
 - **The gate** prints `(proven name)` and the other statuses as for properties. `:uses` lists only the theorems given by a `:use` hint, not the rules the proof used.
-- **A failure** prints one stuck report, as under Feedback, for the first case the waterfall could not close. The item is then `(open name :code E021)`.
+- **A failure** prints the theorem's key checkpoints, as ACL2 does: `(checkpoint name :goal-name "Goal" ...)` for the goal the first simplification left, then one for each clause that failed under the induction (`:goal-name "Subgoal *1/1'"`), with the fields of a stuck report (Feedback): `:where`, `:hyps` (now with the induction hypothesis), `:goal`, `:blocked`, `:near-misses` (every enabled rule whose condition failed there, up to 8), `:counterexample`, `:suggest`. A rewriting loop or running out of steps still prints a stuck report with `:looped`. The item is then `(open name :code E021)`.
 - **`--only` does not yet bring the theorems before an item.** A `defthm` cites nothing, so `--only rev-rev` checks `rev-rev` without the three rules, and it is stuck. Check the whole file.
 - **`canon ask` does not see rules yet.** `(simp term)` uses no theorems, and `(plan name)` shows the induction `(induct)` would choose, which need not be the waterfall's.
 
@@ -308,11 +308,11 @@ A theorem goes through these steps, in order, and nothing outside this list runs
    - The parts `(car x)` and `(cdr x)` of a variable become fresh variables.
    - The clause is then proved on its own, by steps 2 and 3. A pushed clause may push once more, two levels in all. In `(implies (>= n (len xs)) (= (take n xs) xs))`, the case `(= n 0)` is `(= nil xs)` under `(<= (len xs) 0)`, which is pushed and proved by an induction of its own.
    - If a pushed clause is not proved, the theorem fails. No other candidate is tried.
-5. **On failure,** the gate prints the stuck report for the case of step 4 that failed, or for the goal of step 2 if no induction was possible.
+5. **On failure,** the gate prints the key checkpoints: the goal step 2 left, and the cases of step 4 that failed, by their goal names.
 
 A rewriting loop is reported with `:looped`, as under Feedback. `CANON_WF_DEBUG=1` prints on stderr the candidates with their scores, the goal names as ACL2 prints them (`*1 (the initial Goal) is pushed for proof by induction`, `Subgoal *1/2`, `*1.1 (Subgoal *1/1') is pushed for proof by induction`; ACL2 counts simplification steps in primes, `Subgoal *1/1'5'`, where Canon gives the simplified clause one prime), each pushed clause in the kernel's syntax, and which step proved each theorem. Its format is not fixed.
 
-**Not in the waterfall yet** (planned, as in ACL2): destructor elimination, fertilization, generalization and eliminating irrelevant hypotheses; `:expand`, and hints on pushed goals; checkpoint reports in place of the stuck report.
+**Not in the waterfall yet** (planned, as in ACL2): destructor elimination, fertilization, generalization and eliminating irrelevant hypotheses; `:expand`, and hints on pushed goals.
 - Until then, the fresh variables of a push lose their link to the variable they came from. `rev-rev` without `rev-append` pushes a clause about `(car xs)` and `(cdr xs)` that no longer says they make up `xs`. That clause is false, so the push fails.
 - ACL2 proves `(implies (true-listp x) (equal (rev (rev x)) x))` with no lemma. It generalizes `(rev (cdr x))` to a fresh variable and inducts again. Canon needs `rev-append`.
 

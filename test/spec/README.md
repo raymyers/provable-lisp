@@ -69,6 +69,10 @@ differently:
   prints `(plan p (induct call) (case pattern [:ih (...)] :goal g) ...)`,
   and `(rules f)` prints `(rules f (defun f) (defprop name [:simp]) ...)`.
 - A stuck goal inside a proof prints `(goal NAME :hyps (...) :goal g)` for `?`.
+- A failed `defthm` prints its key checkpoints, each as `(checkpoint NAME
+  :goal-name "Subgoal *1/2'" [:where (...)] [:hyps (...)] :goal g :blocked
+  (...) :near-misses (...) :counterexample c :suggest (...))`, where a
+  `defprop`'s proof prints `(stuck NAME :code E021 ...)` with the same fields.
 - `canon audit` prints `(audit FILE ...)`, containing `(survivor ...)`,
   `(vacuous NAME ...)`, `(independent NAME ...)`, `(uncovered NAME ...)` and
   `(unverified-io NAME ...)`. Audit finds the code in the same directory as

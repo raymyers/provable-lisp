@@ -112,6 +112,9 @@ pub(crate) struct Plan {
   pub(crate) used: HashSet<u32>,
 }
 
+/// How many near-misses a checkpoint lists.
+pub(crate) const NEAR_MISSES: usize = 8;
+
 fn err(p: &Prop, code: &'static str, msg: impl Into<String>) -> Fail { Fail::Canon(CanonError::new(&*p.name, code, msg)) }
 
 impl<'a, 'p> Session<'a, 'p> {
@@ -616,8 +619,6 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     }
     names.template_params(&plan.tparams);
-    let none = HashMap::new();
-    let show = |e: E| names.decode(&rp::tree(env, cx, e, &HashMap::new()), &none);
     let mut r = vec![Sexp::sym("stuck"), Sexp::Sym(plan.prop.name.clone()), Sexp::sym(":code"), Sexp::sym("E021")];
     let recent = &self.pr.recent_rules;
     let mut looped: Vec<String> = vec![];
@@ -627,14 +628,28 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     }
     if !looped.is_empty() {
-      r.extend([Sexp::sym(":looped"), Sexp::list(looped.iter().map(|n| Sexp::sym(n)).collect())]);
-      // what each rule of the cycle last rewrote, and to what
-      let mut rw = vec![];
+      // what each rule of the cycle last rewrote, and to what: in the names
+      // of the values they take apart (difficulties item 3)
+      let ren: HashMap<E, E> = self.pr.renames.iter().filter(|(id, _, _)| *id == cx.id).map(|&(_, a, b)| (a, b)).collect();
+      let mut trees = vec![];
       for n in &looped {
         if let Some((_, from, to)) = self.pr.recent_rewrites.iter().rev().find(|(m, _, _)| m == n) {
-          rw.push(Sexp::list(vec![Sexp::sym(n), show(*from), Sexp::sym(":to"), show(*to)]));
+          trees.push((n, rp::tree(env, cx, *from, &ren), rp::tree(env, cx, *to, &ren)));
         }
       }
+      let terms: Vec<Sexp> = trees.iter().flat_map(|(_, a, b)| [a.clone(), b.clone()]).collect();
+      let mut fields = HashMap::new();
+      let taken: HashSet<Sym> = plan.prop.params.iter().map(|q| q.name.clone()).collect();
+      let sh = rp::shape_names(&names, &terms, &mut fields, &taken);
+      names.types.extend(sh.types.clone());
+      let show = |t: &Sexp| rp::at_patterns(&names.decode(t, &fields), &sh.where_);
+      let mut w: Vec<Sexp> = sh.where_.iter().map(|(v, p)| Sexp::list(vec![Sexp::Sym(v.clone()), p.clone()])).collect();
+      w.extend(sh.calls.iter().map(|(c, p)| Sexp::list(vec![show(c), p.clone()])));
+      if !w.is_empty() {
+        r.extend([Sexp::sym(":where"), Sexp::list(w)]);
+      }
+      r.extend([Sexp::sym(":looped"), Sexp::list(looped.iter().map(|n| Sexp::sym(n)).collect())]);
+      let rw: Vec<Sexp> = trees.iter().map(|(n, a, b)| Sexp::list(vec![Sexp::sym(n), show(a), Sexp::sym(":to"), show(b)])).collect();
       if !rw.is_empty() {
         r.extend([Sexp::sym(":rewrites"), Sexp::list(rw)]);
       }
@@ -662,6 +677,46 @@ impl<'a, 'p> Session<'a, 'p> {
   /// hypotheses, the calls that cannot open, a counterexample search and
   /// suggestions (as the JS `stuck` and `report`).
   pub(crate) fn stuck(&mut self, cx: &Ctx, plan: &Plan, goal: E, at: &At, ind: Option<&(u32, Vec<E>)>, inducting: bool) -> Sexp {
+    use crate::report as rp;
+    let env = &self.pr.lg.env;
+    let ren: HashMap<E, E> = self.pr.renames.iter().filter(|(id, _, _)| *id == cx.id).map(|&(_, a, b)| (a, b)).collect();
+    // the hypotheses: what the case assumed (the conjuncts of its context's G)
+    let mut htrees = vec![];
+    if let Some((_, _, c)) = self.pr.stuck_at.as_ref().filter(|(id, g, _)| *id == cx.id && *g == goal) {
+      let mut hs = vec![];
+      rp::conjuncts(env, cx, c.g, &mut hs);
+      for h in hs {
+        if let Some(t) = rp::hyp_tree(env, cx, h, &ren) {
+          if !htrees.contains(&t) {
+            htrees.push(t);
+          }
+        }
+      }
+    }
+    let gtree = rp::tree(env, cx, goal, &ren);
+    let near: Vec<(String, Sexp, Sexp)> = self.pr.near.iter().filter(|(id, ..)| *id == cx.id).map(|(_, r, at_t, needs, _)| (r.clone(), rp::tree(env, cx, *at_t, &ren), rp::tree(env, cx, *needs, &ren))).collect();
+    let head = vec![Sexp::sym("stuck"), Sexp::Sym(plan.prop.name.clone()), Sexp::sym(":code"), Sexp::sym("E021")];
+    self.case_report(head, cx, plan, (&htrees, &gtree, &near), 4, at, ind, inducting)
+  }
+
+  /// A failed `defthm`'s key checkpoints (ADR 0003 decision 7, plan M4.2), as
+  /// ACL2 prints them: the one at the top level (the clause simplification
+  /// left before induction) and those under the theorem's own induction.
+  pub(crate) fn checkpoints(&mut self, cx: &Ctx, plan: &Plan, ind: Option<&(u32, Vec<E>)>) -> Vec<Sexp> {
+    let mut cps: Vec<(crate::waterfall::Checkpoint, bool)> = self.pr.wf.top.iter().map(|c| (c.clone(), false)).collect();
+    cps.extend(self.pr.wf.failed.iter().filter(|c| c.depth == 0).map(|c| (c.clone(), true)));
+    let mut out = vec![];
+    for (cp, under) in cps {
+      let head = vec![Sexp::sym("checkpoint"), Sexp::Sym(plan.prop.name.clone()), Sexp::sym(":goal-name"), Sexp::str(&cp.name)];
+      out.push(self.case_report(head, cx, plan, (&cp.hyps, &cp.goal, &cp.near), NEAR_MISSES, &At::default(), if under { ind } else { None }, under));
+    }
+    out
+  }
+
+  /// The body of a stuck report or a checkpoint, after `head`: a case given
+  /// by its hypotheses, goal and near-misses as logic trees, in Canon syntax.
+  #[allow(clippy::too_many_arguments)]
+  fn case_report(&mut self, head: Vec<Sexp>, cx: &Ctx, plan: &Plan, (htrees, gtree, near_trees): (&[Sexp], &Sexp, &[(String, Sexp, Sexp)]), cap: usize, at: &At, ind: Option<&(u32, Vec<E>)>, inducting: bool) -> Sexp {
     use crate::report::{self as rp, Names};
     let prog0: &Program = self.pr.lg.prog;
     let env = &self.pr.lg.env;
@@ -714,21 +769,7 @@ impl<'a, 'p> Session<'a, 'p> {
         }
       }
     }
-    // the hypotheses: what the case assumed (the conjuncts of its context's G)
-    let mut htrees = vec![];
-    if let Some((_, _, c)) = self.pr.stuck_at.as_ref().filter(|(id, g, _)| *id == cx.id && *g == goal) {
-      let mut hs = vec![];
-      rp::conjuncts(env, cx, c.g, &mut hs);
-      for h in hs {
-        if let Some(t) = rp::hyp_tree(env, cx, h, &ren) {
-          if !htrees.contains(&t) {
-            htrees.push(t);
-          }
-        }
-      }
-    }
-    let gtree = rp::tree(env, cx, goal, &ren);
-    let mut terms = htrees.clone();
+    let mut terms = htrees.to_vec();
     terms.push(gtree.clone());
     let taken: HashSet<Sym> = plan.prop.params.iter().map(|q| q.name.clone()).chain(at.binds.iter().map(|(n, _, _)| n.clone())).collect();
     let sh = rp::shape_names(&names, &terms, &mut fields, &taken);
@@ -737,7 +778,7 @@ impl<'a, 'p> Session<'a, 'p> {
     nats.extend(plan.vars.iter().filter(|(_, _, t)| t.is_con("Nat")).map(|(n, _, _)| n.clone()));
     nats.extend(at.binds.iter().filter(|(_, _, t)| t.is_con("Nat")).map(|(n, _, _)| n.clone()));
     let mut hyps: Vec<Sexp> = vec![];
-    for t in &htrees {
+    for t in htrees {
       if sh.implied.contains(&t.to_string()) {
         continue;
       }
@@ -747,11 +788,15 @@ impl<'a, 'p> Session<'a, 'p> {
         hyps.push(d);
       }
     }
-    let goal_c = rp::tidy(&rp::at_patterns(&names.decode(&gtree, &fields), &sh.where_), &nats);
+    let goal_c = rp::tidy(&rp::at_patterns(&names.decode(gtree, &fields), &sh.where_), &nats);
     let where_ = sh.where_.clone();
-    let mut r = vec![Sexp::sym("stuck"), Sexp::Sym(plan.prop.name.clone()), Sexp::sym(":code"), Sexp::sym("E021")];
-    if !where_.is_empty() {
-      r.extend([Sexp::sym(":where"), Sexp::list(where_.iter().map(|(v, p)| Sexp::list(vec![Sexp::Sym(v.clone()), p.clone()])).collect())]);
+    // (the parts of calls taken apart: the call, its pattern)
+    let calls: Vec<(Sexp, Sexp)> = sh.calls.iter().map(|(c, p)| (rp::at_patterns(&names.decode(c, &fields), &where_), p.clone())).collect();
+    let mut r = head;
+    if !where_.is_empty() || !calls.is_empty() {
+      let mut w: Vec<Sexp> = where_.iter().map(|(v, p)| Sexp::list(vec![Sexp::Sym(v.clone()), p.clone()])).collect();
+      w.extend(calls.iter().map(|(c, p)| Sexp::list(vec![c.clone(), p.clone()])));
+      r.extend([Sexp::sym(":where"), Sexp::list(w)]);
     }
     if !hyps.is_empty() {
       r.extend([Sexp::sym(":hyps"), Sexp::list(hyps.clone())]);
@@ -763,17 +808,17 @@ impl<'a, 'p> Session<'a, 'p> {
     r.extend([Sexp::sym(":blocked"), Sexp::list(blocked.iter().map(|b| Sexp::list(vec![b.term.clone(), Sexp::sym(":waits-on"), b.waits_on.clone(), Sexp::sym(":because"), b.because.clone()])).collect())]);
     // the cited rules that matched a term still in the case and whose
     // condition did not close: the rule and that condition (at most 4)
-    let left: String = std::iter::once(&gtree).chain(htrees.iter()).map(|t| t.to_string()).collect::<Vec<_>>().join(" ");
+    let left: String = std::iter::once(gtree).chain(htrees.iter()).map(|t| t.to_string()).collect::<Vec<_>>().join(" ");
     let mut near: Vec<Sexp> = vec![];
     let mut conds: Vec<Sexp> = vec![];
     // (when none of the terms is left, as when the def in a rule's left side
     // opened after the rule failed, the proof's near-misses all count)
-    let any_left = self.pr.near.iter().any(|(id, _, at_t, _, _)| *id == cx.id && left.contains(&rp::tree(env, cx, *at_t, &ren).to_string()));
-    for (id, rule, at_t, needs, _) in &self.pr.near {
-      if *id != cx.id || near.len() >= 4 || (any_left && !left.contains(&rp::tree(env, cx, *at_t, &ren).to_string())) {
+    let any_left = near_trees.iter().any(|(_, at_t, _)| left.contains(&at_t.to_string()));
+    for (rule, at_t, needs) in near_trees {
+      if near.len() >= cap || (any_left && !left.contains(&at_t.to_string())) {
         continue;
       }
-      let cond = rp::tidy(&rp::at_patterns(&names.decode(&rp::tree(env, cx, *needs, &ren), &fields), &sh.where_), &nats);
+      let cond = rp::tidy(&rp::at_patterns(&names.decode(needs, &fields), &sh.where_), &nats);
       let item = Sexp::list(vec![Sexp::sym(rule), cond.clone()]);
       if !near.contains(&item) {
         near.push(item);
@@ -784,9 +829,21 @@ impl<'a, 'p> Session<'a, 'p> {
     let subj = rp::Subject { name: plan.prop.name.clone(), params: &plan.prop.params, body: plan.prop.src.as_list().and_then(|l| l.get(3)).cloned() };
     let hp: Vec<Sexp> = hyps.iter().map(|h| rp::at_patterns(h, &where_)).collect();
     let gp = rp::at_patterns(&goal_c, &where_);
-    r.extend([Sexp::sym(":counterexample"), rp::counterexample(&mut self.prog, &subj, &gp, &hp)]);
+    if calls.is_empty() {
+      r.extend([Sexp::sym(":counterexample"), rp::counterexample(&mut self.prog, &subj, &gp, &hp)]);
+    } else {
+      // (the names of a call's parts are bound by matching the call)
+      let term = if hp.is_empty() { gp.clone() } else { Sexp::list(vec![Sexp::sym("implies"), Sexp::list(std::iter::once(Sexp::sym("and")).chain(hp.iter().cloned()).collect()), gp.clone()]) };
+      let wrapped = calls.iter().rev().fold(term, |t, (c, p)| rp::match_call(c, p, t));
+      r.extend([Sexp::sym(":counterexample"), rp::counterexample(&mut self.prog, &subj, &wrapped, &[])]);
+    }
     let np: Vec<Sexp> = conds.iter().map(|c| rp::at_patterns(c, &where_)).collect();
-    let sug = rp::suggest(&mut self.prog, &subj, Some(&gp), &hp, &blocked, &np, &where_, inducting);
+    // (suggestions are terms in the property's variables: none that name a call's parts)
+    let bound: Vec<Sym> = calls.iter().flat_map(|(_, p)| rp::pattern_names(p)).collect();
+    let free = |x: &Sexp| !rp::mentions_any(x, &bound);
+    let hp: Vec<Sexp> = hp.into_iter().filter(|h| free(h)).collect();
+    let np: Vec<Sexp> = np.into_iter().filter(|h| free(h)).collect();
+    let sug = rp::suggest(&mut self.prog, &subj, if free(&gp) { Some(&gp) } else { None }, &hp, &blocked, &np, &where_, inducting);
     r.extend([Sexp::sym(":suggest"), Sexp::list(sug)]);
     Sexp::list(r)
   }

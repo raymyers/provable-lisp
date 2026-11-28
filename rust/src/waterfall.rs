@@ -366,8 +366,7 @@ impl<'a, 'p> Session<'a, 'p> {
         }
         Ok(Err(stuck)) => {
           self.wf_record_stuck(cx, stuck)?;
-          let r = self.stuck(cx, plan, stuck, &At::default(), ind.as_ref(), true);
-          self.reports.push(r);
+          self.report_checkpoints(cx, plan, stuck, ind.as_ref());
           Err(Fail::Open("E021"))
         }
         Err(Fail::Kernel(e)) => {
@@ -425,10 +424,7 @@ impl<'a, 'p> Session<'a, 'p> {
         eprintln!("[wf] {name} FAILED: {}", if otf { "a pushed clause was not proved (:otf-flg t)" } else { "simplification is stuck, and induction is forbidden (:do-not-induct t)" });
       }
       match last {
-        Some(stuck) => {
-          let r = self.stuck(cx, plan, stuck, &At::default(), None, false);
-          self.reports.push(r);
-        }
+        Some(stuck) => self.report_checkpoints(cx, plan, stuck, None),
         None => {
           let rep = self.steps_report(cx, plan, "too many steps");
           self.reports.push(rep);
@@ -483,16 +479,24 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     }
     match last {
-      Some(stuck) => {
-        let r = self.stuck(cx, plan, stuck, &At::default(), ind.as_ref(), ind.is_some());
-        self.reports.push(r);
-      }
+      Some(stuck) => self.report_checkpoints(cx, plan, stuck, ind.as_ref()),
       None => {
         let rep = self.steps_report(cx, plan, "too many steps");
         self.reports.push(rep);
       }
     }
     Err(Fail::Open("E021"))
+  }
+
+  /// The report of a failed theorem: its key checkpoints (M4.2); the stuck
+  /// goal `s` when none was recorded.
+  fn report_checkpoints(&mut self, cx: &Ctx, plan: &Plan, s: E, ind: Option<&(u32, Vec<E>)>) {
+    let cps = self.checkpoints(cx, plan, ind);
+    if cps.is_empty() {
+      let r = self.stuck(cx, plan, s, &At::default(), ind, ind.is_some());
+      self.reports.push(r);
+    }
+    self.reports.extend(cps);
   }
 
   /// The context the simplifier was stuck in at `s` (its `G` holds the
@@ -705,12 +709,15 @@ impl<'a, 'p> Prover<'a, 'p> {
     let mut hyps = vec![];
     for (a, neg, _) in self.literals(cx, c, g) {
       let t = rp::tree(env, cx, a, &ren);
-      // ((IF a T NIL) is a)
-      let t = match t.as_list() {
-        Some([h, a, x, y]) if h.is_sym("IF") && x.is_sym("T") && y.is_sym("NIL") => a.clone(),
-        _ => t,
-      };
-      let t = if neg { Sexp::list(vec![Sexp::sym("NOT"), t]) } else { t };
+      // ((IF a T NIL) and (NOT (NOT a)) are a)
+      let mut t = if neg { Sexp::list(vec![Sexp::sym("NOT"), t]) } else { t };
+      loop {
+        t = match t.as_list() {
+          Some([h, a, x, y]) if h.is_sym("IF") && x.is_sym("T") && y.is_sym("NIL") => a.clone(),
+          Some([n, a]) if n.is_sym("NOT") && a.as_list().is_some_and(|l| l.len() == 2 && l[0].is_sym("NOT")) => a.as_list().unwrap()[1].clone(),
+          _ => break,
+        };
+      }
       if !hyps.contains(&t) {
         hyps.push(t);
       }

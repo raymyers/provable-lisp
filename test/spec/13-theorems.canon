@@ -26,7 +26,7 @@
 ;; feature: guide-theorems
 ;; rev-rev moved before rev-append: it does not see that rule, and is stuck.
 ;; $ canon check main.canon
-;; expect: (stuck rev-rev :code E021 :where ((xs (cons h t))) :goal (= (rev (append (rev t) (cons h nil))) (cons h t)) ...)
+;; expect: (checkpoint rev-rev :goal-name "Subgoal *1/1'" :where ((xs (cons h t))) :hyps _ :goal (= (rev (append (rev t) (cons h nil))) (cons h t)) ...)
 ;; expect: (open rev-rev :code E021)
 ;; expect: (proven rev-append)
 (defun rev ((xs (List A))) (List A)
@@ -74,7 +74,7 @@
 ;; (ACL2's does), so with mem disabled mem-nil does not even prove its own
 ;; statement again; written (= P false) it does.
 ;; $ canon check main.canon
-;; expect: (stuck again :code E021 :goal (not (mem x nil)) ...)
+;; expect: (checkpoint again ... :goal (not (mem x nil)) ...)
 ;; expect: (proven again-2)
 (defun mem ((x Nat) (xs (List Nat))) Bool
   (match xs (nil false) ((cons h t) (or (= x h) (mem x t)))))
@@ -91,7 +91,7 @@
 ;; nothing says so): below-5 is stuck, and proves with the instance.
 ;; $ canon check main.canon
 ;; expect: (proven all-lt-not-mem)
-;; expect: (stuck below-5 ...)
+;; expect: (checkpoint below-5 ...)
 ;; expect: (proven below-5-2 :uses (all-lt-not-mem))
 (defun mem ((x Nat) (xs (List Nat))) Bool
   (match xs (nil false) ((cons h t) (or (= x h) (mem x t)))))
@@ -110,7 +110,7 @@
 ;; feature: guide-rules
 ;; A rule's condition is not relieved by another rule (ACL2 backchains).
 ;; $ canon check main.canon
-;; expect: (stuck big-pos :code E021 :hyps ((big n)) :goal (pos n) :blocked () :near-misses ((ok-pos (ok n))) ...)
+;; expect: (checkpoint big-pos ... :hyps ((big n)) :goal (pos n) :blocked () :near-misses ((ok-pos (ok n))) ...)
 (defun big ((n Nat)) Bool (> n 10))
 (defun ok ((n Nat)) Bool (> n 1))
 (defun pos ((n Nat)) Bool (> n 0))
@@ -184,7 +184,7 @@
 ;; enabled by a hint (max2-ge-2), is still evaluated on constants (max2-3),
 ;; and f-max2 is proved by max2-assoc and max2-comm as rules.
 ;; $ canon check main.canon --verdict
-;; expect: (stuck max2-ge :code E021 :goal (not (< (max2 a b) a)) ...)
+;; expect: (checkpoint max2-ge ... :goal (not (< (max2 a b) a)) ...)
 ;; expect: (proven max2-ge-2)
 ;; expect: (proven max2-3)
 ;; expect: (proven f-max2)
@@ -205,7 +205,7 @@
 ;; Rules are tried in the order they were proved: with max2-comm first,
 ;; f-max2 is stuck (ACL2, newest first, proves it in this order).
 ;; $ canon check main.canon
-;; expect: (stuck f-max2 :code E021 :goal (= (f (max2 a (max2 b c))) (f (max2 c (max2 a b)))) ...)
+;; expect: (checkpoint f-max2 ... :goal (= (f (max2 a (max2 b c))) (f (max2 c (max2 a b)))) ...)
 (defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
 (defthm max2-comm ((a Nat) (b Nat)) (= (max2 a b) (max2 b a)))
 (defthm max2-assoc ((a Nat) (b Nat) (c Nat))
@@ -221,7 +221,7 @@
 ;; len-dbl proves with dbl disabled, by opening it and len-app.
 ;; $ canon check main.canon
 ;; expect: (proven len-dbl)
-;; expect: (stuck dbl-app ...)
+;; expect: (checkpoint dbl-app ...)
 (defun app ((xs (List Nat)) (ys (List Nat))) (List Nat)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun dbl ((xs (List Nat))) (List Nat) (app xs xs))
@@ -239,7 +239,7 @@
 ;; disabled; the near-miss shows the condition as true.
 ;; $ canon check main.canon
 ;; expect: (proven len-dbl)
-;; expect: (stuck len-dbl-dbl :code E021 ... :near-misses ((len-dbl true)) ...)
+;; expect: (checkpoint len-dbl-dbl ... ... :near-misses ((len-dbl true)) ...)
 (defun dbl ((xs (List Nat))) (List Nat) (append xs xs))
 (defthm len-append ((xs (List A)) (ys (List A)))
   (= (len (append xs ys)) (+ (len xs) (len ys))))

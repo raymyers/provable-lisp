@@ -18,8 +18,8 @@ Where the Rust prover stands after the program-sized trial (`docs/trials/2026-11
 
 ## 3. Reports still show the encoding in places
 
-- `:rewrites` of a `:looped` report decodes terms without the case's field names: `(car (cdr (cdr (cdr (cdr (cdr l))))))` (check 53).
-- Hypotheses about a call's parts print as accessors: `(consp (car (cdr (put k v l))))` (check 15).
+- ~~`:rewrites` of a `:looped` report decodes terms without the case's field names: `(car (cdr (cdr (cdr (cdr (cdr l))))))` (check 53).~~ Fixed (plan M4.2): named by `shape_names`, with a `:where`.
+- ~~Hypotheses about a call's parts print as accessors: `(consp (car (cdr (put k v l))))` (check 15).~~ Fixed (plan M4.2): the call gets a pattern in `:where`, `((put k v l) (node l2 k2 v2 r2))`.
 - `?` printed `:where ((m (cons (entry k v) rest))) :goal (= (to-list (from-list m)) m)`, `m` not substituted (check 56).
 
 ## 4. Smaller gaps
