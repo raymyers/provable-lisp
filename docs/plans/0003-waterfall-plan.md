@@ -6,6 +6,41 @@
 
 Tick a box in the same commit that makes its "done when" true. If a task turns out wrong or unnecessary, strike it through and say why in one line; do not delete it.
 
+## 0. Start here: the order of work
+
+A session picking this up needs only this file, the ADR and the repository. Read sections 1 to 3 once, then take a task as follows.
+
+**Before any task:** section 2.3 lists three amendments to the ADR that this plan assumes. Until the ADR's author has accepted or rejected them (recorded in the box below), work may proceed on M1.1, M2.1, P1 and H1, which do not depend on the answer. M1 is not ticked as done until the box is.
+
+- [ ] Amendments of 2.3 decided (write the decision next to each one there).
+
+**The order:**
+
+| Step | Tasks | How |
+| --- | --- | --- |
+| 1 | M1.1; alongside it M2.1, P1, H1 | M1.1 is one agent, and nothing else touches `proof.rs`, `prover.rs` or `elab.rs` until it is merged: it moves the spike out and fixes the clause and process types the other tracks use. Reviewed before step 2 starts. M2.1, P1 and H1 work in other files and can run at the same time. |
+| 2 | M1.2, M1.3, M1.4 | In parallel, one agent and one worktree each. M2.1 is reviewed before M2.2 starts. |
+| 3 | M1.5, M1.6, then M1.7; M2.2 to M2.4 alongside | M1.5 needs M1.2 and M1.4; M1.6 needs M1.2 and M1.3. M1.7 closes M1. |
+| 4 | M3.1, reviewed; then M3.2 to M3.6 | M3.5 in parallel with M3.2 to M3.4. M3.3 waits for M2.4 if M2 is still open (it removes the second lazy pass). |
+| 5 | M4.1 to M4.3, and L0, reviewed | M4 and L0 in parallel. |
+| 6 | M5.1 to M5.4 in parallel; M6.1 to M6.4 in order | M5 needs L0; M6 needs M4. |
+| 7 | M7.1 to M7.3 | After everything else. P2 (the guide) is written along the way, a section with each milestone. |
+
+**Picking a task:** take the first unticked task of the earliest step whose prerequisites are ticked and that nobody has claimed. Claim it by adding `(in progress, branch NAME)` after its title in a commit of its own on `waterfall`, so parallel sessions see it.
+
+**Doing a task:**
+
+1. Branch off `waterfall` in a worktree of your own.
+2. Write the task's test first, as a `;; todo` spec case or a failing `cargo test`.
+3. Implement, running `test/waterfall-gate.sh --quick` as you go.
+4. Check that the test discriminates (rule 4), then run the full gate; `--bless` if more proves.
+5. One commit: the change, its test, the new baselines, the box ticked, and any number the task asks to be recorded here.
+6. Rebase onto `waterfall`, run the full gate again if anything under `rust/src` moved, and merge.
+
+**Review:** a task marked [design] stops after step 5, on its branch. The reviewer (the session coordinating the work, or the ADR's author) reads the interface it fixes against section 3 and merges it or sends it back. Nothing builds on a [design] task before it is merged.
+
+**When a task does not go as written:** a test that cannot be made to pass, a baseline theorem that has to be lost, a "done when" that turns out wrong. Stop, do not bless, and write what was found under the task (two or three lines, with the evidence). Then either split off the part that works as its own commit, or leave the box unticked and take another task. Changing a milestone's "done when" is the ADR author's decision.
+
 ## 1. Rules for every increment
 
 1. **One task, one commit, on a branch off `waterfall`.** Parallel agents each work in their own git worktree and rebase onto `waterfall` before merging.
@@ -161,7 +196,8 @@ M0 done
  └─ P  port and docs ── P1 ─ P2 (continuous) ──────────────────────────────────────────────────────┘
 ```
 
-- **Start together, now:** M1.1 (W), M1.2 (F), M1.3 (R), M1.4 (I), M2.1 (T), P1 (P), H1. They touch different files once M1.1 has moved the spike out of `proof.rs`; M1.1 should land first or the others rebase over it.
+- Section 0 gives the order to take tasks in; this is the dependency picture behind it.
+- **M1.1 lands first.** M1.2, M1.3 and M1.4 touch different files once it has moved the spike out of `proof.rs`. M2.1, P1 and H1 do not depend on it.
 - **M3 needs M1.1.** **M4 needs M3.1 and M3.2.** **M5 needs M3.1 and L0**; its four processes are then independent. **M6 needs M4.** **M7 needs everything.**
 - T (M2) is independent of all the others until M2.4 deletes the search in `prover.rs`.
 
