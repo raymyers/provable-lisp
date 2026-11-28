@@ -22,8 +22,9 @@ use crate::induct::Cand;
 use crate::kernel::{Ctx, Env, KResult, Node, VarInfo, E, P};
 use crate::proof::{used_thms, At, Fail, Plan, Session, R};
 use crate::proofs::{self as pf, Context};
+use crate::logic::mangle;
 use crate::prover::{rule_of, Prover};
-use crate::syntax::CanonError;
+use crate::syntax::{CanonError, Sexp, Sym};
 use std::collections::HashMap;
 
 fn kerr<T>(msg: impl Into<String>) -> KResult<T> { Err(crate::kernel::KernelError(msg.into())) }
@@ -73,35 +74,31 @@ pub struct Pool {
 fn debug() -> bool { std::env::var("CANON_WF_DEBUG").is_ok() }
 
 impl<'a, 'p> Session<'a, 'p> {
-  /// A proven theorem as a global rule. A permutative rule (commutativity) is
-  /// left out until there is a loop-stopper (M1.3).
+  /// A proven theorem as a global rule (`rules.rs`). A permutative rule
+  /// (commutativity) applies only where it makes the term smaller. A rule
+  /// whose left side calls an enabled non-recursive def below its head gets
+  /// ACL2's warning (W002): the def opens first, so the rule may never fire.
   pub(crate) fn add_rule(&mut self, id: u32, name: &str) {
     let Some(r) = rule_of(&self.pr.lg.env, id, name) else { return };
-    let perm = r.eq.as_ref().is_some_and(|(l, rr)| {
-      fn sig(t: &crate::kernel::Tmpl, heads: &mut Vec<u32>, vars: &mut Vec<u32>) {
-        match t {
-          crate::kernel::Tmpl::Var(v) => vars.push(*v),
-          crate::kernel::Tmpl::App(h, xs) => {
-            heads.push(*h);
-            xs.iter().for_each(|x| sig(x, heads, vars));
-          }
-          _ => {}
-        }
-      }
-      let (mut h1, mut v1, mut h2, mut v2) = (vec![], vec![], vec![], vec![]);
-      sig(l, &mut h1, &mut v1);
-      sig(rr, &mut h2, &mut v2);
-      h1.sort();
-      h2.sort();
-      v1.sort();
-      v2.sort();
-      h1 == h2 && v1 == v2
-    });
-    if !perm || std::env::var("CANON_WF_PERM").is_ok() {
-      self.global_rules.push(r);
-    } else if debug() {
-      eprintln!("[wf] {name}: permutative, not a rule");
+    let env = &self.pr.lg.env;
+    let defs = self.pr.lg.prog.defs.keys();
+    let mut defs: Vec<&Sym> = defs.collect();
+    defs.sort();
+    let rec = |h: u32| env.has_thm(&format!("{}_def", env.terms[h as usize].name));
+    let names: Vec<String> = crate::rules::nonrec_defs_in_lhs(env, &r, rec)
+      .into_iter()
+      .filter_map(|h| defs.iter().find(|k| format!("c_{}", mangle(k)) == env.terms[h as usize].name).map(|k| k.to_string()))
+      .filter(|n| self.global_rules.enabled(n))
+      .collect();
+    if !names.is_empty() {
+      let msg = format!("the rule's left side calls the non-recursive {} {}, which opens before the rule can match there", if names.len() == 1 { "def" } else { "defs" }, names.join(", "));
+      let w = vec![Sexp::sym("warning"), Sexp::sym(name), Sexp::sym(":code"), Sexp::sym("W002"), Sexp::str(&msg), Sexp::sym(":defs"), Sexp::list(names.iter().map(|d| Sexp::sym(d)).collect())];
+      self.reports.push(Sexp::list(w));
     }
+    if debug() {
+      eprintln!("[wf] {name}: rule{}", if r.perm { ", permutative (loop-stopper)" } else { "" });
+    }
+    self.global_rules.add(r);
   }
 
   /// The driver: simplify with every proven theorem as a rule; failing that,
@@ -110,12 +107,8 @@ impl<'a, 'p> Session<'a, 'p> {
     if let Some(h) = spec.hints.iter().find_map(|g| g.hints.first().map(|h| (h.key(), &g.goal))) {
       return Err(Fail::Canon(CanonError::new(&*plan.prop.name, "E016", format!("defthm {}: the hint {} on \"{}\" is not implemented yet", plan.prop.name, h.0, h.1))));
     }
-    let rules = if std::env::var("CANON_WF_NORULES").is_ok() { vec![] } else { self.global_rules.clone() };
-    self.pr.set_rules(rules);
-    // (as ACL2: an enabled non-recursive def opens before a rule about it can match)
-    if std::env::var("CANON_WF_HOLD").is_err() {
-      self.pr.held.clear();
-    }
+    let rules = if std::env::var("CANON_WF_NORULES").is_ok() { vec![] } else { self.global_rules.enabled_rules() };
+    self.pr.set_global_rules(rules);
     self.pr.insts = vec![];
     self.pr.law_insts = vec![];
     self.pr.law_hyps = plan.law_hyps.clone();

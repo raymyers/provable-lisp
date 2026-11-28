@@ -1,0 +1,238 @@
+//! The rule base (ADR 0003 decision 3, plan section 3.3).
+//!
+//! - A [`Rule`] is made from a proved theorem by [`rule_of`]: an equation
+//!   rewrites its left side to its right side; any other conclusion proves that
+//!   term (`:rewrite` is the only class so far).
+//! - The [`RuleBase`] holds the global rules (every proved `defthm` that is not
+//!   `:rule-classes nil`) and the enabled set: the names of disabled rules and
+//!   defs (empty until `in-theory`, M1.6).
+//! - A [`RuleSet`] is the rules one proof uses, indexed by the head symbol of
+//!   the left side (or of the conclusion, for a rule that is no equation).
+//! - A *permutative* rule (its sides are the same term up to a renaming of the
+//!   variables, as commutativity) would loop; it applies only when it makes the
+//!   term smaller in the fixed total order [`term_lt`] (ACL2's loop-stopper and
+//!   `term-order`).
+//! - [`nonrec_defs_in_lhs`]: the non-recursive defs a rule's left side calls
+//!   below its head. They open before the rule is tried there, so the rule may
+//!   never fire (ACL2's "[Non-rec]" warning, W002); the old proof layer holds
+//!   them closed instead (`Prover::set_rules`).
+
+use crate::kernel::{Ctx, Env, Node, Tmpl, E};
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
+
+/// A theorem `holds (IMPLIES h1 .. (IMPLIES hn c))` as a rule: when `c` is
+/// `(EQUAL l r)`, it rewrites `l` to `r`; otherwise it proves a test `c`.
+#[derive(Clone, Debug)]
+pub struct Rule {
+  pub thm: u32,
+  pub hyps: Vec<Tmpl>,
+  pub concl: Tmpl,
+  /// The rewrite `l = r`, for an equation.
+  pub eq: Option<(Tmpl, Tmpl)>,
+  /// The property it came from (for reports).
+  pub name: String,
+  /// `l` and `r` are variants (the same up to renaming the variables): the
+  /// rewrite applies only when it makes the term smaller ([`term_lt`]).
+  pub perm: bool,
+}
+
+impl Rule {
+  /// The pattern the rule matches: the left side of an equation, else the conclusion.
+  pub fn key(&self) -> &Tmpl { self.eq.as_ref().map_or(&self.concl, |e| &e.0) }
+}
+
+fn tmpl_vars(t: &Tmpl, out: &mut Vec<u32>) {
+  match t {
+    Tmpl::Var(i) => {
+      if !out.contains(i) {
+        out.push(*i)
+      }
+    }
+    Tmpl::Dummy(..) => {}
+    Tmpl::App(_, xs) => xs.iter().for_each(|x| tmpl_vars(x, out)),
+  }
+}
+
+/// The rule of theorem `thm`, or None if it is not of that form or its
+/// pattern does not bind every variable (no free-variable search yet: R3).
+pub fn rule_of(env: &Env, thm: u32, name: &str) -> Option<Rule> {
+  let th = &env.thms[thm as usize];
+  let Tmpl::App(h, xs) = &th.concl else { return None };
+  if *h != env.term_id("holds") {
+    return None;
+  }
+  let imp = env.term_id("IMPLIES");
+  let mut hyps = vec![];
+  let mut c = xs[0].clone();
+  while let Tmpl::App(t, ys) = &c {
+    if *t != imp {
+      break;
+    }
+    hyps.push(ys[0].clone());
+    let next = ys[1].clone();
+    c = next;
+  }
+  let eq = match &c {
+    Tmpl::App(t, ys) if *t == env.term_id("EQUAL") && matches!(ys[0], Tmpl::App(..)) => Some((ys[0].clone(), ys[1].clone())),
+    _ => None,
+  };
+  let key = eq.as_ref().map_or(&c, |e| &e.0);
+  if !matches!(key, Tmpl::App(..)) {
+    return None;
+  }
+  let mut vs = vec![];
+  tmpl_vars(key, &mut vs);
+  // (the bound variables of interface laws, hypotheses of a generic theorem, are bound by matching them)
+  if (0..th.args.len() as u32).any(|i| !vs.contains(&i) && !th.args[i as usize].bound) {
+    return None;
+  }
+  let perm = eq.as_ref().is_some_and(|(l, r)| variant(l, r));
+  Some(Rule { thm, hyps, concl: c, eq, name: name.into(), perm })
+}
+
+/// `a` and `b` are the same template up to a one-to-one renaming of variables.
+pub fn variant(a: &Tmpl, b: &Tmpl) -> bool {
+  fn go(a: &Tmpl, b: &Tmpl, fw: &mut HashMap<u32, u32>, bw: &mut HashMap<u32, u32>) -> bool {
+    match (a, b) {
+      (Tmpl::Var(x), Tmpl::Var(y)) => *fw.entry(*x).or_insert(*y) == *y && *bw.entry(*y).or_insert(*x) == *x,
+      (Tmpl::Dummy(x, s), Tmpl::Dummy(y, t)) => x == y && s == t,
+      (Tmpl::App(f, xs), Tmpl::App(g, ys)) => f == g && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| go(x, y, fw, bw)),
+      _ => false,
+    }
+  }
+  go(a, b, &mut HashMap::new(), &mut HashMap::new())
+}
+
+/// The fixed total order on terms of the loop-stopper (after ACL2's
+/// `term-order`): fewer variable occurrences first, then fewer function
+/// applications, then lexicographically (variables by index before dummies
+/// before applications; applications by head symbol, then arguments left to right).
+pub fn term_cmp(cx: &Ctx, a: E, b: E) -> Ordering {
+  fn counts(cx: &Ctx, e: E, memo: &mut HashMap<E, (u64, u64)>) -> (u64, u64) {
+    if let Some(&c) = memo.get(&e) {
+      return c;
+    }
+    let c = match cx.node(e) {
+      Node::Var(_) => (1, 0),
+      Node::Dummy(..) => (0, 0),
+      Node::App(_, xs) => xs.iter().fold((0u64, 1u64), |(v, f), &x| {
+        let (v2, f2) = counts(cx, x, memo);
+        (v.saturating_add(v2), f.saturating_add(f2))
+      }),
+    };
+    memo.insert(e, c);
+    c
+  }
+  fn lex(cx: &Ctx, a: E, b: E) -> Ordering {
+    if a == b {
+      return Ordering::Equal;
+    }
+    match (cx.node(a), cx.node(b)) {
+      (Node::Var(x), Node::Var(y)) => x.cmp(y),
+      (Node::Var(_), _) => Ordering::Less,
+      (_, Node::Var(_)) => Ordering::Greater,
+      (Node::Dummy(x, s), Node::Dummy(y, t)) => (x, s).cmp(&(y, t)),
+      (Node::Dummy(..), _) => Ordering::Less,
+      (_, Node::Dummy(..)) => Ordering::Greater,
+      (Node::App(f, xs), Node::App(g, ys)) => f.cmp(g).then(xs.len().cmp(&ys.len())).then_with(|| xs.iter().zip(ys.iter()).map(|(&x, &y)| lex(cx, x, y)).find(|o| o.is_ne()).unwrap_or(Ordering::Equal)),
+    }
+  }
+  let mut memo = HashMap::new();
+  counts(cx, a, &mut memo).cmp(&counts(cx, b, &mut memo)).then_with(|| lex(cx, a, b))
+}
+
+/// `a` comes before `b` in the loop-stopper's order.
+pub fn term_lt(cx: &Ctx, a: E, b: E) -> bool { term_cmp(cx, a, b) == Ordering::Less }
+
+/// The non-recursive defs (`c_` terms with a definition, not in `rec`) called
+/// below the head of the rule's left side (for a rule that is no equation,
+/// below the atoms of its conclusion: its connectives are transparent), in
+/// order of first occurrence.
+pub fn nonrec_defs_in_lhs(env: &Env, r: &Rule, rec: impl Fn(u32) -> bool) -> Vec<u32> {
+  fn go(env: &Env, t: &Tmpl, top: bool, rec: &dyn Fn(u32) -> bool, out: &mut Vec<u32>) {
+    if let Tmpl::App(h, xs) = t {
+      let tm = &env.terms[*h as usize];
+      if top && ["OR", "AND", "NOT", "IMPLIES", "IF"].contains(&tm.name.as_str()) {
+        xs.iter().for_each(|x| go(env, x, true, rec, out));
+        return;
+      }
+      if !top && tm.def.is_some() && tm.name.starts_with("c_") && !rec(*h) && !out.contains(h) {
+        out.push(*h);
+      }
+      xs.iter().for_each(|x| go(env, x, false, rec, out));
+    }
+  }
+  let mut out = vec![];
+  go(env, r.key(), true, &rec, &mut out);
+  out
+}
+
+/// The global rules and the enabled set.
+#[derive(Clone, Default)]
+pub struct RuleBase {
+  rules: Vec<Rule>,
+  /// Disabled rule and def names (Canon names). Empty until `in-theory` (M1.6).
+  pub disabled: HashSet<String>,
+}
+
+impl RuleBase {
+  pub fn add(&mut self, r: Rule) { self.rules.push(r); }
+
+  pub fn enabled(&self, name: &str) -> bool { !self.disabled.contains(name) }
+
+  /// The enabled rules, in the order they were added.
+  pub fn enabled_rules(&self) -> Vec<Rule> { self.rules.iter().filter(|r| self.enabled(&r.name)).cloned().collect() }
+}
+
+/// The rules of one proof, indexed by the head symbol of [`Rule::key`].
+#[derive(Clone, Default, Debug)]
+pub struct RuleSet {
+  all: Vec<Rule>,
+  by_head: HashMap<u32, Vec<usize>>,
+}
+
+impl RuleSet {
+  /// The rules whose pattern has head `h`, in order.
+  pub fn with_head(&self, h: u32) -> impl Iterator<Item = &Rule> + '_ { self.by_head.get(&h).into_iter().flatten().map(|&i| &self.all[i]) }
+}
+
+impl From<Vec<Rule>> for RuleSet {
+  fn from(all: Vec<Rule>) -> RuleSet {
+    let mut by_head: HashMap<u32, Vec<usize>> = HashMap::new();
+    for (i, r) in all.iter().enumerate() {
+      if let Tmpl::App(h, _) = r.key() {
+        by_head.entry(*h).or_default().push(i);
+      }
+    }
+    RuleSet { all, by_head }
+  }
+}
+
+impl std::ops::Deref for RuleSet {
+  type Target = [Rule];
+  fn deref(&self) -> &[Rule] { &self.all }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::variant;
+  use crate::kernel::Tmpl;
+
+  fn app(h: u32, xs: Vec<Tmpl>) -> Tmpl { Tmpl::App(h, xs.into()) }
+
+  #[test]
+  fn permutative_sides() {
+    let (f, g, v) = (1, 2, Tmpl::Var);
+    // (f a b) = (f b a): commutativity
+    assert!(variant(&app(f, vec![v(0), v(1)]), &app(f, vec![v(1), v(0)])));
+    // (f a (f b c)) = (f b (f a c)): left commutativity
+    assert!(variant(&app(f, vec![v(0), app(f, vec![v(1), v(2)])]), &app(f, vec![v(1), app(f, vec![v(0), v(2)])])));
+    // (f (f a b) c) = (f a (f b c)): associativity is not
+    assert!(!variant(&app(f, vec![app(f, vec![v(0), v(1)]), v(2)]), &app(f, vec![v(0), app(f, vec![v(1), v(2)])])));
+    // (f (g a)) = (g (f a)): the same symbols, but not a variant (p12, p41)
+    assert!(!variant(&app(f, vec![app(g, vec![v(0)])]), &app(g, vec![app(f, vec![v(0)])])));
+    // (f a a) = (f a b): not one-to-one
+    assert!(!variant(&app(f, vec![v(0), v(0)]), &app(f, vec![v(0), v(1)])));
+  }
+}

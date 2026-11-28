@@ -16,6 +16,7 @@ pub mod logic;
 pub mod proofs;
 pub mod proof;
 pub mod report;
+pub mod rules;
 pub mod prover;
 pub mod syntax;
 pub mod testing;

@@ -55,8 +55,9 @@ pub struct Session<'a, 'p> {
   admitting: Vec<Sym>,
   /// A def's measure: the lemmas its obligations' defproof cites, and those not proven.
   measure_uses: HashMap<Sym, (Vec<Sym>, Vec<Sym>)>,
-  /// Every proven property that can be a rule, in the order proved (ADR 0003: rules are global).
-  pub(crate) global_rules: Vec<crate::prover::Rule>,
+  /// Every proven property that can be a rule, in the order proved, and the
+  /// enabled set (ADR 0003: rules are global).
+  pub(crate) global_rules: crate::rules::RuleBase,
 }
 
 /// What a proof's steps ask for.
@@ -116,7 +117,7 @@ fn err(p: &Prop, code: &'static str, msg: impl Into<String>) -> Fail { Fail::Can
 impl<'a, 'p> Session<'a, 'p> {
   pub fn new(lg: &'a mut Logic<'p>) -> Session<'a, 'p> {
     let prog = lg.prog.clone();
-    Session { pr: Prover::new(lg), prog, results: HashMap::new(), thm_of: HashMap::new(), stack: vec![], reports: vec![], admitting: vec![], measure_uses: HashMap::new(), global_rules: vec![] }
+    Session { pr: Prover::new(lg), prog, results: HashMap::new(), thm_of: HashMap::new(), stack: vec![], reports: vec![], admitting: vec![], measure_uses: HashMap::new(), global_rules: Default::default() }
   }
 
   pub fn take_reports(&mut self) -> Vec<Sexp> { std::mem::take(&mut self.reports) }

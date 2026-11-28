@@ -184,3 +184,62 @@
 (defthm ln-zero ((xs (List A)))
   (= (= (ln xs) 0) (= xs nil))
   :hints ((Goal :induct (ln xs))))
+
+;;;; case defthm-permutative-rules-with-loop-stopper
+;; feature: global-rules
+;; Commutativity and associativity of max2 are both rules. max2-comm is
+;; permutative, so it rewrites (max2 c b) to (max2 b c), whose arguments are
+;; in order, and never back, so (max2 a (max2 b c)) is left alone; then both
+;; sides of f-max2 are the same term. A comm rule applied in both directions
+;; loops.
+;; $ canon check main.canon --verdict
+;; expect: (proven max2-comm)
+;; expect: (proven max2-assoc)
+;; expect: (proven f-max2)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
+(defthm max2-comm ((a Nat) (b Nat)) (= (max2 a b) (max2 b a)))
+(defthm max2-assoc ((a Nat) (b Nat) (c Nat))
+  (= (max2 (max2 a b) c) (max2 a (max2 b c))))
+(defthm f-max2 ((f (-> Nat Nat)) (a Nat) (b Nat) (c Nat))
+  (= (f (max2 a (max2 c b))) (f (max2 (max2 a b) c))))
+
+;;;; case defthm-permutative-rule-is-needed
+;; feature: global-rules
+;; mx is recursive, so it does not open: rp-mx needs mx-comm as a rule, in
+;; the direction that orders the arguments.
+;; $ canon check main.canon --verdict
+;; expect: (proven mx-comm)
+;; expect: (proven rp-mx)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun mx ((a Nat) (b Nat)) Nat
+  :measure a
+  (if (= a 0) b (if (= b 0) a (+ 1 (mx (- a 1) (- b 1))))))
+(defun rp ((n Nat) (xs (List A))) (List A)
+  (if (= n 0) nil (match xs (nil nil) ((cons h t) (cons h (rp (- n 1) t))))))
+(defthm mx-comm ((a Nat) (b Nat)) (= (mx a b) (mx b a)))
+(defthm rp-mx ((a Nat) (b Nat) (xs (List Nat)))
+  (= (rp (mx b a) xs) (rp (mx a b) xs)))
+
+;;;; case defthm-rule-about-nonrec-def-warns
+;; feature: global-rules
+;; ln-dbl's left side (ln (dbl xs)) calls the non-recursive dbl, which opens
+;; to (app xs xs) before the rule is tried at (ln ..): ACL2's [Non-rec]
+;; warning. A def at the head of the left side is no problem (twice-2).
+;; $ canon check main.canon
+;; expect: (warning ln-dbl :code W002 _ :defs (dbl))
+;; expect: (proven ln-dbl)
+;; expect-not: (warning app-ln ...)
+;; expect-not: (warning twice-2 ...)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun dbl ((xs (List A))) (List A) (app xs xs))
+(defun twice ((n Nat)) Nat (+ n n))
+
+(defthm app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+(defthm ln-dbl ((xs (List A)))
+  (= (ln (dbl xs)) (* 2 (ln xs))))
+(defthm twice-2 ((n Nat)) (= (twice n) (* 2 n)))

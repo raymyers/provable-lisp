@@ -20,6 +20,9 @@ use crate::logic::Logic;
 use crate::proofs::{self as pf, Context};
 use std::collections::HashMap;
 
+pub use crate::rules::{rule_of, Rule};
+use crate::rules::RuleSet;
+
 fn kerr<T>(msg: impl Into<String>) -> KResult<T> { Err(KernelError(msg.into())) }
 
 /// The base theory's unconditional rewrite rules `lhs = rhs`.
@@ -121,7 +124,7 @@ const OPENABLE: &[&str] = &["NOT", "AND", "OR", "IMPLIES", "IFF", "BOOLEANP"];
 
 /// The state of a proof in progress, set aside while a lemma is proved on its own.
 pub(crate) struct Isolated {
-  rules: Vec<Rule>,
+  rules: RuleSet,
   insts: Vec<(u32, Vec<E>, Vec<P>, Vec<E>)>,
   splits: Vec<E>,
   subst_var: Vec<(E, E)>,
@@ -177,8 +180,9 @@ pub struct Prover<'a, 'p> {
   /// Type lemmas of generic defs at instances tried (def, predicate): the
   /// theorem, or None when it failed.
   instanced: HashMap<(u32, u32), Option<u32>>,
-  /// The rules cited by the proof (step 2 of the closing step).
-  pub rules: Vec<Rule>,
+  /// The rules cited by the proof (step 2 of the closing step), or the
+  /// enabled global rules of a waterfall proof; indexed by head.
+  pub rules: RuleSet,
   /// Generated type lemmas: always on, also when relieving conditions.
   pub type_rules: Vec<Rule>,
   /// Relieving a rule's condition: cited rules are off.
@@ -248,19 +252,6 @@ pub struct Prover<'a, 'p> {
   simp_gen: u64,
   /// The waterfall driver's state (`waterfall.rs`): pushed clauses.
   pub wf: crate::waterfall::Pool,
-}
-
-/// A theorem `holds (IMPLIES h1 .. (IMPLIES hn c))` as a rule: when `c` is
-/// `(EQUAL l r)`, it rewrites `l` to `r`; otherwise it proves a test `c`.
-#[derive(Clone, Debug)]
-pub struct Rule {
-  pub thm: u32,
-  pub hyps: Vec<Tmpl>,
-  pub concl: Tmpl,
-  /// The rewrite `l = r`, for an equation.
-  pub eq: Option<(Tmpl, Tmpl)>,
-  /// The property it came from (for reports).
-  pub name: String,
 }
 
 /// Integer and Nat facts for the arithmetic: the context's, the structure of
@@ -494,54 +485,6 @@ fn int_proof(k: &mut Known<'_>, cx: &mut Ctx, c: &Context, t: E, depth: usize) -
   }
 }
 
-fn tmpl_vars(t: &Tmpl, out: &mut Vec<u32>) {
-  match t {
-    Tmpl::Var(i) => {
-      if !out.contains(i) {
-        out.push(*i)
-      }
-    }
-    Tmpl::Dummy(..) => {}
-    Tmpl::App(_, xs) => xs.iter().for_each(|x| tmpl_vars(x, out)),
-  }
-}
-
-/// The rule of theorem `thm`, or None if it is not of that form or its
-/// pattern does not bind every variable (no free-variable search in design B).
-pub fn rule_of(env: &crate::kernel::Env, thm: u32, name: &str) -> Option<Rule> {
-  let th = &env.thms[thm as usize];
-  let Tmpl::App(h, xs) = &th.concl else { return None };
-  if *h != env.term_id("holds") {
-    return None;
-  }
-  let imp = env.term_id("IMPLIES");
-  let mut hyps = vec![];
-  let mut c = xs[0].clone();
-  while let Tmpl::App(t, ys) = &c {
-    if *t != imp {
-      break;
-    }
-    hyps.push(ys[0].clone());
-    let next = ys[1].clone();
-    c = next;
-  }
-  let eq = match &c {
-    Tmpl::App(t, ys) if *t == env.term_id("EQUAL") && matches!(ys[0], Tmpl::App(..)) => Some((ys[0].clone(), ys[1].clone())),
-    _ => None,
-  };
-  let key = eq.as_ref().map_or(&c, |e| &e.0);
-  if !matches!(key, Tmpl::App(..)) {
-    return None;
-  }
-  let mut vs = vec![];
-  tmpl_vars(key, &mut vs);
-  // (the bound variables of interface laws, hypotheses of a generic theorem, are bound by matching them)
-  if (0..th.args.len() as u32).any(|i| !vs.contains(&i) && !th.args[i as usize].bound) {
-    return None;
-  }
-  Some(Rule { thm, hyps, concl: c, eq, name: name.into() })
-}
-
 /// The hypotheses of a theorem (interface laws) at a substitution, each
 /// matched against a law of the current theorem (which binds its bound
 /// variables): their proofs, or None if some law is not among them.
@@ -613,7 +556,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         None => panic!("internal: built-in rule {n} is not of a table rule's shape"),
       }
     }
-    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: vec![], type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), nonrec_tried: Default::default(), nonrec_typed: Default::default(), type_held: Default::default(), reopen: false };
+    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), nonrec_tried: Default::default(), nonrec_typed: Default::default(), type_held: Default::default(), reopen: false };
     p.refresh_defs();
     // (division and remainder, when the program uses them: admitted by the prover, as their measure needs proofs)
     let prog = p.lg.prog;
@@ -888,31 +831,20 @@ impl<'a, 'p> Prover<'a, 'p> {
 
   /// Set the cited rules, and hold the non-recursive defs inside their left sides.
   pub fn set_rules(&mut self, rules: Vec<Rule>) {
-    self.simp_gen += 1;
-    self.held.clear();
-    fn go(p: &Prover<'_, '_>, t: &Tmpl, top: bool, out: &mut std::collections::HashSet<u32>) {
-      if let Tmpl::App(h, xs) = t {
-        let tm = &p.lg.env.terms[*h as usize];
-        // (a conclusion's connectives are transparent: their arguments are its atoms)
-        if top && ["OR", "AND", "NOT", "IMPLIES", "IF"].contains(&tm.name.as_str()) {
-          xs.iter().for_each(|x| go(p, x, true, out));
-          return;
-        }
-        if !top && tm.def.is_some() && tm.name.starts_with("c_") && !p.rec_defs.contains_key(h) {
-          out.insert(*h);
-        }
-        xs.iter().for_each(|x| go(p, x, false, out));
-      }
-    }
     let mut held = std::collections::HashSet::new();
     for r in &rules {
-      match &r.eq {
-        Some((l, _)) => go(self, l, true, &mut held),
-        None => go(self, &r.concl, true, &mut held),
-      }
+      held.extend(crate::rules::nonrec_defs_in_lhs(&self.lg.env, r, |h| self.rec_defs.contains_key(&h)));
     }
+    self.set_global_rules(rules);
     self.held = held;
-    self.rules = rules;
+  }
+
+  /// Set the rules of a waterfall proof: nothing is held (as ACL2, an enabled
+  /// non-recursive def opens before a rule about it can match; W002 says so).
+  pub fn set_global_rules(&mut self, rules: Vec<Rule>) {
+    self.simp_gen += 1;
+    self.held.clear();
+    self.rules = rules.into();
   }
 
   /// Register the recursive defs admitted since the last call; the new ones.
@@ -1445,7 +1377,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     }
     let mut cands: Vec<Rule> = self.type_rules.clone();
     if self.relieving == 0 {
-      cands.extend(self.rules.iter().cloned());
+      cands.extend(self.rules.with_head(h).cloned());
     }
     for r in cands {
       if r.eq.is_some() || !matches!(&r.concl, Tmpl::App(t, _) if *t == h) {
@@ -2393,9 +2325,9 @@ impl<'a, 'p> Prover<'a, 'p> {
       }
       // (and one a cited rule concludes, its conditions relieved, T: the rule
       // `p` as the rewrite `p = true`)
-      let cited = self.relieving == 0 && self.rules.iter().any(|r| r.eq.is_none() && matches!(&r.concl, Tmpl::App(h, _) if *h == t));
+      let cited = self.relieving == 0 && self.rules.with_head(t).any(|r| r.eq.is_none());
       if self.goal_simp && cited {
-        let rules: Vec<Rule> = self.rules.iter().filter(|r| r.eq.is_none() && matches!(&r.concl, Tmpl::App(h, _) if *h == t)).cloned().collect();
+        let rules: Vec<Rule> = self.rules.with_head(t).filter(|r| r.eq.is_none()).cloned().collect();
         for r in rules {
           let Some(sub) = match_rule(&self.lg.env, cx, r.thm, &r.concl, e, &self.law_hyps)? else { continue };
           if let Some(h) = self.apply_rule(cx, c, &r, &sub)? {
@@ -2453,10 +2385,17 @@ impl<'a, 'p> Prover<'a, 'p> {
     if self.relieving > 0 {
       return Ok(None);
     }
-    let rules: Vec<Rule> = self.rules.iter().filter(|r| matches!(&r.eq, Some((Tmpl::App(h, _), _)) if *h == t)).cloned().collect();
+    let rules: Vec<Rule> = self.rules.with_head(t).filter(|r| r.eq.is_some()).cloned().collect();
     for r in rules {
       let (lhs, rhs) = r.eq.clone().unwrap();
       let Some(sub) = match_rule(&self.lg.env, cx, r.thm, &lhs, e, &self.law_hyps)? else { continue };
+      // (the loop-stopper: a permutative rule only where it makes the term smaller)
+      if r.perm {
+        let to = cx.inst(&self.lg.env, &rhs, &sub, &[])?;
+        if !crate::rules::term_lt(cx, to, e) {
+          continue;
+        }
+      }
       if let Some(p) = self.apply_rule(cx, c, &r, &sub)? {
         if self.recent_rules.len() >= 64 {
           self.recent_rules.remove(0);
@@ -3613,13 +3552,14 @@ impl Prover<'_, '_> {
       let p = pf::a1i(&self.lg.env, cx, p, c.g)?;
       // simplified before it is a fact, and without its own lemma as a rule
       // (which would rewrite it to T)
-      let saved = self.rules.clone();
+      let (saved, held) = (self.rules.clone(), self.held.clone());
       let own: Vec<Rule> = saved.iter().filter(|r| r.thm != thm).cloned().collect();
       self.set_rules(own);
       let gs = std::mem::replace(&mut self.goal_simp, false);
       let s = self.simp(cx, &c2, x);
       self.goal_simp = gs;
-      self.set_rules(saved);
+      self.set_rules(saved.to_vec());
+      self.held = held;
       if std::env::var("CANON_DEBUG_INST").is_ok() {
         let sx = s.as_ref().ok().and_then(|o| o.as_ref()).map(|(y, _)| *y).unwrap_or(x);
         eprintln!("[inst] {}\n   => {}", self.lg.env.show(cx, x), self.lg.env.show(cx, sx));
