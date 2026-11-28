@@ -1,0 +1,265 @@
+# Implementation plan: the committed waterfall (ADR 0003)
+
+- Decision record: `docs/adr/0003-committed-waterfall.md`. This file is the work plan for it.
+- Written 2026-11-28, after a derisking pass that left a working spike on the branch (M0 below).
+- Audience: the agents implementing it (mostly Opus), several at a time.
+
+Tick a box in the same commit that makes its "done when" true. If a task turns out wrong or unnecessary, strike it through and say why in one line; do not delete it.
+
+## 1. Rules for every increment
+
+1. **One task, one commit, on a branch off `waterfall`.** Parallel agents each work in their own git worktree and rebase onto `waterfall` before merging.
+2. **The gate passes before every commit:**
+
+   ```sh
+   test/waterfall-gate.sh          # build, cargo test, spec suite, benchmarks vs baseline (about 3 minutes)
+   test/waterfall-gate.sh --quick  # build, cargo test, spec suite (10 seconds), while iterating
+   ```
+
+   The benchmarks are a ratchet: a theorem listed `proven` in `bench/baseline/*.tsv` may not stop proving. When a task proves more, run `test/waterfall-gate.sh --bless` and commit the new baselines with it.
+3. **Every task adds its own test.** A spec case in `test/spec/11-waterfall.canon` (or a new `12-…` file) for anything visible in `canon check` output; a `cargo test` for internals. Write the case first, with `;; todo`, so the runner forces the tick when it passes (see `test/spec/README.md`).
+4. **Check that the test discriminates.** Turn the feature off (or revert the change) once and see the case fail. The cases already in `11-waterfall.canon` were checked this way.
+5. **mm0-c is the judge.** A proof counts when `canon check --verdict` prints `SPEC-PROVEN`. A `(rejected …)` line is a soundness-relevant bug in proof construction: stop and fix it before anything else.
+6. **The old proof layer keeps working until M7.** `defprop`/`defproof` and the 171 cases in `test/spec/01`–`10` are the regression baseline. Do not edit their expected output to make a waterfall change pass.
+7. **Stay inside your task's files** (section 4 lists them per track). `prover.rs` is 4,800 lines and shared: when a task has to touch it, keep the edit small, and say so in the commit message so parallel tracks can rebase.
+8. **Ask for review on the tasks marked [design]** before building on them. They fix an interface other tracks depend on.
+
+## 2. What the derisking pass established
+
+The spike is on the branch: `defthm` in `elab.rs`, `Session::waterfall` in `proof.rs`, `Prover::induction_candidates`, `changing` and `push_subgoal` in `prover.rs`. It is marked `SPIKE` in comments and steered by `CANON_WF_*` environment variables (table at the end of this section). Measurements are reproducible with `bench/defthm.sh`.
+
+### 2.1 Numbers
+
+| Measurement | Result |
+| --- | --- |
+| Baseline before the ADR: spec suite | 171 of 171 (the ADR says 161; 171 is the count on this branch) |
+| Baseline: IsaPlanner by `bench/run.sh` | 73 of 86 (67 at tier 1, 6 at tier 2) |
+| Bare `defthm`, each property alone (`bench/defthm.sh iso`) | **68 of 86**, mm0-c accepts all: the 67 of tier 1, plus p64 |
+| Bare `defthm`, all in one file, earlier ones as rules (`cum`) | **70 of 86** (adds p51, p78), p04 marked `:rule-classes nil` |
+| The 13 that need lemmas, lemmas as bare `defthm`s (`lemmas/A.canon`, `B.canon`) | **5 of 13** (p20, p52, p53, p73, p78) |
+| Spec suite with the spike | 180 of 180 (9 new cases) |
+
+### 2.2 Findings, each one a decision or a task below
+
+1. **A committed induction choice costs nothing on this benchmark.** `bench/run.sh` tries up to eight inductions per property. The spike picks one, by ACL2's score (the fraction of the call's arguments that the recursion changes and that are variables; then how many; then position), and proves all 67 of tier 1. Without the score, taking the first candidate proves 61.
+2. **The tester cannot gate the choice of induction.** ADR decision 5 lists it among the lossy steps the tester gates. For a true conjecture every scheme's cases are true, so testing them tells nothing. The choice is a heuristic (finding 1) plus the `:induct` hint; other schemes are the advisor's to search (M6). The tester gates generalization, fertilization and irrelevance only.
+3. **Global rules work once two ACL2 behaviours are copied.**
+   - *Non-recursive defs open before rules match.* `Prover::set_rules` "holds" every non-recursive def that appears in a rule's left side. With global rules that froze `max2` for every later proof (58 of 86). The spike clears `held`; ACL2 warns instead ("rule about a non-recursive function"), and the user disables the def.
+   - *Permutative rules need a loop-stopper.* p23 `(= (max2 a b) (max2 b a))` as a rule loops (`:looped (p23)`). The spike leaves such rules out with a crude test that also drops associativity (p22, p31) and p12, p41; M1 replaces it with ACL2's term-order test.
+   - With both, nothing regresses and three more prove.
+4. **Misoriented theorems are the user's to mark, as in ACL2.** p04 `(= (+ 1 (count n xs)) (count n (cons n xs)))` fights the unfolding of `count` and blocks p38, p75, p76. p52 `(= (count n xs) (count n (rev xs)))` rewrites its own right side. Both loop or block in ACL2 too; `:rule-classes nil` is the answer, and the loop report (`:looped`) already names the rule.
+5. **Pushing a stuck goal to a nested induction works in this code, with mm0-c's verdict.** `push_subgoal` turns the stuck goal and the context's facts into a lemma over fresh variables, proves it by simplification or the best induction, adds it as a theorem and instantiates it. `take-all`, `drop-all`, p64 and (in the cumulative run) p51 prove this way. This is the mechanism for "push", and for every lossy process: each produces a new clause, proved as a lemma of its own. No rollback is needed, because a pushed goal that fails fails the proof.
+6. **The simplifier is prove-or-stuck, not a clause transformer.** `prove`, `prove_stuck` and `prove_split_on` split on `IF` tests recursively and return a proof or the innermost stuck goal with its context (`stuck_at`). A clause is therefore (the facts of a `Context`, a goal), and the waterfall's hook is the point where `prove` gives up. M3 builds on that rather than rewriting the simplifier to return clause sets (design note 3.2).
+7. **Pushed clauses are noisy.** They carry every saturated fact, with duplicates and double negations (`(NOT (NOT (CONSP x)))`). Cleaning them is M3's preprocess and M5's irrelevance elimination, and it is needed before checkpoints are readable (M4).
+8. **Failure got slower.** A failing proof now costs about 3 seconds (two lazy modes, pushes two deep, 100,000 steps each); a proving one is as fast as before. The whole benchmark went from 10 to 65 seconds. ADR reason 4 (fast failure) needs the budget task in M3.
+9. **What the remaining 16 need** (cumulative run), by cause. Read from the stuck reports and the agents' hand proofs; a diagnosis, not a test:
+
+   | Properties | What is missing | Where |
+   | --- | --- | --- |
+   | p49, p60, p61, p63 | a case split on the tail inside an induction case (`(cases tail)` by hand before) | M3: destructuring a pushed clause; M5: destructor elimination |
+   | p58, p82 | induction that follows two recursions at once (`zip` with `take`/`drop`); `(drop n (cons x xt))` does not open because `drop` tests `n` first (seen in their stuck reports) | M1: scheme merging; M3: unfolding heuristic or `:expand` |
+   | p57, p85 | not diagnosed beyond their stuck reports; the agents' proofs cite the induction hypothesis at changed arguments, so probably the same two causes | diagnose in M1.4 |
+   | p83, p84, zip-append-eq | a nested induction on a second list, in a clause that needs cleaning first | M3 |
+   | p72, p74, rev-drop, rev-take | lemma instances that do not match as rewrite rules (agents cited them with arguments) | M1: `:use`; M5: generalization |
+   | p20, p52, p53, p73 | prove with lemmas (file `lemmas/A.canon`); alone they need the lemma | advisor (M6) |
+
+10. **Not derisked: type facts from the typing derivation (M2).** Only read, not spiked. It is the largest unknown left; M2 starts with its own spike and a benchmark item, as `notes/canon-prover-difficulties.md` item 5 asks.
+11. **Not reproduced: the kernel crash** (`kernel.rs:1061`, index out of bounds, difficulties item 2). Task H1.
+
+### 2.3 Amendments to the ADR these findings suggest
+
+For the ADR's author to accept or reject; the plan below assumes them.
+
+- **M1's "done when".** The ADR asks that all 13 lemma-dependent properties prove with bare lemmas at M1. Five do. The other eight need M3 and M5 machinery (finding 9). Proposed: M1 is done at the 67 plus those five; the eight are tracked in the table above and close as their milestone lands.
+- **Decision 5** does not apply to the choice of induction (finding 2).
+- **Decision 4, simplify: "Canon's unfolding rule".** It stays the default, but p58 and p82 show a case ACL2 opens and Canon does not. M3 decides between widening the rule and requiring `:expand`.
+
+### 2.4 Spike switches
+
+All are for measurement and go away as their task lands.
+
+| Variable | Effect |
+| --- | --- |
+| `CANON_WF_DEBUG=1` | one line per theorem on stderr: `simplify`, `induct cand i of n: f`, `pushed and proved`, `pushed, not proved` |
+| `CANON_WF_TRYALL=1` | try every induction candidate in order (backtracking; for measuring the heuristic only) |
+| `CANON_WF_NOSCORE=1` | candidates in textual order |
+| `CANON_WF_NOPOOL=1` | no pushed subgoals |
+| `CANON_WF_NORULES=1` | no global rules |
+| `CANON_WF_HOLD=1` | hold non-recursive defs in rule left sides (the old behaviour) |
+| `CANON_WF_PERM=1` | keep permutative rules (they loop) |
+
+## 3. Design notes
+
+### 3.1 Module map
+
+New code goes in new files so that parallel tracks do not collide. The spike's code moves out of `proof.rs` and `prover.rs` in M1.
+
+| File | Holds | Track |
+| --- | --- | --- |
+| `rust/src/waterfall.rs` (new) | the driver: clause, goal names, process order, the pool, hint application, step counters | W |
+| `rust/src/hints.rs` (new) | `defthm` options and hints parsed to data, `in-theory` and `deftheory` events, their errors | F |
+| `rust/src/rules.rs` (new) | the rule base: classes, enabled set, index by head symbol, loop-stopper, warnings | R |
+| `rust/src/induct.rs` (new) | candidates, flaws, score, merging, the `:induct` hint | I |
+| `rust/src/typing.rs` (new) | type lemmas from the typing derivation | T |
+| `rust/src/lossy.rs` (new) | destructor elimination, fertilize, generalize, irrelevance; the tester gate | L |
+| `rust/src/advise.rs` (new) | the advisor | A |
+| `rust/src/report.rs` | checkpoint reports (extended) | C |
+| `rust/src/prover.rs` | the simplify process; shrinks as pieces move out | shared, small edits |
+| `rust/src/proof.rs` | the `defproof` interpreter; deleted in M7 | frozen except M1.1 |
+
+### 3.2 The clause and the hook  [design]
+
+A **clause** is a list of literals (term, negated?) and a conclusion, in a kernel `Ctx`, with a proof obligation `G -> holds conclusion` where `G` proves every literal. In this code that is `(Context, E)`: `Context.facts` are the literals with their proofs, and the goal is an `E`.
+
+A **process** takes a clause and returns one of:
+
+- *miss*;
+- *proved* (a `P` of `G -> holds goal`);
+- *hit*: child clauses, and a function from the children's proofs to the parent's. For the lossy and pushing processes the child lives in a new `Ctx` as a lemma `holds (IMPLIES h1 (… g))`, and the function is "add it as a theorem, instantiate, discharge the hypotheses from the facts" (`push_subgoal` does exactly this today).
+
+The simplify process is the existing `prove_leaf`/`prove_case`/`prove`. It does its case splits internally and calls back into the driver at each goal it cannot close (today: the line in `Prover::prove` that calls `push_subgoal`). The driver then runs the remaining processes on that clause and returns a proof or `None`. Because nothing is undone, the first `None` fails the theorem; `pool_dead` records that so enclosing splits do not retry.
+
+Consequences to keep in mind:
+
+- Children are proved depth-first at the point they arise, not collected in a pool and proved later. For a committed prover the result is the same, with one exception the driver handles itself: **abandon and induct on the original.** The top-level simplify pass runs with the hook off; if it fails, the driver inducts on the original goal (this is the spike's behaviour, and ACL2's when the goal was split before a push). With `:otf-flg`, the hook is on from the start.
+- Goal names follow the path of splits and pushes. The simplifier's splits are nested binary `IF` splits, where ACL2 numbers the clauses of one simplification step `Subgoal n` … `Subgoal 1`. M3.2 flattens a pass's leaves into that numbering; exact agreement with ACL2 is only required on the list lessons (ADR M3).
+- A lemma made from a clause must not contain binders (`lam`, `al`) or the theorem's interface laws. The spike declines to push such goals; M3 handles laws by passing them as hypotheses of the lemma.
+
+### 3.3 Rules  [design]
+
+- A rule is made from every proved `defthm` unless `:rule-classes nil`. M1 has `:rewrite` only (`prover::rule_of`: an equation rewrites left to right; any other conclusion proves that term). Rules whose left side does not bind every variable are rejected by `rule_of` today; with global rules that becomes ACL2's free-variable matching against the context's facts (R3), and until then a warning, not an error.
+- The enabled set is per theorem: the global theory after the last `in-theory` event, adjusted by an `:in-theory` hint. A def's unfolding is a rule in that set too (`(disable f)` keeps `f` closed, which replaces `held`).
+- Today cited rules are off while a rule's hypotheses are relieved (`relieving > 0`). That is `auto`'s "no chaining". Backchaining is turned on in R2 with ACL2's guards: a depth limit and a stack of the hypotheses being relieved, so that a rule does not relieve its own hypothesis.
+- `self.rules` is scanned linearly at each term. R1 indexes by the head symbol of the left side.
+
+### 3.4 Type facts (M2)  [design]
+
+What exists: `Logic::type_hyp` gives the predicate of a type at a term (`p_List_Nat x`, or `(AND (INTEGERP x) (NOT (LT x ZERO)))` for `Nat`; nothing for a type variable). `Prover::infer_type`, `infer_nonrec_types` and `type_instance` prove `(IMPLIES (types of the arguments) (type of (f args)))` by running the prover, per instance of a generic def, and push the result to `type_rules`.
+
+The replacement keeps the statement and the place the lemmas are stored, and changes how the proof is made:
+
+- a recursive def: `induct_def` on the def's own call gives the case structure and the induction hypotheses at the recursive calls; each case is then closed by a walk over the typed `Expr` (`elab::ExprK`), one kernel step per form: variable (a hypothesis), constructor (the predicate's unfolding), `match` clause (fields typed from the scrutinee's predicate and the constructor test), `if`, `let`, a call (its type lemma, or the induction hypothesis), a primitive (a fixed lemma per operator);
+- a non-recursive def: the same walk without the induction;
+- a generic def: the walk is done per instance, on demand, as `type_instance` does now.
+
+Risks to settle in T1 before writing the whole walk: `Nat` subtraction and division (their results' type facts), fields of polymorphic datatypes, defs admitted by a `:measure` (the induction is `induct_lex`), and interface methods (their types are hypotheses).
+
+### 3.5 The tester gate (M5)  [design]
+
+`report::counterexample(prog, subject, goal, hyps)` already tests a stuck goal: it decodes kernel terms to Canon syntax (`report::Names`, `tree`, `decode`) and runs the tester. The gate reuses it: a lossy step's child clause is decoded and tested with a seed derived from the clause; falsified means the step is a miss and is recorded. A clause that cannot be decoded faithfully counts as "not tested", and the step is then taken only for generalization-free cases (decide in L0 which; the conservative answer is "a lossy step whose result cannot be tested is a miss").
+
+## 4. Tracks and how they run in parallel
+
+```
+M0 done
+ ├─ W  driver ───────── M1.1 ─ M1.5 ───── M3.1 ─ M3.2 ─ M3.3 ─ M3.4 ─┬─ M5 (4 tasks in parallel) ─┐
+ ├─ F  front end ────── M1.2 ─ M1.6 ───── M3.5 ───────────────────────┤                           │
+ ├─ R  rules ────────── M1.3 ─ R2 ─ R3 ───────────────────────────────┤                           ├─ M7
+ ├─ I  induction ────── M1.4 ─ I2 ────────────────────────────────────┤                           │
+ ├─ T  type facts ───── M2.1 ─ M2.2 ─ M2.3 ─ M2.4 ────────────────────┘                           │
+ ├─ C  reports ──────────────────────────── M4.1 ─ M4.2 ─ M4.3 ──────── M6 (advisor) ─────────────┤
+ └─ P  port and docs ── P1 ─ P2 (continuous) ──────────────────────────────────────────────────────┘
+```
+
+- **Start together, now:** M1.1 (W), M1.2 (F), M1.3 (R), M1.4 (I), M2.1 (T), P1 (P), H1. They touch different files once M1.1 has moved the spike out of `proof.rs`; M1.1 should land first or the others rebase over it.
+- **M3 needs M1.1.** **M4 needs M3.1 and M3.2.** **M5 needs M3.1 and L0**; its four processes are then independent. **M6 needs M4.** **M7 needs everything.**
+- T (M2) is independent of all the others until M2.4 deletes the search in `prover.rs`.
+
+## 5. Milestones
+
+### M0. Tracer bullet (done, 2026-11-28)
+
+- [x] `defthm` parses as a property with the marker proof step `(:waterfall option …)`; `:rule-classes nil` is read.
+- [x] Driver: simplify with every proved rule; failing that, induct on the original goal by the best-scored candidate.
+- [x] Pushed subgoals with nested induction, two deep, accepted by mm0-c.
+- [x] `bench/defthm.sh` (`iso`, `cum`, `file`), `bench/isaplanner/lemmas/{A,B}.canon`, `bench/baseline/*.tsv`.
+- [x] `test/waterfall-gate.sh`; `test/spec/11-waterfall.canon` (9 cases).
+
+### M1. `defthm`, global rules, the driver, `:induct` and `:use`
+
+Done when: `isaplanner-iso` ≥ 67 with every tier 1 property among them, `lemmas-A` and `lemmas-B` prove at least p20, p52, p53, p73, p78 (see 2.3 for the other eight), all with mm0-c's verdict; no `CANON_WF_*` switch is needed for the result; `defprop`/`defproof` cases still pass.
+
+- [ ] **M1.1 (W) [design] Move the spike into `waterfall.rs`.** `Session::waterfall`, `wf_attempt`, and `Prover::push_subgoal` become the driver with the clause and process types of 3.2 (processes: simplify, push, induct). `proof.rs` keeps only the call. No behaviour change. *Test:* the gate, unchanged baselines.
+- [ ] **M1.2 (F) `hints.rs`: parse `defthm` fully.** `(defthm name (params) body :hints ((goal-name hint …) …) :rule-classes X :otf-flg B)` into a `ThmSpec` stored on the program (replace the `(:waterfall …)` marker step). Unknown keys and hints are E020 errors naming the key; `:rule-classes` accepts `:rewrite`, `nil`, and a list. *Test:* spec cases for a good form, an unknown hint, a malformed `:hints`.
+- [ ] **M1.3 (R) `rules.rs`: the rule base.** Global rules with an enabled set; index by head symbol; `rule_of` moves here. Remove `held` for waterfall proofs and emit ACL2's warning (W-code, new) when a rule's left side contains an enabled non-recursive def. Replace the spike's permutative test with the term-order loop-stopper (a permutative rule applies only when it makes the term smaller in a fixed total order). *Test:* commutativity and associativity of `max2` as rules in one file, with a theorem that needs both orders (p22–p25 in `cum` mode all proven, and p12, p22, p31, p41 are rules again); a case for the warning.
+- [ ] **M1.4 (I) `induct.rs`: candidates.** Move `induction_candidates` and `changing`. Add ACL2's flaw test (a candidate whose changing variables are also held fixed by another call's controllers) and merging of candidates that change the same variables (the merged scheme has both case structures and both sets of substitutions). *Test:* a `cargo test` listing candidates and scores for five goals; p58 and p82 (zip with take/drop) are the target cases for merging; if merging does not reach them, record why here.
+- [ ] **M1.5 (W) Hints `:induct` and `:use` on `"Goal"`.** `:induct (f x …)` and `:induct x` choose the scheme (`proof.rs::induction` has the validation to reuse); `:use ((:instance thm (v term) …))` adds the instance as a hypothesis of the goal (the existing `insts`). *Test:* a theorem that fails with the default scheme and proves with `:induct`; rev-drop from `lemmas/A.canon` with `:use` instances taken from agent A's proof.
+- [ ] **M1.6 (F) Events `in-theory`, `enable`, `disable`; hint `:in-theory`.** As ACL2: `(in-theory (disable name …))`, `(in-theory (enable …))`. Names are theorems and defs. *Test:* a rule disabled before the theorem that needs it (stuck), enabled by hint (proven); a non-recursive def disabled so a rule about it fires.
+- [ ] **M1.7 (W) Retire the switches**, set the baselines, tick M1. Update `bench/README.md` with the `defthm.sh` modes.
+
+### M2. Type facts from the typing derivation
+
+Done when: the store trial's type failures prove (`docs/trials/2026-11-27-store/rerun/LOG.md`, checks 20–51) and `infer_type`, `infer_nonrec_types`, `type_instance` and the lazy-helper retry (`set_lazy`, the two-pass loop in `wf_attempt`) are deleted.
+
+- [ ] **M2.1 (T) [design] Benchmark item and spike.** Add `bench/store/types.canon`: recursive defs that call a rebalancing helper on their recursive result, with a rule about the call (difficulties item 5), plus the trial's three workaround patterns written the natural way. Then prove the type lemma of one recursive def and one helper by the walk of 3.4, by hand-driven code, to settle the risks listed there. *Test:* the file's items are listed `open` in a new baseline `bench/baseline/store-types.tsv`; the two lemmas pass mm0-c.
+- [ ] **M2.2 (T) The walk for non-recursive defs**, behind a switch, compared against the searched lemma on every def of the spec suite and benchmarks (same statement; report any def where one exists and the other does not). *Test:* `cargo test` over `bench/isaplanner/defs.canon` and the store.
+- [ ] **M2.3 (T) Recursive, measured and generic defs.** *Test:* the same comparison; `store-types` proven.
+- [ ] **M2.4 (T) Switch over and delete the search.** Type lemmas become `:type-prescription` rules in `rules.rs`. A well-typed def whose walk fails is an internal error with the def and expression form named (it cannot be a user error). *Test:* the gate; the benchmark's failing time drops (record before and after here).
+
+### M3. Clauses, goal names, preprocess, hints by goal name, nested induction
+
+Done when: on the list lessons (`lessons/03-rewrite-rules.md`, `04-hints.md`) the goal names in Canon's output and the hints that address them match ACL2's transcripts in `test/transcripts/`.
+
+- [ ] **M3.1 (W) [design] Clause cleanup (preprocess).** Before a clause is pushed or reported: drop duplicate and subsumed literals and double negations, keep type literals only for variables that occur elsewhere, order literals as hypotheses were assumed. Pass interface laws to the lemma as hypotheses so goals under laws can be pushed. *Test:* `cargo test` on the clause of `tk-all`'s pushed case (5 literals or fewer); a spec case with an interface parameter that needs a push.
+- [ ] **M3.2 (W) Goal names.** Name every clause by its path: `Goal`, `Subgoal n` for the leaves of a simplification pass, primes for re-simplification, `Subgoal *1/k` for induction cases, `*1.1` for nested pushes. Print them under `CANON_WF_DEBUG`. *Test:* names for three lesson theorems against the ACL2 transcript.
+- [ ] **M3.3 (W) Settled-down and the step budget.** One deterministic counter per theorem, shared by pushes (no fresh 100,000 per push, no second lazy pass after M2.4). A push happens only when simplification no longer changes the clause. *Test:* a failing theorem's steps and time before and after (target: under 0.5 s per failing IsaPlanner property; record here).
+- [ ] **M3.4 (W) Abandon-and-induct and `:otf-flg`,** nested induction depth as a named constant, `:do-not-induct`. *Test:* a theorem that proves only by inducting on the original (already the default; make the case explicit) and one that needs `:otf-flg t`.
+- [ ] **M3.5 (F) Hints by goal name:** `:cases`, `:expand`, `:in-theory`, `:use`, `:induct`, `:do-not` on any named goal; a hint naming a goal that never appears is a warning. *Test:* one case per hint; p49 with a hint on its induction case.
+- [ ] **M3.6 (W) Unfolding.** Decide between ACL2's heuristic for opening a recursive call (open when the new calls' arguments already occur in the clause or are simpler) and Canon's rule plus `:expand`; implement the choice. *Test:* p58, p82; no regression in the baselines.
+
+### M4. Key checkpoint reports
+
+Done when: every failed case in the spec suite reports a checkpoint in Canon syntax.
+
+- [ ] **M4.1 (C) The checkpoint record.** The driver keeps, per theorem: the clauses simplification left before the first induction, and the clauses that failed under induction, each with its goal name. *Test:* `cargo test` on two failing theorems.
+- [ ] **M4.2 (C) Printing.** `(checkpoint NAME :goal-name "Subgoal *1/2'" :where … :hyps … :goal … :blocked … :near-misses … :counterexample …)` through the existing `report.rs` decoding, replacing `(stuck …)` for `defthm`. Fix difficulties item 3 (accessors in hypotheses, `:rewrites` without field names) while there. *Test:* spec cases; `:near-misses` now covers every enabled rule, capped.
+- [ ] **M4.3 (C) Step-limit failures** report `:opened`, `:splits`, `:looped` at the checkpoint where the counter ran out. *Test:* the p23 loop with `CANON_WF_PERM`'s successor (a deliberately looping rule pair).
+
+### M5. Destructor elimination, fertilize, typed generalize, irrelevance
+
+Done when: the generalization cases in `bench/` prove without the lemma ACL2 needs (add `bench/generalize/` with `rev-rev`-style cases and their ACL2 transcripts as M5's first act).
+
+- [ ] **L0 (L) [design] The tester gate** of 3.5, with the "rejected step" record for reports. *Test:* a false generalization is rejected and named with its counterexample; a deterministic seed (same output twice).
+- [ ] **M5.1 (L) Eliminate destructors.** `(car x)`/`(cdr x)` and typed fields of a variable known to be a constructor become fresh variables with their types as hypotheses (replace the spike's untyped generalization of parts in `push_subgoal`). *Test:* p49, p60, p61, p63.
+- [ ] **M5.2 (L) Fertilize.** Use an equality hypothesis (the induction hypothesis first) to rewrite the conclusion, then drop it; gated. *Test:* a case from `bench/generalize/`.
+- [ ] **M5.3 (L) Generalize.** Replace a non-variable subterm common to both sides or to hypothesis and conclusion by a fresh variable typed by the term's type (from M2's type lemmas); gated. *Test:* `rev-rev` without `rev-append` supplied by hand if ACL2 needs it; the rejection report.
+- [ ] **M5.4 (L) Eliminate irrelevance.** Drop literals sharing no variable with the rest; gated. *Test:* a pushed clause that only then inducts.
+
+### M6. The advisor
+
+Done when: on the store trial's failed checkpoints `canon advise` proposes a lemma that the ordinary check verifies.
+
+- [ ] **M6.1 (A) `canon advise NAME` skeleton:** rerun the theorem, take its checkpoints, print candidates without verifying. Candidates: generalized checkpoints, near-miss equations, today's `:suggest`.
+- [ ] **M6.2 (A) Verify:** test each candidate, apply it to a scratch copy of the file, run the committed check; lemmas must prove alone. Print only verified edits, lemmas before hints.
+- [ ] **M6.3 (A) Hint candidates:** other induction schemes (the next-scored candidates), `:expand`, `:cases`, `:use`, disabling a rule from `:looped` or a near-miss.
+- [ ] **M6.4 (A) `--fix`** writes the first edit. *Test for all:* p20, p52, p53, p73 alone (they need a lemma; finding 9) get a verified lemma; the store checkpoints.
+
+### M7. Port and delete
+
+Done when: the suite passes with no `defprop`/`defproof`, and the store trial is rerun against ACL2.
+
+- [ ] **P1 (P) Conversion script** `bench/to-defthm.mjs`: `defprop` + `defproof` to `defthm` with hints where the steps map (`induct` → `:induct`, `use` → `:use` or nothing, `cases` → `:cases`), and a list of proofs that need a person. Start now; it is how the spec suite gets ported. *Test:* its output for `bench/isaplanner/agents/A/PROOF.canon` checks.
+- [ ] **P2 (P) The guide.** `cannon-lisp-core.md` rewritten section by section as features land: `defthm`, rules and `in-theory` (from M1), the waterfall and checkpoints (M3–M4), where typed Canon and ACL2 differ. Its examples run in `test/lessons.mjs`.
+- [ ] **M7.1 Port `test/spec/05`–`07`, `10`** and the trials used as benchmarks to `defthm`.
+- [ ] **M7.2 Delete** `proof.rs`'s step interpreter, `defprop`, `defproof`, `ask (plan …)`, the E-codes only they raise, `bench/run.sh`.
+- [ ] **M7.3 Rerun the store trial** with a fresh agent against the ACL2 numbers (12 minutes, 1 check) and write it up in `docs/trials/`.
+
+### Hardening (any time)
+
+- [ ] **H1** Reproduce and fix the `kernel.rs:1061` index panic (`canon check --only dblr.measure.1,dbll.measure.1,to-list-rotr` on the store rerun; `ask (simp (mk l k v tip))`).
+- [ ] **H2** `canon check -o CERT` without `--verdict` writes nothing and says nothing (difficulties item 4).
+- [ ] **H3** An induction hypothesis `(= term variable)` rewrites the variable into the term until the depth limit (difficulties item 4); with global rules this can come from any rule. Orient equations between a term and a variable toward the variable.
+
+## 6. Risk register
+
+| Risk | State | Mitigation |
+| --- | --- | --- |
+| Committed induction choice proves less than trying several | retired for IsaPlanner (finding 1) | score and merging (M1.4), `:induct`, advisor (M6.3) |
+| Global rules loop or block | understood (findings 3, 4) | loop-stopper, warnings, `:rule-classes nil`, `in-theory` (M1.3, M1.6) |
+| Nested induction cannot be built on a prove-or-stuck simplifier | retired (finding 5) | 3.2 |
+| Kernel proof of "children imply clause" for lossy steps | retired by the same mechanism (lemma, instantiate, discharge) | 3.2 |
+| Type lemmas from the derivation have a hard case | **open** | M2.1 spike before the build |
+| Goal names cannot match ACL2's with binary splits | **open** | M3.2; the ADR only requires the list lessons |
+| Tester gate decodes a clause wrongly and rejects a good step, or accepts a bad one | **open**; accepting is harmless to soundness (the kernel checks), rejecting costs completeness | L0: "cannot test" is a miss; record every rejection |
+| Failure is slow | **open**, measured (finding 8) | M2.4, M3.3 |
+| Parallel edits to `prover.rs` | process | module map (3.1), rule 7 |
