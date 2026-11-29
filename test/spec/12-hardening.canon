@@ -314,3 +314,29 @@
   (implies (= (+ 2 (ht r)) (ht l))
            (match l (tip false) ((bin a b) (<= (ht b) (+ 1 (ht r))))))
   :hints (("Goal" :do-not-induct t)))
+
+;;;; case rule-with-constructor-left-side-fires
+;; feature: rules
+;; T6 (the store trial): a rule whose left side is a cons of a record, as
+;; (= (cons (entry (min-key t) (min-val t)) (to-list (del-min t))) (to-list t)),
+;; fires where its left side is written (the constructor's encoding is the
+;; same in the rule and the term). What the trial met was proving such a
+;; lemma by induction (plan, Trial gaps, T6).
+;; $ canon check main.canon
+;; expect: (proven use-it :uses (cons-hd-tl))
+(deftype Entry (entry (key Nat) (val Nat)))
+(defun hd-key ((m (List Entry))) Nat
+  (match m (nil 0) ((cons (entry k _) _) k)))
+(defun hd-val ((m (List Entry))) Nat
+  (match m (nil 0) ((cons (entry _ v) _) v)))
+(defun tl ((m (List Entry))) (List Entry)
+  (match m (nil nil) ((cons _ r) r)))
+(defthm cons-hd-tl ((m (List Entry)))
+  (implies (not (= m nil))
+           (= (cons (entry (hd-key m) (hd-val m)) (tl m)) m))
+  :hints (("Goal" :cases (m))))
+(in-theory (disable hd-key hd-val tl))
+(defthm use-it ((m (List Entry)) (f (-> (List Entry) Nat)))
+  (implies (not (= m nil))
+           (= (f (cons (entry (hd-key m) (hd-val m)) (tl m))) (f m)))
+  :hints (("Goal" :do-not-induct t)))
