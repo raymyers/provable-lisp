@@ -166,6 +166,7 @@ It fails, and the checkpoint is the case where `a` is empty:
 ```lisp output
 (checkpoint rev-app
   :goal-name "Subgoal *1/2'"
+  :hyps ((= a nil))
   :goal (= (rev b) (app (rev b) nil))
   ...)
 ```

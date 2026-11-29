@@ -402,14 +402,18 @@ Second: the result has no duplicates.
 ```lisp output
 (checkpoint main-theorem-2-about-collect-once
   :goal-name "Subgoal *1/1'"
+  :where ((x (cons h t)))
+  :hyps ((not (mem h t))
+          (not (dupsp (collect-once t)))
+          (mem h (collect-once t)))
   :goal false
   ...)
 ```
 
 The goal is `false`: the case holds only because its hypotheses cannot all be
-true. Canon's checkpoint does not show them here, which is a known gap. ACL2's
-does, in its own terms: something is in `(collect-once (cdr x))` that is not
-in `(cdr x)`. The prover does not know that this is impossible.
+true. Read them: `h` is in `(collect-once t)` but not in `t`. ACL2's checkpoint
+says the same in its own terms. The prover does not know that this is
+impossible.
 :::
 
 ---

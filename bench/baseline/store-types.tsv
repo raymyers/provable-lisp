@@ -10,4 +10,4 @@ keys-bal-put	proven
 keys-bal-rm-min	proven
 cnt-ins-min	proven
 cnt-from-list	proven
-cnt-rm-min	open
+cnt-rm-min	proven

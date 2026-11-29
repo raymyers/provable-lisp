@@ -904,7 +904,10 @@ impl<'a, 'p> Prover<'a, 'p> {
       if pinned.iter().any(|&(j, w)| j != i && w == v) {
         return false;
       }
-      gv.contains(&v) || (0..kept.len()).any(|j| j != i && vs[j].len() > 1 && vs[j].contains(&v))
+      // (not when the goal is closed, `false`: the clause is then about its
+      // literals contradicting each other, and none is irrelevant, H16/H23;
+      // nor when another literal is about the same variable)
+      gv.is_empty() || gv.contains(&v) || (0..kept.len()).any(|j| j != i && vs[j].contains(&v))
     }).collect();
     kept.into_iter().zip(keep).filter(|(_, k)| *k).map(|(x, _)| x.1).collect()
   }
