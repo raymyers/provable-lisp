@@ -629,7 +629,9 @@ impl Dec<'_> {
       Ev::Elim { x, a, d } => {
         let cons = list(vec![sym("CONS"), a.clone(), d.clone()]);
         self.shapes(&[x.clone(), cons.clone()]);
-        out.push(list(vec![sym("eliminate-destructors"), list(vec![sym("="), self.term(x, &[]), self.term(&cons, &[])])]));
+        // (decoded as one equation, so that the cons is a value of x's type: `(succ n)` for a MyNat)
+        let eq = self.term(&list(vec![sym("EQUAL"), x.clone(), cons]), &[]);
+        out.push(list(vec![sym("eliminate-destructors"), eq]));
       }
       Ev::Subst { v, t } => out.push(list(vec![sym("substitute"), self.term(v, &[]), sym(":by"), self.term(t, &[])])),
       Ev::Fert { x, y, h } => out.push(list(vec![sym("fertilize"), sym(":use"), self.term(h, &[]), sym(":replace"), self.term(x, &[]), sym(":by"), self.term(y, &[])])),
@@ -659,6 +661,7 @@ impl<'a, 'p> Session<'a, 'p> {
     let prog0: &crate::elab::Program = self.pr.lg.prog;
     let env = &self.pr.lg.env;
     let mut names = Names::new(prog0, &self.pr.lg);
+    names.eq_ty = prog0.props.get(name).and_then(|p| rp::eq_ty_of(&p.body));
     let mut taken: HashSet<Sym> = HashSet::new();
     for (n, v, t) in vars {
       if let Some(s) = rp::tree(env, cx, *v, &HashMap::new()).as_sym() {

@@ -111,23 +111,25 @@ pub fn conjuncts(env: &Env, cx: &Ctx, g: E, out: &mut Vec<E>) {
   out.push(g);
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 enum Want {
   Any,
   Bool,
-  List,
-  /// A value of a datatype: NIL and conses are its constructors.
-  Data(Sym),
+  /// A value of a datatype (`List` among them) of this type: NIL and conses
+  /// are its constructors, decoded by its shape whatever their names in the
+  /// logic (`(CONS n NIL)` is `(succ n)` for a `MyNat`, `(some n)` for a `Maybe`).
+  Val(Ty),
 }
 
 fn want_of(t: Option<&Ty>) -> Want {
   match t {
     Some(Ty::Con(n, _)) if &**n == "Bool" => Want::Bool,
-    Some(Ty::Con(n, _)) if &**n == "List" => Want::List,
-    Some(Ty::Con(n, _)) if !["Nat", "Int", "String", "Unit", "Maybe"].contains(&&**n) => Want::Data(n.clone()),
+    Some(t @ Ty::Con(n, _)) if !["Nat", "Int", "String", "Unit"].contains(&&**n) => Want::Val(t.clone()),
     _ => Want::Any,
   }
 }
+
+fn list_ty() -> Ty { Ty::Con("List".into(), vec![].into()) }
 
 /// What the logic's names stand for in Canon.
 pub struct Names<'a> {
@@ -144,6 +146,9 @@ pub struct Names<'a> {
   tags: HashMap<String, Sym>,
   /// The types of fields of destructured values (by the text of their logic terms).
   pub types: HashMap<String, Ty>,
+  /// The type of the sides of the theorem's equation, if it is one: the type
+  /// of an equation between two constructor terms, which say nothing of it.
+  pub eq_ty: Option<Ty>,
 }
 
 impl<'a> Names<'a> {
@@ -154,7 +159,7 @@ impl<'a> Names<'a> {
       defs.insert(tn, (n.clone(), lg.st.nfun.get(&info.term).copied().unwrap_or(0)));
     }
     let tags = prog.ctors.keys().map(|c| (tag_name(c), c.clone())).collect();
-    Names { prog, vars: HashMap::new(), order: vec![], keys: HashMap::new(), defs, tags, types: HashMap::new() }
+    Names { prog, vars: HashMap::new(), order: vec![], keys: HashMap::new(), defs, tags, types: HashMap::new(), eq_ty: None }
   }
 
   /// A variable of the property: its logic name, Canon name and type.
@@ -196,6 +201,42 @@ impl<'a> Names<'a> {
     }
   }
 
+  /// The type of a logic term, as far as its variables, the fields named and
+  /// the defs it calls say: a call's result type at its arguments' types
+  /// (`(rv (opts t))` is a `(List (Opt A))` for `t` a `(List A)`).
+  pub fn infer(&self, x: &Sexp) -> Option<Ty> {
+    if let Some((_, t)) = x.as_sym().and_then(|s| self.vars.get(s)) {
+      return Some(t.clone());
+    }
+    if let Some(t) = self.types.get(&key(x)) {
+      return Some(t.clone());
+    }
+    if matches!(x, Sexp::Num(_)) {
+      return Some(Ty::Con("Nat".into(), vec![].into()));
+    }
+    let l = x.as_list()?;
+    let h = l.first()?.as_sym()?;
+    if h == "IF" && l.len() == 4 {
+      return self.infer(&l[2]).or_else(|| self.infer(&l[3]));
+    }
+    let (dn, nf) = self.defs.get(h)?;
+    let def = self.prog.defs.get(dn)?;
+    let sub = self.call_subst(def, l.get(1 + nf..).unwrap_or(&[]));
+    Some(subst_ty(&def.ret, &sub))
+  }
+
+  /// The type variables of a def at a call: matched against its arguments' types.
+  fn call_subst(&self, def: &crate::elab::Def, vals: &[Sexp]) -> HashMap<Sym, Ty> {
+    let mut sub = HashMap::new();
+    let vparams: Vec<_> = def.params.iter().filter(|p| !p.ty.is_template()).collect();
+    for (k, a) in vals.iter().enumerate() {
+      if let (Some(p), Some(t)) = (vparams.get(k), self.infer(a)) {
+        match_ty(&p.ty, &t, &mut sub);
+      }
+    }
+    sub
+  }
+
   /// A logic s-expression in Canon syntax; `fields` names accessor terms
   /// (by their text): `(CAR v_xs)` is `h` in the case `(cons h t)`.
   pub fn decode(&self, x: &Sexp, fields: &HashMap<String, Sexp>) -> Sexp { self.dec(x, fields, Want::Bool) }
@@ -213,8 +254,8 @@ impl<'a> Names<'a> {
         return match &**s {
           "T" => sym("true"),
           "NIL" => match &want {
-            Want::List => sym("nil"),
-            Want::Data(n) => self.nil_of(n).unwrap_or_else(|| sym("false")),
+            Want::Val(Ty::Con(n, _)) if &**n == "List" => sym("nil"),
+            Want::Val(Ty::Con(n, _)) => self.nil_of(n).unwrap_or_else(|| sym("false")),
             _ => sym("false"),
           },
           _ => {
@@ -238,14 +279,21 @@ impl<'a> Names<'a> {
     match (h, a) {
       ("EQUAL", [p, q]) => {
         // NIL beside a variable of a datatype is the empty list (or none), not false
-        let w = |y: &Sexp| match self.var_ty(y) {
-          Some(t @ Ty::Con(n, _)) if &**n != "Bool" && &**n != "Nat" && &**n != "Int" => match want_of(Some(&t)) {
-            Want::Data(m) => Want::Data(m),
-            _ => Want::List,
+        let w = |y: &Sexp| match self.infer(y) {
+          Some(t @ Ty::Con(..)) if !["Bool", "Nat", "Int"].contains(&t.con_name().unwrap()) => match want_of(Some(&t)) {
+            Want::Val(v) if self.is_data(&v) => Want::Val(v),
+            _ => Want::Val(list_ty()),
           },
           _ => Want::Any,
         };
-        return app("=", vec![d(p, w(q)), d(q, w(p))]);
+        let (mut wp, mut wq) = (w(q), w(p));
+        // (two constructor terms: of the type the theorem equates, `eq_ty`)
+        if wp == Want::Any && wq == Want::Any {
+          if let Some(t) = self.eq_ty.as_ref().filter(|t| self.is_data(t)) {
+            (wp, wq) = (Want::Val(t.clone()), Want::Val(t.clone()));
+          }
+        }
+        return app("=", vec![d(p, wp), d(q, wq)]);
       }
       ("CONSP", [y]) => {
         // (consp x) for x of a two-constructor type: x is not its constant one
@@ -288,8 +336,12 @@ impl<'a> Names<'a> {
       ("CONS", [t, rest]) => {
         // a value of a datatype, its fields given or taken from another value
         // of it: (CONS 1 (CDR l)) is (bin 1 ..l's other fields..)
-        if let Want::Data(n) = &want {
-          if let Some(r) = self.dec_ctor(x, n, f) {
+        if let Want::Val(vt @ Ty::Con(n, ta)) = &want {
+          // a list: its elements of the element type
+          if &**n == "List" {
+            return app("cons", vec![d(t, want_of(ta.first())), d(rest, want.clone())]);
+          }
+          if let Some(r) = self.dec_ctor(x, vt, f) {
             return r;
           }
         }
@@ -309,11 +361,12 @@ impl<'a> Names<'a> {
           }
           if fs.len() == ctor.fields.len() && y.is_sym("NIL") {
             let mut out = vec![Sexp::Sym(c.clone())];
-            out.extend(fs.iter().zip(&ctor.fields).map(|(v, fd)| d(v, want_of(Some(&fd.ty)))));
+            let tys = self.field_tys(c, &want);
+            out.extend(fs.iter().zip(&tys).map(|(v, ft)| d(v, want_of(Some(ft)))));
             return list(out);
           }
         }
-        return app("cons", vec![d(t, Want::Any), d(rest, Want::List)]);
+        return app("cons", vec![d(t, Want::Any), d(rest, Want::Val(list_ty()))]);
       }
       ("BINARY_PLUS", [p, q]) => {
         if let Some((a1, b1)) = minus(x) {
@@ -349,7 +402,9 @@ impl<'a> Names<'a> {
       let def = &self.prog.defs[dn];
       let (funs, vals) = a.split_at((*nf).min(a.len()));
       let vparams: Vec<_> = def.params.iter().filter(|p| !p.ty.is_template()).collect();
-      let vals: Vec<Sexp> = vals.iter().enumerate().map(|(k, y)| d(y, want_of(vparams.get(k).map(|p| &p.ty)))).collect();
+      // (each argument of its parameter's type, at the types the others give the def's type variables)
+      let sub = self.call_subst(def, vals);
+      let vals: Vec<Sexp> = vals.iter().enumerate().map(|(k, y)| d(y, want_of(vparams.get(k).map(|p| subst_ty(&p.ty, &sub)).as_ref()))).collect();
       // template arguments go back to their parameter positions
       let mut out = vec![Sexp::Sym(dn.clone())];
       let (mut fi, mut vi) = (0, 0);
@@ -378,6 +433,18 @@ impl<'a> Names<'a> {
     list(out)
   }
 
+  /// Is `t` a datatype whose values the logic builds of NIL and conses (not an opaque one)?
+  fn is_data(&self, t: &Ty) -> bool { t.con_name().is_some_and(|n| n == "List" || self.prog.types.get(n).is_some_and(|d| !d.opaque)) }
+
+  /// The field types of constructor `c`, at the type wanted when it is `c`'s type.
+  fn field_tys(&self, c: &str, want: &Want) -> Vec<Ty> {
+    let ctor = &self.prog.ctors[c];
+    match want {
+      Want::Val(t @ Ty::Con(n, _)) if *n == ctor.ty_name => field_types(self.prog, c, t),
+      _ => ctor.fields.iter().map(|f| f.ty.clone()).collect(),
+    }
+  }
+
   /// The constant constructor that NIL is, for a datatype of shape NilCons.
   fn nil_of(&self, tname: &str) -> Option<Sexp> {
     let td = self.prog.types.get(tname).filter(|t| !t.opaque)?;
@@ -390,7 +457,8 @@ impl<'a> Names<'a> {
   /// A cons as a value of datatype `tname`: its constructor and fields, the
   /// fields it does not spell out taken from the value its tail comes from,
   /// as `(CONS 1 (CDR l))` is `(bin 1 ..)` with `l`'s other fields.
-  fn dec_ctor(&self, x: &Sexp, tname: &str, f: &HashMap<String, Sexp>) -> Option<Sexp> {
+  fn dec_ctor(&self, x: &Sexp, vt: &Ty, f: &HashMap<String, Sexp>) -> Option<Sexp> {
+    let tname: &str = vt.con_name()?;
     let td = self.prog.types.get(tname).filter(|t| !t.opaque)?;
     let mut elems: Vec<Sexp> = vec![];
     let mut y = x.clone();
@@ -417,8 +485,15 @@ impl<'a> Names<'a> {
       Shape::NilCons => {
         let c = td.ctors.iter().find(|c| !self.prog.ctors[*c].fields.is_empty())?.clone();
         let n = self.prog.ctors[&c].fields.len();
-        if n < 2 {
-          return None;
+        // (one field: the value is (CONS field NIL), as `(succ n)` or `(some x)`;
+        // a destructor elimination writes it (CONS field (CDR x)), whose
+        // tail a value of the type has as NIL)
+        if n == 1 {
+          if elems.len() != 1 || !(tail.is_sym("NIL") || j > 0) {
+            return None;
+          }
+          let ft = field_types(self.prog, &c, vt);
+          return Some(list(vec![Sexp::Sym(c.clone()), self.dec(&elems[0], f, want_of(ft.first()))]));
         }
         let mut fs = vec![];
         for k in 0..n {
@@ -451,10 +526,9 @@ impl<'a> Names<'a> {
         (c, fs)
       }
     };
-    let ctor = &self.prog.ctors[&c];
     let mut out = vec![Sexp::Sym(c.clone())];
-    for (v, fd) in fields.iter().zip(&ctor.fields) {
-      out.push(self.dec(v, f, want_of(Some(&fd.ty))));
+    for (v, ft) in fields.iter().zip(&field_types(self.prog, &c, vt)) {
+      out.push(self.dec(v, f, want_of(Some(ft))));
     }
     Some(list(out))
   }
@@ -578,6 +652,42 @@ fn subst_ty(t: &Ty, m: &HashMap<Sym, Ty>) -> Ty {
     Ty::Fn(a, r) => Ty::Fn(a.iter().map(|x| subst_ty(x, m)).collect(), subst_ty(r, m).into()),
     Ty::Iface(n, a) => Ty::Iface(n.clone(), a.iter().map(|x| subst_ty(x, m)).collect()),
     Ty::Meta(_) => t.clone(),
+  }
+}
+
+/// Match a declared type (its type variables are the pattern's) against a
+/// type: the variables' values in `sub` (the first value of each is kept).
+fn match_ty(p: &Ty, t: &Ty, sub: &mut HashMap<Sym, Ty>) {
+  match (p, t) {
+    (Ty::Tv(n), _) => {
+      if !matches!(t, Ty::Meta(_)) {
+        sub.entry(n.clone()).or_insert_with(|| t.clone());
+      }
+    }
+    (Ty::Con(a, xs), Ty::Con(b, ys)) | (Ty::Iface(a, xs), Ty::Iface(b, ys)) if a == b && xs.len() == ys.len() => {
+      for (x, y) in xs.iter().zip(ys.iter()) {
+        match_ty(x, y, sub);
+      }
+    }
+    (Ty::Fn(xs, r), Ty::Fn(ys, q)) if xs.len() == ys.len() => {
+      for (x, y) in xs.iter().zip(ys.iter()) {
+        match_ty(x, y, sub);
+      }
+      match_ty(r, q, sub);
+    }
+    _ => {}
+  }
+}
+
+/// The type of the two sides of a property's conclusion, when it is an equation.
+pub fn eq_ty_of(body: &crate::elab::Expr) -> Option<Ty> {
+  let mut e = body;
+  loop {
+    match &e.k {
+      ExprK::Prim { op: crate::elab::Prim::Implies, args, .. } if args.len() == 2 => e = &args[1],
+      ExprK::Prim { op: crate::elab::Prim::Eq, args, .. } if args.len() == 2 => return Some(args[0].ty.clone()),
+      _ => return None,
+    }
   }
 }
 

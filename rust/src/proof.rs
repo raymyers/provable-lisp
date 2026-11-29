@@ -641,6 +641,7 @@ impl<'a, 'p> Session<'a, 'p> {
     let env = &self.pr.lg.env;
     let ren: HashMap<E, E> = self.pr.st.renames.iter().filter(|(id, _, _)| *id == cx.id).map(|&(_, a, b)| (a, b)).collect();
     let mut names = Names::new(prog0, &self.pr.lg);
+    names.eq_ty = rp::eq_ty_of(&plan.prop.body);
     for (n, v, t) in &plan.vars {
       if let Some(s) = rp::tree(env, cx, *v, &HashMap::new()).as_sym() {
         names.var(s, n.clone(), t.clone());

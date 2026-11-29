@@ -1,0 +1,95 @@
+; Terms printed in a datatype's own constructors, and the suggestions of a
+; failed theorem's checkpoints (cannon-lisp-core.md, Feedback: "Checkpoints",
+; `:suggest`; Theorems: "Advice: canon advise").
+
+;;;; case display-one-field-constructor
+;; feature: display
+;; A type with two constructors, one of them constant, is a list in the logic:
+;; zero is NIL and (succ n) is (CONS n NIL). It prints in its own
+;; constructors wherever a term is printed: here the checkpoint's goal.
+;; $ canon check main.canon
+;; expect: (checkpoint add-comm :goal-name "Subgoal *1/2'" ... :goal (= (succ (add b n)) (add b (succ n))) ...)
+;; expect-not: (checkpoint add-comm ... :goal (= (cons (add b n) nil) _) ...)
+(deftype MyNat zero (succ (n MyNat)))
+(defun add ((a MyNat) (b MyNat)) MyNat
+  (match a (zero b) ((succ a-prev) (succ (add a-prev b)))))
+(defthm add-comm ((a MyNat) (b MyNat)) (= (add a b) (add b a)))
+
+;;;; case display-one-field-constructor-steps
+;; feature: display
+;; The same in a proof's steps: the destructor elimination of a MyNat.
+;; $ canon check main.canon --steps add-comm
+;; expect: (proof add-comm ...)
+;; expect: (eliminate-destructors (= a (succ n)))
+;; expect-not: (eliminate-destructors (= a (cons n _)))
+(deftype MyNat zero (succ (n MyNat)))
+(defun add ((a MyNat) (b MyNat)) MyNat
+  (match a (zero b) ((succ a-prev) (succ (add a-prev b)))))
+(defthm add-succ-right ((a MyNat) (b MyNat)) (= (add a (succ b)) (succ (add a b))))
+(defthm add-comm ((a MyNat) (b MyNat)) (= (add a b) (add b a)))
+
+;;;; case display-option-types
+;; feature: display
+;; Maybe and an Option-like type of the file's own print as (some x) and
+;; (just x), also inside a list and when both sides of an equation are
+;; constructor terms (the type is then the theorem's equation's).
+;; $ canon check main.canon
+;; expect: (checkpoint mhead-rv ... :goal (= (some head) (some head2)) ...)
+;; expect: (checkpoint opts-rv :goal-name "Subgoal *1/1'" ... :goal (= (opts (app (rv t) (cons h nil))) (app (rv (opts t)) (cons (just h) nil))) ...)
+(deftype (Opt A) nothing (just (x A)))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun rv ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rv t) (cons h nil)))))
+(defun mhead ((xs (List A))) (Maybe A)
+  (match xs (nil none) ((cons h t) (some h))))
+(defun opts ((xs (List A))) (List (Opt A))
+  (match xs (nil nil) ((cons h t) (cons (just h) (opts t)))))
+(defthm mhead-rv ((xs (List A)) (ys (List A))) (= (mhead (app (rv xs) ys)) (mhead (app (rv xs) (app ys nil)))))
+(defthm opts-rv ((xs (List A))) (= (opts (rv xs)) (rv (opts xs)))
+  :hints (("Goal" :do-not '(fertilize generalize))))
+
+;;;; case display-ask-option
+;; feature: display
+;; And in the answers of canon ask: an Option-like type of the file's own, of a MyNat.
+;; $ canon ask main.canon '(simp (ofirst (cons (succ x) xs)))'
+;; expect: (simp (just (succ x)) :rules ())
+(deftype MyNat zero (succ (n MyNat)))
+(deftype (Opt A) nothing (just (x A)))
+(deftype Tree leaf (node (l Tree) (v Nat) (r Tree)))
+(defun ofirst ((xs (List A))) (Opt A)
+  (match xs (nil nothing) ((cons h t) (just h))))
+(defun ins ((x Nat) (t Tree)) Tree
+  (match t (leaf (node leaf x leaf)) ((node l v r) (if (< x v) (node (ins x l) v r) (node l v (ins x r))))))
+(defun nats ((n Nat)) (List MyNat)
+  (if (= n 0) nil (cons (succ zero) (nats (- n 1)))))
+
+;;;; case display-ask-tree
+;; feature: display
+;; And in the answers of canon ask: a tree with a constant leaf.
+;; $ canon ask main.canon '(simp (ins x leaf))'
+;; expect: (simp (node leaf x leaf) :rules (ins))
+(deftype MyNat zero (succ (n MyNat)))
+(deftype (Opt A) nothing (just (x A)))
+(deftype Tree leaf (node (l Tree) (v Nat) (r Tree)))
+(defun ofirst ((xs (List A))) (Opt A)
+  (match xs (nil nothing) ((cons h t) (just h))))
+(defun ins ((x Nat) (t Tree)) Tree
+  (match t (leaf (node leaf x leaf)) ((node l v r) (if (< x v) (node (ins x l) v r) (node l v (ins x r))))))
+(defun nats ((n Nat)) (List MyNat)
+  (if (= n 0) nil (cons (succ zero) (nats (- n 1)))))
+
+;;;; case display-ask-list
+;; feature: display
+;; And in the answers of canon ask: a list of MyNat.
+;; $ canon ask main.canon '(simp (nats 2))'
+;; expect: (simp (cons (succ zero) (cons (succ zero) nil)) :rules (nats))
+(deftype MyNat zero (succ (n MyNat)))
+(deftype (Opt A) nothing (just (x A)))
+(deftype Tree leaf (node (l Tree) (v Nat) (r Tree)))
+(defun ofirst ((xs (List A))) (Opt A)
+  (match xs (nil nothing) ((cons h t) (just h))))
+(defun ins ((x Nat) (t Tree)) Tree
+  (match t (leaf (node leaf x leaf)) ((node l v r) (if (< x v) (node (ins x l) v r) (node l v (ins x r))))))
+(defun nats ((n Nat)) (List MyNat)
+  (if (= n 0) nil (cons (succ zero) (nats (- n 1)))))
