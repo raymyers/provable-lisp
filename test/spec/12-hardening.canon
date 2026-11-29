@@ -163,3 +163,28 @@
 (defthm merge-ordered ((xs (List Nat)) (ys (List Nat)))
   (implies (and (ordered xs) (ordered ys)) (ordered (merge xs ys)))
   :hints (("Goal" :induct (merge xs ys))))
+
+;;;; case negated-disjunction-fact-gives-each-disjunct-false
+;; feature: simplifier
+;; H24: a fact (not (or (= e h) (mem e t))) was kept whole, so the case split
+;; on the induction hypothesis's test (mem e t) did not close at once; each
+;; disjunct is now a fact of its own, false.
+;; $ canon check main.canon
+;; expect: (proven dupsp-app :uses (mem-app))
+(defun app ((x (List A)) (y (List A))) (List A)
+  (match x
+    (nil y)
+    ((cons h t) (cons h (app t y)))))
+(defun mem ((e A) (x (List A))) Bool
+  (match x
+    (nil false)
+    ((cons h t) (if (= e h) true (mem e t)))))
+(defun dupsp ((x (List A))) Bool
+  (match x
+    (nil false)
+    ((cons h t) (if (mem h t) true (dupsp t)))))
+(defthm mem-app ((e A) (a (List A)) (b (List A)))
+  (= (mem e (app a b))
+     (or (mem e a) (mem e b))))
+(defthm dupsp-app ((x (List A)) (e A))
+  (implies (not (mem e x)) (= (dupsp (app x (list e))) (dupsp x))))

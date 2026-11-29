@@ -633,8 +633,10 @@
 ;; for the call in :where, not accessors (difficulties item 3: the store
 ;; trial's (consp (car (cdr (put k v l))))).
 ;; $ canon check main.canon
-;; expect: (checkpoint sz-lft-ins :goal-name "Goal'" :where (((ins x t) (node l v r)))
-;;   :hyps (... (not (= l tip))) :goal (not (< (sz t) (sz l))) ...)
+;; H24: (not (leaf (lft (ins x t)))) also says (lft (ins x t)) is a node, so
+;; the pattern has one more level.
+;; expect: (checkpoint sz-lft-ins :goal-name "Goal'" :where (((ins x t) (node (node l v r) v2 r2)))
+;;   :hyps (... (not (= (node l v r) tip))) :goal (not (< (sz t) (+ 1 (sz l) (sz r)))) ...)
 ;; expect-not: (car _)
 ;; expect-not: (cdr _)
 ;; expect-not: (consp _)

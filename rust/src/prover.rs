@@ -1346,6 +1346,37 @@ impl<'a, 'p> Prover<'a, 'p> {
               let q = env.use_thm(cx, "NOT_nhd", &[pn], &[], None)?;
               let fq = consequent(cx, q);
               self.add_fact(cx, c, fq, q, depth + 1)?;
+            } else if nt == if_t && depth < 8 {
+              // ~ holds (IF a T c), a negated disjunction: ~ a and ~ c (H24);
+              // ~ holds (IF a b T): a and ~ b; and with the test known, the
+              // branch it selects fails
+              let (a, b, cc) = (nx[0], nx[1], nx[2]);
+              let ha = pf::holds(env, cx, a)?;
+              let nha = pf::not(env, cx, ha)?;
+              let t_id = env.term_id("T");
+              let test = if is(cx, b, t_id) {
+                let ht = env.use_thm(cx, "holds_T", &[], &[], None)?;
+                Some((false, env.use_thm(cx, "IF_nh_b", &[ht, p], &[], None)?))
+              } else if is(cx, cc, t_id) {
+                let ht = env.use_thm(cx, "holds_T", &[], &[], None)?;
+                Some((true, env.use_thm(cx, "IF_nh_c", &[ht, p], &[], None)?))
+              } else if let Some(q) = c.find(ha) {
+                Some((true, q))
+              } else {
+                c.find(nha).map(|q| (false, q))
+              };
+              if let Some((pos, q)) = test {
+                let fresh = c.find(consequent(cx, q)).is_none();
+                let lemma = if pos { "IF_hd" } else { "IF_nhd" };
+                let e = env.use_thm(cx, lemma, &[q], &[("b", b), ("c", cc)], None)?;
+                let r = env.use_thm(cx, "nhd_eq", &[e, p], &[], None)?;
+                if fresh {
+                  let fq = consequent(cx, q);
+                  self.add_fact(cx, c, fq, q, depth + 1)?;
+                }
+                let fr = consequent(cx, r);
+                self.add_fact(cx, c, fr, r, depth + 1)?;
+              }
             }
           }
         }

@@ -175,7 +175,7 @@ is not. Canon stops at the first case it cannot prove, the one where it is.)
 When does a list with one element added at the end have duplicates? State it
 as a rule that gets rid of the `app`, with no hypothesis.
 
-```lisp exercise expect=fail
+```lisp exercise goal=dupsp-app
 (defthm dupsp-app ((x (List A)) (e A))
   (= (dupsp (app x (list e)))
      ???))
@@ -193,24 +193,90 @@ Either the new element was already there, or the list had duplicates before:
 :::
 
 :::after
-Stated correctly, it fails:
-
 ```lisp output
-(checkpoint dupsp-app
-  :goal-name "Subgoal *1/2'"
+(proven dupsp-app)
+```
+
+Proved with no lemma. Its induction on `x` leaves cases that simplification
+cannot close, such as one with the hypotheses `(mem h t)` and
+`(not (mem h (app t (cons e nil))))`, which contradict each other only if
+you know what the members of a join are. The waterfall pushes each such case
+and proves it by an induction of its own.
+
+(The tutorial's answer is two lemmas with hypotheses, one for each case of
+the checkpoint above. In Canon a rule's hypothesis is relieved without other
+rules, so a rule with no hypothesis, which says what the term *is*, goes
+further.)
+:::
+
+---
+
+And the theorem, for the second time.
+
+```lisp run expect=fail
+(defthm dupsp-rev ((x (List A)))
+  (= (dupsp (rev x)) (dupsp x)))
+```
+
+:::after
+```lisp output
+(checkpoint dupsp-rev
+  :goal-name "Subgoal *1/1'"
   :where ((x (cons h t)))
-  :hyps ((mem h t) (not (mem h (app t (cons e nil)))))
-  :goal (dupsp (app t (cons e nil)))
+  :hyps ((= (dupsp (rev t)) (dupsp t)) (mem h (rev t)) (not (mem h t)))
+  :goal (dupsp t)
   ...)
 ```
 
-Its hypotheses contradict each other, if only the prover knew it: `h` is in
-`t`, and not in `t` with `e` added. A lemma for the lemma: when is something
-a member of a join?
+`dupsp-app` fired: the `app` is gone, and the case split on its `or`. What
+is left is two hypotheses that cannot both be true, if only the prover
+knew one more fact.
+:::
 
-(The tutorial's answer is two lemmas with hypotheses, one for each case of the
-last checkpoint. In Canon a rule's hypothesis is relieved without other rules,
-so a rule with no hypothesis, which says what the term *is*, goes further.)
+---
+
+### mem-rev
+
+```choice
+Which fact would make the prover see that `(mem h (rev t))` and `(not (mem h t))` contradict each other?
+( ) `(= (rev (rev t)) t)` :: True, but there is no `(rev (rev ..))` in the checkpoint for it to rewrite.
+(x) `(= (mem e (rev x)) (mem e x))` :: An element is in the reverse exactly when it is in the list. As a rule it rewrites `(mem h (rev t))` to `(mem h t)`, and the two hypotheses then clash.
+( ) `(= (dupsp (rev x)) (dupsp x))` :: That is the theorem being proved. A theorem is not a rule in its own proof.
+```
+
+---
+
+```lisp exercise expect=fail
+(defthm mem-rev ((e A) (x (List A)))
+  (= (mem e (rev x))
+     ???))
+```
+
+:::hint
+`(mem e x)`.
+:::
+
+:::answer
+(defthm mem-rev ((e A) (x (List A)))
+  (= (mem e (rev x))
+     (mem e x)))
+:::
+
+:::after
+Stated correctly, it fails:
+
+```lisp output
+(checkpoint mem-rev
+  :goal-name "Subgoal *1/1'"
+  :where ((x (cons h t)))
+  :hyps ((= (mem e (rev t)) (mem e t)) (= e h) (= (mem h (rev t)) (mem h t)))
+  :goal (mem h (app (rev t) (cons h nil)))
+  ...)
+```
+
+`h` is in `(app (rev t) (cons h nil))`, plainly, since it is the last
+element. But the prover does not know what the members of a join are. A
+lemma for the lemma: when is something a member of a join?
 :::
 
 ---
@@ -238,78 +304,18 @@ An element is in a join when it is in one of the two lists.
 Now the lemma that needed it.
 
 ```lisp run
-(defthm dupsp-app ((x (List A)) (e A))
-  (= (dupsp (app x (list e)))
-     (or (mem e x) (dupsp x))))
-```
-
-:::after
-```lisp output
-(proven dupsp-app :uses (mem-app))
-```
-:::
-
----
-
-And the theorem, for the second time.
-
-```lisp run expect=fail
-(defthm dupsp-rev ((x (List A)))
-  (= (dupsp (rev x)) (dupsp x)))
-```
-
-:::after
-```lisp output
-(checkpoint dupsp-rev
-  :goal-name "Subgoal *1/1'"
-  :where ((x (cons h t)))
-  :hyps ((= (dupsp (rev t)) (dupsp t)) (mem h (rev t)) (not (mem h t)))
-  :goal (dupsp t)
-  ...)
-```
-
-`dupsp-app` fired: the `app` is gone, and the case split on its `or`. What
-is left is again two hypotheses that cannot both be true, if only the prover
-knew one more fact.
-:::
-
----
-
-### mem-rev
-
-```choice
-Which fact would make the prover see that `(mem h (rev t))` and `(not (mem h t))` contradict each other?
-( ) `(= (rev (rev t)) t)` :: True, but there is no `(rev (rev ..))` in the checkpoint for it to rewrite.
-(x) `(= (mem e (rev x)) (mem e x))` :: An element is in the reverse exactly when it is in the list. As a rule it rewrites `(mem h (rev t))` to `(mem h t)`, and the two hypotheses then clash.
-( ) `(= (dupsp (rev x)) (dupsp x))` :: That is the theorem being proved. A theorem is not a rule in its own proof.
-```
-
----
-
-```lisp exercise goal=mem-rev
-(defthm mem-rev ((e A) (x (List A)))
-  (= (mem e (rev x))
-     ???))
-```
-
-:::hint
-`(mem e x)`.
-:::
-
-:::answer
 (defthm mem-rev ((e A) (x (List A)))
   (= (mem e (rev x))
      (mem e x)))
-:::
+```
 
 :::after
 ```lisp output
 (proven mem-rev :uses (mem-app))
 ```
 
-Proved at once, by `mem-app`, which was already there. (In ACL2 the order is
-the other way round: `member-rev` fails first, and its checkpoint asks for
-`member-append`.)
+(This is ACL2's order too: `member-rev` fails first, and its checkpoint asks
+for `member-append`.)
 :::
 
 ---
@@ -327,8 +333,8 @@ the other way round: `member-rev` fails first, and its checkpoint asks for
 Three lemmas, and each came from a checkpoint:
 
 - `dupsp-app`, adding at the end;
-- `mem-app`, so that `dupsp-app` could be proved;
-- `mem-rev`, so that the last case of `dupsp-rev` could close.
+- `mem-rev`, so that the last case of `dupsp-rev` could close;
+- `mem-app`, so that `mem-rev` could be proved.
 
 (The tutorial's answer has four: two for adding at the end, with hypotheses,
 and the two about members.)
