@@ -576,6 +576,10 @@ pub struct Lossy {
   pub goal: E,
   /// The steps taken, for the log (`fertilize (EQUAL a b): x by a`, ..).
   pub steps: Vec<String>,
+  /// The steps as events, for the proof record (when it is on), and the
+  /// generalized variables: their names here, the terms, their types.
+  pub rec: Vec<crate::steps::Ev>,
+  pub rec_gens: Vec<(String, Sexp, Ty)>,
   /// The parent's hypotheses assumed one by one: `ctxs[i]` has the first `i`.
   ctxs: Vec<Context>,
   hyps: Vec<E>,
@@ -630,6 +634,10 @@ impl<'a, 'p> Prover<'a, 'p> {
     }
     let types = self.lit_types(cx, &hyps);
     let mut steps = vec![];
+    use crate::steps::Ev;
+    let on = self.rec_on();
+    let mut rec: Vec<Ev> = vec![];
+    let mut rec_gens: Vec<(String, Sexp, Ty)> = vec![];
     // (`:do-not` on "Goal" rules a process out)
     let off = |p: &str| self.st.wf.do_not.iter().any(|x| x == p);
     let (no_fert, no_gen, no_irr) = (off("fertilize"), off("generalize"), off("eliminate-irrelevance"));
@@ -685,6 +693,9 @@ impl<'a, 'p> Prover<'a, 'p> {
         concl_f = g2;
       }
       steps.push(format!("substitute: {} by {}", env.show(cx, v), env.show(cx, t)));
+      if on {
+        rec.push(Ev::Subst { v: crate::report::tree(&self.lg.env, cx, v, &HashMap::new()), t: crate::report::tree(&self.lg.env, cx, t, &HashMap::new()) });
+      }
       kept = next;
     }
     // M5.2 fertilize: an equality hypothesis (EQUAL a b) whose side `x` occurs
@@ -734,6 +745,9 @@ impl<'a, 'p> Prover<'a, 'p> {
           let env = &self.lg.env;
           if !replace {
             steps.push(format!("fertilize: drop {} (used by simplification)", env.show(cx, h)));
+            if on {
+              rec.push(Ev::FertDrop { h: crate::report::tree(&self.lg.env, cx, h, &HashMap::new()) });
+            }
             kept = keep;
             break 'fert;
           }
@@ -749,6 +763,9 @@ impl<'a, 'p> Prover<'a, 'p> {
           }
           back = pf::eqtrd(env, cx, Some(e), back)?;
           steps.push(format!("fertilize: {} by {} (from {})", env.show(cx, x), env.show(cx, y), env.show(cx, h)));
+          if on {
+            rec.push(Ev::Fert { x: crate::report::tree(&self.lg.env, cx, x, &HashMap::new()), y: crate::report::tree(&self.lg.env, cx, y, &HashMap::new()), h: crate::report::tree(&self.lg.env, cx, h, &HashMap::new()) });
+          }
           (concl_f, kept) = (gf, keep);
           break 'fert;
         }
@@ -781,8 +798,12 @@ impl<'a, 'p> Prover<'a, 'p> {
         let hs_e: Vec<E> = hs.iter().map(|k| k.0).collect();
         if let Some(names) = self.gate_child("generalize", cx, &hs_e, concl_f, &ok_gens, &tys, &types)? {
           let env = &self.lg.env;
-          for (&t, n) in ok_gens.iter().zip(names) {
+          for ((&t, n), ty) in ok_gens.iter().zip(names).zip(&tys) {
             steps.push(format!("generalize: {} to {n}", env.show(cx, t)));
+            if on {
+              rec.push(Ev::Gen { t: crate::report::tree(&self.lg.env, cx, t, &HashMap::new()), v: Sexp::sym(&n) });
+              rec_gens.push((n, crate::report::tree(&self.lg.env, cx, t, &HashMap::new()), ty.clone()));
+            }
           }
           (gens, kept, gen_tys) = (ok_gens, hs, tys);
         }
@@ -801,6 +822,9 @@ impl<'a, 'p> Prover<'a, 'p> {
           let env = &self.lg.env;
           let dropped: Vec<String> = hs_e.iter().zip(&keep).filter(|x| !*x.1).map(|x| env.show(cx, *x.0)).collect();
           steps.push(format!("irrelevance: drop {}", dropped.join(", ")));
+          if on {
+            rec.push(Ev::Irr { drop: hs_e.iter().zip(&keep).filter(|x| !*x.1).map(|x| crate::report::tree(&self.lg.env, cx, *x.0, &HashMap::new())).collect() });
+          }
           kept = kept.into_iter().zip(keep).filter(|x| x.1).map(|x| x.0).collect();
         }
       }
@@ -816,7 +840,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     for &h in hs3.iter().rev() {
       goal3 = cx3.app_n(env, "IMPLIES", &[h, goal3])?;
     }
-    Ok(Some(Lossy { cx: cx3, goal: goal3, steps, ctxs, hyps, concl: g, kept, back, gens, nvars }))
+    Ok(Some(Lossy { cx: cx3, goal: goal3, steps, rec, rec_gens, ctxs, hyps, concl: g, kept, back, gens, nvars }))
   }
 
   /// Gate the child with hypotheses `hyps` and conclusion `g` (terms of `cx`),

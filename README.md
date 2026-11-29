@@ -65,6 +65,7 @@ the path). The binary is `rust/target/release/canon`.
 | Command | |
 | --- | --- |
 | `canon check FILE [--verdict] [--only NAME,..] [-o CERT]` | test and prove every item; `--verdict` re-checks the proofs with mm0-c |
+| `canon check FILE --steps [NAME,..]`, `--mm0 NAME` | also print how each proved theorem was proved, or the MM0 an item added |
 | `canon check FILE --require REQUIRED.canon` | a trial checker: FILE proves each required theorem with exactly its statement |
 | `canon advise FILE NAME` | proposes lemmas and hints for a failed theorem, and prints only those it has verified |
 | `canon ask FILE 'QUERY'` | `(eval ..)`, `(test ..)`, `(simp ..)`, `(rules f)` |
@@ -86,6 +87,11 @@ side panel. "Add lemma" puts the suggested `defthm` before the theorem, and
 goal. A lemma shows how many tests it passed; it is not proved until the
 check proves it. Each edit is one undo step, and is checked like any edit.
 
+Clicking a proved item's marker opens its details in the side panel. The
+"Steps" tab shows how the waterfall proved a theorem, and the "MM0" tab the
+statements and proof the item added (`canon check --steps` and `--mm0`, the
+guide's Feedback).
+
 The check is incremental (ADR 0005). After an edit, the worker keeps the
 work for every top-level form above the first changed one and checks the
 rest one form at a time. Comments and layout do not count as changes. mm0-c
@@ -97,6 +103,7 @@ node web/serve.js 8000      # http://127.0.0.1:8000/web/
 node web/cli.mjs FILE       # the wasm build in Node, like canon check FILE --verdict
 node web/incremental-test.mjs   # resumed checks against fresh ones, after edits
 node web/suggest-test.mjs URL    # accepting suggestions on the page (headless Chromium)
+node web/steps-test.mjs URL      # proof steps and MM0 on the page, after incremental checks too
 ```
 
 The wasm build prints what the CLI prints. It runs about 1.5 times slower:

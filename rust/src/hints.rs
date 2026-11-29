@@ -95,6 +95,18 @@ impl Hint {
   }
 }
 
+impl Hint {
+  /// The hint as written: its key and value (`:induct (f x)`).
+  pub fn sexp(&self) -> [Sexp; 2] {
+    let v = match self {
+      Hint::Induct(a) | Hint::InTheory(a) => a.clone(),
+      Hint::Use(xs) | Hint::Expand(xs) | Hint::Cases(xs) | Hint::DoNot(xs) => Sexp::list(xs.clone()),
+      Hint::DoNotInduct => Sexp::sym("t"),
+    };
+    [Sexp::sym(self.key()), v]
+  }
+}
+
 pub const HINT_KEYS: &[&str] = &[":induct", ":use", ":in-theory", ":expand", ":cases", ":do-not", ":do-not-induct"];
 
 /// Apply the theory expression `x` to the set of disabled names: `(disable

@@ -1,5 +1,5 @@
 //! The `canon` command:
-//!   canon run FILE | check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED] | ask FILE 'QUERY' | advise FILE NAME [--candidates] [--budget N]
+//!   canon run FILE | check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED] [--steps [NAME,...]] [--mm0 NAME] | ask FILE 'QUERY' | advise FILE NAME [--candidates] [--budget N]
 //!   | audit FILE | explain CODE | guide TOPIC
 
 use canon::ask::{ask, Answer};
@@ -20,9 +20,13 @@ fn load(file: &str) -> canon::syntax::Result<(Program, FileId)> {
 }
 
 fn check(args: &[String]) -> u8 {
-  let file = args.iter().enumerate().find(|(i, a)| !a.starts_with('-') && (*i == 0 || !["-o", "--only", "--require"].contains(&args[i - 1].as_str()))).map(|(_, a)| a.clone());
+  // (`--steps` takes an optional list of names: the next argument, unless it is a flag or a .canon file)
+  let steps_at = args.iter().position(|a| a == "--steps");
+  let steps_names = steps_at.and_then(|i| args.get(i + 1)).filter(|a| !a.starts_with('-') && !a.ends_with(".canon")).cloned();
+  let takes_value = |i: usize| ["-o", "--only", "--require", "--mm0"].contains(&args[i - 1].as_str()) || (args[i - 1] == "--steps" && steps_names.is_some());
+  let file = args.iter().enumerate().find(|(i, a)| !a.starts_with('-') && (*i == 0 || !takes_value(*i))).map(|(_, a)| a.clone());
   let Some(file) = file else {
-    eprintln!("usage: canon check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED.canon]");
+    eprintln!("usage: canon check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED.canon] [--steps [NAME,...]] [--mm0 NAME]");
     return 2;
   };
   // (--require: the trial checker, which needs the kernel's verdict)
@@ -44,12 +48,32 @@ fn check(args: &[String]) -> u8 {
     cert: args.iter().position(|a| a == "-o").and_then(|i| args.get(i + 1)).cloned(),
     only: args.iter().position(|a| a == "--only").and_then(|i| args.get(i + 1)).map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()),
     session: false,
+    steps: steps_at.is_some(),
+    mm0: args.iter().position(|a| a == "--mm0").and_then(|i| args.get(i + 1)).cloned(),
   };
   if require.is_some() && opts.only.is_some() {
     eprintln!("canon check: --require checks the whole file, not --only items");
     return 2;
   }
   let r = canon::gate::gate_with(&prog, id, &opts, &mut |x| print(x));
+  // (after the normal output: the proof records asked for, then the MM0 view)
+  let wanted: Option<Vec<&str>> = steps_names.as_deref().map(|s| s.split(',').map(str::trim).filter(|x| !x.is_empty()).collect());
+  for (n, rec) in &r.steps {
+    if wanted.as_ref().is_none_or(|w| w.contains(&&**n)) {
+      print(rec);
+    }
+  }
+  if let Some(w) = &wanted {
+    for n in w.iter().filter(|n| !r.steps.iter().any(|(m, _)| &**m == **n)) {
+      print(&Sexp::list(vec![Sexp::sym("proof"), Sexp::sym(n), Sexp::sym(":none"), Sexp::str("no theorem of that name was proved")]));
+    }
+  }
+  // (the MM0 view is text: its lines as strings)
+  if let (Some(v), Some(n)) = (&r.mm0, &opts.mm0) {
+    let mut l = vec![Sexp::sym("mm0"), Sexp::sym(n)];
+    l.extend(v.lines().map(Sexp::str));
+    print(&Sexp::list(l));
+  }
   if let Some(req) = require {
     return if canon::require::check(&file, &req, r.proven, &mut |x| print(x)) { 0 } else { 1 };
   }

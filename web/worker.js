@@ -7,12 +7,14 @@
 // In:  {type: 'edit', seq, module, files, main}   (module: a WebAssembly.Module)
 //      {type: 'ask', module, files, main, query}
 //      {type: 'session'}                           (the last check's proof)
+//      {type: 'detail', name}                      (an item's steps and MM0, of the forms checked so far)
 // Out: {type: 'resume', seq, kept, units}          (forms kept, of all)
 //      {type: 'step', seq, unit, printed, status}  (one form: what it printed, its gate lines)
 //      {type: 'proved', seq, proven, lines, size, ms}  (lines: the gate's, or a load error)
 //      {type: 'verdict', seq, ok, output, ms}      (mm0-c is done)
 //      {type: 'answered', ok}, {type: 'line', text}  (a query)
 //      {type: 'session', mm0, mmb}
+//      {type: 'detail', name, steps, mm0}          (each text, or null: not proved, or not checked yet)
 //      {type: 'error', seq, message}
 
 import { loadCanon } from './canon-wasm.js';
@@ -66,6 +68,9 @@ onmessage = async (e) => {
       const c = await loadCanon(m.module);
       const ok = c.ask(m.files, m.main, m.query, (text) => postMessage({ type: 'line', text }));
       postMessage({ type: 'answered', ok });
+    } else if (m.type === 'detail') {
+      // (between two steps of a check: the forms kept and checked so far)
+      postMessage({ type: 'detail', name: m.name, steps: canon?.steps(m.name) ?? null, mm0: canon?.mm0(m.name) ?? null });
     } else if (m.type === 'session') {
       postMessage({ type: 'session', mm0: last?.mm0 ?? '', mmb: last?.mmb ?? null });
     }

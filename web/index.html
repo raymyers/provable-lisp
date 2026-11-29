@@ -50,6 +50,24 @@
   #suggest .card .tested { color: var(--warn); }
   #suggest .card button { font-size: 12px; padding: 2px 10px; }
   #suggest .card.done { opacity: 0.6; }
+  #detail { border-bottom: 1px solid var(--line); max-height: 70%; overflow: auto; flex: 0 0 auto; }
+  #detail[hidden] { display: none; }
+  #detail h2 { display: flex; align-items: center; gap: 6px; position: sticky; top: 0; background: var(--panel); z-index: 1; }
+  #detail h2 .spacer { flex: 1; }
+  #detail h2 button { padding: 0 8px; font-size: 12px; }
+  #detail h2 button.tab.on { background: var(--code); border-color: var(--fg); }
+  #detail h2 button[hidden] { display: none; }
+  #detail .body { padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+  #detail .note { color: var(--muted); font-size: 12px; margin: 0; }
+  #detail pre.mm0 { padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--code); flex: none; overflow: auto; max-height: 60vh; white-space: pre; word-break: normal; }
+  .steps { font: 12px/1.5 ui-monospace, Menlo, monospace; }
+  .steps .step { margin: 1px 0; }
+  .steps .step > .kids { margin-left: 8px; padding-left: 10px; border-left: 1px solid var(--line); }
+  .steps .head { font-weight: 600; color: var(--tok-kw); }
+  .steps .goal { font-weight: 700; color: var(--fg); }
+  .steps .key { color: var(--muted); }
+  .steps .qed { color: var(--ok); }
+  .steps .arg { display: block; margin-left: 16px; white-space: pre-wrap; word-break: break-word; }
   .cm-status-gutter .cm-gutterElement { cursor: pointer; }
   footer { display: flex; gap: 16px; align-items: center; padding: 6px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; flex-wrap: wrap; }
   .legend { display: flex; gap: 12px; flex-wrap: wrap; }
@@ -79,6 +97,12 @@
     <section id="suggest" hidden aria-live="polite">
       <h2><span id="suggest-title">Suggestions</span><span class="spacer"></span><button id="suggest-close" aria-label="Close suggestions">Close</button></h2>
       <div class="body" id="suggest-body"></div>
+    </section>
+    <section id="detail" hidden aria-live="polite">
+      <h2><span id="detail-title"></span>
+        <button id="detail-tab-steps" class="tab">Steps</button><button id="detail-tab-mm0" class="tab">MM0</button>
+        <span class="spacer"></span><button id="detail-close" aria-label="Close the details">Close</button></h2>
+      <div class="body" id="detail-body"></div>
     </section>
     <h2>Query <span style="font-weight:400;color:var(--muted)">· (eval (rev (list 1 2 3))), (test ..), (simp ..), (rules f); Enter runs it</span></h2>
     <input id="query" spellcheck="false" placeholder="(eval ..)">

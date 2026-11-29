@@ -4,7 +4,8 @@
 // item (defun, deftype, defthm, ..) gets a gutter marker; hover it for what
 // canon printed about it (checkpoints, counterexamples, warnings). Click a
 // failed theorem's marker for its suggestions, each with a button that adds
-// it to the file (web/suggest.js).
+// it to the file (web/suggest.js); click a proved item's marker for its
+// proof steps and the MM0 it added (web/steps.js).
 
 import {
   basicSetup, EditorState, StateField, StateEffect, RangeSet, Prec,
@@ -14,6 +15,7 @@ import {
 import { highlight } from './highlight.js';
 import { fileItems, parseLine } from './forms.js';
 import { suggestions, addLemma, addHint } from './suggest.js';
+import { renderSteps } from './steps.js';
 
 const $ = (id) => document.getElementById(id);
 const MAIN = 'main.canon';
@@ -56,6 +58,7 @@ class StatusMarker extends GutterMarker {
   }
 }
 
+const PROVED = ['proved', 'accepted'];
 const LABEL = { pending: 'not checked', running: 'checking', proved: 'proved; mm0-c is checking the proof', accepted: 'proved, and accepted by mm0-c', failed: 'not proved', rejected: 'rejected by mm0-c' };
 
 const statusGutter = gutter({
@@ -70,10 +73,13 @@ const statusGutter = gutter({
   },
   initialSpacer: () => new StatusMarker('pending', ''),
   domEventHandlers: {
-    // (a click on an item's marker opens its suggestions)
+    // (a click on a failed theorem's marker opens its suggestions; on a
+    // proved item's, its proof steps and MM0)
     click(view, line) {
       const e = view.state.field(itemsField).items.find((x) => view.state.doc.lineAt(Math.min(x.from, view.state.doc.length)).from === line.from);
-      if (!e || e.head !== 'defthm') return false;
+      if (!e) return false;
+      if (PROVED.includes(e.state) && e.name) { openDetail(view, e); return true; }
+      if (e.head !== 'defthm') return false;
       openSuggestions(view, e.name);
       return true;
     },
@@ -97,7 +103,8 @@ const details = hoverTooltip((view, pos) => {
   const e = items.find((x) => pos >= x.from && pos <= x.to && view.state.doc.lineAt(pos).number === view.state.doc.lineAt(x.from).number);
   if (!e) return null;
   const n = suggestionsOf(e).reduce((k, c) => k + c.list.length, 0);
-  const more = n ? [`Click the marker for ${n === 1 ? 'the suggestion' : `the ${n} suggestions`}, with buttons that add ${n === 1 ? 'it' : 'them'} to the file.`] : [];
+  const more = n ? [`Click the marker for ${n === 1 ? 'the suggestion' : `the ${n} suggestions`}, with buttons that add ${n === 1 ? 'it' : 'them'} to the file.`]
+    : PROVED.includes(e.state) && e.name ? [`Click the marker for ${e.head === 'defthm' ? 'its proof steps and ' : ''}the MM0 it added.`] : [];
   const text = [`${e.head} ${e.name ?? ''}: ${LABEL[e.state]}`, ...e.lines, ...more].join('\n\n');
   return tip(e.from, e.state, text);
 });
@@ -172,6 +179,7 @@ function update(view, f) {
   const s = f(next, syntax) ?? syntax;
   view.dispatch({ effects: setItems.of({ items: next, syntax: s }) });
   renderSuggestions(view);
+  renderDetail(view);
 }
 
 // ---------------------------------------------------------------------------
@@ -251,6 +259,58 @@ function acceptSuggestion(view, e, s) {
 }
 $('suggest-close').onclick = () => { panel = null; renderSuggestions(view); };
 
+// ---------------------------------------------------------------------------
+// A proved item's details, on demand: the steps by which the waterfall
+// proved a theorem (its `canon check --steps` record) and the MM0 the item
+// added (`--mm0`). The worker answers from the forms it has checked: after
+// an edit, a kept form's are those it kept (ADR 0005), and a form checked
+// again is asked again once it is proved.
+
+let detail = null; // {name, head, tab, data: {steps, mm0} | null, asked}
+
+function openDetail(view, e) {
+  const tab = detail?.name === e.name ? detail.tab : (e.head === 'defthm' ? 'steps' : 'mm0');
+  detail = { name: e.name, head: e.head, form: e.form, tab, data: detail?.name === e.name ? detail.data : null, asked: false };
+  $('side').classList.remove('closed');
+  renderDetail(view);
+}
+
+function renderDetail(view) {
+  const box = $('detail');
+  if (!detail) { box.hidden = true; return; }
+  box.hidden = false;
+  $('detail-title').textContent = detail.name;
+  for (const t of ['steps', 'mm0']) {
+    const b = $(`detail-tab-${t}`);
+    b.classList.toggle('on', detail.tab === t);
+    b.hidden = t === 'steps' && detail.head !== 'defthm';
+  }
+  const body = $('detail-body');
+  body.replaceChildren();
+  const e = view.state.field(itemsField).items.find((x) => x.name === detail.name && x.head === detail.head);
+  if (!e) { body.append(el('p', 'note', 'The item is no longer in the file.')); return; }
+  if (!PROVED.includes(e.state)) {
+    body.append(el('p', 'note', e.state === 'running' || e.state === 'pending' ? 'Checking…' : `${detail.name} is ${LABEL[e.state]}: there are no proof steps to show.`));
+    return;
+  }
+  if (!detail.data) {
+    if (!detail.asked && worker) { detail.asked = true; worker.postMessage({ type: 'detail', name: detail.name }); }
+    body.append(el('p', 'note', 'Loading…'));
+    return;
+  }
+  if (detail.tab === 'steps') {
+    if (!detail.data.steps) { body.append(el('p', 'note', 'No proof record: the item is no theorem, or it was proved before this check began.')); return; }
+    body.append(el('p', 'note', 'How the waterfall proved it, as ACL2 prints a proof: each goal by name, what simplification used, the inductions and their cases, the clauses pushed and what was done to them. The same as canon check FILE --steps.'));
+    body.append(renderSteps(detail.data.steps));
+  } else {
+    if (!detail.data.mm0) { body.append(el('p', 'note', 'Nothing to show.')); return; }
+    body.append(el('p', 'note', 'The statements its form added to the proof, as in the .mm0 text, and its proof, cut short. "Download proof" gives the whole .mmb and .mm0; canon check FILE --mm0 NAME prints this.'));
+    body.append(el('pre', 'mm0', detail.data.mm0));
+  }
+}
+for (const t of ['steps', 'mm0']) $(`detail-tab-${t}`).onclick = () => { if (detail) { detail.tab = t; renderDetail(view); } };
+$('detail-close').onclick = () => { detail = null; renderDetail(view); };
+
 function showOut() {
   const lines = [...outs.flat(), ...(run.finished ?? [])];
   if (run.verdict) lines.push(run.verdict.ok ? `(verdict ${MAIN} ${run.gate?.verdict === 'PROVEN' ? 'PROVEN' : 'OPEN'})` : `(verdict ${MAIN} (rejected ${JSON.stringify(run.verdict.output.trim().slice(0, 500))}) OPEN)`);
@@ -281,9 +341,18 @@ function onMessage(view, m) {
   // (an older edit's messages are dropped, except its steps: the worker keeps
   // them, and the next edit may keep the forms they checked)
   if (m.seq !== undefined && m.seq !== run.seq && m.type !== 'step') return;
+  if (m.type === 'detail') {
+    if (detail?.name === m.name) { detail.data = { steps: m.steps, mm0: m.mm0 }; detail.asked = false; renderDetail(view); }
+    return;
+  }
   if (m.type === 'resume') {
     run.kept = m.kept; run.units = m.units;
     outs = outs.slice(0, m.kept);
+    // (an item whose form is checked again is asked again when it is proved)
+    if (detail) {
+      const e = view.state.field(itemsField).items.find((x) => x.name === detail.name && x.head === detail.head);
+      if (!e || e.form >= m.kept) { detail.data = null; detail.asked = false; }
+    }
     // (the forms from the first changed one on are checked again)
     update(view, (items) => { for (const e of items) if (e.form >= m.kept) { e.state = 'running'; e.lines = []; e.warned = false; } });
     showOut();
@@ -371,7 +440,7 @@ const view = new EditorView({
     ],
   }),
 });
-window.canonEditor = { view, items: () => view.state.field(itemsField), suggestions: () => panel };
+window.canonEditor = { view, items: () => view.state.field(itemsField), suggestions: () => panel, detail: () => detail };
 
 function setText(text) {
   view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });

@@ -454,6 +454,73 @@ When the waterfall cannot prove a theorem, it prints its key checkpoints (Theore
   - **`:suggest ()`** means there is nothing to suggest. At `"Goal"`, `:see ("Subgoal *1/1'")` then names the induction's checkpoints, where to look next.
   - Proving a suggestion is still your job, or `canon advise`'s (Theorems, Advice). The editor's tooltip has buttons that make these edits (README).
 
+### Proof steps
+
+A proved theorem prints only `(proven NAME)`. To see how the waterfall proved it, run `canon check FILE --steps`, or `--steps NAME,..` for some theorems. After the normal output, it prints one `(proof NAME ..)` per proved theorem, as ACL2 prints a proof and its summary. Without `--steps` the output is the same as before. For `rev-rev` (`web/examples/rev.canon`):
+
+```lisp
+(proof rev-rev
+  (goal "Goal" (= (rev (rev xs)) xs))
+  (simplify "Goal" :no-change)
+  (induct "*1"
+    :on (rev xs)
+    :goal (= (rev (rev xs)) xs)
+    (case "Subgoal *1/2"
+      :where ((xs nil))
+      :goal (= (rev (rev nil)) nil)
+      (simplify :opened (rev))
+      (qed "Subgoal *1/2"))
+    (case "Subgoal *1/1"
+      :where ((xs (cons h t)))
+      :ih ((= (rev (rev t)) t))
+      :goal (= (rev (rev (cons h t))) (cons h t))
+      (simplify :opened (rev))
+      (push "*1.1"
+        :from "Subgoal *1/1'"
+        :hyps ((= (rev (rev t)) t))
+        :goal (= (rev (app (rev t) (cons h nil))) (cons h t))
+        (eliminate-destructors (= xs (cons h t)))
+        (fertilize :use (= (rev (rev t)) t) :replace t :by (rev (rev t)))
+        (generalize (rev t) :to rv :type (List A))
+        (eliminate-irrelevance :drop ((: t (List A))))
+        (induct "*1.1"
+          :on (rev rv)
+          :merged ((app rv (cons h nil)))
+          :goal (= (rev (app rv (cons h nil))) (cons h (rev rv)))
+          (case "Subgoal *1.1/2"
+            :where ((rv nil))
+            :goal (= (rev (app nil (cons h nil))) (cons h (rev nil)))
+            (simplify :opened (app rev))
+            (qed "Subgoal *1.1/2"))
+          (case "Subgoal *1.1/1"
+            :where ((rv (cons h2 t2)))
+            :ih ((= (rev (app t2 (cons h nil))) (cons h (rev t2))))
+            :goal (=
+                    (rev (app (cons h2 t2) (cons h nil)))
+                    (cons h (rev (cons h2 t2))))
+            (simplify :opened (app rev))
+            (qed "Subgoal *1.1/1"))
+          (qed "*1.1")))
+      (qed "Subgoal *1/1"))
+    (qed "*1"))
+  (qed)
+  (summary :rules () :definitions (app rev) :induction (rev) :steps 644))
+```
+
+Read it from the top. Simplification leaves `Goal` as it is, so the waterfall inducts on it, following `(rev xs)`. The induction has two cases. The first closes when `rev` is opened. The second does not close, so its clause is pushed as `*1.1`. The pushed clause is fertilized with the induction hypothesis, `(rev t)` is generalized to a new variable `rv`, and `t`'s type is dropped. The new clause is then proved by an induction of its own.
+
+- Each step is a list that starts with its name. A step that contains other steps (an induction, a case, a push) lists them after its own fields. `(qed NAME)` says that the goal of that name is proved.
+- Goal names are the ones checkpoints print. The terms are Canon terms, with the same `:where` names a checkpoint would use.
+- `(simplify ..)` lists what the step's proof used: `:opened` for definitions, `:rules` for theorems that rewrote, `:type-facts` for type lemmas, `:linear t` when linear arithmetic was used, and `:splits` for the case splits it made.
+- `(induct ..)` gives the call it follows (`:on`), the calls merged into it, the other candidates, and the clause it inducts on. For a mutual group, `:mutual` gives the defs.
+- `(hints GOAL ..)` shows the hints applied to that goal, as written.
+- `(summary ..)` lists everything the proof used and how many simplifier steps it took (Theorems).
+- A theorem of a mutual group prints the group's record under its own name.
+
+`canon check FILE --mm0 NAME` prints the MM0 that an item (a def, type or theorem) added, as `(mm0 NAME "line" ..)`. This is the statements that its form added, as in the session's `.mm0` text, followed by the helpers proved while checking it (type lemmas, pushed clauses, measures). Statements of its own that a later form added on first use are listed too. Then come its proofs, read from the proof stream: one line per theorem applied, with what it proves. The proofs are cut at 24 KB. `-o CERT` writes the whole proof.
+
+In the editor, a click on a proved item's marker shows both (README).
+
 ### Queries
 
 `canon ask FILE 'QUERY'` lets you probe before writing a theorem:

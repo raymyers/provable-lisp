@@ -232,6 +232,45 @@ pub unsafe extern "C" fn canon_ask(input: *const u8, len: usize, q: *const u8, q
   }
 }
 
+/// The name in `name`/`len`.
+unsafe fn name_of(name: *const u8, len: usize) -> String { String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(name, len) }).into_owned() }
+
+/// The proof record of a theorem the incremental check proved (`steps.rs`):
+/// emitted, and 1; 0 when no form checked so far proved it.
+///
+/// # Safety
+/// `name` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn canon_steps(name: *const u8, len: usize) -> u32 {
+  hook();
+  let n = unsafe { name_of(name, len) };
+  match CHECKER.with(|c| c.borrow().steps_of(&n).map(pretty)) {
+    Some(s) => {
+      emit(&s);
+      1
+    }
+    None => 0,
+  }
+}
+
+/// The MM0 an item of a checked form added (`mm0view.rs`): emitted, and 1; 0
+/// when no form checked so far has that name.
+///
+/// # Safety
+/// `name` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn canon_mm0(name: *const u8, len: usize) -> u32 {
+  hook();
+  let n = unsafe { name_of(name, len) };
+  match CHECKER.with(|c| c.borrow().mm0_of(&n, crate::gate::MM0_PROOF_CAP)) {
+    Some(s) => {
+      emit(&s);
+      1
+    }
+    None => 0,
+  }
+}
+
 /// Where the last check's result `k` is (0: `.mmb`, 1: `.mm0`).
 #[unsafe(no_mangle)]
 pub extern "C" fn canon_result_ptr(k: u32) -> *const u8 { RESULT.with(|r| if k == 0 { r.borrow().0.as_ptr() } else { r.borrow().1.as_ptr() }) }

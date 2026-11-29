@@ -2411,6 +2411,9 @@ impl<'a, 'p> Prover<'a, 'p> {
       let p = env.conv(cx, target, r);
       if name.starts_with("c_") {
         *self.st.open_counts.entry(t).or_insert(0) += 1;
+        if self.st.wf.rec.on {
+          self.st.wf.rec.unfolded.push(t);
+        }
       }
       return Ok(Some((u, p)));
     }
@@ -4660,7 +4663,17 @@ impl Prover<'_, '_> {
     }
     let saved_top = self.st.leaf_top.replace((cx.id, top, sides));
     self.st.simp_gen += 1;
+    let rec = self.rec_on() && self.st.wf.frames.last().is_some_and(|f| f.label.is_some());
+    if rec {
+      let hs: Vec<E> = ihs.iter().map(|&p| consequent(cx, p)).collect();
+      self.rec_case(cx, &c2, st.px, &hs);
+    }
     let r = self.prove_leaf(cx, &c2, st.px);
+    if rec {
+      if let Ok(Ok(p)) = &r {
+        self.rec_case_end(cx, *p);
+      }
+    }
     self.st.leaf_top = saved_top;
     self.st.simp_gen += 1;
     if std::env::var("CANON_DEBUG_INST").is_ok() {

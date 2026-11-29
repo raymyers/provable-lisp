@@ -7,6 +7,7 @@
 //   canon.update(files, main) -> {kept, units}   (top-level forms kept, of all)
 //   canon.step() -> null | {printed: [line], status: [line]}   (one form)
 //   canon.finish() -> {proven, lines, mmb, mm0}
+//   canon.steps(name), canon.mm0(name) -> text | null   (an item of a form checked so far)
 // The proof is checked by mm0-c's own wasm build (check.js), not here.
 
 // `src` is the module's bytes or a compiled WebAssembly.Module.
@@ -34,6 +35,13 @@ export async function loadCanon(src) {
   const pack = (files, main) => {
     const names = [main, ...Object.keys(files).filter((n) => n !== main)];
     return enc.encode(names.map((n) => `${n}\0${files[n]}`).join('\0'));
+  };
+  // (a call on a name that emits one text, or returns 0)
+  const named = (f, name) => {
+    let out = null;
+    sink = (l) => { out = l; };
+    const [p, n] = put(enc.encode(name));
+    try { return f(p, n) === 1 ? out : null; } finally { x.canon_free(p, n); }
   };
   const result = (k) => new Uint8Array(mem.buffer, x.canon_result_ptr(k), x.canon_result_len(k)).slice();
   return {
@@ -66,6 +74,10 @@ export async function loadCanon(src) {
       const proven = x.canon_finish() === 1;
       return { proven, lines, mmb: result(0), mm0: dec.decode(result(1)) };
     },
+    /** A proved theorem's proof record (the text of its `(proof ..)`), or null. */
+    steps(name) { return named(x.canon_steps, name); },
+    /** The MM0 an item added (its statements and its proofs, cut), or null. */
+    mm0(name) { return named(x.canon_mm0, name); },
     /** The instance's memory in bytes (it grows, and never shrinks). */
     memory: () => mem.buffer.byteLength,
     /** The bytes canon's allocator holds (freed memory is not counted). */

@@ -93,6 +93,19 @@ struct Stmt {
   mm0: Option<String>,
 }
 
+/// A new statement, for the MM0 view (`mm0view.rs`).
+pub struct StmtInfo<'a> {
+  pub name: &'a str,
+  pub thm: bool,
+  /// The theorem's or term's id.
+  pub id: u32,
+  pub local: bool,
+  /// Its `.mm0` text (None for a local statement).
+  pub mm0: Option<&'a str>,
+  /// Its proof stream (a theorem) or value (a def).
+  pub body: &'a [u8],
+}
+
 pub struct Env {
   pub sort_names: Vec<String>,
   sort_data: Vec<u8>,
@@ -684,6 +697,18 @@ impl Env {
       }
     }
   }
+
+  /// The new statements `from..to` (by the third length of a [`Env::snapshot`]).
+  pub fn stmts(&self, from: usize, to: usize) -> Vec<StmtInfo<'_>> {
+    self.new[from.min(self.new.len())..to.min(self.new.len())].iter().map(|st| {
+      let (thm, id) = st.entry;
+      let name = if thm { self.thms[id as usize].name.as_str() } else { self.terms[id as usize].name.as_str() };
+      StmtInfo { name, thm, id, local: st.cmd & cmd::STMT_LOCAL != 0, mm0: st.mm0.as_deref(), body: &st.body }
+    }).collect()
+  }
+
+  /// The number of new statements.
+  pub fn stmt_count(&self) -> usize { self.new.len() }
 
   /// The `.mm0` text: the base theory and the new public statements.
   pub fn mm0_text(&self) -> String {

@@ -108,6 +108,8 @@ pub struct Pool {
   pub group_failed: Option<usize>,
   /// The induction on the original goal last attempted (for its checkpoints' suggestions).
   pub cand: Option<Cand>,
+  /// The proof's steps, recorded for `--steps` (`steps.rs`).
+  pub rec: crate::steps::Rec,
 }
 
 /// A theorem of a `(mutual (defthm ..) ..)` group: its "Goal" hints, in
@@ -139,6 +141,8 @@ pub struct SubHints {
   pub do_not_induct: bool,
   /// The case was reached.
   pub used: bool,
+  /// The hints as written, for the proof record.
+  pub src: Vec<Sexp>,
 }
 
 /// What a case's hints replaced, put back when the case is done.
@@ -249,10 +253,19 @@ impl<'a, 'p> Session<'a, 'p> {
     self.pr.st.budget = budget;
     self.pr.st.wf.pushed_steps = 0;
     self.pr.st.wf.do_not.clear();
+    // (a theorem proved on demand inside this one records its own steps)
+    let saved_rec = std::mem::replace(&mut self.pr.st.wf.rec, crate::steps::Rec::new(self.st.record_steps));
     let r = self.waterfall1(cx, plan, goal, spec);
     self.pr.st.wf.steps = budget - self.pr.st.budget;
     if debug() {
       eprintln!("[wf] {} steps {} of {budget}, {}", plan.prop.name, self.pr.st.wf.steps, if r.is_ok() { "proved" } else { "failed" });
+    }
+    let rec = std::mem::replace(&mut self.pr.st.wf.rec, saved_rec);
+    if rec.on && r.is_ok() {
+      let body = plan.prop.src.as_list().and_then(|l| l.get(3)).cloned().unwrap_or_else(|| Sexp::sym("?"));
+      let (vars, tparams, used) = (plan.vars.clone(), plan.tparams.clone(), plan.used.clone());
+      let x = self.proof_record(rec, cx, &plan.prop.name, &vars, &tparams, &[body], &[], &used);
+      self.st.steps.push((plan.prop.name.clone(), x));
     }
     self.pr.st.disabled.clear();
     self.pr.st.expand.clear();
@@ -318,6 +331,12 @@ impl<'a, 'p> Session<'a, 'p> {
         }
       }
     }
+    if self.pr.rec_on() {
+      for g in spec.hints.iter().filter(|g| g.goal.eq_ignore_ascii_case("Goal")) {
+        let hints = g.hints.iter().flat_map(|h| h.sexp()).collect();
+        self.pr.st.wf.rec.evs.push(crate::steps::Ev::Hints { goal: g.goal.clone(), hints });
+      }
+    }
     // the induction on the original goal, chosen now when a hint on one of
     // its cases may name the case's variables (M3.5): `:induct`'s scheme, or
     // the best-scored candidate (of the original goal, so the same later)
@@ -379,6 +398,7 @@ impl<'a, 'p> Session<'a, 'p> {
     if induct.is_some() {
       let cand = early.take().and_then(|c| c.into_iter().next()).expect("the :induct scheme is chosen above");
       let (f, args) = (cand.f, cand.args.clone());
+      self.pr.rec_induct(cx, goal, &cand, std::slice::from_ref(&cand), true);
       self.pr.st.wf.on = true;
       let r = self.wf_attempt(cx, goal, Some(&cand));
       self.pr.st.wf.on = false;
@@ -414,6 +434,7 @@ impl<'a, 'p> Session<'a, 'p> {
     // abandoned, and the original goal inducted on), or with `:otf-flg t` on
     // (each stuck clause is pushed, and the theorem stands or falls by them)
     let otf = spec.otf_flg && !do_not_induct;
+    self.pr.st.wf.rec.unfolded.clear();
     self.pr.st.wf.on = otf;
     let r = self.wf_attempt(cx, goal, None);
     self.pr.st.wf.on = false;
@@ -427,6 +448,11 @@ impl<'a, 'p> Session<'a, 'p> {
       Ok(Ok(p)) => {
         if dbg {
           eprintln!("[wf] {name} simplify");
+        }
+        if self.pr.rec_on() {
+          let used = self.pr.rec_used(cx, p);
+          let unfolded = self.pr.st.wf.rec.unfolded_since(0);
+          self.pr.st.wf.rec.evs.push(crate::steps::Ev::Simp { goal: "Goal".into(), used, unfolded, left: None });
         }
         used_thms(cx, p, &mut plan.used);
         return Ok(p);
@@ -445,6 +471,9 @@ impl<'a, 'p> Session<'a, 'p> {
           }
         }
         let cp = self.pr.checkpoint(cx, &c, s, if s == goal || s == body { "Goal".into() } else { "Goal'".into() });
+        if self.pr.rec_on() {
+          self.pr.st.wf.rec.evs.push(crate::steps::Ev::Simp { goal: "Goal".into(), used: vec![], unfolded: vec![], left: Some((cp.name.clone(), (cp.hyps.clone(), cp.goal.clone()))) });
+        }
         self.pr.st.wf.top = Some(cp);
         Some(s)
       }
@@ -478,6 +507,7 @@ impl<'a, 'p> Session<'a, 'p> {
     // (committed: the best-scored candidate only; others are the advisor's, M6)
     for (i, cand) in cands.iter().enumerate().take(1) {
       ind = Some((cand.f, cand.args.clone()));
+      self.pr.rec_induct(cx, goal, cand, &cands, false);
       self.pr.st.wf.on = true;
       let r = self.wf_attempt(cx, goal, Some(cand));
       self.pr.st.wf.on = false;
@@ -763,7 +793,18 @@ impl<'a, 'p> Session<'a, 'p> {
     self.pr.st.wf.log.push("*1 (the initial Goal) is pushed for proof by induction".into());
     let members: Vec<(E, u32, Vec<E>)> = goals.iter().zip(&calls).map(|(&g, c)| (g, c.as_ref().unwrap().0, c.as_ref().unwrap().1.clone())).collect();
     let t0 = crate::clock::Instant::now();
+    let saved_rec = std::mem::replace(&mut self.pr.st.wf.rec, crate::steps::Rec::new(self.st.record_steps));
+    if self.pr.rec_on() {
+      for (i, sp) in specs.iter().enumerate() {
+        for g in sp.hints.iter().filter(|g| g.goal.eq_ignore_ascii_case("Goal")) {
+          let mut hints = vec![Sexp::sym(":of"), Sexp::Sym(names[i].clone())];
+          hints.extend(g.hints.iter().flat_map(|h| h.sexp()));
+          self.pr.st.wf.rec.evs.push(crate::steps::Ev::Hints { goal: g.goal.clone(), hints });
+        }
+      }
+    }
     let r = self.pr.induct_group(cx, &members, &states);
+    let rec = std::mem::replace(&mut self.pr.st.wf.rec, saved_rec);
     if debug() {
       eprintln!("[wf] {first} group induction {:?}, {} steps", t0.elapsed(), budget.saturating_sub(self.pr.st.budget));
     }
@@ -819,6 +860,16 @@ impl<'a, 'p> Session<'a, 'p> {
     for r in self.st.global_rules.enabled_rules(&Default::default()).iter().rev() {
       if used.contains(&r.thm) && !names.iter().any(|n| **n == *r.name) && !uses.iter().any(|u| **u == *r.name) {
         uses.push(r.name.as_str().into());
+      }
+    }
+    // (one record for the group, under each theorem's name)
+    if rec.on {
+      let goals: Vec<Sexp> = props.iter().map(|p| p.src.as_list().and_then(|l| l.get(3)).cloned().unwrap_or_else(|| Sexp::sym("?"))).collect();
+      let x = self.proof_record(rec, cx, &first, &all, &[], &goals, names, &used);
+      for n in names {
+        let mut l = x.as_list().unwrap().to_vec();
+        l[1] = Sexp::Sym(n.clone());
+        self.st.steps.push((n.clone(), Sexp::list(l)));
       }
     }
     Ok(uses)
@@ -920,7 +971,7 @@ impl<'a, 'p> Session<'a, 'p> {
       if case.is_none() {
         return Err(Fail::Canon(CanonError::new(&*pname, "E016", format!("defthm {}: hints on \"{}\" are not implemented yet (only \"Goal\" and the induction cases \"Subgoal *1/k\")", pname, g.goal))));
       }
-      let mut sh = SubHints { name: g.goal.clone(), ..Default::default() };
+      let mut sh = SubHints { name: g.goal.clone(), src: g.hints.iter().flat_map(|h| h.sexp()).collect(), ..Default::default() };
       let mut hs = Hints::default();
       for h in &g.hints {
         match h {
@@ -1192,6 +1243,13 @@ impl<'a, 'p> Prover<'a, 'p> {
     let label = self.st.wf.next_label.take();
     if let Some(l) = &label {
       self.st.wf.log.push(format!("{l}: induction on {}", self.lg.env.terms[f as usize].name));
+      if self.rec_on() {
+        let ev = match self.st.wf.rec.pending.take() {
+          Some(crate::steps::Ev::Induct { call, merged, cands, goal, group, hint, .. }) => crate::steps::Ev::Induct { label: l.clone(), call, merged, cands, goal, group, hint },
+          _ => crate::steps::Ev::Induct { label: l.clone(), call: None, merged: vec![], cands: vec![], goal: None, group: vec![], hint: false },
+        };
+        self.st.wf.rec.evs.push(ev);
+      }
     }
     self.st.wf.frames.push(Frame { label, total: leaves(cx, body, f, if_t), next: 0, pushed: 0, restore: None });
   }
@@ -1211,6 +1269,9 @@ impl<'a, 'p> Prover<'a, 'p> {
     if let Some(l) = &label {
       let names: Vec<String> = defs.iter().map(|&f| self.lg.env.terms[f as usize].name.clone()).collect();
       self.st.wf.log.push(format!("{l}: induction on the mutual group {}", names.join(" ")));
+      if self.rec_on() {
+        self.st.wf.rec.evs.push(crate::steps::Ev::Induct { label: l.clone(), call: None, merged: vec![], cands: vec![], goal: None, group: names, hint: false });
+      }
     }
     let total = bodies.iter().map(|&b| leaves(cx, b, defs, if_t)).sum();
     self.st.wf.frames.push(Frame { label, total, next: 0, pushed: 0, restore: None });
@@ -1234,6 +1295,9 @@ impl<'a, 'p> Prover<'a, 'p> {
     }
     if let Some(Frame { label: Some(l), .. }) = self.st.wf.frames.pop() {
       self.st.wf.log.push(format!("{l} is {}", if proved { "COMPLETED" } else { "not proved" }));
+      if proved && self.rec_on() {
+        self.st.wf.rec.evs.push(crate::steps::Ev::InductEnd { label: l });
+      }
     }
   }
 
@@ -1298,6 +1362,9 @@ impl<'a, 'p> Prover<'a, 'p> {
       self.st.wf.on = false;
     }
     self.st.wf.log.push(format!("{name}: its hints are in force"));
+    if self.rec_on() {
+      self.st.wf.rec.case_hints = Some(self.st.wf.subs[i].src.clone());
+    }
     self.st.wf.frames.last_mut().unwrap().restore = Some(r);
   }
 
@@ -1617,6 +1684,20 @@ impl<'a, 'p> Prover<'a, 'p> {
     // (the clause, should it fail, goes before the checkpoints of its own proof)
     let cp = self.checkpoint(cx, c, g, clause_name.clone());
     let failed_at = self.st.wf.failed.len();
+    // (the record: the push, its eliminated destructors, its variables as the terms they stand for)
+    let rec_at = (self.st.wf.rec.evs.len(), self.st.wf.rec.cases.len(), self.st.split_count, self.st.wf.rec.unfolded.len());
+    if self.rec_on() {
+      use crate::steps::Ev;
+      let r = &self.st.wf.rec;
+      let clause = (cp.hyps.iter().map(|h| r.map(h.clone())).collect(), r.map(cp.goal.clone()));
+      let mut evs = vec![Ev::Push { label: label.clone(), from: clause_name.clone(), clause }];
+      for &(x, a, d, _) in &el.elim {
+        evs.push(Ev::Elim { x: self.rec_tree(cx, x), a: self.rec_tree(cx, a), d: self.rec_tree(cx, d) });
+      }
+      let m = origs.iter().enumerate().map(|(i, &e)| (format!("s{i}"), self.rec_tree(cx, e))).collect();
+      self.st.wf.rec.evs.extend(evs);
+      self.st.wf.rec.enter(m);
+    }
     self.st.disabled = disabled;
     self.st.wf.depth += 1;
     let before = self.st.budget;
@@ -1630,6 +1711,11 @@ impl<'a, 'p> Prover<'a, 'p> {
       let r1 = self.prove_leaf(&mut cx2, &c0, goal2);
       self.st.wf.on = on;
       if let Ok(p) = r1? {
+        if self.rec_on() {
+          let used = self.rec_used(&cx2, p);
+          let unfolded = self.st.wf.rec.unfolded_since(rec_at.3);
+          self.st.wf.rec.evs.push(crate::steps::Ev::Simp { goal: label.clone(), used, unfolded, left: None });
+        }
         return Ok(Some(self.lg.env.use_thm(&mut cx2, "trud", &[p], &[], None)?));
       }
       // the lossy processes (fertilize ..), gated: their child is proved
@@ -1639,19 +1725,37 @@ impl<'a, 'p> Prover<'a, 'p> {
           for s in &l.steps {
             self.st.wf.log.push(format!("{label} ({clause_name}) {s}"));
           }
+          if self.rec_on() {
+            for (kn, t, ty) in std::mem::take(&mut l.rec_gens) {
+              let t = self.st.wf.rec.map(t);
+              self.st.wf.rec.generalize(&kn, t, ty);
+            }
+            for ev in std::mem::take(&mut l.rec) {
+              let ev = ev.mapped(&self.st.wf.rec);
+              self.st.wf.rec.evs.push(ev);
+            }
+          }
           let tru = l.cx.app_n(&self.lg.env, "tru", &[])?;
           let c0 = Context::of(&self.lg.env, &mut l.cx, tru)?;
           let on = std::mem::replace(&mut self.st.wf.on, false);
           let r1 = self.prove_leaf(&mut l.cx, &c0, l.goal);
           self.st.wf.on = on;
           let p3 = match r1? {
-            Ok(p) => Some(self.lg.env.use_thm(&mut l.cx, "trud", &[p], &[], None)?),
+            Ok(p) => {
+              if self.rec_on() {
+                let used = self.rec_used(&l.cx, p);
+                let unfolded = self.st.wf.rec.unfolded_since(rec_at.3);
+                self.st.wf.rec.evs.push(crate::steps::Ev::Simp { goal: label.clone(), used, unfolded, left: None });
+              }
+              Some(self.lg.env.use_thm(&mut l.cx, "trud", &[p], &[], None)?)
+            }
             Err(_) => {
               let cands = self.induction_candidates(&mut l.cx, l.goal, 0)?;
               let Some(c) = cands.first() else { return Ok(None) };
               self.st.wf.log.push(format!("{label} ({clause_name}) is pushed for proof by induction"));
               self.st.wf.next_label = Some(label.clone());
               let goal3 = l.goal;
+              self.rec_induct(&l.cx, goal3, c, &cands, false);
               self.induct_cand(&mut l.cx, goal3, c)?.ok()
             }
           };
@@ -1666,8 +1770,12 @@ impl<'a, 'p> Prover<'a, 'p> {
       let Some(c) = cands.first() else { return Ok(None) };
       self.st.wf.log.push(format!("{label} ({clause_name}) is pushed for proof by induction"));
       self.st.wf.next_label = Some(label.clone());
+      self.rec_induct(&cx2, goal2, c, &cands, false);
       Ok(self.induct_cand(&mut cx2, goal2, c)?.ok())
     })();
+    if self.rec_on() {
+      self.st.wf.rec.leave();
+    }
     self.st.wf.depth -= 1;
     self.st.wf.next_label = None;
     // (where the steps ran out, if they did: the innermost goal, M4.3)
@@ -1683,6 +1791,13 @@ impl<'a, 'p> Prover<'a, 'p> {
     }
     self.unisolate(saved);
     self.st.budget = left;
+    // (the splits and defs opened inside the push are not the parent's case's)
+    self.st.wf.rec.pushed_splits += self.st.split_count - rec_at.2;
+    self.st.wf.rec.unfolded.truncate(rec_at.3);
+    let unrecord = |me: &mut Self| {
+      me.st.wf.rec.evs.truncate(rec_at.0);
+      me.st.wf.rec.cases.truncate(rec_at.1);
+    };
     let p2 = match r {
       Ok(Some(p)) => p,
       Ok(None) | Err(_) => {
@@ -1695,6 +1810,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
         self.wf_failed(failed_at, cp);
         self.st.wf.log.push(format!("pushed, not proved (depth {}, {nlits} literals): {}", self.st.wf.depth + 1, shown.chars().take(400).collect::<String>()));
+        unrecord(self);
         self.st.wf.dead = true;
         return Ok(Outcome::Miss);
       }
@@ -1725,6 +1841,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       if s2 != want {
         // (the clause had a (CONS (CAR x) (CDR x)) of its own)
         self.st.wf.log.push("destructor elimination: the instance does not give the clause back".into());
+        unrecord(self);
         return Ok(Outcome::Miss);
       }
       p = p2;
@@ -1733,6 +1850,9 @@ impl<'a, 'p> Prover<'a, 'p> {
     for (_, neg, fp) in &lits {
       let hp = if *neg { env.use_thm(cx, "nhd_NOT", &[*fp], &[], None)? } else { *fp };
       p = env.use_thm(cx, "IMPLIES_mp", &[p, hp], &[], None)?;
+    }
+    if self.rec_on() {
+      self.st.wf.rec.evs.push(crate::steps::Ev::PushEnd);
     }
     Ok(Outcome::Proved(p))
   }

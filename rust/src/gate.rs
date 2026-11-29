@@ -17,6 +17,10 @@ pub struct GateResult {
   /// With `GateOptions::session`: the proof (`.mmb`) and its statements
   /// (`.mm0`), for a verifier the caller runs (the browser's mm0-c).
   pub session: Option<(Vec<u8>, String)>,
+  /// With `GateOptions::steps`: each proved theorem's proof record (`steps.rs`).
+  pub steps: Vec<(Sym, Sexp)>,
+  /// With `GateOptions::mm0`: the item's MM0 view (`mm0view.rs`).
+  pub mm0: Option<String>,
 }
 
 fn line(status: &str, name: &Sym, rest: Vec<Sexp>) -> Sexp {
@@ -52,7 +56,14 @@ pub struct GateOptions {
   /// Return the proof in `GateResult::session` (the browser build, which
   /// runs mm0-c itself).
   pub session: bool,
+  /// Record each proved theorem's steps, for `GateResult::steps` (`--steps`).
+  pub steps: bool,
+  /// The MM0 view of this item, for `GateResult::mm0` (`--mm0 NAME`).
+  pub mm0: Option<String>,
 }
+
+/// How much of a proof the MM0 view renders.
+pub const MM0_PROOF_CAP: usize = 24 * 1024;
 
 pub fn gate(prog: &Program, file: usize, print: &mut dyn FnMut(&Sexp)) -> GateResult { gate_with(prog, file, &GateOptions::default(), print) }
 
@@ -66,16 +77,25 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
       }
     }
   }
-  let mut st = Stepper::new(prog, file, opts.only.as_deref(), false);
-  while st.step(prog, print).is_some() {}
+  let mut st = Stepper::new(prog, file, opts.only.as_deref(), false, opts.steps);
+  let mut steps = vec![];
+  while let Some(o) = st.step(prog, print) {
+    steps.extend(o.steps);
+  }
   let (g, proven) = st.gate_line(prog);
   print(&g);
+  let mm0 = opts.mm0.as_ref().map(|n| st.mm0_view(prog, n, MM0_PROOF_CAP).unwrap_or_else(|| format!("-- {n}: no checked form of that name")));
+  let r = gate_end(prog, file, opts, print, &st, proven);
+  GateResult { steps, mm0, ..r }
+}
+
+fn gate_end(prog: &Program, file: usize, opts: &GateOptions, print: &mut dyn FnMut(&Sexp), st: &Stepper, proven: bool) -> GateResult {
   if opts.only.is_some() {
     return GateResult { proven: false, ..Default::default() };
   }
   let env = st.env();
   if opts.session {
-    return GateResult { proven, session: Some((env.mmb_bytes(), env.mm0_text())) };
+    return GateResult { proven, session: Some((env.mmb_bytes(), env.mm0_text())), ..Default::default() };
   }
   if !opts.verdict && opts.cert.is_none() {
     return GateResult { proven, ..Default::default() };
@@ -116,6 +136,8 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
 struct Unit {
   /// Indices into `Program::items`, and whether the item is proved silently.
   items: Vec<(usize, bool)>,
+  /// The names its form defines.
+  names: Vec<Sym>,
   /// The chained hash of the forms up to this one ([`units_of`]).
   hash: u64,
 }
@@ -153,6 +175,8 @@ struct Live {
 pub struct StepOutput {
   pub printed: Vec<Sexp>,
   pub status: Vec<Sexp>,
+  /// The proof records of the theorems it proved (with recording on).
+  pub steps: Vec<(Sym, Sexp)>,
 }
 
 /// The gate's per-item loop, one unit per call ([`Stepper::step`]). With
@@ -169,6 +193,10 @@ pub struct Stepper {
   incremental: bool,
   only: bool,
   file: usize,
+  /// Record proof steps (`steps.rs`).
+  record: bool,
+  /// The `Env`'s lengths before and after each unit checked.
+  ranges: Vec<((usize, usize, usize), (usize, usize, usize))>,
 }
 
 /// An increment to the hash format, so that an old mark never matches.
@@ -312,7 +340,9 @@ fn units_of(prog: &Program, file: usize) -> (u64, Vec<Unit>) {
   for (k, &(f, i, x)) in forms.iter().enumerate() {
     let ahead: Vec<String> = forms[k + 1..=reach[k]].iter().map(|(_, _, y)| show(y)).collect();
     h = hash_of((h, &prog.file(f).name, show(x), &ahead));
-    units.push(Unit { items: by_form.remove(&(f, i)).unwrap_or_default(), hash: h });
+    let mut names = vec![];
+    defined_by(x, &mut names);
+    units.push(Unit { items: by_form.remove(&(f, i)).unwrap_or_default(), names, hash: h });
   }
   (seed, units)
 }
@@ -326,21 +356,22 @@ fn only_units(prog: &Program, file: usize, only: &[String]) -> Vec<Unit> {
   let wanted = |n: &Sym| only.iter().any(|x| x.as_str() == &**n);
   let mine: Vec<usize> = (0..prog.items.len()).filter(|&i| files.contains(&prog.items[i].file)).collect();
   let before = mine.iter().rposition(|&i| wanted(&prog.items[i].name) && prog.thms.contains_key(&prog.items[i].name)).unwrap_or(0);
-  let mut units = vec![Unit { items: mine[..before].iter().filter(|&&i| !wanted(&prog.items[i].name)).map(|&i| (i, true)).collect(), hash: 0 }];
-  units.extend(mine.iter().filter(|&&i| wanted(&prog.items[i].name)).map(|&i| Unit { items: vec![(i, false)], hash: 0 }));
+  let mut units = vec![Unit { items: mine[..before].iter().filter(|&&i| !wanted(&prog.items[i].name)).map(|&i| (i, true)).collect(), names: vec![], hash: 0 }];
+  units.extend(mine.iter().filter(|&&i| wanted(&prog.items[i].name)).map(|&i| Unit { items: vec![(i, false)], names: vec![], hash: 0 }));
   units
 }
 
 impl Stepper {
   /// A checker of `file` before its first item. `incremental`: keep a mark
   /// after each unit, for [`Stepper::update`].
-  pub fn new(prog: &Program, file: usize, only: Option<&[String]>, incremental: bool) -> Stepper {
+  pub fn new(prog: &Program, file: usize, only: Option<&[String]>, incremental: bool, record: bool) -> Stepper {
     let mut lg = match Logic::new(prog) {
       Ok(l) => l,
       Err(e) => panic!("the base theory: {}", e.0),
     };
     let sess = Session::new(&mut lg);
-    let (prover, sprog, session) = sess.into_parts();
+    let (prover, sprog, mut session) = sess.into_parts();
+    session.record_steps = record;
     let Logic { env, st: logic, .. } = lg;
     let (seed, units) = match only {
       Some(o) => (0, only_units(prog, file, o)),
@@ -348,8 +379,45 @@ impl Stepper {
     };
     let snap = Snap { logic, prover, session, tester: TesterState::default(), lines: vec![] };
     let marks = if incremental { vec![Mark { hash: seed, env: env.snapshot(), ctx: crate::kernel::next_ctx_id(), snap: snap.clone() }] } else { vec![] };
-    Stepper { units, next: 0, live: Some(Live { env, sprog, snap }), marks, outs: vec![], incremental, only: only.is_some(), file }
+    Stepper { units, next: 0, live: Some(Live { env, sprog, snap }), marks, outs: vec![], incremental, only: only.is_some(), file, record, ranges: vec![] }
   }
+
+  /// The unit checked so far whose form defines `name`, or has an item of that name.
+  fn unit_of(&self, prog: &Program, name: &str) -> Option<usize> {
+    self.units[..self.next].iter().position(|u| u.names.iter().any(|n| &**n == name) || u.items.iter().any(|&(i, _)| &*prog.items[i].name == name))
+  }
+
+  /// The MM0 an item added (`mm0view.rs`): the statements its form's unit
+  /// added (its own first, then the helpers proved while checking it: type
+  /// lemmas, pushed clauses, measures), its own statements added by a later
+  /// form (a def admitted on first use), and the proofs of its theorems, at
+  /// most `cap` bytes of proof. None when no checked form has that name.
+  pub fn mm0_view(&self, prog: &Program, name: &str, cap: usize) -> Option<String> {
+    let k = self.unit_of(prog, name)?;
+    let (a, b) = self.ranges[k];
+    let env = self.env();
+    let names: Vec<Sym> = self.units[k].names.clone();
+    // (a statement is a name's own when that name is the longest of the program's it starts with)
+    let all: Vec<String> = prog.defs.keys().chain(prog.props.keys()).chain(prog.types.keys()).map(|n| crate::logic::mangle(n)).collect();
+    let owner = |s: &str| -> Option<String> {
+      // (a def's term and lemmas, its measure's, a theorem's, a type's predicates)
+      let body = ["c_", "m_", "t_", "pg_", "p_"].iter().find_map(|p| s.strip_prefix(p))?;
+      all.iter().filter(|m| body == m.as_str() || body == format!("{m}eqd") || body.starts_with(&format!("{m}_"))).max_by_key(|m| m.len()).cloned()
+    };
+    let mine: Vec<String> = if names.is_empty() { vec![crate::logic::mangle(name)] } else { names.iter().map(|n| crate::logic::mangle(n)).collect() };
+    let own = |s: &str| owner(s).is_some_and(|o| mine.contains(&o));
+    let here = env.stmts(a.2, b.2);
+    let (own_here, helpers): (Vec<_>, Vec<_>) = here.into_iter().partition(|s| own(s.name));
+    let mut elsewhere = env.stmts(0, a.2);
+    elsewhere.extend(env.stmts(b.2, env.stmt_count()));
+    elsewhere.retain(|s| own(s.name));
+    let main: Vec<&str> = own_here.iter().chain(&elsewhere).filter(|s| s.thm && !s.local).map(|s| s.name).collect();
+    let title = if names.len() > 1 { format!("{} ({})", name, names.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" ")) } else { name.to_string() };
+    Some(crate::mm0view::view(env, &title, &own_here, &helpers, &elsewhere, &main, cap))
+  }
+
+  /// The proof record of a theorem proved by a unit checked so far (with marks and recording on).
+  pub fn steps_of(&self, name: &str) -> Option<&Sexp> { self.outs.iter().flat_map(|o| o.steps.iter()).find(|(n, _)| &**n == name).map(|(_, x)| x) }
 
   /// The number of units, and of those checked.
   pub fn len(&self) -> usize { self.units.len() }
@@ -366,6 +434,7 @@ impl Stepper {
   pub fn step(&mut self, prog: &Program, print: &mut dyn FnMut(&Sexp)) -> Option<StepOutput> {
     let unit = self.units.get(self.next)?;
     let Live { env, sprog, snap } = self.live.take().unwrap();
+    let before = env.snapshot();
     let Snap { logic, prover, session, tester, mut lines } = snap;
     let mut lg = Logic { prog, env, st: logic };
     let mut sess = Session::from_parts(&mut lg, prover, sprog, session);
@@ -383,11 +452,16 @@ impl Stepper {
         out.status.push(l.clone());
         lines.push(l);
       }
+      let st = sess.take_steps();
+      if !silent {
+        out.steps.extend(st);
+      }
     }
     let tester = tester.state();
     let (mut prover, sprog, session) = sess.into_parts();
     prover.forget_contexts();
     let Logic { env, st: logic, .. } = lg;
+    self.ranges.push((before, env.snapshot()));
     let snap = Snap { logic, prover, session, tester, lines };
     if self.incremental {
       self.marks.push(Mark { hash: unit.hash, env: env.snapshot(), ctx: crate::kernel::next_ctx_id(), snap: snap.clone() });
@@ -404,7 +478,7 @@ impl Stepper {
     assert!(self.incremental && !self.only, "Stepper::update needs marks");
     let (seed, units) = units_of(prog, file);
     if self.marks[0].hash != seed {
-      *self = Stepper::new(prog, file, None, true);
+      *self = Stepper::new(prog, file, None, true, self.record);
       return 0;
     }
     let mut k = 0;
@@ -419,6 +493,7 @@ impl Stepper {
     self.live = Some(Live { env, sprog: prog.clone(), snap: m.snap.clone() });
     self.marks.truncate(k + 1);
     self.outs.truncate(k);
+    self.ranges.truncate(k);
     self.units = units;
     self.next = k;
     self.file = file;
@@ -535,6 +610,8 @@ pub struct Checker {
   st: Option<Stepper>,
   /// The last update's load error, and the file's name.
   error: Option<(CanonError, String)>,
+  /// Record proof steps (the editor's "Steps").
+  record: bool,
 }
 
 /// The end of a check: the lines to print (a load error, the gate's line),
@@ -546,7 +623,17 @@ pub struct Finish {
 }
 
 impl Checker {
-  pub fn new() -> Checker { Checker::default() }
+  /// A checker that records each proved theorem's steps, for [`Checker::steps_of`].
+  pub fn new() -> Checker { Checker { record: true, ..Checker::default() } }
+
+  /// The proof record of a theorem of a form checked so far, if it was proved.
+  pub fn steps_of(&self, name: &str) -> Option<&Sexp> { self.st.as_ref().filter(|_| self.prog.is_some())?.steps_of(name) }
+
+  /// The MM0 view of an item of a form checked so far (`Stepper::mm0_view`).
+  pub fn mm0_of(&self, name: &str, cap: usize) -> Option<String> {
+    let (prog, _) = self.prog.as_ref()?;
+    self.st.as_ref()?.mm0_view(prog, name, cap)
+  }
 
   /// Load `main` (and what it imports) from `src`, and [`Checker::update_program`].
   pub fn update(&mut self, main: &str, src: &impl crate::elab::Source) -> usize {
@@ -569,7 +656,7 @@ impl Checker {
     let k = match &mut self.st {
       Some(st) => st.update(&prog, file),
       None => {
-        self.st = Some(Stepper::new(&prog, file, None, true));
+        self.st = Some(Stepper::new(&prog, file, None, true, self.record));
         0
       }
     };
@@ -700,6 +787,29 @@ mod tests {
     assert!(o.last().unwrap().contains("OPEN"));
     let (o, kept, _) = resumed(&mut c, &t4);
     assert_eq!((o, kept), (fresh(&t4), 4));
+  }
+
+  #[test]
+  fn steps_and_mm0_of_a_kept_form_survive_a_rollback() {
+    let t1 = format!("{APP}(defthm app-nil ((xs (List A))) (= (app xs nil) xs))\n(defthm app-nil-2 ((xs (List A))) (= (app (app xs nil) nil) xs))\n");
+    let mut c = Checker::new();
+    resumed(&mut c, &t1);
+    let steps = c.steps_of("app-nil").map(pretty).expect("app-nil's record");
+    let mm0 = c.mm0_of("app-nil", MM0_PROOF_CAP).expect("app-nil's MM0");
+    assert!(steps.starts_with("(proof app-nil") && steps.contains("(induct \"*1\""), "{steps}");
+    assert!(mm0.contains("theorem t_app_nil (v_xs: obj) {w: obj}:"), "{mm0}");
+    let old2 = c.mm0_of("app-nil-2", MM0_PROOF_CAP).unwrap();
+    // an edit of the last theorem: app-nil is kept, with its record and MM0
+    let t2 = t1.replace("(app (app xs nil) nil) xs", "(app xs (app nil nil)) xs");
+    let (_, kept, steps_run) = resumed(&mut c, &t2);
+    assert_eq!((kept, steps_run), (2, 1));
+    assert_eq!(c.steps_of("app-nil").map(pretty).as_deref(), Some(steps.as_str()));
+    assert_eq!(c.mm0_of("app-nil", MM0_PROOF_CAP).as_deref(), Some(mm0.as_str()));
+    let new2 = c.mm0_of("app-nil-2", MM0_PROOF_CAP).unwrap();
+    assert!(new2 != old2 && new2.contains("theorem t_app_nil_2"), "{new2}");
+    // a load error: nothing to show
+    resumed(&mut c, "(defthm oops");
+    assert!(c.steps_of("app-nil").is_none() && c.mm0_of("app-nil", MM0_PROOF_CAP).is_none());
   }
 
   #[test]

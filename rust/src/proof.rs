@@ -55,6 +55,9 @@ pub struct SessionState {
   /// Every proven property that can be a rule, in the order proved, and the
   /// enabled set (ADR 0003: rules are global).
   pub(crate) global_rules: crate::rules::RuleBase,
+  /// Record each proved theorem's steps (`--steps`, the editor), and the records, by theorem.
+  pub record_steps: bool,
+  pub(crate) steps: Vec<(Sym, Sexp)>,
 }
 
 /// What a theorem's hints (`:use`, `:cases`) ask for.
@@ -115,6 +118,9 @@ impl<'a, 'p> Session<'a, 'p> {
   pub fn into_parts(self) -> (crate::prover::ProverState, Program, SessionState) { (self.pr.st, self.prog, self.st) }
 
   pub fn take_reports(&mut self) -> Vec<Sexp> { std::mem::take(&mut self.st.reports) }
+
+  /// The proof records made since the last call (`steps.rs`).
+  pub fn take_steps(&mut self) -> Vec<(Sym, Sexp)> { std::mem::take(&mut self.st.steps) }
 
   /// The measure items of a def: `f.measure.1` ..
   fn measure_items(&self, def: &str) -> Vec<Sym> {

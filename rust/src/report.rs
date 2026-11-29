@@ -182,7 +182,10 @@ impl<'a> Names<'a> {
     }
   }
 
-  fn var_ty(&self, x: &Sexp) -> Option<&Ty> {
+  /// The def a logic term name stands for (`c_len`: `len`).
+  pub fn def_of(&self, term: &str) -> Option<&Sym> { self.defs.get(term).map(|(n, _)| n) }
+
+  pub fn var_ty(&self, x: &Sexp) -> Option<&Ty> {
     match x.as_sym().and_then(|s| self.vars.get(s)) {
       Some((_, t)) => Some(t),
       None => self.types.get(&key(x)).or_else(|| {
