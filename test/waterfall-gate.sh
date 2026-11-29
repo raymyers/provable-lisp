@@ -47,5 +47,8 @@ bench store-types file bench/store/types.canon
 bench generalize file bench/generalize/rev.canon
 td=$(node test/to-defthm.test.mjs) || { echo "FAIL: test/to-defthm.test.mjs"; fail=1; }; echo "$td" | head -1
 rq=$(node test/require-store.test.mjs) || { echo "FAIL: test/require-store.test.mjs"; fail=1; }; echo "$rq" | tail -1
+# the store trial's proven file (M7.3) against its requirements (M8.2)
+rq=$(cd docs/trials/2026-11-28-store-defthm && "$CANON" check store.canon --require REQUIRED.canon 2>&1 | tail -1)
+case "$rq" in *"(require REQUIRED.canon store.canon PROVEN)"*) echo "require-store-proven: ok" ;; *) echo "FAIL: require-store-proven: $rq"; fail=1 ;; esac
 [ $fail = 0 ] && echo "GATE OK" || echo "GATE FAILED"
 exit $fail
