@@ -756,7 +756,7 @@ impl<'a, 'p> Session<'a, 'p> {
     self.pr.wf.next_label = Some("*1".to_string());
     self.pr.wf.log.push("*1 (the initial Goal) is pushed for proof by induction".into());
     let members: Vec<(E, u32, Vec<E>)> = goals.iter().zip(&calls).map(|(&g, c)| (g, c.as_ref().unwrap().0, c.as_ref().unwrap().1.clone())).collect();
-    let t0 = std::time::Instant::now();
+    let t0 = crate::clock::Instant::now();
     let r = self.pr.induct_group(cx, &members, &states);
     if debug() {
       eprintln!("[wf] {first} group induction {:?}, {} steps", t0.elapsed(), budget.saturating_sub(self.pr.budget));
@@ -793,7 +793,7 @@ impl<'a, 'p> Session<'a, 'p> {
       used_thms(cx, p, &mut used);
     }
     let named: Vec<(String, Vec<VarInfo>)> = names.iter().zip(&plans).map(|(n, pl)| (format!("t_{}", mangle(n)), pl.vars.iter().map(|(v, _, _)| VarInfo { name: format!("v_{}", mangle(v)), sort: self.pr.lg.obj(), bound: false }).collect())).collect();
-    let t0 = std::time::Instant::now();
+    let t0 = crate::clock::Instant::now();
     let ids = self.pr.split_theorems(&format!("t_{}_mutual", mangle(&first)), cx, &pfs, &named)?;
     if debug() {
       eprintln!("[wf] {first} theorems {:?}", t0.elapsed());

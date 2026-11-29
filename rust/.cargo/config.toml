@@ -1,0 +1,4 @@
+# The browser build: the prover recurses deeply (the CLI runs on a 1 GiB
+# stack), so the wasm module's stack is 256 MiB.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=-zstack-size=268435456"]

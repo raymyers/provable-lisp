@@ -3671,7 +3671,7 @@ impl Prover<'_, '_> {
     for x in self.pending.clone() {
       let h = pf::holds(&self.lg.env, cx, x)?;
       if let Some(p) = c2.find(h) {
-        let t0 = std::time::Instant::now();
+        let t0 = crate::clock::Instant::now();
         let b0 = self.budget;
         let n0 = c2.facts.len();
         self.add_simplified(cx, c2, x, p)?;

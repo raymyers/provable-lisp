@@ -1,6 +1,8 @@
 //! Running mm0-c, the MM0 verifier, on an MMB file and its `.mm0` statements.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::Write;
+#[cfg(not(target_arch = "wasm32"))]
 use std::process::{Command, Stdio};
 
 pub struct Verdict {
@@ -25,4 +27,10 @@ pub fn check(mmb: &[u8], mm0: &str, dir: &std::path::Path) -> std::io::Result<Ve
   let output = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
   let ok = out.status.success() && !output.to_lowercase().contains("error") && !output.to_lowercase().contains("failure");
   Ok(Verdict { ok, output })
+}
+
+/// The browser build runs mm0-c in the page (`web/`), on `GateResult::session`.
+#[cfg(target_arch = "wasm32")]
+pub fn check(_mmb: &[u8], _mm0: &str, _dir: &std::path::Path) -> std::io::Result<Verdict> {
+  Err(std::io::Error::other("mm0-c runs in the page in the browser build"))
 }

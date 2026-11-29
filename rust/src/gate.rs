@@ -9,8 +9,12 @@ use crate::testing::{Options, Tester};
 use crate::types::subst;
 use std::collections::HashMap;
 
+#[derive(Default)]
 pub struct GateResult {
   pub proven: bool,
+  /// With `GateOptions::session`: the proof (`.mmb`) and its statements
+  /// (`.mm0`), for a verifier the caller runs (the browser's mm0-c).
+  pub session: Option<(Vec<u8>, String)>,
 }
 
 fn line(status: &str, name: &Sym, rest: Vec<Sexp>) -> Sexp {
@@ -43,6 +47,9 @@ pub struct GateOptions {
   /// `defthm`, the properties before it, for their rules): a quick run while
   /// working on a proof. It ends ITEMS-PROVEN or ITEMS-OPEN.
   pub only: Option<Vec<String>>,
+  /// Return the proof in `GateResult::session` (the browser build, which
+  /// runs mm0-c itself).
+  pub session: bool,
 }
 
 pub fn gate(prog: &Program, file: usize, print: &mut dyn FnMut(&Sexp)) -> GateResult { gate_with(prog, file, &GateOptions::default(), print) }
@@ -154,13 +161,16 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
   if opts.only.is_some() {
     g.push(Sexp::sym(if proven && g.len() > 2 { "ITEMS-PROVEN" } else { "ITEMS-OPEN" }));
     print(&Sexp::list(g));
-    return GateResult { proven: false };
+    return GateResult { proven: false, ..Default::default() };
   }
   g.push(Sexp::sym(if proven { "PROVEN" } else { "OPEN" }));
   print(&Sexp::list(g));
   drop(sess);
+  if opts.session {
+    return GateResult { proven, session: Some((lg.env.mmb_bytes(), lg.env.mm0_text())) };
+  }
   if !opts.verdict && opts.cert.is_none() {
-    return GateResult { proven };
+    return GateResult { proven, ..Default::default() };
   }
   let mmb = lg.env.mmb_bytes();
   let text = lg.env.mm0_text();
@@ -184,9 +194,9 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
     l.append(&mut v);
     l.push(Sexp::sym(if proven && ok { "PROVEN" } else { "OPEN" }));
     print(&Sexp::list(l));
-    return GateResult { proven: proven && ok && wrote };
+    return GateResult { proven: proven && ok && wrote, ..Default::default() };
   }
-  GateResult { proven: proven && wrote }
+  GateResult { proven: proven && wrote, ..Default::default() }
 }
 
 /// An impl of the interface whose laws are all proven (an impl in a base file counts).

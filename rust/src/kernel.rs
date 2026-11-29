@@ -23,6 +23,9 @@ use std::rc::Rc;
 pub const BASE_MM0: &str = include_str!("../../acl2.mm0");
 pub const BASE_MMB: &[u8] = include_bytes!("../../acl2.mmb");
 
+/// A cap on proof-size counts: 2^40 natively, 2^30 on 32-bit wasm.
+const SIZE_CAP: usize = if usize::BITS >= 64 { 1usize << (usize::BITS - 24) } else { 1usize << 30 };
+
 #[derive(Debug)]
 pub struct KernelError(pub String);
 pub type KResult<T> = Result<T, KernelError>;
@@ -593,7 +596,7 @@ impl Env {
         return n;
       }
       let n = match cx.node(e) {
-        Node::App(_, xs) => xs.iter().fold(1usize, |a, &x| a.saturating_add(esize(cx, x, memo))).min(1 << 40),
+        Node::App(_, xs) => xs.iter().fold(1usize, |a, &x| a.saturating_add(esize(cx, x, memo))).min(SIZE_CAP),
         _ => 1,
       };
       memo.insert(e, n);
@@ -612,9 +615,9 @@ impl Env {
           for &q in hyps.iter() {
             n = n.saturating_add(psize(cx, q, memo, em));
           }
-          n.min(1 << 40)
+          n.min(SIZE_CAP)
         }
-        PNode::Conv { concl, p: q } => 1usize.saturating_add(esize(cx, concl, em)).saturating_add(psize(cx, q, memo, em)).min(1 << 40),
+        PNode::Conv { concl, p: q } => 1usize.saturating_add(esize(cx, concl, em)).saturating_add(psize(cx, q, memo, em)).min(SIZE_CAP),
         PNode::Hyp(_) => 1,
       };
       memo.insert(p, n);

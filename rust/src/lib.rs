@@ -5,6 +5,7 @@
 pub mod advise;
 pub mod ask;
 pub mod audit;
+pub mod clock;
 pub mod docs;
 pub mod elab;
 pub mod eval;
@@ -27,3 +28,5 @@ pub mod types;
 pub mod typing;
 pub mod verify;
 pub mod waterfall;
+#[cfg(target_arch = "wasm32")]
+pub mod web;

@@ -71,6 +71,26 @@ the path). The binary is `rust/target/release/canon`.
 | `canon audit FILE` | how strong the theorems are: mutation survivors, vacuous hypotheses, uncovered defs |
 | `canon run FILE`, `canon explain CODE`, `canon guide TOPIC` | run `main`, explain an error code, print a subguide |
 
+## The editor
+
+`web/` is a CodeMirror editor that runs `canon` in the browser. It is built
+for `wasm32-unknown-unknown` (`rust/src/web.rs`; 2.5 MB, 0.8 MB gzipped). The
+proof is then re-checked by mm0-c's own wasm build. Each item gets a gutter
+marker, and hovering it shows what `canon check` printed about it:
+checkpoints, counterexamples and warnings. A query box runs `(eval ..)`,
+`(test ..)`, `(simp ..)` and `(rules f)`.
+
+```sh
+web/build.sh                # web/canon.wasm, and web/vendor/ from ../nqthm-repl
+node web/serve.js 8000      # http://127.0.0.1:8000/web/
+node web/cli.mjs FILE       # the wasm build in Node, like canon check FILE --verdict
+```
+
+The wasm build prints what the CLI prints. It runs about 1.5 times slower:
+compiler pass 01 (`bench/compiler/`) takes 6 s to prove, and mm0-c checks
+its 96 MB proof in 0.4 s. The editor checks one file, so `import` is not
+available there.
+
 ## Tests and benchmarks
 
 ```sh
@@ -111,7 +131,8 @@ required theorems.
 
 - `rust/src/`, the `canon` command:
   - front end and tools: `syntax`, `types`, `elab`, `eval`, `testing`,
-    `gate`, `ask`, `audit`, `advise`, `require`;
+    `gate`, `ask`, `audit`, `advise`, `require`, `web` (the browser
+    build's exports);
   - kernel and its MM0 encoding: `kernel`, `verify`, `logic`, `proofs`;
   - prover: `prover` (the simplifier), `waterfall` (the driver, goal names,
     checkpoints, hints on cases), `rules`, `hints`, `induct`, `lossy`

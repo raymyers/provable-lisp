@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Canon</title>
+<style>
+  :root {
+    --bg: #fbfaf7; --fg: #1d1d1f; --muted: #6b6b70; --line: #dddad2; --panel: #f3f1ec; --code: #ffffff;
+    --ok: #1f7a3a; --ok-bg: rgba(31, 122, 58, 0.07); --warn: #a15c00; --err: #b42318; --err-bg: rgba(180, 35, 24, 0.08);
+    --tok-kw: #7a3e9d; --tok-num: #1c6b48; --tok-str: #a4441c; --run: #2f5fb3; --pending: #a8a6a0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17171a; --fg: #e8e6e1; --muted: #9a9890; --line: #33322f; --panel: #1f1f23; --code: #1b1b1e;
+      --ok: #5cc27e; --ok-bg: rgba(92, 194, 126, 0.08); --warn: #e0a24a; --err: #f2735f; --err-bg: rgba(242, 115, 95, 0.1);
+      --tok-kw: #c792ea; --tok-num: #7fd1a8; --tok-str: #e6a27a; --run: #7aa2f7; --pending: #5c5b57;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  header .sub { color: var(--muted); font-size: 13px; }
+  header .spacer { flex: 1; }
+  select, button { font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); cursor: pointer; }
+  main { flex: 1; display: flex; min-height: 0; }
+  #editor { flex: 1; min-width: 0; overflow: hidden; }
+  #editor .cm-editor { height: 100%; }
+  aside { width: 40%; max-width: 640px; border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-width: 0; }
+  aside.closed { display: none; }
+  aside input { font: 12px ui-monospace, Menlo, monospace; margin: 8px 12px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--code); color: var(--fg); }
+  aside #answer { flex: 0 0 auto; max-height: 30%; border-bottom: 1px solid var(--line); }
+  aside h2 { font-size: 13px; margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--line); font-weight: 600; }
+  aside pre { margin: 0; padding: 12px; overflow: auto; flex: 1; font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
+  footer { display: flex; gap: 16px; align-items: center; padding: 6px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; flex-wrap: wrap; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; vertical-align: middle; margin-right: 4px; }
+  .s-pending { background: transparent; border: 1.5px solid var(--pending); }
+  .s-running { background: var(--run); animation: pulse 0.9s ease-in-out infinite alternate; }
+  .s-proved { background: transparent; border: 1.5px solid var(--warn); }
+  .s-accepted { background: var(--ok); }
+  .s-failed, .s-rejected, .s-syntax { background: var(--err); border-radius: 2px; }
+  .s-warn { box-shadow: 0 0 0 2px var(--warn); }
+  @keyframes pulse { from { opacity: 0.35; } to { opacity: 1; } }
+  @media (max-width: 720px) { aside { position: fixed; inset: auto 0 0 0; width: 100%; max-width: none; height: 45%; border-left: 0; border-top: 1px solid var(--line); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Canon</h1>
+  <span class="sub">a typed Lisp with an ACL2-style prover; every proof is re-checked by <code>mm0-c</code> (both run here, in WebAssembly)</span>
+  <span class="spacer"></span>
+  <select id="examples" aria-label="Load an example"><option value="">Load example…</option></select>
+  <button id="toggle-side">Output</button>
+  <button id="download">Download proof</button>
+</header>
+<main>
+  <div id="editor"></div>
+  <aside id="side">
+    <h2>Query <span style="font-weight:400;color:var(--muted)">· (eval (rev (list 1 2 3))), (test ..), (simp ..), (rules f); Enter runs it</span></h2>
+    <input id="query" spellcheck="false" placeholder="(eval ..)">
+    <pre id="answer"></pre>
+    <h2>Output of <code>canon check</code></h2>
+    <pre id="out"></pre>
+  </aside>
+</main>
+<footer>
+  <span id="status">Loading…</span>
+  <span class="legend">
+    <span><span class="dot s-accepted"></span>accepted by mm0-c</span>
+    <span><span class="dot s-proved"></span>proved, mm0-c checking</span>
+    <span><span class="dot s-running"></span>checking</span>
+    <span><span class="dot s-pending"></span>not checked</span>
+    <span><span class="dot s-failed"></span>not proved</span>
+    <span><span class="dot s-accepted s-warn"></span>with warnings</span>
+  </span>
+</footer>
+<script type="module" src="editor.js"></script>
+<script>document.getElementById('toggle-side').onclick = () => document.getElementById('side').classList.toggle('closed');</script>
+</body>
+</html>

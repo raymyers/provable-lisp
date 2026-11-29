@@ -43,6 +43,7 @@ fn check(args: &[String]) -> u8 {
     verdict: require.is_some() || args.iter().any(|a| a == "--verdict"),
     cert: args.iter().position(|a| a == "-o").and_then(|i| args.get(i + 1)).cloned(),
     only: args.iter().position(|a| a == "--only").and_then(|i| args.get(i + 1)).map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()),
+    session: false,
   };
   if require.is_some() && opts.only.is_some() {
     eprintln!("canon check: --require checks the whole file, not --only items");
