@@ -51,28 +51,26 @@ least one check other than `expect-not`.
 
 ## Output conventions the cases assume
 
-The guide fixes the shapes of `gate`, `stuck`, `survivor`, `lemma`,
+The guide fixes the shapes of `gate`, `checkpoint`, `survivor`, `lemma`,
 counterexamples, the codes E021, E030 and A003, and lists printed as
 `(list ...)`. The cases also assume the following, which the guide does not
 fix. Change them here and in the cases if the implementation settles
 differently:
 
 - Errors print as `(error NAME :code Ennn ...)`, where NAME is the
-  definition or property at fault. A cycle of citations is printed as a list
-  of the names, such as `(p q p)`.
+  definition or theorem at fault. A cycle of `:use` citations is printed as
+  a list of the names, such as `(p q p)`.
 - Warnings print as `(warning NAME :code Wnnn ...)`. They name the
-  property and the unused hint.
+  theorem.
 - `canon ask '(eval e)'` prints just the value. `(test p)` prints
-  `(pass p ...)` or a counterexample in the form `((x v) ...)`. `(plan p)`
-  includes `(induct ...)` and a `(case pattern ...)` per case.
-- `(simp e)` prints `(simp NORMAL-FORM :rules (names...))`, `(plan p)`
-  prints `(plan p (induct call) (case pattern [:ih (...)] :goal g) ...)`,
-  and `(rules f)` prints `(rules f (defun f) (defprop name [:simp]) ...)`.
-- A stuck goal inside a proof prints `(goal NAME :hyps (...) :goal g)` for `?`.
+  `(pass p ...)` or a counterexample in the form `((x v) ...)`.
+- `(simp e)` prints `(simp NORMAL-FORM :rules (names...))`, and `(rules f)`
+  prints `(rules f (defun f) (defthm name) ...)`.
 - A failed `defthm` prints its key checkpoints, each as `(checkpoint NAME
   :goal-name "Subgoal *1/2'" [:where (...)] [:hyps (...)] :goal g :blocked
-  (...) :near-misses (...) :counterexample c :suggest (...))`, where a
-  `defprop`'s proof prints `(stuck NAME :code E021 ...)` with the same fields.
+  (...) :near-misses (...) :counterexample c :suggest (...))`; one with
+  no checkpoint recorded prints `(stuck NAME :code E021 ...)` with the same
+  fields.
 - `canon audit` prints `(audit FILE ...)`, containing `(survivor ...)`,
   `(vacuous NAME ...)`, `(independent NAME ...)`, `(uncovered NAME ...)` and
   `(unverified-io NAME ...)`. Audit finds the code in the same directory as

@@ -49,24 +49,23 @@ A `U32` is a `Nat` below 2^32. Each def taking one gets the hypothesis `(< (nat 
 (= (nat (- a b)) (% (- (+ (nat a) 4294967296) (nat b)) 4294967296))
 ```
 
-Each fixed-width operation is defined by its `Nat` form, so `auto` opens it like any non-recursive def. `auto` doesn't reason about `%` itself (see `canon guide base`), so Base also has the rule it needs whenever nothing wraps:
+Each fixed-width operation is defined by its `Nat` form, so the simplifier opens it like any non-recursive def. The simplifier doesn't reason about `%` itself (see `canon guide base`), so Base also has the rule it needs whenever nothing wraps:
 
 ```lisp
-(defprop mod-below ((x Nat) (m Nat)) (implies (< x m) (= (% x m) x)))
+(defthm mod-below ((x Nat) (m Nat)) (implies (< x m) (= (% x m) x)))
 ```
 
-So the usual way to prove no overflow is to state the bound as a hypothesis and cite `mod-below`, whose condition the hypothesis closes:
+So the usual way to prove no overflow is to state the bound as a hypothesis: `mod-below` is a rule, and the hypothesis closes its condition:
 
 ```lisp
 (defun add3 ((a U32) (b U32) (c U32)) U32 (+ a b c))
 
-(defprop add3-exact ((a U32) (b U32) (c U32))
+(defthm add3-exact ((a U32) (b U32) (c U32))
   (implies (< (+ (nat a) (nat b) (nat c)) 4294967296)
            (= (nat (add3 a b c)) (+ (nat a) (nat b) (nat c)))))
-(defproof add3-exact (use mod-below))
 ```
 
-`auto` treats `(* x y)` as opaque unless one side is a constant, so a bound on a product is your lemma.
+The simplifier treats `(* x y)` as opaque unless one side is a constant, so a bound on a product is your lemma.
 
 The bitwise operations are defined bit by bit, so proofs that unfold them are slow. Base proves the common identities once:
 

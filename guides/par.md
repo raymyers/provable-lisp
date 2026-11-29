@@ -19,7 +19,7 @@
        ((pair a b) (+ a v b))))))
 ```
 
-**In the logic, `(par a b)` is `(pair a b)`.** Pure defs are total and have no effects, so the order of evaluation can't change a result. `par` is a promise about speed, not meaning. Everything you prove about the sequential program holds for the parallel one, and `auto` rewrites `par` away before doing anything else. No proof ever mentions it.
+**In the logic, `(par a b)` is `(pair a b)`.** Pure defs are total and have no effects, so the order of evaluation can't change a result. `par` is a promise about speed, not meaning. Everything you prove about the sequential program holds for the parallel one, and the simplifier rewrites `par` away before doing anything else. No proof ever mentions it.
 
 Both arguments must be pure. An `IO` argument is E012, as anywhere in pure code. For concurrent actions, see `spawn` in `canon guide io`.
 

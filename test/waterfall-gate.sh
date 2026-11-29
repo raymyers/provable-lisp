@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The gate every commit on the waterfall branch passes (docs/plans/0003-waterfall-plan.md):
 #   1. cargo build --release, cargo test
-#   2. the spec suite (the defprop/defproof baseline and the waterfall cases),
+#   2. the spec suite (test/spec/, all in defthm form since M7.2),
 #      and the typed-Canon lessons (lessons/typed/, node test/lessons.mjs --typed)
 #   3. the defthm benchmarks against bench/baseline/*.tsv: nothing proven there may
 #      stop proving (a ratchet), and mm0-c must accept what is proven.

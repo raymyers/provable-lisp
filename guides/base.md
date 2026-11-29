@@ -36,7 +36,7 @@ A numeric literal takes its type from where it is used, and is a `Nat` when noth
 | `(size x)` | Nat | Counts constructors, at every type; numbers, Bools and strings count 0. |
 | `(print x)` | `(IO Unit)` | Prints a value, or a string without quotes. Only in `IO` defs. |
 
-`auto` reasons about `+`, `-`, comparisons and multiplication by constants. A product of two unknowns, such as `(* x y)`, is an opaque term to `auto`. So are `/` and `%`, even by a constant: `(< (% n 4) 4)` needs a lemma. Prove the facts you need about them once, by induction or from their defining equation, and cite them with `use`.
+The simplifier reasons about `+`, `-`, comparisons and multiplication by constants. A product of two unknowns, such as `(* x y)`, is an opaque term to the simplifier. So are `/` and `%`, even by a constant: `(< (% n 4) 4)` needs a lemma. Prove the facts you need about them once, by induction or from their defining equation, as defthms: each is a rule from then on.
 
 ## Definitions
 
@@ -64,7 +64,7 @@ A numeric literal takes its type from where it is used, and is a `Nat` when noth
 
 The checker proves facts about each def's result type by itself: `(len xs)` is a natural number, and `(append xs ys)` is a list of whatever `xs` and `ys` hold. So these never need lemmas.
 
-Base has no properties yet. Facts such as `(= (len (append xs ys)) (+ (len xs) (len ys)))` are one-line lemmas: `(defproof len-append (induct))`.
+Base has no properties yet. Facts such as `(= (len (append xs ys)) (+ (len xs) (len ys)))` are one-line lemmas: `(defthm len-append ((xs (List A)) (ys (List A))) (= (len (append xs ys)) (+ (len xs) (len ys))))`.
 
 ## Order
 
@@ -79,7 +79,7 @@ Base has no properties yet. Facts such as `(= (len (append xs ys)) (+ (len xs) (
   (le ((a Nat) (b Nat)) Bool (<= a b)))
 ```
 
-`NatOrder`'s obligations, `NatOrder.total` and `NatOrder.trans`, are proven by `auto`. So `NatOrder` is the witness that keeps generic properties over `Order` from being `vacuous-risk`. For another type, write your own `defimpl`. Its obligations appear in the gate, and `auto` tries them first.
+`NatOrder`'s obligations, `NatOrder.total` and `NatOrder.trans`, are proven by the waterfall. So `NatOrder` is the witness that keeps generic properties over `Order` from being `vacuous-risk`. For another type, write your own `defimpl`. Its obligations appear in the gate, and the waterfall proves them, with the theorems before the impl as rules.
 
 `Order` gives `le` only. Strict comparison is `(not (O.le b a))`. With `total` that means `a` is strictly below `b`.
 

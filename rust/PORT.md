@@ -95,3 +95,5 @@ The logic is `acl2.mm0`: untyped ACL2 objects. Canon uses only part of it: integ
   - `stuck-report-near-miss`, `suggested-lemma-is-not-trivial`: **changed**, `:simp` dropped, `use-at-app` citing `(use at-app)`.
   - `stuck-report-suggests-split-on-condition`: **changed**, `in-member` citing the instances in its node case; the comment now says the proof closes with the split and `member-in` cited as an instance.
   - `merge-proves`, `merge-with-measure-proves` (the proofs cite instances, as the design-B trial's agent wrote them): **changed**, to the trial's `lb`/`ordered-cons` proof; the JS passes them too
+
+**M7.2 (plan 0003, 2026-11-28).** The proof steps above (`use`, `induct`, `cases`/`case`, `have`, `?`, `todo`, cited `ih`), top-level `defprop`, `defproof` and `ask (plan ..)` are deleted: a property is a `defthm`, proved by the waterfall (`waterfall.rs`); an impl obligation is proved by the waterfall with no hints; a measure obligation by the closing step with the theorems proved before its def as rules. `defprop` remains only for an interface's laws. The JS implementation (`src/`) keeps the old forms.

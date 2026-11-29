@@ -48,32 +48,32 @@ None of these rules matter to the logic, where arrays are values like any other.
 
 ## Proving things about arrays
 
-Base's properties relate each operation to the list operation it stands for. Like any property, one applies only in a proof that cites it:
+Base's theorems relate each operation to the list operation it stands for. Like any theorem, each is a rule the simplifier uses by itself:
 
 ```lisp
-(defprop alen-def ((a (Array A))) (= (alen a) (len (to-list a))))
-(defprop aget-def ((a (Array A)) (i Nat)) (= (aget a i) (nth (to-list a) i)))
-(defprop aset-list ((a (Array A)) (i Nat) (v A))
+(defthm alen-def ((a (Array A))) (= (alen a) (len (to-list a))))
+(defthm aget-def ((a (Array A)) (i Nat)) (= (aget a i) (nth (to-list a) i)))
+(defthm aset-list ((a (Array A)) (i Nat) (v A))
   (= (to-list (aset a i v)) (list-set (to-list a) i v)))
-(defprop apush-list ((a (Array A)) (v A))
+(defthm apush-list ((a (Array A)) (v A))
   (= (to-list (apush a v)) (append (to-list a) (list v))))
-(defprop array-from-list ((xs (List A))) (= (to-list (array-from xs)) xs))
-(defprop alen-aset ((a (Array A)) (i Nat) (v A)) (= (alen (aset a i v)) (alen a)))
+(defthm array-from-list ((xs (List A))) (= (to-list (array-from xs)) xs))
+(defthm alen-aset ((a (Array A)) (i Nat) (v A)) (= (alen (aset a i v)) (alen a)))
 ```
 
-So `(use alen-def aget-def aset-list)` turns an array goal into a list goal, and the lemmas you need are about lists. `alen-aset` keeps the length of a written array known: a loop over an index with `:measure (- (alen a) i)`, like `fill`, is admitted once its obligation cites it, `(defproof fill.measure.1 (use alen-aset))`, and so is a proof by `(induct (fill a i v))` that cites it:
+So `alen-def`, `aget-def` and `aset-list` turn an array goal into a list goal, and the lemmas you need are about lists. `alen-aset` keeps the length of a written array known: a loop over an index with `:measure (- (alen a) i)`, like `fill`, is admitted with it as a rule (a measure obligation's rules are the theorems before the def), and so is a proof that inducts along `(fill a i v)`:
 
 ```lisp
-(defprop fill-alen ((a (Array Nat)) (i Nat) (v Nat))
-  (= (alen (fill a i v)) (alen a)))
-(defproof fill-alen (use alen-aset) (induct (fill a i v)))
+(defthm fill-alen ((a (Array Nat)) (i Nat) (v Nat))
+  (= (alen (fill a i v)) (alen a))
+  :hints (("Goal" :induct (fill a i v))))
 
-(defprop fill-get ((a (Array Nat)) (i Nat) (j Nat) (v Nat))
+(defthm fill-get ((a (Array Nat)) (i Nat) (j Nat) (v Nat))
   (implies (and (<= i j) (< j (alen a)))
            (= (aget (fill a i v) j) (some v))))
 ```
 
-`fill-get` needs list lemmas: `nth` of a `list-set` at the same index and at another one. They are the kind of lemma `:suggest` offers when the proof gets stuck.
+`fill-get` needs list lemmas: `nth` of a `list-set` at the same index and at another one. They are the kind of lemma a checkpoint's `:suggest` offers.
 
 ## In the kernel
 
