@@ -54,7 +54,7 @@ Everything the tool prints is an s-expression in the same language you write: go
 - **All values are first-order data,** so `=` is structural equality at every type, and anything can be printed or generated for tests.
 - **Function parameters are templates.** A parameter of type `(-> A B)` takes a def name or a `(fn ...)` lambda at compile time, and the lambda may capture variables. Each distinct argument compiles to its own first-order function, so no function value ever exists at runtime or in the logic. In a recursive call, a template argument must be the parameter itself, or a term that does not mention the def's template parameters. Otherwise compilation would create a new function at every level.
 - **Partial operations return `Maybe`** (`none` or `(some x)`); `(?? m d)` unwraps with a default. The only defaults in the language are arithmetic conventions: `Nat` subtraction truncates at 0, `(/ x 0)` is 0, and `(% x 0)` is `x`.
-- **Definitions come before use,** and there is no mutual recursion. For two functions that call each other, write one def with an argument that selects which part runs, and a `size` measure.
+- **Definitions come before use,** except in a mutual group: defs that call each other are written together, `(mutual (defun f ..) (defun g ..) ..)` (Mutual recursion, below).
 
 **Termination.** Recursion must terminate. The checker accepts calls where some ordering of the arguments, compared lexicographically, gets structurally smaller, and it tries the orderings itself (of up to three arguments). An induction along `(f ...)` follows such a def like any other. A recursive call may appear in an `if` test, as in `(if (< h (mx t)) (mx t) h)`; the tests around it justify it, but a test containing a recursive call does not justify the calls under it. A recursive call may not take another one as an argument, in any def (E009): `(comp l (comp r acc))`, the accumulator style, is rejected; compute the inner call in a separate def, or build the result with `append` and prove a lemma about it. Otherwise add a `Nat` measure:
 
@@ -67,6 +67,20 @@ Everything the tool prints is an s-expression in the same language you write: go
 Each call creates an obligation that the measure decreases. **A def is admitted only once all its obligations are proven,** and they are proven without the def's own equation. An obligation that mentions the def itself, as nested recursion like `(f (f n))` would, is rejected. The checker proves each obligation by simplification (The simplifier), with the theorems proved before the def as rules. One that fails is an open obligation (`range.measure.1`, E030). When it needs a lemma, such as `(<= (len (drop-prefix x xs)) (len xs))` for a `:measure (len xs)` that recurses on `(drop-prefix h t)`, state the lemma as a `defthm` before the def (Theorems): a lemma after the def does not help, as in ACL2. The obligation sees the parameters' types, so lemmas about typed values apply.
 
 An unadmitted def still runs, so you can test it, but proofs cannot use its equation. A theorem whose proof needs it is reported `blocked`, never `proven`. Without this rule, `(defun bad ((n Nat)) Nat :measure n (+ 1 (bad n)))` would give the equation `(= (bad n) (+ 1 (bad n)))`, from which anything follows. Defs returning `IO` are outside the logic and may loop freely.
+
+**Mutual recursion.** Defs that call each other form a group:
+
+```lisp
+(deftype Rose (node (val Nat) (kids (List Rose))))
+
+(mutual
+  (defun rsum ((t Rose)) Nat
+    (match t ((node v ks) (+ v (rsums ks)))))
+  (defun rsums ((ts (List Rose))) Nat
+    (match ts (nil 0) ((cons h r) (+ (rsum h) (rsums r))))))
+```
+
+Every member sees every other, and a call of any member is a recursive call: it may not take another such call as an argument (E009). The group is admitted as one, as ACL2 admits a `mutual-recursion`: each member has an argument it recurses on, which the checker finds, and every call, of any member, passes a structural part of the caller's (here `ks` of `t`, `h` and `r` of `ts`). A group that does not shrink an argument in every call has its members' measure items open (E030). There is no `:measure` in a group, and its members take no function or interface parameters and do not return `IO`. Types nested through each other, as `Rose` and `(List Rose)`, or an `Expr` with fields of type `(List Expr)` and `(List (Bind Expr))`, have their sizes and type predicates defined together, so that a value's type says its parts' types too. Theorems about a group are proved together (Theorems, Mutual groups).
 
 ## Interfaces
 
@@ -286,6 +300,34 @@ Hints go on the goal named `"Goal"`, which is the theorem itself. The name ignor
 `:do-not-induct t` stops after the first simplification: no induction is tried. `:cases (t ...)` splits every case of the proof on each term (a term of a datatype splits by its constructors, a Bool term into true and false). `:do-not (p ...)` names processes not to use: `induct` is `:do-not-induct t`; on `"Goal"`, `fertilize`, `generalize` and `eliminate-irrelevance` rule those steps out everywhere in the proof (What the waterfall does, step 4); `preprocess`, `simplify` and `eliminate-destructors` are accepted and have no effect yet, nor has `:do-not` on a subgoal other than for `induct`; any other name is E020.
 
 Hints may also be given on an induction case of the induction on the original goal, `"Subgoal *1/k"`, with the names `CANON_WF_DEBUG=1` prints (the cases are numbered n down to 1 in the def's order, as ACL2 does). There `:use`, `:cases`, `:in-theory`, `:do-not-induct` and `:do-not` apply while that case, and what is pushed from it, is proved. Their terms are written over the theorem's variables, and in the case they stand for the case's values: in the step case of an induction on `xs`, `xs` is the case's list. They may also name the case's variables, the names its checkpoint prints in `:where` for the parts of the values the induction takes apart: where a checkpoint says `:where ((xs (cons h t)))`, `t` is the rest of the case's list, so `("Subgoal *1/1" :use ((:instance len-rev (xs t))))` uses `len-rev` at it. The names are those of the followed def's pattern (`(cons h t)` for a def that matches on `xs`), else the constructor's fields (`(cons head tail)` for `drop`, which tests `n` before it matches), a name the theorem uses getting a number (`tail2`); a record in a field is named by its parts, `(cons (entry k val) rest)`. A name that is neither the theorem's variable nor the case's is E020, which lists both. A hint on a goal the proof never reaches is warning W004. `:expand (call ...)` opens each call named wherever it occurs, whatever Canon's unfolding rule or the theory says (as ACL2's `:expand`): with `ln` disabled, `:expand ((ln (cons x xs)))` proves `(= (ln (cons x xs)) (+ 1 (ln xs)))`; on a case, `("Subgoal *1/1" :expand ((ln xs)))` opens the case's `(ln (cons h t))`. `:induct` on a case, and hints on other goal names (`"Subgoal *1/2'"`, `"Subgoal *1.1/1"`), parse but are not implemented yet: the gate leaves the theorem open with E016 (`the hint :induct on "Subgoal *1/2" is not implemented yet`) and checks the rest of the file.
+
+### Mutual groups
+
+Theorems about the defs of a mutual group are proved together, as a group of their own:
+
+```lisp
+(mutual
+  (defun dbl ((t Rose)) Rose
+    (match t ((node v ks) (node (* 2 v) (dbls ks)))))
+  (defun dbls ((ts (List Rose))) (List Rose)
+    (match ts (nil nil) ((cons h r) (cons (dbl h) (dbls r))))))
+
+(mutual
+  (defthm rsum-dbl ((t Rose)) (= (rsum (dbl t)) (* 2 (rsum t))))
+  (defthm rsums-dbls ((ts (List Rose))) (= (rsums (dbls ts)) (* 2 (rsums ts)))))
+```
+
+```lisp
+(gate main.canon (proven rsum-dbl) (proven rsums-dbls) PROVEN)
+```
+
+Each theorem is about a call of one of the group's defs with a variable where that def recurses, here `(dbl t)` and `(dbls ts)`. One induction follows the whole group, as ACL2's flag induction (`make-flag`, `defthm-flag`, `defret-mutual`): the cases of `rsum-dbl` are those of `dbl`'s definition, and each call of a def of the group in a case gives the hypothesis of the theorem about that def at the call's argument, so `rsum-dbl`'s case has `rsums-dbls` at `ks`. The cases of all the theorems are numbered as one induction's (`Subgoal *1/4` .. `*1/1` here, those of `dbl` first; `CANON_WF_DEBUG=1` prints them).
+
+- **The call.** When a theorem calls defs of several groups, the group every theorem calls is followed, the calls in the conclusion first; `:induct (f x ..)` on a theorem's `"Goal"` names its call.
+- **Hints.** A theorem's other hints on `"Goal"` (`:in-theory`, `:expand`, `:use`, `:cases`, `:do-not`, `:do-not-induct`) are in force while its own cases are proved. Hints on other goal names are E016 in a group.
+- **Rules.** Each theorem is a rule afterwards, as any `defthm`. None is a rule for the others while the group is proved.
+- **Failure.** Every theorem of the group is open, and the checkpoints are those of the theorem whose case failed, by its goal name.
+- **Difference from ACL2:** the variables a theorem's call does not recurse on stay the same in the induction hypotheses. ACL2's flag induction substitutes the call's arguments for all of them, so a group whose calls change another argument (an environment that grows) needs the lemma stated so that the argument is not one of the call's, or is beyond Canon for now.
 
 ### What the waterfall does
 

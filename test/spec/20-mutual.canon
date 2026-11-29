@@ -252,3 +252,65 @@
   :hints (("Goal" :in-theory (disable ok) :expand ((ok k e) (ok (+ k 1) e)))))
 (defthm open-up-list ((k Nat) (es (List Expr)))
   (implies (oks k es) (oks (+ k 1) es))))
+
+;;;; case guide-mutual-recursion
+;; feature: guide-mutual
+;; The guide's example (Terms and Definitions, Mutual recursion): admitted, so
+;; its measure items are not listed.
+;; $ canon ask main.canon '(eval (rsum (node 1 (list (node 2 nil) (node 3 nil)))))'
+;; output: 6
+(deftype Rose (node (val Nat) (kids (List Rose))))
+
+(mutual
+  (defun rsum ((t Rose)) Nat
+    (match t ((node v ks) (+ v (rsums ks)))))
+  (defun rsums ((ts (List Rose))) Nat
+    (match ts (nil 0) ((cons h r) (+ (rsum h) (rsums r))))))
+
+;;;; case guide-mutual-theorems
+;; feature: guide-mutual
+;; The guide's example (Theorems, Mutual groups), with its gate.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven rsum-dbl) (proven rsums-dbls) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(deftype Rose (node (val Nat) (kids (List Rose))))
+
+(mutual
+  (defun rsum ((t Rose)) Nat
+    (match t ((node v ks) (+ v (rsums ks)))))
+  (defun rsums ((ts (List Rose))) Nat
+    (match ts (nil 0) ((cons h r) (+ (rsum h) (rsums r))))))
+
+(mutual
+  (defun dbl ((t Rose)) Rose
+    (match t ((node v ks) (node (* 2 v) (dbls ks)))))
+  (defun dbls ((ts (List Rose))) (List Rose)
+    (match ts (nil nil) ((cons h r) (cons (dbl h) (dbls r))))))
+
+(mutual
+  (defthm rsum-dbl ((t Rose)) (= (rsum (dbl t)) (* 2 (rsum t))))
+  (defthm rsums-dbls ((ts (List Rose))) (= (rsums (dbls ts)) (* 2 (rsums ts)))))
+
+;;;; case guide-mutual-theorems-case-names
+;; feature: guide-mutual
+;; The cases of all the theorems are numbered as one induction's, dbl's
+;; first, then dbls's (the debug log on stderr names them).
+;; $ CANON_WF_DEBUG=1 canon check main.canon 2>&1 | grep -o 'Subgoal [*]1/[0-9]' | sort -u | tr '\n' ' '
+;; output: Subgoal *1/1 Subgoal *1/2 Subgoal *1/3 Subgoal *1/4
+(deftype Rose (node (val Nat) (kids (List Rose))))
+
+(mutual
+  (defun rsum ((t Rose)) Nat
+    (match t ((node v ks) (+ v (rsums ks)))))
+  (defun rsums ((ts (List Rose))) Nat
+    (match ts (nil 0) ((cons h r) (+ (rsum h) (rsums r))))))
+
+(mutual
+  (defun dbl ((t Rose)) Rose
+    (match t ((node v ks) (node (* 2 v) (dbls ks)))))
+  (defun dbls ((ts (List Rose))) (List Rose)
+    (match ts (nil nil) ((cons h r) (cons (dbl h) (dbls r))))))
+
+(mutual
+  (defthm rsum-dbl ((t Rose)) (= (rsum (dbl t)) (* 2 (rsum t))))
+  (defthm rsums-dbls ((ts (List Rose))) (= (rsums (dbls ts)) (* 2 (rsums ts)))))

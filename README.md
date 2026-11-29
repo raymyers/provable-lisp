@@ -123,6 +123,7 @@ required theorems.
   - 0001: the proof core.
   - 0002: the Rust rewrite.
   - 0003: the committed waterfall.
+  - 0004: mutual recursion (a flag function, flag induction).
 - `docs/plans/0003-waterfall-plan.md`: the work plan for 0003, with what
   was done and what is open.
 - `docs/trials/`: agent trials against ACL2.
