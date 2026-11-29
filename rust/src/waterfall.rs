@@ -602,12 +602,13 @@ impl<'a, 'p> Session<'a, 'p> {
         }
       }
     }
-    vinfo.push(VarInfo { name: "w".into(), sort: obj, bound: true });
+    let lams = crate::logic::Logic::lam_var_infos(props.iter().map(|p| crate::elab::lam_depth(&p.body)).max().unwrap_or(0), obj);
+    let nl = lams.len();
+    vinfo.extend(lams);
     let mut cx = Ctx::new(&self.pr.lg.env, vinfo);
-    let wv = cx.var(cx.vars.len() - 1);
-    let saved_lam = self.pr.lg.st.lam_var.replace((cx.id, wv));
+    let saved_lam = self.pr.lg.set_lam(&cx, nl);
     let r = self.prove_group1(names, &props, &specs, &mut cx, &tys);
-    self.pr.lg.st.lam_var = saved_lam;
+    self.pr.lg.restore_lam(saved_lam);
     r
   }
 

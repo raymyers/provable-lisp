@@ -200,6 +200,43 @@ pub fn walk<'a>(e: &'a Expr, f: &mut impl FnMut(&'a Expr)) {
   }
 }
 
+/// How deeply `(fn ..)` lambdas nest in a term: 0 without one, 1 for a
+/// lambda with none inside, and so on.
+pub fn lam_depth(e: &Expr) -> usize {
+  let mut d = 0;
+  walk_shallow(e, &mut |t| {
+    if let Targ::Lam { body, .. } = t {
+      d = d.max(1 + lam_depth(body));
+    }
+  });
+  d
+}
+
+/// Visit every template argument of a term, not inside lambda bodies.
+fn walk_shallow(e: &Expr, f: &mut impl FnMut(&Targ)) {
+  match &e.k {
+    ExprK::Ctor { args, .. } | ExprK::Prim { args, .. } | ExprK::TCall { args, .. } | ExprK::ICall { args, .. } => args.iter().for_each(|y| walk_shallow(y, f)),
+    ExprK::Call { args, targs, .. } => {
+      targs.iter().for_each(&mut *f);
+      args.iter().for_each(|y| walk_shallow(y, f));
+    }
+    ExprK::If(c, a, b) => {
+      walk_shallow(c, f);
+      walk_shallow(a, f);
+      walk_shallow(b, f);
+    }
+    ExprK::Let { value, body, .. } => {
+      walk_shallow(value, f);
+      walk_shallow(body, f);
+    }
+    ExprK::Match { scrut, clauses } => {
+      walk_shallow(scrut, f);
+      clauses.iter().for_each(|c| walk_shallow(&c.body, f));
+    }
+    ExprK::Var(_) | ExprK::Num(_) | ExprK::Bool(_) | ExprK::Str(_) => {}
+  }
+}
+
 fn walk_mut(e: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
   f(e);
   match &mut e.k {

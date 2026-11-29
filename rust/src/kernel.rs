@@ -372,7 +372,19 @@ impl Env {
     if let Some(l) = like {
       cx.match_tmpl_d(body, l, &mut subst, &mut dsubst);
     }
-    let ds: Vec<E> = dsorts.iter().enumerate().map(|(i, &s)| dsubst[i].unwrap_or_else(|| cx.dummy(s))).collect();
+    // (a dummy left open: the same one at every unfolding of this def in this
+    // context, so that two unfoldings of a def with a `(fn ..)` in its body
+    // give the same term; a fresh one where an argument mentions it)
+    let mut ds: Vec<E> = vec![];
+    for (i, &s) in dsorts.iter().enumerate() {
+      ds.push(match dsubst[i] {
+        Some(d) => d,
+        None => {
+          let d = cx.def_dummy(t, i, s);
+          if args.iter().any(|&a| cx.mentions(a, d)) { cx.dummy(s) } else { d }
+        }
+      });
+    }
     cx.inst(self, body, &args, &ds)
   }
 
@@ -1056,6 +1068,8 @@ pub struct Ctx {
   pub id: u64,
   /// The dummies [`Ctx::filler`] gives, by argument position and sort.
   fillers: HashMap<(usize, u8), E>,
+  /// The dummies [`Env::unfold`] gives a definition's dummies, by term and index.
+  def_dummies: HashMap<(u32, usize), E>,
 }
 
 static CTX_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1068,7 +1082,7 @@ pub fn set_next_ctx_id(n: u64) { CTX_IDS.store(n, std::sync::atomic::Ordering::R
 impl Ctx {
   pub fn new(env: &Env, vars: Vec<VarInfo>) -> Ctx {
     let id = CTX_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut cx = Ctx { vars: vec![], nodes: vec![], cons: HashMap::new(), ndummies: 0, hyps: vec![], proofs: vec![], id, fillers: HashMap::new() };
+    let mut cx = Ctx { vars: vec![], nodes: vec![], cons: HashMap::new(), ndummies: 0, hyps: vec![], proofs: vec![], id, fillers: HashMap::new(), def_dummies: HashMap::new() };
     let _ = env;
     for (i, v) in vars.iter().enumerate() {
       let n = Node::Var(i as u32);
@@ -1113,6 +1127,32 @@ impl Ctx {
     let e = E(self.nodes.len() as u32 - 1);
     self.cons.insert(n, e);
     e
+  }
+
+  /// The dummy for dummy `i` of definition `t` when it is unfolded: one per
+  /// definition and index in this context.
+  pub fn def_dummy(&mut self, t: u32, i: usize, sort: u8) -> E {
+    if let Some(&e) = self.def_dummies.get(&(t, i)) {
+      return e;
+    }
+    let e = self.dummy(sort);
+    self.def_dummies.insert((t, i), e);
+    e
+  }
+
+  /// Whether `x` occurs in `e`.
+  pub fn mentions(&self, e: E, x: E) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    let mut todo = vec![e];
+    while let Some(e) = todo.pop() {
+      if e == x {
+        return true;
+      }
+      if let Node::App(_, args) = self.node(e) {
+        todo.extend(args.iter().copied().filter(|&a| seen.insert(a)));
+      }
+    }
+    false
   }
 
   /// The dummy that fills a theorem's bound argument at position `k` where

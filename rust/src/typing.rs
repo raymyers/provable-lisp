@@ -167,13 +167,22 @@ pub fn inst_key(name: &str, m: &Inst) -> String {
   if v.is_empty() { name.to_string() } else { format!("{name}@{}", v.join(",")) }
 }
 
-/// The binder of the first function term `(lam w ..)` in `e`.
-fn lam_binder(p: &Prover<'_, '_>, cx: &Ctx, e: E) -> Option<E> {
+/// The binders of the function terms `(lam w ..)` in `e`, by nesting depth
+/// (the first at each depth: a def's body binds one variable per depth,
+/// `Logic::lam_binder`).
+fn lam_binders(p: &Prover<'_, '_>, cx: &Ctx, e: E, depth: usize, out: &mut Vec<E>) {
   let lam = p.lg.env.term_id("lam");
-  match cx.node(e) {
-    Node::App(t, xs) if *t == lam => Some(xs[0]),
-    Node::App(_, xs) => xs.iter().find_map(|&x| lam_binder(p, cx, x)),
-    _ => None,
+  if let Node::App(t, xs) = cx.node(e) {
+    if *t == lam {
+      if out.len() == depth {
+        out.push(xs[0]);
+      }
+      lam_binders(p, cx, xs[1], depth + 1, out);
+    } else {
+      for &x in xs.iter() {
+        lam_binders(p, cx, x, depth, out);
+      }
+    }
   }
 }
 
@@ -207,7 +216,7 @@ fn form(e: &Expr) -> String {
 /// - a callee's lemma absent for one of these reasons.
 fn absent(p: &Prover<'_, '_>, name: &str, why: &str) -> bool {
   let has_funs = p.lg.prog.defs.get(name).is_some_and(|d| d.params.iter().any(|q| q.ty.is_template()) || !d.templates.is_empty());
-  (has_funs && why.contains("no type fact for")) || why.starts_with("the fixed lemma prim/") || why.starts_with("strings are not in the logic") || why.contains("not in the Rust logic yet") || why.contains("no lemma for the callee")
+  (has_funs && why.contains("no type fact")) || why.starts_with("the fixed lemma prim/") || why.starts_with("strings are not in the logic") || why.contains("not in the Rust logic yet") || why.contains("no lemma for the callee")
 }
 
 /// A walk in progress: the def whose lemma is proved, at an instance.
@@ -508,12 +517,15 @@ impl Typing {
     };
     // (a function term `(fn (x) ..)` in the body: its binder is the
     // definition's, so that the walk's terms are the body's)
-    let saved = match lam_binder(p, cx, opened) {
-      Some(w) => p.lg.st.lam_var.replace((cx.id, w)),
-      None => p.lg.st.lam_var,
-    };
+    let mut ws = vec![];
+    lam_binders(p, cx, opened, 0, &mut ws);
+    let saved = (p.lg.st.lam_var, p.lg.st.lam_more.clone());
+    if let Some((&w, more)) = ws.split_first() {
+      p.lg.st.lam_var = Some((cx.id, w));
+      p.lg.st.lam_more = more.to_vec();
+    }
     let r = self.body_at(p, cx, c, sp, call, opened, eq);
-    p.lg.st.lam_var = saved;
+    p.lg.restore_lam(saved);
     r
   }
 
@@ -1157,7 +1169,7 @@ impl Walk<'_, '_> {
       let (a, b) = if v { (x, other) } else { (other, x) };
       let te = cx.app_n(&p.lg.env, "IF", &[t, a, b])?;
       let eq = p.lg.env.use_thm(cx, if v { "IF_hd" } else { "IF_nhd" }, &[q], &[("b", a), ("c", b)], None)?;
-      let px = px.ok_or_else(|| KernelError("internal: a branch without a type fact".into()))?;
+      let px = px.ok_or_else(|| KernelError("no type fact for a branch".into()))?;
       return Ok((te, Some(transport(p, cx, c, ty, te, x, eq, px)?)));
     }
     let ct = c.extend(&p.lg.env, cx, ht)?;
@@ -1165,7 +1177,7 @@ impl Walk<'_, '_> {
     let cf = c.extend(&p.lg.env, cx, nht)?;
     let (b, pb) = branch(self, p, cx, &cf, false)?;
     let te = cx.app_n(&p.lg.env, "IF", &[t, a, b])?;
-    let (pa, pb) = (pa.ok_or_else(|| KernelError("internal: a branch without a type fact".into()))?, pb.ok_or_else(|| KernelError("internal: a branch without a type fact".into()))?);
+    let (pa, pb) = (pa.ok_or_else(|| KernelError("no type fact for a branch".into()))?, pb.ok_or_else(|| KernelError("no type fact for a branch".into()))?);
     let qa = ct.find(ht).unwrap();
     let ea = p.lg.env.use_thm(cx, "IF_hd", &[qa], &[("b", a), ("c", b)], None)?;
     let qa = transport(p, cx, &ct, ty, te, a, ea, pa)?;

@@ -78,6 +78,16 @@ pub struct LogicState {
   /// The binder of function terms (`\ w, ..`) in a theorem's context: one of
   /// its bound variables, as a statement has no dummies (by context id).
   pub lam_var: Option<(u64, E)>,
+  /// The binders of function terms nested in another (`(fn (x) .. (fn (y) ..))`),
+  /// by depth from 1, in the context of `lam_var` (a statement's bound
+  /// variables `w1`, `w2` ..; [`Logic::lam_binder`]).
+  pub lam_more: Vec<E>,
+  /// The nesting depth of the function term being built.
+  lam_depth: usize,
+  /// Outside `lam_var`'s context (a def's body): the dummies binding
+  /// function terms, by depth (one per depth, so that building a term again
+  /// gives the same term), with the context's id.
+  lam_dummies: Option<(u64, Vec<E>)>,
   /// In an impl's obligation: the impl, whose methods `$self.m` call directly.
   pub self_impl: Option<Sym>,
   /// While a recursive def with function or interface parameters is admitted: their keys.
@@ -1059,8 +1069,11 @@ impl<'p> Logic<'p> {
           let e = if n == 1 { w } else { self.proj(cx, w, i, n)? };
           sc2.push((p.clone(), e));
         }
-        let b = self.term(cx, body, &sc2, &[])?;
-        Ok(vec![cx.app_n(&self.env, "lam", &[w, b])?])
+        // (a function term inside this one binds a variable of its own)
+        self.st.lam_depth += 1;
+        let b = self.term(cx, body, &sc2, &[]);
+        self.st.lam_depth -= 1;
+        Ok(vec![cx.app_n(&self.env, "lam", &[w, b?])?])
       }
       Targ::TParam(n) => Ok(vec![lookup(sc, n).ok_or_else(|| KernelError(format!("unbound function parameter {n}")))?]),
       Targ::Impl(n) => {
@@ -1084,12 +1097,52 @@ impl<'p> Logic<'p> {
     }
   }
 
-  /// The binder for a function term in this context.
-  fn lam_binder(&self, cx: &mut Ctx) -> E {
-    match self.st.lam_var {
-      Some((id, w)) if id == cx.id => w,
-      _ => cx.dummy(self.obj()),
+  /// The binder for a function term in this context, at the current
+  /// nesting depth: a function term inside another binds a different
+  /// variable, so that the inner one can mention the outer one's parameters.
+  fn lam_binder(&mut self, cx: &mut Ctx) -> E {
+    let d = self.st.lam_depth;
+    if let Some((id, w)) = self.st.lam_var {
+      if id == cx.id {
+        // (a statement's variables: w, then w1, w2 ..; a depth beyond them
+        // reuses w, as before nested binders)
+        return if d == 0 { w } else { self.st.lam_more.get(d - 1).copied().unwrap_or(w) };
+      }
     }
+    if self.st.lam_dummies.as_ref().is_none_or(|(id, _)| *id != cx.id) {
+      self.st.lam_dummies = Some((cx.id, vec![]));
+    }
+    let obj = self.obj();
+    let ds = &mut self.st.lam_dummies.as_mut().unwrap().1;
+    while ds.len() <= d {
+      ds.push(cx.dummy(obj));
+    }
+    ds[d]
+  }
+
+  /// The bound variables a statement needs for its function terms: `w`, and
+  /// one more per level of nesting (`w1`, `w2` ..) when a `(fn ..)` is
+  /// inside another.
+  pub fn lam_var_infos(depth: usize, obj: u8) -> Vec<VarInfo> {
+    let mut v = vec![VarInfo { name: "w".into(), sort: obj, bound: true }];
+    for k in 1..depth {
+      v.push(VarInfo { name: format!("w{k}"), sort: obj, bound: true });
+    }
+    v
+  }
+
+  /// Set the binders of function terms for context `cx`, whose last `n`
+  /// variables are those of [`Logic::lam_var_infos`]; the previous binders,
+  /// for [`Logic::restore_lam`].
+  pub fn set_lam(&mut self, cx: &Ctx, n: usize) -> (Option<(u64, E)>, Vec<E>) {
+    let k = cx.vars.len() - n;
+    let more: Vec<E> = (k + 1..cx.vars.len()).map(|i| cx.var(i)).collect();
+    (self.st.lam_var.replace((cx.id, cx.var(k))), std::mem::replace(&mut self.st.lam_more, more))
+  }
+
+  pub fn restore_lam(&mut self, saved: (Option<(u64, E)>, Vec<E>)) {
+    self.st.lam_var = saved.0;
+    self.st.lam_more = saved.1;
   }
 
   /// `f @ (tuple args)` (`f @ NIL` for no arguments).

@@ -2312,7 +2312,11 @@ impl<'a, 'p> Prover<'a, 'p> {
     if t == env.term_id("app") {
       let Node::App(_, xs) = cx.node(e).clone() else { unreachable!() };
       if let Node::App(l, lx) = cx.node(xs[0]).clone() {
-        if l == env.term_id("lam") {
+        // (not when the argument mentions the binder, as at a call of a
+        // function parameter whose argument holds the function again,
+        // `(f h (fold f z t))`: lam_beta needs them disjoint, and mm0-c
+        // would reject the step)
+        if l == env.term_id("lam") && !cx.mentions(xs[1], lx[0]) {
           let (to, sb) = pf::subst_eq(env, cx, lx[0], xs[1], lx[1])?;
           let q = env.use_thm(cx, "lam_betai", &[sb], &[], None)?;
           let q = pf::a1i(env, cx, q, c.g)?;

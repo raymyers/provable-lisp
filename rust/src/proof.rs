@@ -214,12 +214,13 @@ impl<'a, 'p> Session<'a, 'p> {
     }
     let obj = self.pr.lg.obj();
     let mut vinfo: Vec<VarInfo> = params.iter().map(|q| VarInfo { name: format!("v_{}", mangle(&q.name)), sort: obj, bound: false }).collect();
-    vinfo.push(VarInfo { name: "w".into(), sort: obj, bound: true });
+    let lams = Logic::lam_var_infos(crate::elab::lam_depth(body), obj);
+    let nl = lams.len();
+    vinfo.extend(lams);
     let mut cx = Ctx::new(&self.pr.lg.env, vinfo);
-    let wv = cx.var(cx.vars.len() - 1);
-    let saved_lam = self.pr.lg.st.lam_var.replace((cx.id, wv));
+    let saved_lam = self.pr.lg.set_lam(&cx, nl);
     let r = self.simp_query1(&mut cx, params, body);
-    self.pr.lg.st.lam_var = saved_lam;
+    self.pr.lg.restore_lam(saved_lam);
     r.map_err(kerr)
   }
 
@@ -385,13 +386,15 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     }
     // the binder of function terms (impls, defs and lambdas passed as arguments)
-    vinfo.push(VarInfo { name: "w".into(), sort: obj, bound: true });
+    // (one more per level of lambdas nested in lambdas)
+    let lams = Logic::lam_var_infos(crate::elab::lam_depth(&prop.body), obj);
+    let nl = lams.len();
+    vinfo.extend(lams);
     let mut cx = Ctx::new(&self.pr.lg.env, vinfo);
-    let wv = cx.var(cx.vars.len() - 1);
-    let saved_lam = self.pr.lg.st.lam_var.replace((cx.id, wv));
+    let saved_lam = self.pr.lg.set_lam(&cx, nl);
     let saved_impl = std::mem::replace(&mut self.pr.lg.st.self_impl, self_impl.clone());
     let r = self.prove_prop2(name, prop, &mut cx, keys, vals, tparams, lawspecs);
-    self.pr.lg.st.lam_var = saved_lam;
+    self.pr.lg.restore_lam(saved_lam);
     self.pr.lg.st.self_impl = saved_impl;
     r
   }

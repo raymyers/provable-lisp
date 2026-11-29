@@ -1,0 +1,89 @@
+; Function parameters (cannon-lisp-core.md, "Function parameters are
+; templates"): a function parameter of two or more arguments, a function
+; parameter passed on, lambdas side by side and nested. Each file checks
+; under --verdict, so mm0-c accepts the proofs.
+
+;;;; case fold-with-a-lambda
+;; feature: function parameters
+;; A two-argument function parameter whose result is a match branch (the
+;; typing walk once failed on it with an internal error).
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven sum-nil) (proven sum-123) PROVEN)
+;; expect: (verdict main.canon ... PROVEN)
+(defun fold ((f (-> A B B)) (z B) (xs (List A))) B
+  (match xs (nil z) ((cons h t) (f h (fold f z t)))))
+(defun sum ((xs (List Nat))) Nat (fold (fn (x acc) (+ x acc)) 0 xs))
+(defthm sum-nil () (= (sum nil) 0))
+(defthm sum-123 () (= (sum (list 1 2 3)) 6))
+
+;;;; case fold-with-a-def
+;; feature: function parameters
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven sum-nil) (proven sum-123) PROVEN)
+;; expect: (verdict main.canon ... PROVEN)
+(defun fold ((f (-> A B B)) (z B) (xs (List A))) B
+  (match xs (nil z) ((cons h t) (f h (fold f z t)))))
+(defun add2 ((x Nat) (y Nat)) Nat (+ x y))
+(defun sum ((xs (List Nat))) Nat (fold add2 0 xs))
+(defthm sum-nil () (= (sum nil) 0))
+(defthm sum-123 () (= (sum (list 1 2 3)) 6))
+
+;;;; case three-argument-function-parameter
+;; feature: function parameters
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven add3-nil) (proven add3-one) PROVEN)
+;; expect: (verdict main.canon ... PROVEN)
+(defun zip3 ((f (-> A B C D)) (xs (List A)) (ys (List B)) (zs (List C))) (List D)
+  (match xs
+    (nil nil)
+    ((cons x xt) (match ys
+                   (nil nil)
+                   ((cons y yt) (match zs
+                                  (nil nil)
+                                  ((cons z zt) (cons (f x y z) (zip3 f xt yt zt)))))))))
+(defun add3 ((xs (List Nat)) (ys (List Nat)) (zs (List Nat))) (List Nat)
+  (zip3 (fn (a b c) (+ a (+ b c))) xs ys zs))
+(defthm add3-nil ((ys (List Nat)) (zs (List Nat))) (= (add3 nil ys zs) nil))
+(defthm add3-one () (= (add3 (list 1) (list 2) (list 3)) (list 6)))
+
+;;;; case function-parameter-passed-on
+;; feature: function parameters
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven sumf-12) PROVEN)
+;; expect: (verdict main.canon ... PROVEN)
+(defun fold ((f (-> A B B)) (z B) (xs (List A))) B
+  (match xs (nil z) ((cons h t) (f h (fold f z t)))))
+(defun sumf ((g (-> Nat Nat Nat)) (xs (List Nat))) Nat (fold g 0 xs))
+(defun sum ((xs (List Nat))) Nat (sumf (fn (a b) (+ a b)) xs))
+(defthm sumf-12 () (= (sum (list 1 2)) 3))
+
+;;;; case lambdas-side-by-side-and-nested
+;; feature: function parameters
+;; Two lambdas in one body, and a lambda inside a lambda: each binds a
+;; variable of its own (the typing walk once failed on both).
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven two-nil) (proven nest-nil) (proven nest-12) PROVEN)
+;; expect: (verdict main.canon ... PROVEN)
+(defun fold ((f (-> A B B)) (z B) (xs (List A))) B
+  (match xs (nil z) ((cons h t) (f h (fold f z t)))))
+(defun two ((xs (List Nat))) Nat
+  (+ (fold (fn (a b) (+ a b)) 0 xs) (fold (fn (a b) (+ a (+ b 1))) 1 xs)))
+(defun nest ((xs (List (List Nat)))) Nat
+  (fold (fn (l acc) (+ acc (fold (fn (x a2) (+ x a2)) 0 l))) 0 xs))
+(defthm two-nil () (= (two nil) 1))
+(defthm nest-nil () (= (nest nil) 0))
+(defthm nest-12 () (= (nest (list (list 1) (list 2))) 3))
+
+;;;; case map-with-a-lambda-cons-step
+;; feature: function parameters
+;; Two unfoldings of a def with a lambda give the same function term, so the
+;; step of a map proves.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon ... (proven inc-all-cons) (proven inc-all-len) PROVEN)
+;; expect: (verdict main.canon ... PROVEN)
+(defun mymap ((f (-> A B)) (xs (List A))) (List B)
+  (match xs (nil nil) ((cons h t) (cons (f h) (mymap f t)))))
+(defun inc-all ((xs (List Nat))) (List Nat) (mymap (fn (x) (+ x 1)) xs))
+(defthm inc-all-cons ((x Nat) (xs (List Nat)))
+  (= (inc-all (cons x xs)) (cons (+ x 1) (inc-all xs))))
+(defthm inc-all-len ((xs (List Nat))) (= (len (inc-all xs)) (len xs)))
