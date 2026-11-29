@@ -24,6 +24,12 @@
 //! theorem open is kept, and the checkpoints of that run give the candidates
 //! for a second lemma. At most [`BUDGET`] candidates are proved, in a fixed
 //! order, so a run is bounded and deterministic.
+//!
+//! Then hints (M6.3), each added to the theorem's `:hints` in a scratch copy
+//! and verified the same way (at most [`HINT_BUDGET`]): the waterfall's other
+//! induction candidates as `:induct`, disabling a rule that looped or
+//! near-missed (or a def that opened most), and `:use` of an earlier theorem
+//! whose rule did not fire. A verified hint is printed after the lemmas.
 
 use crate::elab::{absolute, FileId, FsSource, Program, Source};
 use crate::gate::{gate_with, GateOptions};
@@ -148,6 +154,14 @@ struct Checkpoint {
   near: Vec<Sexp>,
   /// The `(lemma X …)` suggestions' X.
   suggested: Vec<Sexp>,
+  /// `:where`: each name (a variable of the theorem, or a call) with the
+  /// constructor term it stands for in this checkpoint.
+  wheres: Vec<(Sexp, Sexp)>,
+  /// The near-misses' rules, with their conditions.
+  near_rules: Vec<(String, Sexp)>,
+  /// `:looped`'s rules and `:opened`'s defs (a checkpoint out of steps).
+  looped: Vec<String>,
+  opened: Vec<String>,
 }
 
 fn checkpoints(out: &[Sexp], name: &str) -> Vec<Checkpoint> {
@@ -159,14 +173,20 @@ fn checkpoints(out: &[Sexp], name: &str) -> Vec<Checkpoint> {
     }
     let get = |k: &str| l.iter().position(|y| y.is_sym(k)).and_then(|i| l.get(i + 1));
     let items = |k: &str| get(k).and_then(Sexp::as_list).map(<[Sexp]>::to_vec).unwrap_or_default();
-    let Some(goal) = get(":goal").cloned() else { continue };
+    // (a checkpoint out of steps has no goal, only what looped or opened)
+    let goal = get(":goal").cloned().unwrap_or_else(|| Sexp::sym("true"));
     let near = items(":near-misses").iter().filter_map(|n| n.as_list().and_then(|v| v.get(1)).cloned()).collect();
     let suggested = items(":suggest").iter().filter(|s| s.head() == Some("lemma")).filter_map(|s| s.as_list().and_then(|v| v.get(1)).cloned()).collect();
     let goal_name = match get(":goal-name") {
       Some(Sexp::Str(s)) => s.to_string(),
       _ => String::new(),
     };
-    cps.push(Checkpoint { goal_name, hyps: items(":hyps"), goal, near, suggested });
+    let pair = |x: &Sexp| x.as_list().filter(|v| v.len() == 2).map(|v| (v[0].clone(), v[1].clone()));
+    let wheres = items(":where").iter().filter_map(pair).collect();
+    let near_rules = items(":near-misses").iter().filter_map(pair).filter_map(|(n, c)| Some((n.as_sym()?.to_string(), c))).collect();
+    let looped = items(":looped").iter().filter_map(|x| x.as_sym().map(str::to_string)).collect();
+    let opened = items(":opened").iter().filter_map(|x| x.as_list().and_then(|v| v.first()).and_then(Sexp::as_sym).map(str::to_string)).collect();
+    cps.push(Checkpoint { goal_name, hyps: items(":hyps"), goal, near, suggested, wheres, near_rules, looped, opened });
   }
   cps
 }
@@ -250,16 +270,19 @@ struct Gen<'a> {
   taken: BTreeSet<String>,
 }
 
+/// Whether an atom of a term is a variable (as `Program::free_vars`:
+/// operators and the forms of the language are no variables).
+fn is_var(prog: &Program, x: &Sexp) -> bool {
+  x.as_sym().is_some_and(|s| {
+    !matches!(s, "true" | "false" | "nil" | "not" | "and" | "or" | "implies" | "if" | "let" | "match" | "_")
+      && !s.starts_with(|c: char| "-+*/%<>=?:".contains(c))
+      && !prog.ctors.contains_key(s)
+      && !prog.defs.contains_key(s)
+  })
+}
+
 impl Gen<'_> {
-  fn is_var(&self, x: &Sexp) -> bool {
-    // (as `Program::free_vars`: operators and the forms of the language are no variables)
-    x.as_sym().is_some_and(|s| {
-      !matches!(s, "true" | "false" | "nil" | "not" | "and" | "or" | "implies" | "if" | "let" | "match" | "_")
-        && !s.starts_with(|c: char| "-+*/%<>=?".contains(c))
-        && !self.prog.ctors.contains_key(s)
-        && !self.prog.defs.contains_key(s)
-    })
-  }
+  fn is_var(&self, x: &Sexp) -> bool { is_var(self.prog, x) }
 
   fn has_var(&self, x: &Sexp) -> bool {
     match x {
@@ -463,6 +486,468 @@ fn lemma_name(prog: &Program, thm: &str, k: usize) -> String {
   n
 }
 
+// ---------------------------------------------------------------------------
+// Hint candidates (M6.3)
+
+/// A hint the advisor proposes: a key and its value, on a goal name.
+#[derive(Clone, Debug, PartialEq)]
+struct HintEdit {
+  goal: String,
+  key: &'static str,
+  val: Sexp,
+}
+
+impl HintEdit {
+  /// `(hint ("Goal" :induct (f x)))`
+  fn to_sexp(&self) -> Sexp { app("hint", vec![Sexp::list(vec![Sexp::str(&self.goal), Sexp::sym(self.key), self.val.clone()])]) }
+}
+
+/// How many hint candidates of each kind are tried: the other induction
+/// schemes, `:in-theory (disable ..)`, `:use`.
+const MAX_HINTS_OF_KIND: [usize; 3] = [4, 4, 4];
+/// How many hint candidates are checked (each a run of the committed check).
+pub const HINT_BUDGET: usize = 12;
+
+/// The goal name a hint about a checkpoint goes on: "Goal" for the top-level
+/// checkpoint, "Subgoal *1/k" for a case of the induction on the original
+/// goal (its primes dropped); None for a clause pushed from a case (no hint
+/// reaches it yet).
+fn hint_goal(cp: &str) -> Option<String> {
+  let n = cp.trim_end_matches('\'');
+  if n.eq_ignore_ascii_case("Goal") {
+    return Some("Goal".into());
+  }
+  n.strip_prefix("Subgoal *1/")?.parse::<usize>().ok()?;
+  Some(n.to_string())
+}
+
+/// A checkpoint's term over the theorem's variables, as a hint on its goal
+/// takes it: each `:where` constructor term replaced by its name; None when a
+/// variable of the case's own remains (no hint can name it).
+fn back(prog: &Program, cp: &Checkpoint, thm_vars: &[Sym], t: &Sexp) -> Option<Sexp> {
+  let mut ws = cp.wheres.clone();
+  ws.sort_by_key(|(_, v)| std::cmp::Reverse(size(v)));
+  let mut x = t.clone();
+  for (k, v) in &ws {
+    x = replace(&x, v, k);
+  }
+  let mut at = BTreeSet::new();
+  atoms(&x, &mut at);
+  at.iter().all(|a| !is_var(prog, &Sexp::sym(a)) || thm_vars.iter().any(|v| &**v == a.as_str())).then_some(x)
+}
+
+/// Every compound subterm of a term, outermost first.
+fn all_subterms(x: &Sexp, acc: &mut Vec<Sexp>) {
+  if let Some(l) = x.as_list() {
+    acc.push(x.clone());
+    l.iter().for_each(|y| all_subterms(y, acc));
+  }
+}
+
+/// Match a pattern over the variables `vars` against a term, extending the
+/// bindings `b` (left as they were on failure).
+fn pmatch(p: &Sexp, x: &Sexp, vars: &[Sym], b: &mut Vec<(Sym, Sexp)>) -> bool {
+  let saved = b.len();
+  let ok = pmatch1(p, x, vars, b);
+  if !ok {
+    b.truncate(saved);
+  }
+  ok
+}
+
+fn pmatch1(p: &Sexp, x: &Sexp, vars: &[Sym], b: &mut Vec<(Sym, Sexp)>) -> bool {
+  if let Some(v) = p.as_sym().and_then(|s| vars.iter().find(|v| &***v == s)) {
+    if let Some((_, t)) = b.iter().find(|(w, _)| w == v) {
+      return t == x;
+    }
+    b.push((v.clone(), x.clone()));
+    return true;
+  }
+  match (p.as_list(), x.as_list()) {
+    (Some(a), Some(c)) => a.len() == c.len() && a.iter().zip(c).all(|(p, x)| pmatch1(p, x, vars, b)),
+    _ => p == x,
+  }
+}
+
+/// A statement's hypotheses (an `implies` chain, `and`s taken apart) and conclusion.
+fn hyps_concl(body: &Sexp) -> (Vec<Sexp>, Sexp) {
+  let mut hs = vec![];
+  let mut c = body.clone();
+  while let Some([i, h, rest]) = c.as_list().map(|l| l.to_vec()).as_deref() {
+    if !i.is_sym("implies") {
+      break;
+    }
+    match h.as_list() {
+      Some(l) if h.head() == Some("and") => hs.extend(l[1..].iter().cloned()),
+      _ => hs.push(h.clone()),
+    }
+    c = rest.clone();
+  }
+  (hs, c)
+}
+
+/// The defthms before `name` in the file, in file order.
+fn earlier_thms<'p>(prog: &'p Program, name: &str) -> Vec<&'p crate::elab::Prop> {
+  let end = prog.items.iter().position(|it| &*it.name == name).unwrap_or(prog.items.len());
+  prog.items[..end].iter().filter(|it| prog.thms.contains_key(&*it.name)).filter_map(|it| prog.props.get(&*it.name)).collect()
+}
+
+/// `(:instance thm (v t) ..)` from bindings over the checkpoint's terms,
+/// completed by matching the theorem's conclusion (either side of an
+/// equation) against the checkpoint's terms; None when a binding cannot be
+/// written over the theorem's variables. A variable left unbound is the
+/// theorem's own of the same name, as `:use` reads it.
+fn instance(prog: &Program, cp: &Checkpoint, thm_vars: &[Sym], thm: &crate::elab::Prop, mut b: Vec<(Sym, Sexp)>) -> Option<Sexp> {
+  let vars: Vec<Sym> = thm.params.iter().map(|p| p.name.clone()).collect();
+  let (_, c) = hyps_concl(thm.src.as_list()?.get(3)?);
+  if b.len() < vars.len() {
+    let pats: Vec<Sexp> = match c.as_list() {
+      Some([e, l, r]) if e.is_sym("=") => vec![l.clone(), r.clone()],
+      Some([n, p]) if n.is_sym("not") => vec![p.clone()],
+      _ => vec![c.clone()],
+    };
+    let mut terms = vec![];
+    cp.hyps.iter().chain(std::iter::once(&cp.goal)).for_each(|x| all_subterms(x, &mut terms));
+    'pats: for p in &pats {
+      for t in &terms {
+        let mut b2 = b.clone();
+        if pmatch(p, t, &vars, &mut b2) && b2.len() == vars.len() {
+          b = b2;
+          break 'pats;
+        }
+      }
+    }
+  }
+  let mut binds = vec![];
+  for v in &vars {
+    match b.iter().find(|(w, _)| w == v) {
+      Some((_, t)) => {
+        let t = back(prog, cp, thm_vars, t)?;
+        if !t.is_sym(v) {
+          binds.push(Sexp::list(vec![Sexp::Sym(v.clone()), t]));
+        }
+      }
+      None if thm_vars.contains(v) => {}
+      None => return None,
+    }
+  }
+  if binds.is_empty() {
+    return Some(Sexp::Sym(thm.name.clone()));
+  }
+  let mut v = vec![Sexp::sym(":instance"), Sexp::Sym(thm.name.clone())];
+  v.extend(binds);
+  Some(Sexp::list(v))
+}
+
+/// The `:use` candidates of a checkpoint: an earlier theorem whose rule did
+/// not fire there, by a near-miss (its condition matched against the
+/// theorem's hypotheses), then one whose conclusion is the checkpoint's goal
+/// (a theorem that is no rule, W003 or `:rule-classes nil`, never fires).
+fn use_candidates(prog: &Program, name: &str, cp: &Checkpoint, thm_vars: &[Sym]) -> Vec<Sexp> {
+  let earlier = earlier_thms(prog, name);
+  let mut out = vec![];
+  for (r, cond) in &cp.near_rules {
+    let Some(thm) = earlier.iter().find(|t| &*t.name == r.as_str()) else { continue };
+    let vars: Vec<Sym> = thm.params.iter().map(|p| p.name.clone()).collect();
+    let Some(body) = thm.src.as_list().and_then(|l| l.get(3)) else { continue };
+    let (hs, _) = hyps_concl(body);
+    for h in &hs {
+      let mut b = vec![];
+      if pmatch(h, cond, &vars, &mut b) {
+        out.extend(instance(prog, cp, thm_vars, thm, b));
+        break;
+      }
+    }
+  }
+  for thm in &earlier {
+    let vars: Vec<Sym> = thm.params.iter().map(|p| p.name.clone()).collect();
+    let Some(body) = thm.src.as_list().and_then(|l| l.get(3)) else { continue };
+    let (hs, c) = hyps_concl(body);
+    let mut b = vec![];
+    if !pmatch(&c, &cp.goal, &vars, &mut b) {
+      continue;
+    }
+    // (the hypotheses bind the variables the conclusion does not have, from the checkpoint's)
+    for h in &hs {
+      for ch in &cp.hyps {
+        if pmatch(h, ch, &vars, &mut b) {
+          break;
+        }
+      }
+    }
+    out.extend(instance(prog, cp, thm_vars, thm, b));
+  }
+  out.into_iter().map(|u| Sexp::list(vec![u])).collect()
+}
+
+/// The `:induct` candidates: the waterfall's induction candidates for the
+/// theorem's goal (`Prover::induction_candidates`), best first, as hints, but
+/// the first, which the waterfall took (unless a hint chose another); then
+/// the calls with an argument that is no variable generalized to one of its
+/// variables, and the calls merged into a candidate, each alone.
+fn induct_candidates(prog: &Program, name: &str) -> Vec<Sexp> {
+  // (outside the checked semantics, a prover of its own: should it fail on
+  // a program the session handles, there are no induction hints, quietly)
+  let hook = std::panic::take_hook();
+  std::panic::set_hook(Box::new(|_| {}));
+  let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| induct_candidates1(prog, name)));
+  std::panic::set_hook(hook);
+  if debug() && r.is_err() {
+    eprintln!("[advise] {name}: no induction candidates (the prover failed)");
+  }
+  let (mut out, more) = r.ok().flatten().unwrap_or_default();
+  let hinted = prog.thms.get(name).is_some_and(|s| s.for_goal("Goal").any(|h| matches!(h, crate::hints::Hint::Induct(_))));
+  if !hinted && !out.is_empty() {
+    out.remove(0);
+  }
+  out.extend(more);
+  out
+}
+
+fn induct_candidates1(prog: &Program, name: &str) -> Option<(Vec<Sexp>, Vec<Sexp>)> {
+  use crate::kernel::{Ctx, Node, VarInfo, E};
+  use crate::logic::{mangle, Logic};
+  let p = prog.props.get(name)?.clone();
+  let mut lg0 = Logic::new(prog).ok()?;
+  // (as the session sets up a theorem: its defs admitted, then the prover's defs refreshed)
+  let mut pr = crate::prover::Prover::new(&mut lg0);
+  let mut calls = vec![];
+  crate::elab::walk(&p.body, &mut |x| {
+    if let crate::elab::ExprK::Call { name, .. } = &x.k {
+      calls.push(name.clone());
+    }
+  });
+  for c in calls {
+    pr.admit(&c).ok()?;
+  }
+  pr.refresh_defs();
+  let lg = &mut *pr.lg;
+  let (obj, fun) = (lg.obj(), lg.env.sort_id("fun"));
+  let keys = lg.template_keys(&p.params);
+  let vals: Vec<&crate::elab::Param> = p.params.iter().filter(|q| !q.ty.is_template()).collect();
+  let mut vinfo: Vec<VarInfo> = keys.iter().map(|k| VarInfo { name: Logic::fun_var_name(k), sort: fun, bound: false }).collect();
+  vinfo.extend(vals.iter().map(|q| VarInfo { name: format!("v_{}", mangle(&q.name)), sort: obj, bound: false }));
+  vinfo.push(VarInfo { name: "w".into(), sort: obj, bound: true });
+  let mut cx = Ctx::new(&lg.env, vinfo);
+  let wv = cx.var(cx.vars.len() - 1);
+  lg.lam_var = Some((cx.id, wv));
+  let mut names: Vec<Sym> = keys.clone();
+  names.extend(vals.iter().map(|q| q.name.clone()));
+  let sc: Vec<(Sym, E)> = names.iter().enumerate().map(|(i, n)| (n.clone(), cx.var(i))).collect();
+  let mut hyps = vec![];
+  for (i, q) in vals.iter().enumerate() {
+    let v = cx.var(keys.len() + i);
+    if let Some(h) = lg.type_hyp(&mut cx, &q.ty, v).ok()? {
+      hyps.push(h);
+    }
+  }
+  let mut goal = lg.term(&mut cx, &p.body, &sc, &[]).ok()?;
+  for &h in hyps.iter().rev() {
+    goal = cx.app_n(&lg.env, "IMPLIES", &[h, goal]).ok()?;
+  }
+  let defs: HashMap<String, Sym> = prog.defs.keys().map(|k| (format!("c_{}", mangle(k)), k.clone())).collect();
+  pr.refresh_defs();
+  let cands = pr.induction_candidates(&mut cx, goal, hyps.len()).ok()?;
+  fn src(cx: &Ctx, terms: &[crate::kernel::Term], defs: &HashMap<String, Sym>, names: &[Sym], e: E) -> Option<Sexp> {
+    match cx.node(e) {
+      Node::Var(i) => names.get(*i as usize).map(|n| Sexp::Sym(n.clone())),
+      Node::App(t, xs) => {
+        let mut v = vec![Sexp::Sym(defs.get(&terms[*t as usize].name)?.clone())];
+        for &a in xs.iter() {
+          v.push(src(cx, terms, defs, names, a)?);
+        }
+        Some(Sexp::list(v))
+      }
+      _ => None,
+    }
+  }
+  let terms = &pr.lg.env.terms;
+  let call = |f: u32, args: &[E]| -> Option<Sexp> {
+    if terms[f as usize].name.starts_with("p_") {
+      // (a type predicate's scheme: induction on the variable's type)
+      return args.last().and_then(|&a| src(&cx, terms, &defs, &names, a)).filter(|x| x.as_sym().is_some());
+    }
+    let mut v = vec![Sexp::Sym(defs.get(&terms[f as usize].name)?.clone())];
+    for &a in args {
+      v.push(src(&cx, terms, &defs, &names, a)?);
+    }
+    Some(Sexp::list(v))
+  };
+  // (a candidate that cannot be written in source keeps its place, so the first is still the waterfall's)
+  let primary: Vec<Sexp> = cands.iter().map(|c| call(c.f, &c.args).unwrap_or_else(|| Sexp::sym("_"))).collect();
+  // the calls merged into a scheme, each a scheme of its own; then each call
+  // with an argument that is no variable, that argument replaced by a
+  // variable of it (an accumulator generalized: `(rva xs ys)` for
+  // `(rva xs (app ys zs))`)
+  let mut more: Vec<Sexp> = vec![];
+  let all: Vec<(u32, &[E])> = cands.iter().flat_map(|c| std::iter::once((c.f, &c.args[..])).chain(c.merged.iter().map(|(g, a)| (*g, &a[..])))).collect();
+  for (f, args) in &all {
+    let Some(x) = call(*f, args).filter(|x| x.as_list().is_some()) else { continue };
+    let l = x.as_list().unwrap();
+    let mut v = l.to_vec();
+    let mut changed = false;
+    for i in 1..v.len() {
+      if v[i].as_list().is_none() {
+        continue;
+      }
+      let mut at = BTreeSet::new();
+      atoms(&v[i], &mut at);
+      if let Some(a) = names.iter().find(|n| at.contains(&n.to_string()) && !l[1..].iter().any(|y| y.is_sym(n))) {
+        v[i] = Sexp::Sym(a.clone());
+        changed = true;
+      }
+    }
+    if changed {
+      more.push(Sexp::list(v));
+    }
+  }
+  // (a merged type predicate inducts on the variable its scheme already steps)
+  for (f, args) in &all {
+    if !cands.iter().any(|c| c.f == *f && c.args[..] == **args) {
+      more.extend(call(*f, args).filter(|x| x.as_list().is_some()));
+    }
+  }
+  Some((primary, more))
+}
+
+/// The hint candidates, in order: the other induction schemes; disabling a
+/// rule that looped or near-missed, or a def that opened most; then per
+/// checkpoint `:use` of a theorem whose rule did not fire; at most
+/// [`MAX_HINTS_OF_KIND`] of each kind, none twice.
+fn hint_candidates(prog: &Program, name: &str, cps: &[Checkpoint]) -> Vec<HintEdit> {
+  let thm_vars: Vec<Sym> = prog.props.get(name).map(|p| p.params.iter().map(|q| q.name.clone()).collect()).unwrap_or_default();
+  let mut kinds: [Vec<HintEdit>; 3] = Default::default();
+  let on = |goal: &str, key: &'static str, val: Sexp| HintEdit { goal: goal.to_string(), key, val };
+  for t in induct_candidates(prog, name) {
+    if !t.is_sym("_") {
+      kinds[0].push(on("Goal", ":induct", t));
+    }
+  }
+  for cp in cps {
+    let names = cp.looped.iter().chain(cp.near_rules.iter().map(|(n, _)| n)).chain(&cp.opened);
+    for n in names.filter(|n| n.as_str() != name && (prog.thms.contains_key(n.as_str()) || prog.defs.contains_key(n.as_str()))) {
+      kinds[1].push(on("Goal", ":in-theory", app("disable", vec![Sexp::sym(n)])));
+    }
+  }
+  for cp in cps {
+    let Some(g) = hint_goal(&cp.goal_name) else { continue };
+    for u in use_candidates(prog, name, cp, &thm_vars) {
+      kinds[2].push(on(&g, ":use", u));
+    }
+  }
+  let mut out: Vec<HintEdit> = vec![];
+  for (k, hs) in kinds.into_iter().enumerate() {
+    let mut n = 0;
+    for h in hs {
+      if n < MAX_HINTS_OF_KIND[k] && !out.contains(&h) {
+        out.push(h);
+        n += 1;
+      }
+    }
+  }
+  out
+}
+
+// ---------------------------------------------------------------------------
+// Edits of the file's text (M6.2, M6.4): everything else is kept as it is.
+
+/// The spans of the elements of the list that opens at `open` (a `(`), and
+/// the position of its `)`. A `'` is an element of its own, as the reader has it.
+fn elements(text: &str, open: usize) -> Option<(Vec<(usize, usize)>, usize)> {
+  let b = text.as_bytes();
+  let mut i = open + 1;
+  let mut out = vec![];
+  loop {
+    while i < b.len() && (b[i].is_ascii_whitespace() || b[i] == b';') {
+      if b[i] == b';' {
+        while i < b.len() && b[i] != b'\n' {
+          i += 1;
+        }
+      } else {
+        i += 1;
+      }
+    }
+    match b.get(i)? {
+      b')' => return Some((out, i)),
+      b'(' => {
+        let (_, close) = elements(text, i)?;
+        out.push((i, close + 1));
+        i = close + 1;
+      }
+      b'"' => {
+        let s = i;
+        i += 1;
+        while *b.get(i)? != b'"' {
+          i += if b[i] == b'\\' { 2 } else { 1 };
+        }
+        i += 1;
+        out.push((s, i));
+      }
+      _ => {
+        let s = i;
+        while i < b.len() && !matches!(b[i], b'(' | b')' | b'"' | b';') && !b[i].is_ascii_whitespace() {
+          i += 1;
+        }
+        out.push((s, i));
+      }
+    }
+  }
+}
+
+/// The text with a hint added to the theorem's `:hints`: a new `:hints`
+/// option, a new goal in it, a new key on the goal, or the value merged into
+/// the key's (`:use`, `:expand`, `:cases` take more items; `:induct`'s is
+/// replaced; `(disable ..)` takes more names). None when it cannot be added.
+fn with_hint(text: &str, name: &str, h: &HintEdit) -> Option<String> {
+  let (at, _) = find_form(text, name)?;
+  let (els, close) = elements(text, at)?;
+  let tok = |(s, e): (usize, usize)| &text[s..e];
+  let splice = |s: usize, e: usize, new: &str| format!("{}{}{}", &text[..s], new, &text[e..]);
+  let val = crate::syntax::show(&h.val);
+  let entry = format!("({} {} {})", crate::syntax::json_string(&h.goal), h.key, val);
+  let Some(hi) = els.iter().position(|&sp| tok(sp) == ":hints") else {
+    return Some(splice(close, close, &format!("\n  :hints ({entry})")));
+  };
+  let &(ls, _) = els.get(hi + 1)?;
+  let (goals, gclose) = elements(text, ls)?;
+  for &(gs, _) in &goals {
+    let Some((ges, geclose)) = elements(text, gs) else { continue };
+    let Some(first) = ges.first() else { continue };
+    let gname = crate::syntax::read(tok(*first), "hint").ok()?;
+    if !matches!(gname.first(), Some(Sexp::Str(s)) if s.eq_ignore_ascii_case(&h.goal)) {
+      continue;
+    }
+    let Some(ki) = ges.iter().position(|&sp| tok(sp).eq_ignore_ascii_case(h.key)) else {
+      return Some(splice(geclose, geclose, &format!(" {} {}", h.key, val)));
+    };
+    let &(vs, ve) = ges.get(ki + 1)?;
+    let items: Vec<String> = h.val.as_list()?.iter().map(crate::syntax::show).collect();
+    return match h.key {
+      ":induct" => Some(splice(vs, ve, &val)),
+      ":in-theory" => {
+        let old = crate::syntax::read(tok((vs, ve)), "hint").ok()?;
+        (old.first()?.head() == Some("disable")).then(|| splice(ve - 1, ve - 1, &format!(" {}", items[1..].join(" "))))
+      }
+      _ => {
+        // (a single item, `:use thm` or `:expand (f x)`, becomes a list of items)
+        let old = crate::syntax::read(tok((vs, ve)), "hint").ok()?;
+        let old = old.first()?;
+        let listed = match h.key {
+          ":use" => old.as_list().is_some() && old.head() != Some(":instance"),
+          ":expand" => old.as_list().is_some_and(|l| l.first().is_some_and(|x| x.as_list().is_some())),
+          _ => true,
+        };
+        if listed {
+          Some(splice(ve - 1, ve - 1, &format!(" {}", items.join(" "))))
+        } else {
+          Some(splice(vs, ve, &format!("({} {})", tok((vs, ve)), items.join(" "))))
+        }
+      }
+    };
+  }
+  Some(splice(gclose, gclose, &format!(" {entry}")))
+}
+
 /// How many candidates the advisor may prove (each is a run of the
 /// committed check on a scratch copy): its bound in time.
 pub const BUDGET: usize = 12;
@@ -656,16 +1141,44 @@ pub fn advise(file: &str, name: &str, opts: &AdviseOptions, print: &mut dyn FnMu
     }
     level = next;
   }
-  if edits.is_empty() {
-    print(&head(vec![Sexp::sym(":tried"), Sexp::num(proved as u64)]));
+  // the hints (M6.3), each checked as a lemma is: the edit applied to a
+  // scratch copy, the theorem proven there, mm0-c accepting the file up to it
+  let mut hint: Option<HintEdit> = None;
+  let mut checked = 0usize;
+  for h in hint_candidates(&prog, name, &checkpoints(&out, name)) {
+    if checked >= HINT_BUDGET {
+      break;
+    }
+    let Some(scratch) = with_hint(&text, name, &h) else { continue };
+    checked += 1;
+    if debug() {
+      eprintln!("[advise] {name} hint: {}", crate::syntax::show(&h.to_sexp()));
+    }
+    let Some(run) = check(path, &scratch, Some(&[name.to_string()]), false) else { continue };
+    if !matches!(status(&run, name), Some(("proven", _))) {
+      continue;
+    }
+    let Some((_, e2)) = find_form(&scratch, name) else { continue };
+    if verdict_ok(path, &scratch[..e2]) {
+      hint = Some(h);
+      break;
+    }
+  }
+  if edits.is_empty() && hint.is_none() {
+    print(&head(vec![Sexp::sym(":tried"), Sexp::num((proved + checked) as u64)]));
     return Ok(false);
   }
-  let lines = edits.into_iter().map(|ls| {
-    let mut v = vec![Sexp::sym(if ls.len() == 1 { "lemma" } else { "lemmas" })];
-    v.extend(ls);
-    Sexp::list(v)
-  });
-  print(&head(lines.collect()));
+  // (lemmas before hints)
+  let mut lines: Vec<Sexp> = edits
+    .into_iter()
+    .map(|ls| {
+      let mut v = vec![Sexp::sym(if ls.len() == 1 { "lemma" } else { "lemmas" })];
+      v.extend(ls);
+      Sexp::list(v)
+    })
+    .collect();
+  lines.extend(hint.map(|h| h.to_sexp()));
+  print(&head(lines));
   Ok(true)
 }
 
@@ -700,6 +1213,47 @@ mod tests {
   }
 
   #[test]
+  fn adds_a_hint_keeping_the_text() {
+    let h = |goal: &str, key: &'static str, val: &str| HintEdit { goal: goal.into(), key, val: r(val) };
+    let t = "; c\n(defthm t1 ((n Nat))\n  (= n n)) ; after\n(defthm t2 ((n Nat)) (= n n))\n";
+    // no :hints yet
+    assert_eq!(with_hint(t, "t1", &h("Goal", ":induct", "n")).unwrap(), "; c\n(defthm t1 ((n Nat))\n  (= n n)\n  :hints ((\"Goal\" :induct n))) ; after\n(defthm t2 ((n Nat)) (= n n))\n");
+    let t = "(defthm t1 ((n Nat)) (= n n)\n  :hints ((\"goal\" :do-not '(generalize) :use (a)) (\"Subgoal *1/2\" :in-theory (disable r)))\n  :otf-flg t)";
+    let w = |g: &str, k: &'static str, v: &str| with_hint(t, "t1", &h(g, k, v)).unwrap();
+    // a new key on a goal (its name in any case), a value merged, a new goal
+    assert!(w("Goal", ":induct", "(f n)").contains("(\"goal\" :do-not '(generalize) :use (a) :induct (f n))"), "{}", w("Goal", ":induct", "(f n)"));
+    assert!(w("Goal", ":use", "((:instance b (x n)))").contains(":use (a (:instance b (x n))))"));
+    assert!(w("Subgoal *1/2", ":in-theory", "(disable s)").contains(":in-theory (disable r s))"));
+    assert!(w("Subgoal *1/1", ":use", "(b)").contains("(disable r)) (\"Subgoal *1/1\" :use (b)))\n  :otf-flg t)"));
+    // :induct replaces the one there
+    let t2 = w("Goal", ":induct", "(f n)");
+    let t3 = with_hint(&t2, "t1", &h("Goal", ":induct", "(g n)")).unwrap();
+    assert!(t3.contains(":induct (g n))") && !t3.contains("(f n)"), "{t3}");
+  }
+
+  #[test]
+  fn uses_a_theorem_that_is_no_rule() {
+    let src = "(defun all-lt ((xs (List Nat)) (b Nat)) Bool (match xs (nil true) ((cons h t) (and (< h b) (all-lt t b)))))
+      (defthm all-lt-mono ((xs (List Nat)) (a Nat) (b Nat)) (implies (and (all-lt xs b) (<= b a)) (all-lt xs a)))
+      (defthm all-lt-succ ((xs (List Nat)) (k Nat)) (implies (all-lt xs k) (all-lt xs (+ k 1))))";
+    // (the text is the overlay's: nothing is read from disk)
+    let (prog, _) = load(Path::new("/canon-advise-test/main.canon"), src).unwrap();
+    let cp = Checkpoint {
+      goal_name: "Goal'".into(),
+      hyps: vec![r("(all-lt xs k)")],
+      goal: r("(all-lt xs (+ 1 k))"),
+      near: vec![],
+      suggested: vec![],
+      wheres: vec![],
+      near_rules: vec![],
+      looped: vec![],
+      opened: vec![],
+    };
+    let hs: Vec<String> = hint_candidates(&prog, "all-lt-succ", &[cp]).iter().map(|h| h.to_sexp().to_string()).collect();
+    assert!(hs.contains(&"(hint (\"Goal\" :use ((:instance all-lt-mono (a (+ 1 k)) (b k)))))".to_string()), "{hs:?}");
+  }
+
+  #[test]
   fn generalizes_after_fertilizing() {
     let mut prog = Program::new();
     prog.load_base().unwrap();
@@ -709,6 +1263,10 @@ mod tests {
       goal: r("(= (len (append (append t nil) (cons h nil))) (+ 1 (len t)))"),
       near: vec![],
       suggested: vec![],
+      wheres: vec![],
+      near_rules: vec![],
+      looped: vec![],
+      opened: vec![],
     };
     let cs: Vec<String> = candidates_of(&prog, &[], &cp).iter().map(|c| c.body.to_string()).collect();
     // fertilized with the hypothesis, then (append t nil), now twice, generalized

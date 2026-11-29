@@ -315,9 +315,30 @@ Each candidate is then verified, and only verified edits are printed:
 
 A lemma that proves but leaves the theorem open is kept. The checkpoints of that run give the candidates for a second lemma, and the edit is then `(lemmas (defthm ...) (defthm ...))`. In IsaPlanner's `(= (rev (filter p xs)) (filter p (rev xs)))`, the first lemma covers the step case where `(p h)` holds, and the second lemma the case where it does not.
 
-The search is bounded: at most 12 candidates are proved, in a fixed order (`--budget N` changes the number). A check of a scratch copy that crashes or runs longer than 60 seconds counts as a failure. Apart from that time limit, the same file always gets the same advice. The advisor stops at the first verified edit. If it finds none, it prints `(advise NAME :tried N)`, where N is how many candidates got as far as a proof attempt. A theorem that proves prints `(advise NAME :proven)`, and one with a counterexample prints its `false` line and `(advise NAME :false)`. `--candidates` prints every candidate without verifying it, with the checkpoint it came from: `(candidates NAME (lemma (defthm ...) :from "Subgoal *1/1'" :by generalize) ...)`.
+The search is bounded: at most 12 candidates are proved, in a fixed order (`--budget N` changes the number). A check of a scratch copy that crashes or runs longer than 60 seconds counts as a failure. Apart from that time limit, the same file always gets the same advice. The advisor stops at the first verified lemma edit.
 
-Hints are not proposed yet: other inductions, `:expand`, `:cases`, `:use` and disabling a rule.
+**Hints.** After the lemmas, the advisor tries hints, each added to the theorem's own `:hints` in a scratch copy (a new goal entry, a new key on it, or more items for a key it has) and verified as a lemma is: the theorem proves there and mm0-c accepts the file. The candidates, in this order, at most 4 of each kind:
+
+- **Other inductions,** as `:induct` on `"Goal"`: the waterfall's next-scored induction candidates (step 3 of What the waterfall does; it tries only the best), then each candidate's call with an argument that is no variable replaced by a variable of that argument, an accumulator generalized, then the calls merged into a candidate, each alone.
+- **Disabling a rule,** as `:in-theory (disable r)` on `"Goal"`: a rule in `:looped`, a near-miss's rule, a def in `:opened`.
+- **`:use` of an earlier theorem** whose rule did not fire, on the checkpoint's goal (`"Goal"`, or `"Subgoal *1/k"` for a case of the induction): a near-miss's rule, its variables bound by matching its hypotheses against the near-miss's condition and its conclusion against the checkpoint's terms; or a theorem whose conclusion matches the checkpoint's goal, such as one that is no rule (W003). An instance whose terms would name a variable of the case (no hint can name one) is not proposed.
+
+At most 12 hints are checked. The first that verifies is printed after the lemma edit, if there is one:
+
+```lisp
+(advise rva-ln
+  (lemma
+    (defthm rva-ln-lemma
+      ((xs (List A)) (ws (List A)))
+      (= (ln (rva xs ws)) (+ (ln xs) (ln ws)))))
+  (hint ("Goal" :induct (rva xs ys))))
+```
+
+That is for `(= (ln (rva xs (app ys zs))) (+ (ln xs) (ln (app ys zs))))`, which the waterfall inducts on by `(ln xs)` and fails. Either edit alone proves it. A rule pair that loops gets `(hint ("Goal" :in-theory (disable f-g)))`.
+
+If neither search finds an edit, the advisor prints `(advise NAME :tried N)`, where N is how many lemmas got as far as a proof attempt plus how many hints were checked. A theorem that proves prints `(advise NAME :proven)`, and one with a counterexample prints its `false` line and `(advise NAME :false)`. `--candidates` prints every lemma candidate without verifying it, with the checkpoint it came from: `(candidates NAME (lemma (defthm ...) :from "Subgoal *1/1'" :by generalize) ...)`.
+
+`:expand` and `:cases` are not proposed.
 
 ## Feedback
 

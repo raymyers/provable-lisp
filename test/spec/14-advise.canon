@@ -80,10 +80,11 @@
 
 ;;;; case guide-advise-nothing-found
 ;; feature: guide-advise
-;; No candidate proves the theorem: :tried says how many were proved (here
-;; none passed its tests: the near-misses' conditions are false).
+;; No candidate proves the theorem: :tried says how many lemmas were proved
+;; and hints checked (here no lemma passed its tests, the near-misses'
+;; conditions being false, and the four hints, disabling or using f-1 and f-2, fail).
 ;; $ canon advise main.canon f-zero
-;; output: (advise f-zero :tried 0)
+;; output: (advise f-zero :tried 4)
 (defun f ((n Nat)) Nat (if (< n 5) 0 (if (= n 7) 0 0)))
 (defthm f-1 ((n Nat)) (implies (< n 5) (= (f n) 0)))
 (defthm f-2 ((n Nat)) (implies (= n 7) (= (f n) 0)))
@@ -99,3 +100,52 @@
 (defun rev ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
 (defthm rev-id ((xs (List Nat))) (= (rev xs) xs))
+
+;;;; case guide-advise-induct-hint
+;; feature: guide-advise
+;; The waterfall inducts by (ln xs), its best-scored candidate, and fails
+;; (defthm-induct-default-scheme-fails in 11). The advisor finds a lemma
+;; (rva-ln, generalized) and a hint: rva's own scheme, with the accumulator
+;; (app ys zs) generalized to its variable ys. Lemmas are printed before hints.
+;; $ canon advise main.canon rva-ln
+;; expect: (advise rva-ln
+;;   (lemma (defthm rva-ln-lemma ((xs (List A)) (ws (List A))) (= (ln (rva xs ws)) (+ (ln xs) (ln ws)))))
+;;   (hint ("Goal" :induct (rva xs ys))))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun rva ((xs (List A)) (acc (List A))) (List A)
+  (match xs (nil acc) ((cons h t) (rva t (cons h acc)))))
+(defthm rva-ln ((xs (List A)) (ys (List A)) (zs (List A)))
+  (= (ln (rva xs (app ys zs))) (+ (ln xs) (ln (app ys zs)))))
+
+;;;; case guide-advise-disable-looping-rule
+;; feature: guide-advise
+;; A rule pair that loops (defthm-looped-rewrites-name-fields in 11): p runs
+;; out of steps with :looped (f-g g-f), and disabling the first rule proves it.
+;; $ canon advise main.canon p
+;; output: (advise p (hint ("Goal" :in-theory (disable f-g))))
+(defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (f t)))))
+(defun g ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (g t)))))
+(defthm f-g ((xs (List Nat))) (= (f xs) (g xs)))
+(defthm g-f ((xs (List Nat))) (= (g xs) (f xs)))
+(defun tl ((xs (List Nat))) (List Nat) (match xs (nil nil) ((cons _ t) t)))
+(defthm p ((xs (List Nat))) (>= (f (tl xs)) 0))
+
+;;;; case guide-advise-hint-joins-the-hints
+;; feature: guide-advise
+;; A hint is added to the theorem's own :hints, on its goal, and checked so:
+;; here the theorem's :do-not on "Goal" stays, and :induct (rva xs ys) joins it
+;; (--budget 0: no lemma is tried; the hints have their own budget).
+;; $ canon advise main.canon rva-ln --budget 0
+;; expect: (advise rva-ln (hint ("Goal" :induct (rva xs ys))))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun rva ((xs (List A)) (acc (List A))) (List A)
+  (match xs (nil acc) ((cons h t) (rva t (cons h acc)))))
+(defthm rva-ln ((xs (List A)) (ys (List A)) (zs (List A)))
+  (= (ln (rva xs (app ys zs))) (+ (ln xs) (ln (app ys zs))))
+  :hints (("Goal" :do-not '(fertilize generalize))))
