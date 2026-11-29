@@ -94,3 +94,22 @@
   (match xs (nil nil) ((cons x t) (app (rv t) (cons x nil)))))
 (defthm app-nil ((xs (List Nat))) (= xs (app xs nil)))
 (defthm use-it ((xs (List Nat))) (= (rv (app (rv xs) nil)) (rv (rv xs))))
+
+;;;; case split-test-simplified-for-arithmetic
+;; feature: hardening
+;; H13: a case split on a test taken from an unsimplified hypothesis, here
+;; (< (nfix a) 1) from the induction hypothesis's (- a 1), added the test as
+;; it stood; arithmetic saw (nfix a) as an atom other than a, missed that
+;; (< 0 a) contradicts it, and the checkpoint showed both (< 0 a) and (< a 1)
+;; (nfix printed away). The test is now also added simplified, so that
+;; branch closes; mx-assoc still wants lemmas.
+;; $ canon check main.canon
+;; expect: (checkpoint mx-assoc :goal-name "Subgoal *1/1'" ...)
+;; expect-not: (checkpoint mx-assoc :goal-name "Subgoal *1/1'" :hyps (... (< a 1) ...) ...)
+;; expect: (open mx-assoc :code E021)
+(defun mx ((a Nat) (b Nat)) Nat
+  :measure a
+  (if (= a 0) b (if (= b 0) a (+ 1 (mx (- a 1) (- b 1))))))
+(defthm mx-comm ((a Nat) (b Nat)) (= (mx a b) (mx b a)))
+(defthm mx-assoc ((a Nat) (b Nat) (c Nat))
+  (= (mx (mx a b) c) (mx a (mx b c))))

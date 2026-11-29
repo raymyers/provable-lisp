@@ -3821,12 +3821,22 @@ impl Prover<'_, '_> {
     let nht = pf::not(&self.lg.env, cx, ht)?;
     let mut ct = self.assume(cx, c, ht)?;
     self.resimplify_with(cx, c, &mut ct, t)?;
+    // (the test itself simplified too, as an nfix in (< (nfix a) 1) under Nat a,
+    // so that arithmetic sees it)
+    if let Some(p) = ct.find(ht) {
+      self.add_simplified(cx, &mut ct, t, p)?;
+    }
     let pt = match self.prove(cx, &ct, goal)? {
       Ok(p) => p,
       Err(e) => return Ok(Err(e)),
     };
     let mut cf = self.assume(cx, c, nht)?;
     self.resimplify_with(cx, c, &mut cf, t)?;
+    if let Some(q) = cf.find(nht) {
+      let nt = cx.app_n(&self.lg.env, "NOT", &[t])?;
+      let p = self.lg.env.use_thm(cx, "nhd_NOT", &[q], &[], None)?;
+      self.add_simplified(cx, &mut cf, nt, p)?;
+    }
     let pfp = match self.prove(cx, &cf, goal)? {
       Ok(p) => p,
       Err(e) => return Ok(Err(e)),
