@@ -198,7 +198,7 @@ Every proved `defthm` is a `:rewrite` rule for the theorems after it, unless it 
     :hints (("Goal" :use (len-rev (:instance len-rev (xs (rev xs)))))))
   ```
 
-- **W002: a rule about a non-recursive def.** A non-recursive def below the head of a rule's left side opens before the rule is tried there, so the rule may never fire. Such a rule gets ACL2's warning:
+- **W002: a rule about a non-recursive def.** The rules at a term are tried before its arguments are simplified, so a rule whose left side calls a non-recursive def below its head fires on a term written with that call: `(len (rot (rev y)))` with `len-rot` of `(= (len (rot x)) (len x))`. But where rewriting an argument produces the call, the def has opened before the enclosing term is tried, and the rule does not fire: with `(defun rot2 ((x (List A))) (List A) (rot x))`, `len-rot` never sees `(len (rot y))` in `(len (rot2 y))`. (ACL2 rewrites the arguments first, so there such a rule does not fire on the term as written either.) Such a rule gets ACL2's warning:
 
   ```lisp
   (defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
@@ -209,11 +209,11 @@ Every proved `defthm` is a `:rewrite` rule for the theorems after it, unless it 
   ```lisp
   (warning max2-assoc
     :code W002
-    "the rule's left side calls the non-recursive def max2, which opens before the rule can match there"
+    "the rule's left side calls the non-recursive def max2, which opens before the rule can match a call that rewriting produces (a call written in the goal still matches)"
     :defs (max2))
   ```
 
-  To use the rule, disable the def (Theories). A def at the head, as in `(= (max2 a b) (max2 b a))`, gets no warning, since the rules at a term are tried before its def opens. ACL2 warns there too.
+  To use the rule wherever the call arises, disable the def (Theories). A def at the head, as in `(= (max2 a b) (max2 b a))`, gets no warning, since the rules at a term are tried before its def opens. ACL2 warns there too.
 
 ### Theories
 

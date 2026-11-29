@@ -223,6 +223,36 @@
   (= (max2 (max2 a b) c) (max2 a (max2 b c))))
 (defthm max2-comm ((a Nat) (b Nat)) (= (max2 a b) (max2 b a)))
 
+;;;; case guide-rules-w002-written-call-matches
+;; feature: guide-rules
+;; H21: W002 says what is true: len-rot fires on (len (rot (rev y))), which
+;; the goal has as written, but not on the (len (rot y)) that opening rot2
+;; produces, where rot opens first.
+;; $ canon check main.canon
+;; expect: (warning len-rot :code W002 "the rule's left side calls the non-recursive def rot, which opens before the rule can match a call that rewriting produces (a call written in the goal still matches)" :defs (rot))
+;; expect: (proven len-rot-rev :uses (len-rev len-rot))
+;; expect: (checkpoint len-rot2 ...)
+;; expect: (proven len-rot2-disabled :uses (len-rot))
+(defun app ((x (List A)) (y (List A))) (List A)
+  (match x
+    (nil y)
+    ((cons h t) (cons h (app t y)))))
+(defun rev ((x (List A))) (List A)
+  (match x
+    (nil nil)
+    ((cons h t) (app (rev t) (list h)))))
+(defun rot ((x (List A))) (List A) (match x (nil nil) ((cons h t) (app t (list h)))))
+(defthm len-app ((x (List A)) (y (List A))) (= (len (app x y)) (+ (len x) (len y))))
+(defthm len-rev ((x (List A))) (= (len (rev x)) (len x)))
+(defthm len-rot ((x (List A))) (= (len (rot x)) (len x)))
+(defthm len-rot-rev ((y (List A))) (= (len (rot (rev y))) (len y))
+  :hints (("Goal" :do-not-induct t)))
+(defun rot2 ((x (List A))) (List A) (rot x))
+(defthm len-rot2 ((y (List A))) (= (len (rot2 y)) (len y))
+  :hints (("Goal" :do-not-induct t :in-theory (disable len-app))))
+(defthm len-rot2-disabled ((y (List A))) (= (len (rot2 y)) (len y))
+  :hints (("Goal" :do-not-induct t :in-theory (disable len-app rot))))
+
 ;;;; case guide-theories-max2
 ;; feature: guide-theories
 ;; The section's example: max2 disabled stays closed (max2-ge is stuck), is

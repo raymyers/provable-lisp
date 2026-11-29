@@ -350,7 +350,7 @@ length.
 ```lisp output
 (warning len-rot
   :code W002
-  "the rule's left side calls the non-recursive def rot, which opens before the rule can match there"
+  "the rule's left side calls the non-recursive def rot, which opens before the rule can match a call that rewriting produces (a call written in the goal still matches)"
   :defs (rot))
 ```
 
@@ -374,8 +374,10 @@ And here is a theorem that looks like those two rules, one after the other:
 ```
 
 In Canon it is proved, by the two rules: `len-rot` fired at
-`(len (rot (rev y)))` before `rot` was opened, so here the warning was
-over-cautious. (`len-rot-rev` gets the same warning, as a rule about `rot`.)
+`(len (rot (rev y)))` before `rot` was opened, because the goal is written
+with that call, as the warning says. Where rewriting produces a call of
+`rot`, `rot` opens first and the rule does not fire. (`len-rot-rev` gets the
+same warning, as a rule about `rot`.)
 In ACL2 the same theorem **fails**, and there is no `rot` left in its
 checkpoint.
 :::

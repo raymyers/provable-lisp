@@ -186,7 +186,10 @@ impl<'a, 'p> Session<'a, 'p> {
   /// A proven theorem as a global rule (`rules.rs`). A permutative rule
   /// (commutativity) applies only where it makes the term smaller. A rule
   /// whose left side calls an enabled non-recursive def below its head gets
-  /// ACL2's warning (W002): the def opens first, so the rule may never fire.
+  /// ACL2's warning (W002): where rewriting an argument produces the def's
+  /// call, the call opens before the enclosing term is tried, so the rule
+  /// fires only on terms written with the call (`Prover::simp1` tries rules
+  /// at a term before its arguments).
   pub(crate) fn add_rule(&mut self, id: u32, name: &str) {
     let Some(r) = rule_of(&self.pr.lg.env, id, name) else { return };
     // (the theory the theorem was stated in decides which defs are enabled)
@@ -202,7 +205,7 @@ impl<'a, 'p> Session<'a, 'p> {
       .filter(|n| !disabled.contains(n))
       .collect();
     if !names.is_empty() {
-      let msg = format!("the rule's left side calls the non-recursive {} {}, which opens before the rule can match there", if names.len() == 1 { "def" } else { "defs" }, names.join(", "));
+      let msg = format!("the rule's left side calls the non-recursive {} {}, which opens before the rule can match a call that rewriting produces (a call written in the goal still matches)", if names.len() == 1 { "def" } else { "defs" }, names.join(", "));
       let w = vec![Sexp::sym("warning"), Sexp::sym(name), Sexp::sym(":code"), Sexp::sym("W002"), Sexp::str(&msg), Sexp::sym(":defs"), Sexp::list(names.iter().map(|d| Sexp::sym(d)).collect())];
       self.reports.push(Sexp::list(w));
     }
