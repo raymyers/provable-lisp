@@ -635,7 +635,7 @@
 ;; A rule pair that loops: :rewrites shows the terms in the names of the
 ;; value taken apart, with its :where (difficulties item 3), not (cdr xs).
 ;; $ canon check main.canon
-;; expect: (stuck p :code E021 :where ((xs (cons head tail))) :looped (f-g g-f)
+;; expect: (checkpoint p :goal-name "Subgoal *1/3" :steps _ :where ((xs (cons head tail))) :looped (f-g g-f)
 ;;   :rewrites ((f-g (f (tl tail)) :to (g (tl tail))) (g-f (g (tl tail)) :to (f (tl tail)))))
 (defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (f t)))))
 (defun g ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (g t)))))

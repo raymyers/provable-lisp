@@ -148,7 +148,7 @@
 ;; that meets len loops.
 ;; $ canon check main.canon
 ;; expect: (proven len-rev)
-;; expect: (stuck len-rev-rev :code E021 :looped (len-rev) ...)
+;; expect: (checkpoint len-rev-rev :goal-name "Subgoal *1/2" :steps _ :looped (len-rev) ...)
 (defun rev ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
 (defthm len-append ((xs (List A)) (ys (List A)))

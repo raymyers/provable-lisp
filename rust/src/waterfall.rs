@@ -95,6 +95,8 @@ pub struct Pool {
   /// Set when a call of a def with type lemmas was kept closed (the lazy pass
   /// of `wf_attempt`); if it never was, the eager pass would repeat the lazy one.
   pub kept_closed: bool,
+  /// The goal name where the step budget ran out (M4.3), innermost first.
+  pub out_at: Option<String>,
   /// The steps the last theorem took, those of them its pushed clauses took,
   /// and the budget if not [`BUDGET`] (tests).
   pub steps: usize,
@@ -389,7 +391,7 @@ impl<'a, 'p> Session<'a, 'p> {
           Err(Fail::Open("E021"))
         }
         Err(Fail::Kernel(e)) => {
-          let rep = self.steps_report(cx, plan, &e.0);
+          let rep = self.steps_checkpoint(cx, plan, &e.0);
           self.reports.push(rep);
           Err(Fail::Open("E021"))
         }
@@ -445,7 +447,7 @@ impl<'a, 'p> Session<'a, 'p> {
       match last {
         Some(stuck) => self.report_checkpoints(cx, plan, stuck, None),
         None => {
-          let rep = self.steps_report(cx, plan, "too many steps");
+          let rep = self.steps_checkpoint(cx, plan, "too many steps");
           self.reports.push(rep);
         }
       }
@@ -500,7 +502,7 @@ impl<'a, 'p> Session<'a, 'p> {
     match last {
       Some(stuck) => self.report_checkpoints(cx, plan, stuck, ind.as_ref()),
       None => {
-        let rep = self.steps_report(cx, plan, "too many steps");
+        let rep = self.steps_checkpoint(cx, plan, "too many steps");
         self.reports.push(rep);
       }
     }
@@ -577,6 +579,26 @@ impl<'a, 'p> Session<'a, 'p> {
     Ok(Sexp::list(out))
   }
 
+  /// A `defthm` that ran out of steps (or depth): the steps report (what
+  /// looped, or what opened and split most) as a checkpoint, at the goal
+  /// where the budget ran out (M4.3).
+  fn steps_checkpoint(&mut self, cx: &Ctx, plan: &Plan, msg: &str) -> Sexp {
+    let rep = self.steps_report(cx, plan, msg);
+    let Some(l) = rep.as_list() else { return rep };
+    let at = self.pr.wf.out_at.clone().unwrap_or_else(|| self.pr.wf.case.clone());
+    let mut out = vec![Sexp::sym("checkpoint"), l[1].clone(), Sexp::sym(":goal-name"), Sexp::str(&at), Sexp::sym(":steps"), Sexp::num(self.pr.wf.limit.unwrap_or(BUDGET) as u64)];
+    let mut i = 2;
+    while i < l.len() {
+      if l[i].is_sym(":code") {
+        i += 2;
+        continue;
+      }
+      out.push(l[i].clone());
+      i += 1;
+    }
+    Sexp::list(out)
+  }
+
   /// One attempt: simplify (`ind` None) or induct by `ind`; first with the
   /// helpers that have type lemmas kept closed, then opening every def. Both
   /// passes take their steps from the theorem's one budget, and the second
@@ -604,6 +626,7 @@ impl<'a, 'p> Session<'a, 'p> {
       self.pr.near.clear();
       self.pr.wf.dead = false;
       self.pr.wf.frames.clear();
+      self.pr.wf.out_at = None;
       self.pr.wf.top_pushed = 0;
       self.pr.wf.case = "Goal".into();
       self.pr.wf.failed.clear();
@@ -1062,6 +1085,10 @@ impl<'a, 'p> Prover<'a, 'p> {
     })();
     self.wf.depth -= 1;
     self.wf.next_label = None;
+    // (where the steps ran out, if they did: the innermost goal, M4.3)
+    if matches!(&r, Err(e) if e.0.contains("too many steps") || e.0.contains("recursed too deeply")) && self.wf.out_at.is_none() {
+      self.wf.out_at = Some(self.wf.case.clone());
+    }
     self.wf.case = saved_case;
     self.law_hyps = saved_laws;
     let left = self.budget;
