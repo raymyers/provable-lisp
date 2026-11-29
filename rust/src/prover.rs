@@ -4459,9 +4459,9 @@ mod tests {
     by_induction(
       "(defun app ((xs (List Nat)) (ys (List Nat))) (List Nat) (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
        (defun ln ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
-       (defprop app-nil-right ((xs (List Nat))) (= (app xs nil) xs))
-       (defprop app-assoc ((xs (List Nat)) (ys (List Nat)) (zs (List Nat))) (= (app (app xs ys) zs) (app xs (app ys zs))))
-       (defprop ln-app ((xs (List Nat)) (ys (List Nat))) (= (ln (app xs ys)) (+ (ln xs) (ln ys))))",
+       (defthm app-nil-right ((xs (List Nat))) (= (app xs nil) xs))
+       (defthm app-assoc ((xs (List Nat)) (ys (List Nat)) (zs (List Nat))) (= (app (app xs ys) zs) (app xs (app ys zs))))
+       (defthm ln-app ((xs (List Nat)) (ys (List Nat))) (= (ln (app xs ys)) (+ (ln xs) (ln ys))))",
       &[("app-nil-right", "app", 0), ("app-assoc", "app", 0), ("ln-app", "app", 0)],
     );
   }
@@ -4471,10 +4471,10 @@ mod tests {
     closes(
       "(defun app ((xs (List Nat)) (ys (List Nat))) (List Nat) (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
        (defun ln ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
-       (defprop app-nil ((ys (List Nat))) (= (app nil ys) ys))
-       (defprop app-cons ((h Nat) (t (List Nat)) (ys (List Nat))) (= (app (cons h t) ys) (cons h (app t ys))))
-       (defprop ln-cons ((h Nat) (t (List Nat))) (= (ln (cons h t)) (+ 1 (ln t))))
-       (defprop hyp-fact ((xs (List Nat)) (b Bool)) (implies b b))",
+       (defthm app-nil ((ys (List Nat))) (= (app nil ys) ys))
+       (defthm app-cons ((h Nat) (t (List Nat)) (ys (List Nat))) (= (app (cons h t) ys) (cons h (app t ys))))
+       (defthm ln-cons ((h Nat) (t (List Nat))) (= (ln (cons h t)) (+ 1 (ln t))))
+       (defthm hyp-fact ((xs (List Nat)) (b Bool)) (implies b b))",
       &["app-nil", "app-cons", "ln-cons", "hyp-fact"],
     );
   }

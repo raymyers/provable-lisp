@@ -20,7 +20,7 @@
 use crate::hints::{Hint, ThmSpec};
 use crate::induct::Cand;
 use crate::kernel::{Ctx, Env, KResult, Node, VarInfo, E, P};
-use crate::proof::{used_thms, At, Fail, Hints, Plan, Session, R};
+use crate::proof::{used_thms, Fail, Hints, Plan, Session, R};
 use crate::proofs::{self as pf, Context};
 use crate::logic::mangle;
 use crate::lossy::Elim;
@@ -274,12 +274,12 @@ impl<'a, 'p> Session<'a, 'p> {
           Hint::Use(us) => {
             for u in us {
               let x = self.use_instance(plan, u)?;
-              self.hint(cx, plan, &x, &mut cited, &At::default())?;
+              self.hint(cx, plan, &x, &mut cited)?;
             }
           }
           Hint::Cases(ts) => {
             for t in ts {
-              let (x, ty) = self.canon_term(cx, plan, t, &At::default())?;
+              let (x, ty) = self.canon_term(cx, plan, t)?;
               let sp = self.split_terms(cx, plan, t, x, &ty)?;
               cited.splits.extend(sp);
             }
@@ -321,12 +321,12 @@ impl<'a, 'p> Session<'a, 'p> {
           Hint::Use(us) => {
             for u in us {
               let x = self.use_instance(plan, u)?;
-              self.hint(cx, plan, &x, &mut own, &At::default())?;
+              self.hint(cx, plan, &x, &mut own)?;
             }
           }
           Hint::Cases(ts) => {
             for t in ts {
-              let (x, ty) = self.canon_term(cx, plan, t, &At::default())?;
+              let (x, ty) = self.canon_term(cx, plan, t)?;
               let sp = self.split_terms(cx, plan, t, x, &ty)?;
               own.splits.extend(sp);
             }
@@ -377,7 +377,7 @@ impl<'a, 'p> Session<'a, 'p> {
           None => return Err(Fail::Canon(CanonError::new(&*plan.prop.name, "E020", format!("defthm {}: :induct t: the goal suggests no induction", plan.prop.name)))),
         },
         Some(a) => {
-          let (_, f, args, _) = self.induction(cx, plan, Some(&a), goal)?;
+          let (_, f, args, _) = self.induction(cx, plan, &a)?;
           Cand { f, args, merged: vec![], subst: None, changed: vec![], fixed: vec![], flawed: false, score: 0, k: 0, pos: 0 }
         }
       };
@@ -529,7 +529,7 @@ impl<'a, 'p> Session<'a, 'p> {
   fn report_checkpoints(&mut self, cx: &Ctx, plan: &Plan, s: E, ind: Option<&(u32, Vec<E>)>) {
     let cps = self.checkpoints(cx, plan, ind);
     if cps.is_empty() {
-      let r = self.stuck(cx, plan, s, &At::default(), ind, ind.is_some());
+      let r = self.stuck(cx, plan, s, ind, ind.is_some());
       self.reports.push(r);
     }
     self.reports.extend(cps);
@@ -607,7 +607,7 @@ impl<'a, 'p> Session<'a, 'p> {
 
   /// An `:expand` term: a call of a def, over the theorem's variables.
   fn expand_term(&mut self, cx: &mut Ctx, plan: &Plan, t: &Sexp) -> R<E> {
-    let (x, _) = self.canon_term(cx, plan, t, &At::default())?;
+    let (x, _) = self.canon_term(cx, plan, t)?;
     let ok = matches!(cx.node(x), Node::App(f, _) if self.pr.lg.env.terms[*f as usize].def.is_some() || self.pr.lg.measured.contains_key(f) || self.pr.lg.lex.contains_key(f));
     if !ok {
       return Err(Fail::Canon(CanonError::new(&*plan.prop.name, "E020", format!("defthm {}: :expand {}: expected a call of a def", plan.prop.name, show(t)))));

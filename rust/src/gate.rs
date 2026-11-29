@@ -70,10 +70,19 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
   // rules of the theorems before it are there; their results are not printed)
   let mine: Vec<&crate::elab::Item> = prog.items.iter().filter(|it| files.contains(&it.file)).collect();
   let before = opts.only.as_ref().and_then(|_| mine.iter().rposition(|it| wanted(&it.name) && prog.thms.contains_key(&it.name))).unwrap_or(0);
-  for it in mine[..before].iter().filter(|it| !wanted(&it.name) && matches!(it.kind, ItemKind::Prop) && prog.proofs.contains_key(&it.name)) {
-    let p = &prog.props[&it.name];
-    if matches!(tester.test(&p.params, &p.body, Options::default()), Ok(t) if t.ok) {
-      let _ = sess.prove_prop(&it.name);
+  for it in mine[..before].iter().filter(|it| !wanted(&it.name)) {
+    match &it.kind {
+      ItemKind::Prop => {
+        let p = &prog.props[&it.name];
+        if matches!(tester.test(&p.params, &p.body, Options::default()), Ok(t) if t.ok) {
+          let _ = sess.prove_prop(&it.name);
+        }
+      }
+      // (a def is admitted where it is defined, with the rules before it)
+      ItemKind::Measure { def, .. } => {
+        let _ = sess.prove_measure(def);
+      }
+      _ => {}
     }
     let _ = sess.take_reports();
   }
@@ -84,7 +93,6 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
         match tester.test(&p.params, &p.body, Options::default()) {
           Err(e) => error_line(it, e, print),
           Ok(t) if !t.ok => line("false", &it.name, counterexample(&t.counterexample)),
-          Ok(_) if !prog.proofs.contains_key(&it.name) => line("open", &it.name, code("E031")),
           Ok(_) => {
             let r = sess.prove_prop(&it.name);
             for x in sess.take_reports() {
@@ -139,17 +147,6 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
       ItemKind::Type | ItemKind::Iface => continue,
     };
     lines.push(l);
-  }
-  // a proof of nothing: its name is a typo, or the property was renamed
-  let names: std::collections::HashSet<&Sym> = prog.items.iter().map(|it| &it.name).collect();
-  for n in &prog.proof_order {
-    let pf = &prog.proofs[n];
-    if !files.contains(&pf.file) || names.contains(n) || opts.only.is_some() {
-      continue;
-    }
-    let e = CanonError::new(&**n, "E023", format!("{n} is not a property, a measure obligation or an impl obligation"));
-    print(&e.to_sexp());
-    lines.push(line("open", n, code("E023")));
   }
   let proven = lines.iter().all(|l| l.as_list().unwrap()[0].is_sym("proven"));
   let mut g = vec![Sexp::sym("gate"), Sexp::sym(&prog.file(file).name)];

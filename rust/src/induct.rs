@@ -378,15 +378,15 @@ mod tests {
     (deftype Tree leaf (node (l Tree) (r Tree)))
     (defun nodes ((t Tree)) Nat (match t (leaf 0) ((node l r) (+ 1 (+ (nodes l) (nodes r))))))
     (defun mirror ((t Tree)) Tree (match t (leaf leaf) ((node l r) (node (mirror r) (mirror l)))))
-    (defprop app-assoc ((xs (List Nat)) (ys (List Nat)) (zs (List Nat)))
+    (defthm app-assoc ((xs (List Nat)) (ys (List Nat)) (zs (List Nat)))
       (= (app (app xs ys) zs) (app xs (app ys zs))))
-    (defprop drop-take ((n Nat) (m Nat) (xs (List Nat)))
+    (defthm drop-take ((n Nat) (m Nat) (xs (List Nat)))
       (= (drop n (take m xs)) (take (- m n) (drop n xs))))
-    (defprop take-zip ((n Nat) (xs (List Nat)) (ys (List Nat)))
+    (defthm take-zip ((n Nat) (xs (List Nat)) (ys (List Nat)))
       (= (take n (zip xs ys)) (zip (take n xs) (take n ys))))
-    (defprop count-take ((n Nat) (xs (List Nat)) (ys (List Nat)))
+    (defthm count-take ((n Nat) (xs (List Nat)) (ys (List Nat)))
       (= (+ (ln (take n ys)) (count n xs)) (+ (count n xs) (ln (take n ys)))))
-    (defprop nodes-mirror ((t Tree)) (= (nodes (mirror t)) (nodes t)))";
+    (defthm nodes-mirror ((t Tree)) (= (nodes (mirror t)) (nodes t)))";
 
   #[test]
   fn candidates_merged_flawed_scored() {

@@ -1320,8 +1320,14 @@ mod tests {
     let path = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).join(path);
     let mut prog = Program::new();
     prog.load_base().unwrap();
-    prog.load_file(&path, &crate::elab::FsSource).unwrap();
+    prog.load_file(&path, &OldProps).unwrap();
     walk_prog(&prog, &path.file_stem().unwrap().to_string_lossy(), rec)
+  }
+
+  /// The files as they are, a trial's top-level `defprop`s (gone in M7.2) read as `defthm`s.
+  struct OldProps;
+  impl crate::elab::Source for OldProps {
+    fn read(&self, path: &std::path::Path) -> Option<String> { std::fs::read_to_string(path).ok().map(|t| t.replace("\n(defprop ", "\n(defthm ")) }
   }
 
   fn walk_prog(prog: &Program, tag: &str, rec: bool) -> Vec<String> {

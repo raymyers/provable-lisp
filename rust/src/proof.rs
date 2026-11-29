@@ -1,18 +1,11 @@
-//! Proof steps (`defproof`), run against the prover (design B, ADR 0002).
+//! Proving the gate's items: a `defthm` by the waterfall (`waterfall.rs`,
+//! ADR 0003), an impl's obligation for an interface law by the closing step,
+//! a def's measure obligations with the theorems proved before as rules.
 //!
-//! ```text
-//! (use h ...)        a bare name: that property as a rule; (name args): an instance
-//! (induct [x|call] (case pat step ...) ...)
-//! (cases e (case pat [:if g] step ...) ...)
-//! (have term step ...)
-//! ?  todo            leave the goal open (? shows it)
-//! ```
-//!
-//! Whatever is left is closed by the closing step: no induction unless asked.
 //! A property is a theorem `holds (IMPLIES (type hyps) body)` over its value
 //! parameters; mm0-c checks it with the rest of the program's theorems.
 
-use crate::elab::{Expr, ExprK, Prim, Program, Prop};
+use crate::elab::{Expr, ExprK, Program, Prop};
 use crate::kernel::{Ctx, KernelError, Node, VarInfo, E, P};
 use crate::logic::{mangle, Logic};
 use crate::proofs::Context;
@@ -51,47 +44,20 @@ pub struct Session<'a, 'p> {
   thm_of: HashMap<Sym, u32>,
   stack: Vec<Sym>,
   pub(crate) reports: Vec<Sexp>,
-  /// Defs being admitted (their measure lemmas being proved).
-  admitting: Vec<Sym>,
-  /// A def's measure: the lemmas its obligations' defproof cites, and those not proven.
-  measure_uses: HashMap<Sym, (Vec<Sym>, Vec<Sym>)>,
   /// Every proven property that can be a rule, in the order proved, and the
   /// enabled set (ADR 0003: rules are global).
   pub(crate) global_rules: crate::rules::RuleBase,
 }
 
-/// What a proof's steps ask for.
+/// What a theorem's hints (`:use`, `:cases`) ask for.
 #[derive(Default, Clone)]
 pub(crate) struct Hints {
-  pub(crate) rules: Vec<crate::prover::Rule>,
   /// Cited instances: theorem, full substitution, proofs of its hypotheses
-  /// (laws), and the tests of the case that cites it.
+  /// (laws), and the tests of the case that cites it (none: a hint is on a goal).
   pub(crate) insts: Vec<(u32, Vec<E>, Vec<P>, Vec<E>)>,
   /// Cited instances of interface laws: the law's hypothesis proof, its bound variables, the arguments.
   pub(crate) law_insts: Vec<(P, Vec<E>, Vec<E>)>,
-  /// `(induct)`: Some(None); `(induct x)` or `(induct (f ..))`: Some(Some(arg)).
-  pub(crate) induct: Option<Option<Sexp>>,
   pub(crate) splits: Vec<E>,
-  /// `(ih a ..)` citations: the property's value parameters at those arguments.
-  /// With the tests of the case that cites each.
-  pub(crate) ih_cites: Vec<(Vec<E>, Vec<E>)>,
-}
-
-/// Where the steps are: the names bound by case patterns, and the case's tests.
-#[derive(Clone, Default)]
-pub(crate) struct At {
-  binds: Vec<(Sym, E, Ty)>,
-  tests: Vec<E>,
-  in_induct: bool,
-  in_have: bool,
-  /// The variable inducted on, and the pattern variables (its strict subterms).
-  induct_var: Option<Sym>,
-  subterms: Vec<Sym>,
-  /// The case in the proof's own terms (for `?`): what was split and how, and the guards.
-  where_: Vec<Sexp>,
-  shown: Vec<Sexp>,
-  /// Inside an induction following a def by a lexicographic order (on the tuple of its arguments).
-  lex: bool,
 }
 
 /// One proof: its property, variables and statement.
@@ -101,14 +67,13 @@ pub(crate) struct Plan {
   pub(crate) vars: Vec<(Sym, E, Ty)>,
   pub(crate) hyps: Vec<E>,
   pub(crate) uses: Vec<Sym>,
-  pub(crate) lemmas: usize,
   /// The function and interface parameters, and the terms of their keys (`f`, `O.le` ..).
   pub(crate) tparams: Vec<(Sym, Ty)>,
   pub(crate) tsc: Vec<(Sym, E)>,
   /// The interface laws, hypotheses of the theorem: `O.refl`, its proof, its bound variables.
   pub(crate) laws: Vec<(Sym, P, Vec<E>)>,
   pub(crate) law_hyps: Vec<(E, P)>,
-  /// The theorems the proof (its have lemmas too) used.
+  /// The theorems the proof used.
   pub(crate) used: HashSet<u32>,
 }
 
@@ -120,7 +85,7 @@ fn err(p: &Prop, code: &'static str, msg: impl Into<String>) -> Fail { Fail::Can
 impl<'a, 'p> Session<'a, 'p> {
   pub fn new(lg: &'a mut Logic<'p>) -> Session<'a, 'p> {
     let prog = lg.prog.clone();
-    Session { pr: Prover::new(lg), prog, results: HashMap::new(), thm_of: HashMap::new(), stack: vec![], reports: vec![], admitting: vec![], measure_uses: HashMap::new(), global_rules: Default::default() }
+    Session { pr: Prover::new(lg), prog, results: HashMap::new(), thm_of: HashMap::new(), stack: vec![], reports: vec![], global_rules: Default::default() }
   }
 
   pub fn take_reports(&mut self) -> Vec<Sexp> { std::mem::take(&mut self.reports) }
@@ -131,49 +96,20 @@ impl<'a, 'p> Session<'a, 'p> {
     (1..=n).map(|k| format!("{def}.measure.{k}").into()).collect()
   }
 
-  /// Admit a def and what it calls. A def with its own `:measure` first has
-  /// the lemmas cited in its obligations' defproof proved (they are the rules
-  /// for its obligations). Blocked, on its measure items, when it cannot be
-  /// shown to terminate (or on its lemmas, when they are not proven).
+  /// Admit a def and what it calls. A def with its own `:measure` has its
+  /// obligations proved with the theorems proved so far as rules (in the
+  /// gate's order, those before it). Blocked, on its measure items, when it
+  /// cannot be shown to terminate.
   fn admit(&mut self, name: &str) -> R<crate::logic::DefInfo> {
     if let Some(i) = self.pr.lg.defs.get(name) {
       return Ok(i.clone());
     }
     let Some(d) = self.prog.defs.get(name).cloned() else { return Ok(self.pr.admit(name)?) };
-    if self.admitting.iter().any(|n| &**n == name) {
-      return Err(Fail::Kernel(KernelError(format!("{name}: its measure cites a lemma that needs {name} itself"))));
-    }
-    self.admitting.push(name.into());
-    let r = self.admit1(name, &d);
-    self.admitting.pop();
-    r
-  }
-
-  fn admit1(&mut self, name: &str, d: &crate::elab::Def) -> R<crate::logic::DefInfo> {
-    for c in crate::prover::callees(d) {
+    for c in crate::prover::callees(&d) {
       self.admit(&c)?;
     }
-    if d.measure.is_some() && d.self_calls > 0 && !self.measure_uses.contains_key(name) {
-      let names = self.measure_lemmas(name)?;
-      let mut rules = vec![];
-      let mut waits = vec![];
-      for n in &names {
-        match self.prove_prop(n)? {
-          Status::Proven { .. } => {
-            let thm = self.thm_of[n];
-            match rule_of(&self.pr.lg.env, thm, n) {
-              Some(r) => rules.push(r),
-              None => return Err(Fail::Canon(CanonError::new(&*self.measure_items(name)[0], "E020", format!("(use {n}): {n} cannot be a rule (its left side does not mention every variable)")))),
-            }
-          }
-          _ => waits.push(n.clone()),
-        }
-      }
-      self.measure_uses.insert(name.into(), (names, waits.clone()));
-      if !waits.is_empty() {
-        self.pr.unadmitted.insert(name.into(), format!("{name}: its measure waits on {}", waits.iter().map(|w| w.to_string()).collect::<Vec<_>>().join(" ")));
-        return Err(Fail::Blocked(self.measure_items(name)));
-      }
+    if d.measure.is_some() && d.self_calls > 0 && !self.pr.measure_rules.contains_key(name) {
+      let rules = self.global_rules.enabled_rules(&Default::default());
       self.pr.measure_rules.insert(name.into(), rules);
     }
     match self.pr.admit(name) {
@@ -183,58 +119,17 @@ impl<'a, 'p> Session<'a, 'p> {
     }
   }
 
-  /// The lemmas cited by the defproof of one of a def's measure items.
-  fn measure_lemmas(&self, def: &str) -> R<Vec<Sym>> {
-    let items = self.measure_items(def);
-    let mut names = vec![];
-    for it in &items {
-      let Some(pf) = self.prog.proofs.get(it) else { continue };
-      for st in &pf.steps {
-        if st.is_sym("auto") {
-          continue;
-        }
-        let l = st.as_list().filter(|l| l.first().is_some_and(|h| h.is_sym("use") || h.is_sym("auto")) && l[1..].iter().all(|x| x.as_sym().is_some()));
-        let Some(l) = l else {
-          return Err(Fail::Canon(CanonError::new(&**it, "E020", format!("a measure obligation's proof takes (use lemma ...) with lemma names only, got {}", show(st)))));
-        };
-        for x in &l[1..] {
-          let n = x.as_sym().unwrap();
-          if !self.prog.props.contains_key(n) {
-            return Err(Fail::Canon(CanonError::new(&**it, "E020", format!("(use {n}): {n} is not a property"))));
-          }
-          if !names.iter().any(|m: &Sym| &**m == n) {
-            names.push(n.into());
-          }
-        }
-      }
-    }
-    Ok(names)
-  }
-
   /// The status of a def's measure items: proven when it is admitted (listed
-  /// only for a def with its own `:measure`), blocked on unproven lemmas,
-  /// open when it cannot be shown to terminate.
+  /// only for a def with its own `:measure`), open when it cannot be shown
+  /// to terminate.
   pub fn prove_measure(&mut self, def: &str) -> Result<Option<Status>, CanonError> {
     let has = self.prog.defs.get(def).is_some_and(|d| d.measure.is_some());
-    let r = self.admit(def);
-    match r {
-      Ok(_) if has => {
-        let uses = self.measure_uses.get(def).map(|u| u.0.clone()).unwrap_or_default();
-        Ok(Some(Status::Proven { uses }))
-      }
+    match self.admit(def) {
+      Ok(_) if has => Ok(Some(Status::Proven { uses: vec![] })),
       Ok(_) => Ok(None),
       Err(Fail::Canon(e)) => Err(e),
-      Err(_) => {
-        if let Some((_, w)) = self.measure_uses.get(def) {
-          if !w.is_empty() {
-            return Ok(Some(Status::Blocked { waits_on: w.clone() }));
-          }
-        }
-        if self.pr.unadmitted.contains_key(def) || has {
-          return Ok(Some(Status::Open { code: "E030" }));
-        }
-        Ok(None)
-      }
+      Err(_) if self.pr.unadmitted.contains_key(def) || has => Ok(Some(Status::Open { code: "E030" })),
+      Err(_) => Ok(None),
     }
   }
 
@@ -392,12 +287,6 @@ impl<'a, 'p> Session<'a, 'p> {
     if let Some(e) = self.prog.thm_errors.get(name) {
       return Err(Fail::Canon(e.clone()));
     }
-    let steps = match self.prog.proofs.get(name) {
-      Some(p) => p.steps.clone(),
-      // (an impl obligation without a proof: the closing step alone)
-      None if self_impl.is_some() => vec![],
-      None => return Err(Fail::Open("E031")),
-    };
     // the defs it mentions
     let mut calls = vec![];
     crate::elab::walk(&prop.body, &mut |x| {
@@ -435,14 +324,14 @@ impl<'a, 'p> Session<'a, 'p> {
     let wv = cx.var(cx.vars.len() - 1);
     let saved_lam = self.pr.lg.lam_var.replace((cx.id, wv));
     let saved_impl = std::mem::replace(&mut self.pr.lg.self_impl, self_impl.clone());
-    let r = self.prove_prop2(name, prop, &mut cx, keys, vals, tparams, lawspecs, steps);
+    let r = self.prove_prop2(name, prop, &mut cx, keys, vals, tparams, lawspecs);
     self.pr.lg.lam_var = saved_lam;
     self.pr.lg.self_impl = saved_impl;
     r
   }
 
   #[allow(clippy::too_many_arguments)]
-  fn prove_prop2(&mut self, name: &str, prop: Prop, cx: &mut Ctx, keys: Vec<Sym>, vals: Vec<crate::elab::Param>, tparams: Vec<(Sym, Ty)>, lawspecs: Vec<(Sym, Sym, Prop)>, steps: Vec<Sexp>) -> R<Vec<Sym>> {
+  fn prove_prop2(&mut self, name: &str, prop: Prop, cx: &mut Ctx, keys: Vec<Sym>, vals: Vec<crate::elab::Param>, tparams: Vec<(Sym, Ty)>, lawspecs: Vec<(Sym, Sym, Prop)>) -> R<Vec<Sym>> {
     let nk = keys.len();
     // (an impl's obligation: its methods are called directly, see `Logic::self_impl`)
     let tsc: Vec<(Sym, E)> = keys.iter().enumerate().map(|(i, k)| (k.clone(), cx.var(i))).collect();
@@ -501,18 +390,14 @@ impl<'a, 'p> Session<'a, 'p> {
     // (the body may need defs of its own: size functions)
     self.pr.refresh_defs();
     let goal = self.implies(cx, &hyps, body)?;
-    let mut plan = Plan { prop, vars, hyps, uses: vec![], lemmas: 0, tparams, tsc, laws, law_hyps, used: HashSet::new() };
+    let mut plan = Plan { prop, vars, hyps, uses: vec![], tparams, tsc, laws, law_hyps, used: HashSet::new() };
+    // (a defthm by the waterfall; an impl obligation, which has no hints, too)
     let spec = self.prog.thms.get(name).cloned();
-    let p = match &spec {
-      Some(spec) => self.waterfall(cx, &mut plan, goal, spec)?,
-      None => self.prove_goal(cx, &mut plan, goal, &steps, &At::default(), &Hints::default())?,
-    };
-    // (a defthm's uses are also the theorems whose rules its proof used, oldest first)
-    if spec.is_some() {
-      let mut used = HashSet::new();
-      used_thms(cx, p, &mut used);
-      plan.uses.extend(self.global_rules.enabled_rules(&Default::default()).iter().rev().filter(|r| used.contains(&r.thm)).map(|r| Sym::from(r.name.as_str())));
-    }
+    let p = self.waterfall(cx, &mut plan, goal, spec.as_ref().unwrap_or(&Default::default()))?;
+    // (its uses are also the theorems whose rules its proof used, oldest first)
+    let mut used = HashSet::new();
+    used_thms(cx, p, &mut used);
+    plan.uses.extend(self.global_rules.enabled_rules(&Default::default()).iter().rev().filter(|r| used.contains(&r.thm)).map(|r| Sym::from(r.name.as_str())));
     let id = self.pr.lg.env.add_thm(&format!("t_{}", mangle(name)), cx, p, false)?;
     self.thm_of.insert(name.into(), id);
     if spec.as_ref().map_or(true, |s| !s.rule_classes.is_empty()) {
@@ -540,73 +425,6 @@ impl<'a, 'p> Session<'a, 'p> {
       g = cx.app_n(&self.pr.lg.env, "IMPLIES", &[h, g])?;
     }
     Ok(g)
-  }
-
-  /// `holds goal` (closed) by the steps, starting from inherited hints.
-  fn prove_goal(&mut self, cx: &mut Ctx, plan: &mut Plan, goal: E, steps: &[Sexp], at: &At, inherit: &Hints) -> R<P> {
-    let mut h = Hints { rules: inherit.rules.clone(), ..Hints::default() };
-    self.steps(cx, plan, steps, &mut h, at)?;
-    self.pr.set_rules(h.rules.clone());
-    self.pr.insts = h.insts.clone();
-    self.pr.law_insts = h.law_insts.clone();
-    self.pr.law_hyps = plan.law_hyps.clone();
-    self.pr.splits = h.splits.clone();
-    self.pr.ih_cites = h.ih_cites.clone();
-    self.pr.ih_vars = plan.vars.iter().map(|(_, v, _)| *v).collect();
-    let mut ind = None;
-    self.pr.budget = 200_000;
-    self.pr.stuck_at = None;
-    self.pr.recent_rules.clear();
-    self.pr.recent_rewrites.clear();
-    self.pr.open_counts.clear();
-    self.pr.split_count = 0;
-    self.pr.near.clear();
-    let attempt = (|| -> R<Result<P, E>> {
-      Ok(match &h.induct {
-        Some(arg) => {
-          let (_, f, args, _) = self.induction(cx, plan, arg.as_ref(), goal)?;
-          ind = Some((f, args.clone()));
-          self.pr.induct_def(cx, goal, f, &args)?
-        }
-        None => {
-          let tru = cx.app_n(&self.pr.lg.env, "tru", &[])?;
-          let c0 = Context::of(&self.pr.lg.env, cx, tru)?;
-          match self.pr.prove_leaf(cx, &c0, goal)? {
-            Ok(p) => Ok(self.pr.lg.env.use_thm(cx, "trud", &[p], &[], None)?),
-            Err(stuck) => Err(stuck),
-          }
-        }
-      })
-    })();
-    let r = match attempt {
-      Ok(r) => r,
-      Err(Fail::Kernel(e)) if e.0.contains("too many steps") || e.0.contains("recursed too deeply") => {
-        let rep = self.steps_report(cx, plan, &e.0);
-        self.reports.push(rep);
-        return Err(Fail::Open("E021"));
-      }
-      Err(e) => return Err(e),
-    };
-    match r {
-      Ok(p) => {
-        used_thms(cx, p, &mut plan.used);
-        // a rule given as a hint that the proof never used
-        if inherit.rules.is_empty() && !at.in_have {
-          for r in &h.rules {
-            if !plan.used.contains(&r.thm) {
-              let n = &r.name;
-              self.reports.push(Sexp::list(vec![Sexp::sym("warning"), Sexp::Sym(plan.prop.name.clone()), Sexp::sym(":code"), Sexp::sym("W001"), Sexp::str(&format!("the hint {n} was not used")), Sexp::sym(":unused"), Sexp::sym(n)]));
-            }
-          }
-        }
-        Ok(p)
-      }
-      Err(stuck) => {
-        let r = self.stuck(cx, plan, stuck, at, ind.as_ref(), h.induct.is_some());
-        self.reports.push(r);
-        Err(Fail::Open("E021"))
-      }
-    }
   }
 
   /// The report of a proof that ran out of steps or depth: the rules that
@@ -681,7 +499,7 @@ impl<'a, 'p> Session<'a, 'p> {
   /// syntax, with the case's destructured variables as patterns, its
   /// hypotheses, the calls that cannot open, a counterexample search and
   /// suggestions (as the JS `stuck` and `report`).
-  pub(crate) fn stuck(&mut self, cx: &Ctx, plan: &Plan, goal: E, at: &At, ind: Option<&(u32, Vec<E>)>, inducting: bool) -> Sexp {
+  pub(crate) fn stuck(&mut self, cx: &Ctx, plan: &Plan, goal: E, ind: Option<&(u32, Vec<E>)>, inducting: bool) -> Sexp {
     use crate::report as rp;
     let env = &self.pr.lg.env;
     let ren: HashMap<E, E> = self.pr.renames.iter().filter(|(id, _, _)| *id == cx.id).map(|&(_, a, b)| (a, b)).collect();
@@ -701,7 +519,7 @@ impl<'a, 'p> Session<'a, 'p> {
     let gtree = rp::tree(env, cx, goal, &ren);
     let near: Vec<(String, Sexp, Sexp)> = self.pr.near.iter().filter(|(id, ..)| *id == cx.id).map(|(_, r, at_t, needs, _)| (r.clone(), rp::tree(env, cx, *at_t, &ren), rp::tree(env, cx, *needs, &ren))).collect();
     let head = vec![Sexp::sym("stuck"), Sexp::Sym(plan.prop.name.clone()), Sexp::sym(":code"), Sexp::sym("E021")];
-    self.case_report(head, cx, plan, (&htrees, &gtree, &near), 4, at, ind, inducting)
+    self.case_report(head, cx, plan, (&htrees, &gtree, &near), 4, ind, inducting)
   }
 
   /// A failed `defthm`'s key checkpoints (ADR 0003 decision 7, plan M4.2), as
@@ -713,7 +531,7 @@ impl<'a, 'p> Session<'a, 'p> {
     let mut out = vec![];
     for (cp, under) in cps {
       let head = vec![Sexp::sym("checkpoint"), Sexp::Sym(plan.prop.name.clone()), Sexp::sym(":goal-name"), Sexp::str(&cp.name)];
-      out.push(self.case_report(head, cx, plan, (&cp.hyps, &cp.goal, &cp.near), NEAR_MISSES, &At::default(), if under { ind } else { None }, under));
+      out.push(self.case_report(head, cx, plan, (&cp.hyps, &cp.goal, &cp.near), NEAR_MISSES, if under { ind } else { None }, under));
     }
     out
   }
@@ -721,7 +539,7 @@ impl<'a, 'p> Session<'a, 'p> {
   /// The body of a stuck report or a checkpoint, after `head`: a case given
   /// by its hypotheses, goal and near-misses as logic trees, in Canon syntax.
   #[allow(clippy::too_many_arguments)]
-  fn case_report(&mut self, head: Vec<Sexp>, cx: &Ctx, plan: &Plan, (htrees, gtree, near_trees): (&[Sexp], &Sexp, &[(String, Sexp, Sexp)]), cap: usize, at: &At, ind: Option<&(u32, Vec<E>)>, inducting: bool) -> Sexp {
+  fn case_report(&mut self, head: Vec<Sexp>, cx: &Ctx, plan: &Plan, (htrees, gtree, near_trees): (&[Sexp], &Sexp, &[(String, Sexp, Sexp)]), cap: usize, ind: Option<&(u32, Vec<E>)>, inducting: bool) -> Sexp {
     use crate::report::{self as rp, Names};
     let prog0: &Program = self.pr.lg.prog;
     let env = &self.pr.lg.env;
@@ -733,15 +551,8 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     }
     names.template_params(&plan.tparams);
-    // the fields named by the case patterns, then as the followed def's first pattern
+    // the fields named as the followed def's first pattern
     let mut fields: HashMap<String, Sexp> = HashMap::new();
-    for (n, e, ty) in &at.binds {
-      let t = rp::tree(env, cx, *e, &ren);
-      if t.as_list().is_some() {
-        fields.insert(t.to_string(), Sexp::Sym(n.clone()));
-        names.types.insert(t.to_string(), self.prog.metas.zonk(ty, false));
-      }
-    }
     if let Some((f, args)) = ind {
       if let Some((dn, _)) = self.pr.lg.defs.iter().find(|(_, d)| d.term == *f) {
         let d = &prog0.defs[dn];
@@ -779,12 +590,11 @@ impl<'a, 'p> Session<'a, 'p> {
     }
     let mut terms = htrees.to_vec();
     terms.push(gtree.clone());
-    let taken: HashSet<Sym> = plan.prop.params.iter().map(|q| q.name.clone()).chain(at.binds.iter().map(|(n, _, _)| n.clone())).collect();
+    let taken: HashSet<Sym> = plan.prop.params.iter().map(|q| q.name.clone()).collect();
     let sh = rp::shape_names(&names, &terms, &mut fields, &taken);
     names.types.extend(sh.types.clone());
     let mut nats = sh.nats.clone();
     nats.extend(plan.vars.iter().filter(|(_, _, t)| t.is_con("Nat")).map(|(n, _, _)| n.clone()));
-    nats.extend(at.binds.iter().filter(|(_, _, t)| t.is_con("Nat")).map(|(n, _, _)| n.clone()));
     let mut hyps: Vec<Sexp> = vec![];
     for t in htrees {
       if sh.implied.contains(&t.to_string()) {
@@ -856,118 +666,12 @@ impl<'a, 'p> Session<'a, 'p> {
     Sexp::list(r)
   }
 
-  // -------------------------------------------------------------------------
-  // steps to hints
-
-  fn steps(&mut self, cx: &mut Ctx, plan: &mut Plan, steps: &[Sexp], h: &mut Hints, at: &At) -> R<()> {
-    for s in steps {
-      if s.is_sym("todo") {
-        return Err(Fail::Open("E033"));
-      }
-      if s.is_sym("?") {
-        let mut r = vec![Sexp::sym("goal"), Sexp::Sym(plan.prop.name.clone())];
-        if !at.where_.is_empty() {
-          r.extend([Sexp::sym(":where"), Sexp::list(at.where_.clone())]);
-        }
-        if !at.shown.is_empty() {
-          r.extend([Sexp::sym(":hyps"), Sexp::list(at.shown.clone())]);
-        }
-        r.extend([Sexp::sym(":goal"), self.goal_src(plan)]);
-        self.reports.push(Sexp::list(r));
-        return Err(Fail::Open("E033"));
-      }
-      let Some(k) = s.head() else { return Err(err(&plan.prop, "E020", format!("bad proof step {}", show(s)))) };
-      let a = &s.as_list().unwrap()[1..];
-      match k {
-        "use" | "auto" => {
-          for x in a {
-            self.hint(cx, plan, x, h, at)?;
-          }
-        }
-        "induct" => {
-          let (arg, rest) = match a.first() {
-            Some(x) if x.head() != Some("case") => (Some(x.clone()), &a[1..]),
-            _ => (None, a),
-          };
-          h.induct = Some(arg.clone());
-          let on = self.induct_subject(cx, plan, arg.as_ref())?;
-          let var = on.as_ref().and_then(|(v, _)| plan.vars.iter().find(|(_, w, _)| w == v)).map(|(n, _, _)| n.clone());
-          let src = var.clone().map_or(Sexp::sym("_"), Sexp::Sym);
-          // (following a def admitted by a measure, ih may be cited wherever the
-          // measure is smaller, not only at subterms: the prover checks that)
-          let measured = arg.as_ref().and_then(|a| a.as_list()).and_then(|l| l.first()).and_then(Sexp::as_sym).and_then(|f| self.prog.defs.get(f)).is_some_and(|d| {
-            d.measure.is_some() || d.params.iter().any(|p| matches!(&p.ty, Ty::Con(t, a) if a.is_empty() && &**t == "Nat"))
-          });
-          let var = if measured { None } else { var };
-          let lex = arg.as_ref().and_then(|a| a.as_list()).and_then(|l| l.first()).and_then(Sexp::as_sym).and_then(|f| self.pr.lg.defs.get(f)).is_some_and(|d| self.pr.lg.lex.contains_key(&d.term));
-          let at2 = At { in_induct: true, induct_var: var, lex, ..at.clone() };
-          for c in rest {
-            self.case_steps(cx, plan, c, h, &at2, on.clone(), &src)?;
-          }
-        }
-        "cases" => {
-          let Some(on) = a.first() else { return Err(err(&plan.prop, "E020", "(cases) needs a term to split")) };
-          let (x, ty) = self.canon_term(cx, plan, on, at)?;
-          h.splits.extend(self.split_terms(cx, plan, on, x, &ty)?);
-          for c in &a[1..] {
-            self.case_steps(cx, plan, c, h, at, Some((x, ty.clone())), on)?;
-          }
-        }
-        "have" => {
-          let Some(term) = a.first() else { return Err(err(&plan.prop, "E020", "(have) needs a term")) };
-          self.have(cx, plan, term, &a[1..], h, at)?;
-        }
-        "case" => return Err(err(&plan.prop, "E020", "(case ...) goes inside (induct ...) or (cases ...)")),
-        _ => return Err(err(&plan.prop, "E020", format!("unknown proof step {k}"))),
-      }
-    }
-    Ok(())
-  }
-
-  fn goal_src(&self, plan: &Plan) -> Sexp { plan.prop.src.as_list().and_then(|l| l.get(3)).cloned().unwrap_or(Sexp::sym("?")) }
-
-  /// A hint: a bare name cites a rule; (name args) an instance.
-  pub(crate) fn hint(&mut self, cx: &mut Ctx, plan: &mut Plan, x: &Sexp, h: &mut Hints, at: &At) -> R<()> {
-    if let Some(n) = x.as_sym() {
-      let thm = self.ensure(plan, n)?;
-      let Some(rule) = rule_of(&self.pr.lg.env, thm, n) else {
-        return Err(err(&plan.prop, "E020", format!("(use {n}): {n} cannot be a rule (its left side does not mention every variable); cite an instance (use ({n} ...)) instead")));
-      };
-      h.rules.push(rule);
-      plan.uses.push(n.into());
-      return Ok(());
-    }
+  /// A `:use` instance `(name args)` (`waterfall::use_instance` writes it):
+  /// an interface law of the theorem's own, or a theorem.
+  pub(crate) fn hint(&mut self, cx: &mut Ctx, plan: &mut Plan, x: &Sexp, h: &mut Hints) -> R<()> {
     let Some(l) = x.as_list() else { return Err(err(&plan.prop, "E020", format!("bad hint {}", show(x)))) };
     let Some(name) = l.first().and_then(Sexp::as_sym) else { return Err(err(&plan.prop, "E020", format!("bad hint {}", show(x)))) };
     let args = &l[1..];
-    if name == "ih" {
-      if at.in_have {
-        return Err(err(&plan.prop, "E022", "(ih ...) cannot be cited inside a have: a have is proved on its own, without the induction hypothesis. Cite (use (ih ...)) in the case's own steps instead, or state the fact as a lemma"));
-      }
-      if !at.in_induct {
-        return Err(err(&plan.prop, "E022", "(ih ...) is only available inside (induct ...)"));
-      }
-      if at.lex {
-        return Err(err(&plan.prop, "E022", "(ih ...): the def followed has an order over several arguments, so its induction hypotheses are at its own recursive calls, which auto uses by itself. Cite lemmas with (use ...) instead"));
-      }
-      let shown = args.iter().map(show).collect::<Vec<_>>().join(" ");
-      if args.len() != plan.vars.len() {
-        return Err(err(&plan.prop, "E022", format!("(ih ...) takes {} arguments, one per value parameter", plan.vars.len())));
-      }
-      if let Some(v) = &at.induct_var {
-        let k = plan.vars.iter().position(|(n, _, _)| n == v).unwrap();
-        let a = &args[k];
-        if !a.as_sym().is_some_and(|n| at.subterms.iter().any(|s| &**s == n)) {
-          return Err(err(&plan.prop, "E022", format!("(ih {shown}): {} is not a strict subterm of {v}", show(a))));
-        }
-      }
-      let mut es = vec![];
-      for a in args {
-        es.push(self.canon_term(cx, plan, a, at)?.0);
-      }
-      h.ih_cites.push((es, at.tests.clone()));
-      return Ok(());
-    }
     // an interface law: O.refl
     if let Some((_, lp, vars)) = plan.laws.iter().find(|(n, _, _)| &**n == name).cloned() {
       if args.len() != vars.len() {
@@ -975,7 +679,7 @@ impl<'a, 'p> Session<'a, 'p> {
       }
       let mut es = vec![];
       for a in args {
-        es.push(self.canon_term(cx, plan, a, at)?.0);
+        es.push(self.canon_term(cx, plan, a)?.0);
       }
       h.law_insts.push((lp, vars, es));
       return Ok(());
@@ -985,9 +689,9 @@ impl<'a, 'p> Session<'a, 'p> {
       return Err(err(&plan.prop, "E020", format!("(use {}): {name} has {} parameters", show(x), q.params.len())));
     }
     let thm = self.ensure(plan, name)?;
-    let (es, hps) = self.prop_instance(cx, plan, &q, thm, args, at)?;
+    let (es, hps) = self.prop_instance(cx, plan, &q, thm, args)?;
     plan.uses.push(name.into());
-    h.insts.push((thm, es, hps, at.tests.clone()));
+    h.insts.push((thm, es, hps, vec![]));
     Ok(())
   }
 
@@ -1008,7 +712,7 @@ impl<'a, 'p> Session<'a, 'p> {
   /// The substitution of a cited property's theorem at the arguments written
   /// (template arguments as function terms), and proofs of its laws: the
   /// citing theorem's own, or else proved at the impls passed.
-  fn prop_instance(&mut self, cx: &mut Ctx, plan: &Plan, q: &Prop, thm: u32, args: &[Sexp], at: &At) -> R<(Vec<E>, Vec<P>)> {
+  fn prop_instance(&mut self, cx: &mut Ctx, plan: &Plan, q: &Prop, thm: u32, args: &[Sexp]) -> R<(Vec<E>, Vec<P>)> {
     let n = self.pr.lg.env.thms[thm as usize].args.len();
     let mut sub: Vec<Option<E>> = vec![None; n];
     let nk = self.pr.lg.template_keys(&q.params).len();
@@ -1020,7 +724,7 @@ impl<'a, 'p> Session<'a, 'p> {
           fi += 1;
         }
       } else {
-        sub[vi] = Some(self.canon_term(cx, plan, a, at)?.0);
+        sub[vi] = Some(self.canon_term(cx, plan, a)?.0);
         vi += 1;
       }
     }
@@ -1138,10 +842,9 @@ impl<'a, 'p> Session<'a, 'p> {
   }
 
   /// A Canon term written in the proof, in the property's scope plus the case's bindings.
-  pub(crate) fn canon_term(&mut self, cx: &mut Ctx, plan: &Plan, x: &Sexp, at: &At) -> R<(E, Ty)> {
+  pub(crate) fn canon_term(&mut self, cx: &mut Ctx, plan: &Plan, x: &Sexp) -> R<(E, Ty)> {
     let mut vars: Vec<(Sym, Ty)> = plan.tparams.clone();
     vars.extend(plan.vars.iter().map(|(n, _, t)| (n.clone(), t.clone())));
-    vars.extend(at.binds.iter().map(|(n, _, t)| (n.clone(), t.clone())));
     let e: Expr = self.prog.term(x, &vars, &plan.prop.name)?;
     self.pr.ensure_prims(&e)?;
     let mut calls = vec![];
@@ -1156,7 +859,6 @@ impl<'a, 'p> Session<'a, 'p> {
     self.pr.refresh_defs();
     let mut sc: Vec<(Sym, E)> = plan.tsc.clone();
     sc.extend(plan.vars.iter().map(|(n, v, _)| (n.clone(), *v)));
-    sc.extend(at.binds.iter().map(|(n, v, _)| (n.clone(), *v)));
     let t = self.pr.lg.term(cx, &e, &sc, &[])?;
     Ok((t, e.ty.clone()))
   }
@@ -1178,214 +880,35 @@ impl<'a, 'p> Session<'a, 'p> {
     }
   }
 
-  /// The value and type an induction's `(case ...)` patterns take apart.
-  fn induct_subject(&mut self, cx: &mut Ctx, plan: &Plan, arg: Option<&Sexp>) -> R<Option<(E, Ty)>> {
-    match arg {
-      Some(a) if a.as_sym().is_some() => {
-        let n = a.as_sym().unwrap();
-        Ok(plan.vars.iter().find(|(m, _, _)| &**m == n).map(|(_, v, t)| (*v, t.clone())))
-      }
-      Some(a) => {
-        let (t, _) = self.canon_term(cx, plan, a, &At::default())?;
-        let Node::App(f, args) = cx.node(t).clone() else { return Ok(None) };
-        let k = match self.pr.lg.measured.get(&f) {
-          Some(&k) => k,
-          // (a lexicographic order: the parameter its body first matches on)
-          None if self.pr.lg.lex.contains_key(&f) || self.pr.lg.explicit.contains_key(&f) => {
-            let Some(d) = self.prog.defs.values().find(|d| self.pr.lg.defs.get(&d.name).is_some_and(|i| i.term == f)) else { return Ok(None) };
-            let Some(ExprK::Match { scrut, .. }) = d.body.as_ref().map(|b| &b.k) else { return Ok(None) };
-            let ExprK::Var(n) = &scrut.k else { return Ok(None) };
-            let Some(k) = d.params.iter().position(|p| &p.name == n) else { return Ok(None) };
-            k
-          }
-          None => return Ok(None),
-        };
-        Ok(plan.vars.iter().find(|(_, v, _)| *v == args[k]).map(|(_, v, t)| (*v, t.clone())))
-      }
-      None => self.default_var(plan),
-    }
-  }
-
-  fn case_steps(&mut self, cx: &mut Ctx, plan: &mut Plan, c: &Sexp, h: &mut Hints, at: &At, on: Option<(E, Ty)>, src: &Sexp) -> R<()> {
-    let Some(l) = c.as_list().filter(|l| l.first().is_some_and(|x| x.is_sym("case")) && l.len() >= 2) else {
-      let name = &plan.prop.name;
-      let more = if c.is_sym("?") || c.is_sym("todo") || c.head().is_some() {
-        format!("; steps for one case go inside its (case pattern step ...), and `canon ask FILE '(plan {name})'` lists the cases, as (induct x (case (cons h t) {})); steps for every case go before the induct", show(c))
-      } else {
-        String::new()
-      };
-      return Err(err(&plan.prop, "E020", format!("expected (case pattern step ...), got {}{more}", show(c))));
-    };
-    let Some((x, ty)) = on else { return Err(err(&plan.prop, "E020", "(case ...) needs an induction on a variable or a call that matches on one")) };
-    let pat = &l[1];
-    let mut rest = &l[2..];
-    let mut at2 = at.clone();
-    if pat.is_sym("true") || pat.is_sym("false") {
-      let t = if pat.is_sym("true") { x } else { cx.app_n(&self.pr.lg.env, "NOT", &[x])? };
-      at2.tests.push(t);
-      at2.shown.push(if pat.is_sym("true") { src.clone() } else { Sexp::list(vec![Sexp::sym("not"), src.clone()]) });
-    } else {
-      self.pat_bind(cx, plan, pat, x, &ty, &mut at2)?;
-      if !pat.is_sym("_") {
-        at2.where_.push(Sexp::list(vec![src.clone(), pat.clone()]));
-      }
-    }
-    if rest.first().is_some_and(|s| s.is_sym(":if")) && rest.len() >= 2 {
-      let (g, _) = self.canon_term(cx, plan, &rest[1], &at2)?;
-      at2.tests.push(g);
-      at2.shown.push(rest[1].clone());
-      rest = &rest[2..];
-    }
-    self.steps(cx, plan, rest, h, &at2)
-  }
-
-  /// Bind a pattern's variables to the fields of x; its constructor tests go to the case's tests.
-  fn pat_bind(&mut self, cx: &mut Ctx, plan: &Plan, p: &Sexp, x: E, ty: &Ty, at: &mut At) -> R<()> {
-    if p.is_sym("_") {
-      return Ok(());
-    }
-    if let Some(n) = p.as_sym() {
-      if !self.prog.ctors.contains_key(n) {
-        at.binds.push((n.into(), x, ty.clone()));
-        at.subterms.push(n.into());
-        return Ok(());
-      }
-    }
-    let (cn, ps): (&str, &[Sexp]) = match p {
-      Sexp::Sym(n) => (n, &[]),
-      Sexp::List(l) if !l.is_empty() && l[0].as_sym().is_some() => (l[0].as_sym().unwrap(), &l[1..]),
-      _ => return Err(err(&plan.prop, "E020", format!("bad pattern {}", show(p)))),
-    };
-    if !self.prog.ctors.contains_key(cn) {
-      return Err(err(&plan.prop, "E020", format!("unknown constructor {cn} in a case")));
-    }
-    let (result, fields) = self.prog.ctor_type(cn);
-    self.prog.metas.unify(&result, ty);
-    if ps.len() != fields.len() {
-      return Err(err(&plan.prop, "E020", format!("{cn} has {} fields", fields.len())));
-    }
-    let t = self.pr.lg.ctor_test(cx, cn, x)?;
-    at.tests.push(t);
-    for (k, q) in ps.iter().enumerate() {
-      let y = self.pr.lg.field(cx, cn, k, x)?;
-      let fty = self.prog.metas.zonk(&fields[k], false);
-      self.pat_bind(cx, plan, q, y, &fty, at)?;
-    }
-    Ok(())
-  }
-
-  /// (have term step ...): a lemma under the case's tests, then an instance of it.
-  fn have(&mut self, cx: &mut Ctx, plan: &mut Plan, term: &Sexp, sub: &[Sexp], h: &mut Hints, at: &At) -> R<()> {
-    let (t, _) = self.canon_term(cx, plan, term, at)?;
-    let mut hyps = at.tests.clone();
-    hyps.extend(plan.hyps.iter().copied());
-    // (and the property's own hypotheses: a have is proved under the case's
-    // hypotheses, which include `h` of `(implies h c)`)
-    let mut body = plan.prop.body.clone();
-    while let ExprK::Prim { op: Prim::Implies, args, .. } = &body.k {
-      let a = args[0].clone();
-      hyps.push(self.canon_term_expr(cx, plan, &a)?);
-      body = args[1].clone();
-    }
-    let goal = self.implies(cx, &hyps, t)?;
-    plan.lemmas += 1;
-    let name = format!("t_{}_have{}", mangle(&plan.prop.name), plan.lemmas);
-    let inherit = Hints { rules: h.rules.clone(), ..Hints::default() };
-    let at2 = At { in_induct: false, in_have: at.in_induct || at.in_have, ..at.clone() };
-    // (the outer proof's hints are its own)
-    let saved = (self.pr.rules.clone(), self.pr.insts.clone(), self.pr.splits.clone());
-    let p = self.prove_goal(cx, plan, goal, sub, &at2, &inherit);
-    (self.pr.rules, self.pr.insts, self.pr.splits) = saved;
-    let id = self.pr.lg.env.add_thm(&name, cx, p?, false)?;
-    // (the lemma is over all of the theorem's variables, its laws its hypotheses)
-    let args: Vec<E> = (0..cx.vars.len()).map(|i| cx.var(i)).collect();
-    let hps: Vec<P> = plan.law_hyps.iter().map(|(_, p)| *p).collect();
-    h.insts.push((id, args, hps, at.tests.clone()));
-    Ok(())
-  }
-
   // -------------------------------------------------------------------------
   // induction
 
-  /// The first call in the property's conclusion of a recursive def, whose measured argument is a variable.
-  fn default_call(&mut self, plan: &Plan) -> R<Option<(Expr, Option<usize>)>> {
-    let body = match &plan.prop.body.k {
-      ExprK::Prim { op: Prim::Implies, args, .. } => &args[1],
-      _ => &plan.prop.body,
-    };
-    let mut cands = vec![];
-    crate::elab::walk(body, &mut |x| {
-      if let ExprK::Call { name, .. } = &x.k {
-        cands.push((name.clone(), x.clone()));
-      }
-    });
-    for (n, x) in cands {
-      let Some(d) = self.prog.defs.get(&n) else { continue };
-      if d.self_calls == 0 {
-        continue;
-      }
-      let info = self.admit(&n)?;
-      if self.pr.lg.lex.contains_key(&info.term) || self.pr.lg.explicit.contains_key(&info.term) {
-        // (a lexicographic order: on all the arguments, distinct variables)
-        if let ExprK::Call { args, .. } = &x.k {
-          let vs: Vec<&Sym> = args.iter().filter_map(|a| if let ExprK::Var(v) = &a.k { Some(v) } else { None }).collect();
-          if vs.len() == args.len() && vs.iter().enumerate().all(|(i, v)| !vs[..i].contains(v)) {
-            return Ok(Some((x, None)));
-          }
-        }
-        continue;
-      }
-      let Some(&k) = self.pr.lg.measured.get(&info.term) else { continue };
-      // (the measured position counts the function arguments; the call's are its values)
-      let k = k - self.pr.lg.nfun.get(&info.term).copied().unwrap_or(0);
-      if let ExprK::Call { args, .. } = &x.k {
-        if matches!(args.get(k).map(|a| &a.k), Some(ExprK::Var(_))) {
-          return Ok(Some((x, Some(k))));
-        }
-      }
-    }
-    Ok(None)
-  }
-
-  fn default_var(&mut self, plan: &Plan) -> R<Option<(E, Ty)>> {
-    let Some((x, Some(k))) = self.default_call(plan)? else { return Ok(None) };
-    let ExprK::Call { args, .. } = &x.k else { return Ok(None) };
-    let ExprK::Var(n) = &args[k].k else { return Ok(None) };
-    Ok(plan.vars.iter().find(|(m, _, _)| m == n).map(|(_, v, t)| (*v, t.clone())))
-  }
-
-  /// The induction asked for: variable, def followed, its arguments, measured position.
-  pub(crate) fn induction(&mut self, cx: &mut Ctx, plan: &Plan, arg: Option<&Sexp>, _goal: E) -> R<(E, u32, Vec<E>, usize)> {
-    let call: E = match arg {
-      Some(a) if a.as_sym().is_some() => {
-        let n = a.as_sym().unwrap();
+  /// The induction an `:induct` hint asks for (a variable, or a call of a
+  /// recursive def): variable, def followed, its arguments, measured position.
+  pub(crate) fn induction(&mut self, cx: &mut Ctx, plan: &Plan, a: &Sexp) -> R<(E, u32, Vec<E>, usize)> {
+    let call: E = match a.as_sym() {
+      Some(n) => {
         let Some((_, v, t)) = plan.vars.iter().find(|(m, _, _)| &**m == n).cloned() else {
-          return Err(err(&plan.prop, "E020", format!("(induct {n}): {n} is not a parameter")));
+          return Err(err(&plan.prop, "E020", format!(":induct {n}: {n} is not a parameter")));
         };
         // induction on a datatype: following its type predicate
         let Some(p) = self.pr.lg.type_hyp(cx, &t, v)? else {
-          return Err(err(&plan.prop, "E020", format!("(induct {n}): {n} is not of a recursive datatype")));
+          return Err(err(&plan.prop, "E020", format!(":induct {n}: {n} is not of a recursive datatype")));
         };
         self.pr.refresh_defs();
         p
       }
-      Some(a) => {
-        let (t, _) = self.canon_term(cx, plan, a, &At::default())?;
+      None => {
+        let (t, _) = self.canon_term(cx, plan, a)?;
         if let Node::App(f, _) = cx.node(t) {
           if let Some((dn, _)) = self.pr.lg.defs.iter().find(|(_, d)| d.term == *f && !d.recursive) {
-            return Err(err(&plan.prop, "E020", format!("(induct {}): {dn} is not recursive, so it gives no induction; split its cases with (cases ...) instead", show(a))));
+            return Err(err(&plan.prop, "E020", format!(":induct {}: {dn} is not recursive, so it gives no induction; split its cases with :cases instead", show(a))));
           }
         }
         if !matches!(cx.node(t), Node::App(f, _) if self.pr.lg.measured.contains_key(f) || self.pr.lg.lex.contains_key(f) || self.pr.lg.explicit.contains_key(f)) {
-          return Err(err(&plan.prop, "E020", format!("(induct {}): expected a call of a recursive def", show(a))));
+          return Err(err(&plan.prop, "E020", format!(":induct {}: expected a call of a recursive def", show(a))));
         }
         t
-      }
-      None => {
-        let Some((x, _)) = self.default_call(plan)? else {
-          return Err(Fail::Kernel(KernelError("there is no recursive call on a variable to induct on".into())));
-        };
-        self.canon_term_expr(cx, plan, &x)?
       }
     };
     let Node::App(f, args) = cx.node(call).clone() else { unreachable!() };
@@ -1393,21 +916,13 @@ impl<'a, 'p> Session<'a, 'p> {
       return Ok((args[0], f, args.to_vec(), 0));
     }
     let Some(&k) = self.pr.lg.measured.get(&f) else {
-      let what = arg.map_or("(induct)".to_string(), |a| format!("(induct {})", show(a)));
-      return Err(err(&plan.prop, "E020", format!("{what}: no recursion to follow")));
+      return Err(err(&plan.prop, "E020", format!(":induct {}: no recursion to follow", show(a))));
     };
     let v = args[k];
     if !matches!(cx.node(v), Node::Var(_)) {
-      let what = arg.map_or("(induct)".to_string(), |a| format!("(induct {})", show(a)));
-      return Err(err(&plan.prop, "E020", format!("{what}: the argument the def recurses on must be a variable")));
+      return Err(err(&plan.prop, "E020", format!(":induct {}: the argument the def recurses on must be a variable", show(a))));
     }
     Ok((v, f, args.to_vec(), k))
-  }
-
-  fn canon_term_expr(&mut self, cx: &mut Ctx, plan: &Plan, e: &Expr) -> R<E> {
-    let mut sc: Vec<(Sym, E)> = plan.tsc.clone();
-    sc.extend(plan.vars.iter().map(|(n, v, _)| (n.clone(), *v)));
-    Ok(self.pr.lg.term(cx, e, &sc, &[])?)
   }
 }
 

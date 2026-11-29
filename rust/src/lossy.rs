@@ -1036,11 +1036,11 @@ mod tests {
     (defun rev ((xs (List Nat))) (List Nat) (match xs (nil nil) ((cons h t) (app (rev t) (cons h nil)))))
     (defun ln ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
     ;; rev-rev generalized wrongly: (rev xs) in (rev (rev xs)) = xs replaced by ys
-    (defprop rev-rev-gen ((ys (List Nat)) (xs (List Nat))) (= (rev ys) xs))
-    (defprop rev-rev-gen2 ((us (List Nat)) (vs (List Nat))) (= (rev us) vs))
+    (defthm rev-rev-gen ((ys (List Nat)) (xs (List Nat))) (= (rev ys) xs))
+    (defthm rev-rev-gen2 ((us (List Nat)) (vs (List Nat))) (= (rev us) vs))
     ;; true clauses: the gate passes them
-    (defprop ln-gen ((zs (List Nat))) (= (ln (rev zs)) (ln zs)))
-    (defprop nat-gen ((n Nat) (xs (List Nat))) (implies (= (ln xs) 0) (< 0 (+ n 1))))";
+    (defthm ln-gen ((zs (List Nat))) (= (ln (rev zs)) (ln zs)))
+    (defthm nat-gen ((n Nat) (xs (List Nat))) (implies (= (ln xs) 0) (< 0 (+ n 1))))";
 
   /// Each property's statement as the lemma form `(IMPLIES (type hyps) body)`,
   /// gated as `generalize`, with the variables' types given (`typed`) or left

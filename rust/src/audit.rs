@@ -11,7 +11,7 @@
 //! ```
 //!
 //! The code is every `.canon` file in the spec's directory that imports it and
-//! has no `defproof` (a file of proofs, such as PROOF.canon, is not code).
+//! has no `defthm` (a file of theorems, such as PROOF.canon, is not code).
 
 use crate::elab::{absolute, walk, Def, Expr, ExprK, FileId, FsSource, ItemKind, Pat, Prim, Program, Prop, Targ};
 use crate::eval::{value_sexp, Closure, Interp, Override, Value};
@@ -28,7 +28,7 @@ const TESTS: usize = 300;
 fn sym(s: &str) -> Sexp { Sexp::sym(s) }
 fn list(v: Vec<Sexp>) -> Sexp { Sexp::list(v) }
 
-/// Load the code files that import the spec (and hold no defproof).
+/// Load the code files that import the spec (and hold no defthm).
 fn load_code(prog: &mut Program, spec: FileId) -> Result<()> {
   let spath = prog.files[spec].path.clone();
   let Some(dir) = spath.parent().map(|d| d.to_path_buf()) else { return Ok(()) };
@@ -42,7 +42,7 @@ fn load_code(prog: &mut Program, spec: FileId) -> Result<()> {
     }
     let Ok(text) = std::fs::read_to_string(&p) else { continue };
     let Ok(forms) = read(&text, &f) else { continue };
-    if forms.iter().any(|x| x.head() == Some("defproof")) {
+    if forms.iter().any(|x| x.head() == Some("defthm")) {
       continue;
     }
     let imports_spec = forms.iter().filter(|x| x.head() == Some("import")).any(|x| match x.as_list().and_then(|l| l.get(1)) {

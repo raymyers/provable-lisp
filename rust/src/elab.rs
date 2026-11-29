@@ -337,18 +337,9 @@ pub struct Prop {
   pub short: Sym,
   pub params: Vec<Param>,
   pub body: Expr,
-  pub simp: bool,
   pub file: FileId,
   pub tvs: BTreeSet<Sym>,
   pub iface: Option<Sym>,
-  pub src: Sexp,
-}
-
-#[derive(Clone, Debug)]
-pub struct Proof {
-  pub name: Sym,
-  pub steps: Vec<Sexp>,
-  pub file: FileId,
   pub src: Sexp,
 }
 
@@ -398,7 +389,6 @@ pub struct Program {
   pub ifaces: HashMap<Sym, Iface>,
   pub impls: HashMap<Sym, Impl>,
   pub props: HashMap<Sym, Prop>,
-  pub proofs: HashMap<Sym, Proof>,
   /// The `defthm`s: their options and hints (their proofs are the waterfall's).
   pub thms: HashMap<Sym, crate::hints::ThmSpec>,
   /// The `defthm`s whose options are in error (E020): each is open with its
@@ -411,7 +401,6 @@ pub struct Program {
   pub def_order: Vec<Sym>,
   /// The order impls were defined in (testing tries them in this order).
   pub impl_order: Vec<Sym>,
-  pub proof_order: Vec<Sym>,
   pub items: Vec<Item>,
   pub files: Vec<FileInfo>,
   file_ids: HashMap<PathBuf, FileId>,
@@ -597,15 +586,19 @@ impl Program {
       "deftype" => self.deftype(l, file),
       "defun" => self.defun(l, file),
       "declare" => self.declare(l, file),
-      "defprop" => self.defprop(l, file, None).map(|_| ()),
-      "defproof" => self.defproof(l, file),
+      // (ADR 0003: a property is a defthm, proved by the waterfall; defprop
+      // states an interface's laws, inside definterface only)
+      "defprop" | "defproof" => {
+        let n = l.get(1).and_then(Sexp::as_sym).unwrap_or(head);
+        Err(err(n, "E001", format!("{head} is gone: state a theorem with (defthm {n} (params) body [:hints ..]); the waterfall proves it (a defprop states an interface's law, inside definterface)")))
+      }
       "definterface" => self.definterface(l, file),
       "defimpl" => self.defimpl(l, file),
       "defthm" => self.defthm(l, file),
       "in-theory" => self.in_theory(l),
       "defaxiom" | "axiom" => {
         let n = l.get(1).and_then(Sexp::as_sym).unwrap_or(head);
-        Err(err(n, "E014", format!("{head}: there are no axioms outside Base; state a defprop and prove it")))
+        Err(err(n, "E014", format!("{head}: there are no axioms outside Base; state a defthm and prove it")))
       }
       _ => {
         let n = l.get(1).and_then(Sexp::as_sym).map(str::to_string).unwrap_or(fname);
@@ -916,22 +909,22 @@ impl Program {
   }
 
   // -------------------------------------------------------------------------
-  // properties and proofs
+  // properties and theorems
 
+  /// A property: a `defthm`'s statement, or (`iface`) an interface's law,
+  /// `(defprop name (params) body)` inside `definterface`.
   fn defprop(&mut self, f: &[Sexp], file: FileId, iface: Option<&Iface>) -> Result<Prop> {
+    let what = if iface.is_some() { "defprop" } else { "defthm" };
     let short_s = f.get(1).cloned().unwrap_or(Sexp::sym("?"));
     let short: Sym = short_s.as_sym().unwrap_or("?").into();
     let name: Sym = match iface {
       Some(i) => format!("{}.{short}", i.name).into(),
-      None => self.check_fresh(&short_s, "defprop")?,
+      None => self.check_fresh(&short_s, what)?,
     };
     let params = self.params(f.get(2).unwrap_or(&Sexp::sym("?")), &name, true)?;
-    let Some(body_s) = f.get(3) else { return Err(err(&name, "E001", format!("defprop {name} has no body"))) };
-    let opts = &f[4.min(f.len())..];
-    for o in opts {
-      if !o.is_sym(":simp") {
-        return Err(err(&name, "E001", format!("defprop {name}: unknown option {o}")));
-      }
+    let Some(body_s) = f.get(3) else { return Err(err(&name, "E001", format!("{what} {name} has no body"))) };
+    if let Some(o) = f.get(4) {
+      return Err(err(&name, "E001", format!("{what} {name}: unknown option {o}")));
     }
     let mut scope = Scope::default();
     for p in &params {
@@ -952,7 +945,6 @@ impl Program {
       short,
       params,
       body,
-      simp: opts.iter().any(|o| o.is_sym(":simp")),
       file,
       tvs,
       iface: iface.map(|i| i.name.clone()),
@@ -1008,7 +1000,6 @@ impl Program {
     });
     spec.disabled = self.theory.clone();
     let prop = self.defprop(&f[..4.min(f.len())], file, None)?;
-    self.proofs.insert(prop.name.clone(), Proof { name: prop.name.clone(), steps: vec![], file, src: Sexp::list(f.to_vec()) });
     self.thms.insert(prop.name.clone(), spec);
     Ok(())
   }
@@ -1023,16 +1014,6 @@ impl Program {
     let mut t = self.theory.clone();
     crate::hints::apply_theory(x, &mut t, |n| self.theory_name(n)).map_err(|m| err("in-theory", "E020", format!("in-theory: {m}")))?;
     self.theory = t;
-    Ok(())
-  }
-
-  fn defproof(&mut self, f: &[Sexp], file: FileId) -> Result<()> {
-    let name: Sym = f.get(1).and_then(Sexp::as_sym).unwrap_or("?").into();
-    if self.proofs.contains_key(&name) {
-      return Err(err(&name, "E011", format!("{name} already has a proof")));
-    }
-    self.proofs.insert(name.clone(), Proof { name: name.clone(), steps: f[2.min(f.len())..].to_vec(), file, src: Sexp::list(f.to_vec()) });
-    self.proof_order.push(name);
     Ok(())
   }
 
