@@ -861,3 +861,51 @@
 (defun rv ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (append (rv t) (list h)))))
 (defthm rv-rv ((xs (List A))) (= (rv (rv xs)) xs))
+
+;;;; case hint-expand-opens-a-disabled-call
+;; feature: hints
+;; :expand opens the call named, whatever the theory or the unfolding rule
+;; says, as ACL2's :expand.
+;; $ canon check main.canon
+;; expect: (open ln-cons :code E021)
+;; expect: (proven ln-cons-2)
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(in-theory (disable ln))
+(defthm ln-cons ((x A) (xs (List A))) (= (ln (cons x xs)) (+ 1 (ln xs)))
+  :hints (("Goal" :do-not-induct t)))
+(defthm ln-cons-2 ((x A) (xs (List A))) (= (ln (cons x xs)) (+ 1 (ln xs)))
+  :hints (("Goal" :do-not-induct t :expand ((ln (cons x xs))))))
+
+;;;; case subgoal-hint-expand
+;; feature: subgoal-hints
+;; On the step case the theorem's (ln xs) is the case's (ln (cons h t)).
+;; $ canon check main.canon --verdict
+;; expect: (proven ln-len)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(in-theory (disable ln))
+(defthm ln-len ((xs (List A))) (= (ln xs) (len xs))
+  :hints (("Subgoal *1/1" :expand ((ln xs)))))
+
+;;;; case subgoal-hint-expand-other-case
+;; feature: subgoal-hints
+;; $ canon check main.canon
+;; expect: (open ln-len :code E021)
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(in-theory (disable ln))
+(defthm ln-len ((xs (List A))) (= (ln xs) (len xs))
+  :hints (("Subgoal *1/2" :expand ((ln xs)))))
+
+;;;; case hint-expand-needs-a-call
+;; feature: hints
+;; $ canon check main.canon
+;; expect: (error ln-len :code E020 ...)
+;; contains: expected a call of a def
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(in-theory (disable ln))
+(defthm ln-len ((x A) (xs (List A))) (= (ln xs) (len xs))
+  :hints (("Goal" :expand ((cons x xs)))))

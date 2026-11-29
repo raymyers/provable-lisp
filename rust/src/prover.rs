@@ -235,6 +235,9 @@ pub struct Prover<'a, 'p> {
   /// Defs disabled by the theory of a waterfall proof (`in-theory`): not
   /// unfolded at all, except on constant arguments.
   pub disabled: std::collections::HashSet<u32>,
+  /// `:expand` terms (goal-level, taken into a case by `here`): calls opened
+  /// whatever the unfolding rule or the theory says (ACL2's :expand).
+  pub expand: Vec<E>,
   /// Non-recursive defs kept closed even while relieving conditions (in type
   /// lemma proofs: their calls are of their type by their own type lemmas).
   type_held: std::collections::HashSet<u32>,
@@ -562,7 +565,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         None => panic!("internal: built-in rule {n} is not of a table rule's shape"),
       }
     }
-    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), disabled: Default::default(), nonrec_tried: Default::default(), nonrec_typed: Default::default(), type_held: Default::default(), reopen: false, walk: Default::default() };
+    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), disabled: Default::default(), expand: vec![], nonrec_tried: Default::default(), nonrec_typed: Default::default(), type_held: Default::default(), reopen: false, walk: Default::default() };
     p.refresh_defs();
     // (division and remainder, when the program uses them: admitted by the prover, as their measure needs proofs)
     let prog = p.lg.prog;
@@ -2395,10 +2398,11 @@ impl<'a, 'p> Prover<'a, 'p> {
       }
     }
     // 4. definitions
+    let forced = self.expanded(cx, e)?;
     let env = &self.lg.env;
     let name = env.terms[t as usize].name.clone();
     let is_def = env.terms[t as usize].def.is_some();
-    if self.disabled.contains(&t) && !closed_term(cx, e) {
+    if self.disabled.contains(&t) && !closed_term(cx, e) && !forced {
       return Ok(None);
     }
     if let Some(&def_thm) = self.rec_defs.get(&t) {
@@ -3027,7 +3031,8 @@ impl<'a, 'p> Prover<'a, 'p> {
     // (and at most 32 deep even so: under contradictory facts a test can be
     // decided the wrong way, and the evaluation need not end)
     let n = self.opened.get(&t).copied().unwrap_or(0);
-    if n >= 32 || (n >= 3 && !built && !args.iter().all(|&a| ground(cx, a))) {
+    let forced = self.expanded(cx, e)?;
+    if n >= 32 || (n >= 3 && !built && !forced && !args.iter().all(|&a| ground(cx, a))) {
       return Ok(None);
     }
     let env = &self.lg.env;
@@ -3044,13 +3049,23 @@ impl<'a, 'p> Prover<'a, 'p> {
       let env = &self.lg.env;
       eprintln!("[open] blocked={blocked} {} => {}", env.show(cx, e), env.show(cx, body).chars().take(400).collect::<String>());
     }
-    if blocked {
+    if blocked && !forced {
       return Ok(None);
     }
     let q = pf::a1i(&self.lg.env, cx, q, c.g)?;
     self.last_open = Some(t);
     *self.open_counts.entry(t).or_insert(0) += 1;
     Ok(Some((body, q)))
+  }
+
+  /// Is `e` one of the `:expand` terms, at the current case?
+  fn expanded(&mut self, cx: &mut Ctx, e: E) -> KResult<bool> {
+    for x in self.expand.clone() {
+      if self.here(cx, x)? == e {
+        return Ok(true);
+      }
+    }
+    Ok(false)
   }
 
   /// Is the top test of `body` (an IF) undecided?

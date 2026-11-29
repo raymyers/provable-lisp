@@ -112,6 +112,7 @@ pub struct SubHints {
   pub insts: Vec<(u32, Vec<E>, Vec<P>, Vec<E>)>,
   pub law_insts: Vec<(P, Vec<E>, Vec<E>)>,
   pub splits: Vec<E>,
+  pub expand: Vec<E>,
   pub theory: Option<std::collections::BTreeSet<String>>,
   pub rules: Option<Vec<crate::rules::Rule>>,
   pub defs: Option<std::collections::HashSet<u32>>,
@@ -125,6 +126,7 @@ pub struct Restore {
   insts: Vec<(u32, Vec<E>, Vec<P>, Vec<E>)>,
   law_insts: Vec<(P, Vec<E>, Vec<E>)>,
   splits: Vec<E>,
+  expand: Vec<E>,
   rules: Option<crate::rules::RuleSet>,
   defs: Option<std::collections::HashSet<u32>>,
   on: bool,
@@ -224,6 +226,7 @@ impl<'a, 'p> Session<'a, 'p> {
       eprintln!("[wf] {} steps {} of {budget}, {}", plan.prop.name, self.pr.wf.steps, if r.is_ok() { "proved" } else { "failed" });
     }
     self.pr.disabled.clear();
+    self.pr.expand.clear();
     // a hint on a goal that never appeared
     for sh in std::mem::take(&mut self.pr.wf.subs) {
       if !sh.used {
@@ -241,6 +244,7 @@ impl<'a, 'p> Session<'a, 'p> {
     // applied while that case is proved
     let mut induct: Option<Option<Sexp>> = None;
     let mut do_not_induct = false;
+    let mut expand: Vec<E> = vec![];
     let mut cited = Hints::default();
     let mut disabled = spec.disabled.clone();
     let pname = plan.prop.name.clone();
@@ -279,7 +283,11 @@ impl<'a, 'p> Session<'a, 'p> {
               cited.splits.extend(sp);
             }
           }
-          _ => return Err(unimpl(h, &g.goal)),
+          Hint::Expand(ts) => {
+            for t in ts {
+              expand.push(self.expand_term(cx, plan, t)?);
+            }
+          }
         }
       }
     }
@@ -322,6 +330,11 @@ impl<'a, 'p> Session<'a, 'p> {
               own.splits.extend(sp);
             }
           }
+          Hint::Expand(ts) => {
+            for t in ts {
+              sh.expand.push(self.expand_term(cx, plan, t)?);
+            }
+          }
           _ => return Err(unimpl(h, &g.goal)),
         }
       }
@@ -347,6 +360,7 @@ impl<'a, 'p> Session<'a, 'p> {
     self.pr.law_insts = cited.law_insts.clone();
     self.pr.law_hyps = plan.law_hyps.clone();
     self.pr.splits = cited.splits.clone();
+    self.pr.expand = expand;
     self.pr.ih_cites = vec![];
     self.pr.ih_vars = plan.vars.iter().map(|(_, v, _)| *v).collect();
     let dbg = debug();
@@ -579,6 +593,16 @@ impl<'a, 'p> Session<'a, 'p> {
     Ok(Sexp::list(out))
   }
 
+  /// An `:expand` term: a call of a def, over the theorem's variables.
+  fn expand_term(&mut self, cx: &mut Ctx, plan: &Plan, t: &Sexp) -> R<E> {
+    let (x, _) = self.canon_term(cx, plan, t, &At::default())?;
+    let ok = matches!(cx.node(x), Node::App(f, _) if self.pr.lg.env.terms[*f as usize].def.is_some() || self.pr.lg.measured.contains_key(f) || self.pr.lg.lex.contains_key(f));
+    if !ok {
+      return Err(Fail::Canon(CanonError::new(&*plan.prop.name, "E020", format!("defthm {}: :expand {}: expected a call of a def", plan.prop.name, show(t)))));
+    }
+    Ok(x)
+  }
+
   /// A `defthm` that ran out of steps (or depth): the steps report (what
   /// looped, or what opened and split most) as a checkpoint, at the goal
   /// where the budget ran out (M4.3).
@@ -693,6 +717,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     self.insts = r.insts;
     self.law_insts = r.law_insts;
     self.splits = r.splits;
+    self.expand = r.expand;
     if let Some(rs) = r.rules {
       self.rules = rs;
       self.simp_gen += 1;
@@ -728,6 +753,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       insts: self.insts.clone(),
       law_insts: self.law_insts.clone(),
       splits: self.splits.clone(),
+      expand: self.expand.clone(),
       rules: sh.rules.as_ref().map(|_| self.rules.clone()),
       defs: sh.defs.as_ref().map(|_| self.disabled.clone()),
       on: self.wf.on,
@@ -735,6 +761,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     self.insts.extend(sh.insts.iter().cloned());
     self.law_insts.extend(sh.law_insts.iter().cloned());
     self.splits.extend(sh.splits.iter().copied());
+    self.expand.extend(sh.expand.iter().copied());
     if let Some(rs) = &sh.rules {
       self.rules = rs.clone().into();
       self.simp_gen += 1;
@@ -1057,6 +1084,8 @@ impl<'a, 'p> Prover<'a, 'p> {
     self.rules = rules;
     self.held = held;
     let saved_laws = std::mem::replace(&mut self.law_hyps, laws2);
+    // (the :expand terms are of this clause's context, not the lemma's)
+    let saved_expand = std::mem::take(&mut self.expand);
     let saved_case = self.wf.case.clone();
     // (the clause, should it fail, goes before the checkpoints of its own proof)
     let cp = self.checkpoint(cx, c, g, clause_name.clone());
@@ -1091,6 +1120,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     }
     self.wf.case = saved_case;
     self.law_hyps = saved_laws;
+    self.expand = saved_expand;
     let left = self.budget;
     if self.wf.depth == 0 {
       self.wf.pushed_steps += before - left;
