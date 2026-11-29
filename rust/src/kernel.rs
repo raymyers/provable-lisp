@@ -1002,6 +1002,8 @@ pub struct Ctx {
   proofs: Vec<(PNode, E)>,
   /// A number unique to this context (expressions are numbered per context).
   pub id: u64,
+  /// The dummies [`Ctx::filler`] gives, by argument position and sort.
+  fillers: HashMap<(usize, u8), E>,
 }
 
 static CTX_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1009,7 +1011,7 @@ static CTX_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new
 impl Ctx {
   pub fn new(env: &Env, vars: Vec<VarInfo>) -> Ctx {
     let id = CTX_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut cx = Ctx { vars: vec![], nodes: vec![], cons: HashMap::new(), ndummies: 0, hyps: vec![], proofs: vec![], id };
+    let mut cx = Ctx { vars: vec![], nodes: vec![], cons: HashMap::new(), ndummies: 0, hyps: vec![], proofs: vec![], id, fillers: HashMap::new() };
     let _ = env;
     for (i, v) in vars.iter().enumerate() {
       let n = Node::Var(i as u32);
@@ -1053,6 +1055,20 @@ impl Ctx {
     self.nodes.push((n.clone(), sort, true));
     let e = E(self.nodes.len() as u32 - 1);
     self.cons.insert(n, e);
+    e
+  }
+
+  /// The dummy that fills a theorem's bound argument at position `k` where
+  /// matching leaves it open (as the binder `w` of a theorem's function
+  /// terms): one per position and sort in this context, shared by every such
+  /// use. (A fresh one per use costs a bound variable of the proof each time,
+  /// and mm0-c allows 55 in a theorem's proof.)
+  pub fn filler(&mut self, k: usize, sort: u8) -> E {
+    if let Some(&e) = self.fillers.get(&(k, sort)) {
+      return e;
+    }
+    let e = self.dummy(sort);
+    self.fillers.insert((k, sort), e);
     e
   }
 

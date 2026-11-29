@@ -451,10 +451,11 @@
 
 ;;;; case port-rule-binds-hypothesis-only-variable
 ;; feature: use
-;; Mechanical. b occurs only in the hypotheses of all-lt-not-in, so it is no
-;; rule (W003); the proof gives the instance with :use.
+;; Mechanical. b occurs only in the hypotheses of all-lt-not-in; it was no
+;; rule (W003), and the proof gives the instance with :use. Since R3 it is a
+;; rule (b is bound by matching (all-lt t b) against the facts), no W003.
 ;; $ canon check main.canon --verdict
-;; expect: (warning all-lt-not-in :code W003 _ :vars (b))
+;; expect-not: (warning all-lt-not-in ...)
 ;; expect: (proven above-bound :uses (all-lt-not-in))
 ;; expect: (verdict main.canon PROVEN)
 (deftype Tree leaf (node (left Tree) (val Nat) (right Tree)))

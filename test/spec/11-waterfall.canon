@@ -836,7 +836,9 @@
 ;;;; case goal-hint-cases
 ;; feature: hints
 ;; :cases on "Goal" splits every case of the proof; with induction forbidden,
-;; the split on xs is what proves sorted-tail.
+;; the split on xs is what proves sorted-tail. (sorted-tail is no rule here:
+;; since R3 its free variable a would be bound by the hypothesis, and it would
+;; prove sorted-tail-2.)
 ;; $ canon check main.canon
 ;; expect: (proven sorted-tail)
 ;; expect: (open sorted-tail-2 :code E021)
@@ -846,6 +848,7 @@
     (_ true)))
 (defthm sorted-tail ((a Nat) (xs (List Nat)))
   (implies (sorted (cons a xs)) (sorted xs))
+  :rule-classes nil
   :hints (("Goal" :do-not-induct t :cases (xs))))
 (defthm sorted-tail-2 ((a Nat) (xs (List Nat)))
   (implies (sorted (cons a xs)) (sorted xs))

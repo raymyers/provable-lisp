@@ -129,14 +129,16 @@
 
 ;;;; case guide-rules-free-variable
 ;; feature: guide-rules
-;; b occurs only in the hypotheses of all-lt-not-mem, so it is no rule, and
-;; W003 says so: below-5 is stuck, and proves with the instance.
-;; $ canon check main.canon
-;; expect: (warning all-lt-not-mem :code W003 _ :vars (b))
-;; expect-not: (warning below-5-2 ...)
+;; R3: b occurs only in the hypotheses of all-lt-not-mem. It is a rule all
+;; the same (no W003): where it matches (mem (+ x 5) xs), b is bound by
+;; matching (all-lt xs b) against the hypotheses, to 5 (ACL2's free-variable
+;; matching). The instance by :use still works (below-5's rule fires there too).
+;; $ canon check main.canon --verdict
+;; expect-not: (warning all-lt-not-mem ...)
 ;; expect: (proven all-lt-not-mem)
-;; expect: (checkpoint below-5 ...)
-;; expect: (proven below-5-2 :uses (all-lt-not-mem))
+;; expect: (proven below-5 :uses (all-lt-not-mem))
+;; expect: (proven below-5-2 :uses (all-lt-not-mem ...))
+;; expect: (verdict main.canon PROVEN)
 (defun mem ((x Nat) (xs (List Nat))) Bool
   (match xs (nil false) ((cons h t) (or (= x h) (mem x t)))))
 (defun all-lt ((xs (List Nat)) (b Nat)) Bool
@@ -149,6 +151,36 @@
 (defthm below-5-2 ((xs (List Nat)) (x Nat))
   (implies (all-lt xs 5) (= (mem (+ x 5) xs) false))
   :hints (("Goal" :use ((:instance all-lt-not-mem (b 5) (x (+ x 5)))))))
+;;;; case guide-rules-free-variable-only-on-the-right
+;; feature: guide-rules
+;; A variable that neither the left side nor a hypothesis mentions gets no
+;; value, so the theorem is no rule, and W003 names it (R3 binds only the
+;; variables a hypothesis mentions).
+;; $ canon check main.canon
+;; expect: (warning len-cons-any :code W003 _ :vars (z))
+;; expect: (proven len-cons-any)
+(defthm len-cons-any ((y Nat) (z Nat) (xs (List Nat)))
+  (= (len (cons y xs)) (len (cons z xs))))
+
+;;;; case guide-rules-free-variable-tries-each-fact
+;; feature: guide-rules
+;; R3: each hypothesis that matches is tried, and the first binding that
+;; relieves the other conditions wins. (all-lt ys 2) does not match
+;; (all-lt xs b); (all-lt xs 9) gives b = 9, where (>= (+ x 5) 9) fails;
+;; (all-lt xs 5) gives b = 5, which relieves it.
+;; $ canon check main.canon --verdict
+;; expect: (proven below-5-of-two :uses (all-lt-not-mem))
+;; expect: (verdict main.canon PROVEN)
+(defun mem ((x Nat) (xs (List Nat))) Bool
+  (match xs (nil false) ((cons h t) (or (= x h) (mem x t)))))
+(defun all-lt ((xs (List Nat)) (b Nat)) Bool
+  (match xs (nil true) ((cons h t) (and (< h b) (all-lt t b)))))
+(defthm all-lt-not-mem ((xs (List Nat)) (b Nat) (x Nat))
+  (implies (and (all-lt xs b) (>= x b)) (= (mem x xs) false)))
+(in-theory (disable mem all-lt))
+(defthm below-5-of-two ((xs (List Nat)) (ys (List Nat)) (x Nat))
+  (implies (and (all-lt ys 2) (all-lt xs 9) (all-lt xs 5)) (= (mem (+ x 5) xs) false))
+  :hints (("Goal" :do-not-induct t)))
 
 ;;;; case guide-rules-hypotheses-backchain
 ;; feature: guide-rules

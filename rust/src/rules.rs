@@ -72,12 +72,15 @@ fn tmpl_vars(t: &Tmpl, out: &mut Vec<u32>) {
   }
 }
 
-/// The rule of theorem `thm`, or None if it is not of that form or its
-/// pattern does not bind every variable (no free-variable search yet: R3).
+/// The rule of theorem `thm`, or None if it is not of that form or a
+/// variable is bound neither by its pattern nor by a hypothesis (R3: a
+/// variable only a hypothesis mentions is bound when the rule is applied, by
+/// matching that hypothesis against the context's facts).
 pub fn rule_of(env: &Env, thm: u32, name: &str) -> Option<Rule> { rule_parts(env, thm, name).filter(|(_, free)| free.is_empty()).map(|(r, _)| r) }
 
-/// The variables of theorem `thm` (by name) that its rule's pattern does not
-/// bind, when its conclusion has a rule's form: the reason it is no rule (W003).
+/// The variables of theorem `thm` (by name) that neither its rule's pattern
+/// nor a hypothesis (other than the variable's type) can bind, when its
+/// conclusion has a rule's form: the reason it is no rule (W003).
 pub fn unbound_vars(env: &Env, thm: u32) -> Vec<String> {
   let th = &env.thms[thm as usize];
   rule_parts(env, thm, "").map_or(vec![], |(_, free)| free.into_iter().map(|i| th.var_names[i as usize].clone()).collect())
@@ -140,10 +143,14 @@ fn rule_parts(env: &Env, thm: u32, name: &str) -> Option<(Rule, Vec<u32>)> {
   }
   let mut vs = vec![];
   tmpl_vars(key, &mut vs);
+  let type_hyps: Vec<bool> = hyps.iter().map(|h| is_type_hyp(env, h)).collect();
+  // (a variable a hypothesis mentions is bound by matching it against the
+  // facts, R3; one only its type mentions, or only the right side, is not)
+  let mut hvs = vec![];
+  hyps.iter().zip(&type_hyps).filter(|(_, ty)| !**ty).for_each(|(h, _)| tmpl_vars(h, &mut hvs));
   // (the bound variables of interface laws, hypotheses of a generic theorem, are bound by matching them)
-  let free: Vec<u32> = (0..th.args.len() as u32).filter(|&i| !vs.contains(&i) && !th.args[i as usize].bound).collect();
+  let free: Vec<u32> = (0..th.args.len() as u32).filter(|&i| !vs.contains(&i) && !hvs.contains(&i) && !th.args[i as usize].bound).collect();
   let perm = eq.as_ref().is_some_and(|(l, r)| variant(l, r));
-  let type_hyps = hyps.iter().map(|h| is_type_hyp(env, h)).collect();
   Some((Rule { thm, hyps, concl: c, eq, name: name.into(), perm, flip, neg, type_hyps }, free))
 }
 

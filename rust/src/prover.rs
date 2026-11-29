@@ -124,6 +124,10 @@ impl Shell {
 /// that only the type lemmas do, as before R2.
 pub const BACKCHAIN_LIMIT: usize = 2;
 
+/// Free-variable matching (R3): at most this many bindings of a rule's free
+/// variables are tried where it matches.
+pub const FREE_MATCH_LIMIT: usize = 8;
+
 /// The defs that always open (the connectives).
 const OPENABLE: &[&str] = &["NOT", "AND", "OR", "IMPLIES", "IFF", "BOOLEANP"];
 
@@ -532,13 +536,14 @@ pub fn fill_bound(env: &crate::kernel::Env, cx: &mut Ctx, thm: u32, sub: &mut [O
   let obj = env.sort_id("obj");
   for (i, a) in env.thms[thm as usize].args.iter().enumerate() {
     if a.bound && sub[i].is_none() {
-      sub[i] = Some(cx.dummy(obj));
+      sub[i] = Some(cx.filler(i, obj));
     }
   }
 }
 
-/// Match a rule's pattern, then its laws: the full substitution and the laws' proofs.
-fn match_rule(env: &crate::kernel::Env, cx: &mut Ctx, thm: u32, pat: &Tmpl, e: E, laws: &[(E, P)]) -> KResult<Option<Vec<E>>> {
+/// Match a rule's pattern, then its laws: the substitution, None at the
+/// variables the pattern does not bind (a rule's free variables, R3).
+fn match_partial(env: &crate::kernel::Env, cx: &mut Ctx, thm: u32, pat: &Tmpl, e: E, laws: &[(E, P)]) -> KResult<Option<Vec<Option<E>>>> {
   let n = env.thms[thm as usize].args.len();
   let mut sub = vec![None; n];
   if !cx.match_tmpl(pat, e, &mut sub) {
@@ -548,10 +553,12 @@ fn match_rule(env: &crate::kernel::Env, cx: &mut Ctx, thm: u32, pat: &Tmpl, e: E
     return Ok(None);
   }
   fill_bound(env, cx, thm, &mut sub);
-  if sub.iter().any(Option::is_none) {
-    return Ok(None);
-  }
-  Ok(Some(sub.into_iter().map(Option::unwrap).collect()))
+  Ok(Some(sub))
+}
+
+/// Match a rule's pattern, then its laws: the full substitution.
+fn match_rule(env: &crate::kernel::Env, cx: &mut Ctx, thm: u32, pat: &Tmpl, e: E, laws: &[(E, P)]) -> KResult<Option<Vec<E>>> {
+  Ok(match_partial(env, cx, thm, pat, e, laws)?.and_then(|sub| sub.into_iter().collect()))
 }
 
 /// `use_thm` of a rule's theorem at a full substitution, its laws from the current theorem's.
@@ -1133,6 +1140,100 @@ impl<'a, 'p> Prover<'a, 'p> {
     Ok(Some(p))
   }
 
+  /// `G -> holds c` by the rule at the substitution `sub`, which leaves the
+  /// rule's free variables unbound (None): ACL2's free-variable matching (R3).
+  /// Each binding that matching the hypotheses against the facts gives is
+  /// tried in turn, the first whose conditions are relieved wins. The proof
+  /// and the full substitution; or None.
+  fn apply_rule_free(&mut self, cx: &mut Ctx, c: &Context, r: &Rule, sub: Vec<Option<E>>) -> KResult<Option<(P, Vec<E>)>> {
+    if sub.iter().all(Option::is_some) {
+      let sub: Vec<E> = sub.into_iter().map(Option::unwrap).collect();
+      return Ok(self.apply_rule(cx, c, r, &sub)?.map(|p| (p, sub)));
+    }
+    let mut subs = vec![];
+    self.free_bindings(cx, c, r, 0, sub, &mut subs);
+    for sub in subs {
+      if let Some(p) = self.apply_rule(cx, c, r, &sub)? {
+        return Ok(Some((p, sub)));
+      }
+    }
+    Ok(None)
+  }
+
+  /// The full substitutions that extend `sub` by matching the rule's
+  /// hypotheses from the `k`th on (not the variables' types; a conjunction
+  /// conjunct by conjunct, in order) against the context's facts: a
+  /// hypothesis `h` against a fact `holds h'`, `(NOT h)` against
+  /// `~ holds h'`, `(EQUAL a b)` against `a' = b'`. Each fact that matches
+  /// the first hypothesis with an unbound variable is a choice; at most
+  /// [`FREE_MATCH_LIMIT`] substitutions.
+  fn free_bindings(&self, cx: &Ctx, c: &Context, r: &Rule, k: usize, sub: Vec<Option<E>>, out: &mut Vec<Vec<E>>) {
+    if out.len() >= FREE_MATCH_LIMIT {
+      return;
+    }
+    if sub.iter().all(Option::is_some) {
+      let full: Vec<E> = sub.into_iter().map(Option::unwrap).collect();
+      if !out.contains(&full) {
+        out.push(full);
+      }
+      return;
+    }
+    fn unbound(t: &Tmpl, sub: &[Option<E>]) -> bool {
+      match t {
+        Tmpl::Var(i) => sub[*i as usize].is_none(),
+        Tmpl::Dummy(..) => false,
+        Tmpl::App(_, xs) => xs.iter().any(|x| unbound(x, sub)),
+      }
+    }
+    let (if_t, and_t, nil_t) = (self.tid("IF"), self.tid("AND"), self.tid("NIL"));
+    // (the conjuncts of `(and a b)`, which is `(IF a b NIL)`, in order)
+    fn conjuncts<'t>(t: &'t Tmpl, ids: (u32, u32, u32), out: &mut Vec<&'t Tmpl>) {
+      match t {
+        Tmpl::App(h, xs) if *h == ids.0 && matches!(&xs[2], Tmpl::App(n, _) if *n == ids.2) => {
+          conjuncts(&xs[0], ids, out);
+          conjuncts(&xs[1], ids, out);
+        }
+        Tmpl::App(h, xs) if *h == ids.1 && xs.len() == 2 => {
+          conjuncts(&xs[0], ids, out);
+          conjuncts(&xs[1], ids, out);
+        }
+        _ => out.push(t),
+      }
+    }
+    let Some(i) = (k..r.hyps.len()).find(|&i| !r.type_hyps[i] && unbound(&r.hyps[i], &sub)) else { return };
+    let mut parts = vec![];
+    conjuncts(&r.hyps[i], (if_t, and_t, nil_t), &mut parts);
+    let Some(h) = parts.into_iter().find(|h| unbound(h, &sub)) else { return };
+    let (holds, not, eq) = (self.tid("holds"), self.tid("not"), self.tid("eq"));
+    let (not_t, equal_t) = (self.tid("NOT"), self.tid("EQUAL"));
+    for &(f, _) in c.facts.iter() {
+      let Node::App(fh, fx) = cx.node(f) else { continue };
+      let mut s2 = sub.clone();
+      let ok = if *fh == holds {
+        cx.match_tmpl(h, fx[0], &mut s2)
+      } else if *fh == not {
+        match (h, cx.node(fx[0])) {
+          (Tmpl::App(n, ys), Node::App(h2, zs)) if *n == not_t && *h2 == holds => cx.match_tmpl(&ys[0], zs[0], &mut s2),
+          _ => false,
+        }
+      } else if *fh == eq {
+        match h {
+          Tmpl::App(q, ys) if *q == equal_t => cx.match_tmpl(&ys[0], fx[0], &mut s2) && cx.match_tmpl(&ys[1], fx[1], &mut s2),
+          _ => false,
+        }
+      } else {
+        false
+      };
+      // (a match binds every variable of the conjunct, so this ends)
+      if ok {
+        self.free_bindings(cx, c, r, i, s2, out);
+        if out.len() >= FREE_MATCH_LIMIT {
+          return;
+        }
+      }
+    }
+  }
+
   /// Whether the cited rules are on: at the top, and while relieving a
   /// condition down to [`BACKCHAIN_LIMIT`] deep (R2).
   fn rules_on(&self) -> bool { self.relieving <= BACKCHAIN_LIMIT && !self.type_hyp }
@@ -1191,8 +1292,8 @@ impl<'a, 'p> Prover<'a, 'p> {
       if r.eq.is_some() || !matches!(&r.concl, Tmpl::App(t, _) if *t == h) {
         continue;
       }
-      let Some(sub) = match_rule(&self.lg.env, cx, r.thm, &r.concl, a, &self.law_hyps)? else { continue };
-      if let Some(p) = self.apply_rule(cx, c, &r, &sub)? {
+      let Some(sub) = match_partial(&self.lg.env, cx, r.thm, &r.concl, a, &self.law_hyps)? else { continue };
+      if let Some((p, _)) = self.apply_rule_free(cx, c, &r, sub)? {
         return Ok(Some(p));
       }
     }
@@ -2105,8 +2206,8 @@ impl<'a, 'p> Prover<'a, 'p> {
       if self.goal_simp && cited {
         let rules: Vec<Rule> = self.rules.with_head(t).filter(|r| r.eq.is_none()).cloned().collect();
         for r in rules {
-          let Some(sub) = match_rule(&self.lg.env, cx, r.thm, &r.concl, e, &self.law_hyps)? else { continue };
-          if let Some(h) = self.apply_rule(cx, c, &r, &sub)? {
+          let Some(sub) = match_partial(&self.lg.env, cx, r.thm, &r.concl, e, &self.law_hyps)? else { continue };
+          if let Some((h, _)) = self.apply_rule_free(cx, c, &r, sub)? {
             let env = &self.lg.env;
             let Node::App(_, xs) = cx.node(e).clone() else { unreachable!() };
             let th = &env.thms[bt as usize];
@@ -2161,15 +2262,17 @@ impl<'a, 'p> Prover<'a, 'p> {
     let rules: Vec<Rule> = self.rules.with_head(t).filter(|r| r.eq.is_some()).cloned().collect();
     for r in rules {
       let (lhs, rhs) = r.eq.clone().unwrap();
-      let Some(sub) = match_rule(&self.lg.env, cx, r.thm, &lhs, e, &self.law_hyps)? else { continue };
-      // (the loop-stopper: a permutative rule only where it makes the term smaller)
+      let Some(sub) = match_partial(&self.lg.env, cx, r.thm, &lhs, e, &self.law_hyps)? else { continue };
+      // (the loop-stopper: a permutative rule only where it makes the term
+      // smaller; its sides are variants, so the pattern binds every variable)
       if r.perm {
-        let to = cx.inst(&self.lg.env, &rhs, &sub, &[])?;
+        let Some(full) = sub.iter().copied().collect::<Option<Vec<E>>>() else { continue };
+        let to = cx.inst(&self.lg.env, &rhs, &full, &[])?;
         if !crate::rules::term_lt(cx, to, e) {
           continue;
         }
       }
-      if let Some(p) = self.apply_rule(cx, c, &r, &sub)? {
+      if let Some((p, sub)) = self.apply_rule_free(cx, c, &r, sub)? {
         if self.recent_rules.len() >= 64 {
           self.recent_rules.remove(0);
         }

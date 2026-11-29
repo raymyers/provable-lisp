@@ -251,3 +251,45 @@
   (implies (mem e x) (dupsp (app x (list e)))))
 (defthm dupsp-rev ((x (List A)))
   (= (dupsp (rev x)) (dupsp x)))
+
+;;;; case free-variable-transitivity-of-key-bounds
+;; feature: rewrite rules
+;; R3, the store trial's difficulty 1 (docs/trials/2026-11-28-store-defthm/LOG.md):
+;; keys-gt-trans has k only in its hypotheses. It is a rule: in the cons case
+;; of sorted-above-keys-gt, (keys-gt rest b) is proved by binding k to the
+;; head's key from the induction hypothesis's (keys-gt rest k), then (<= b k).
+;; $ canon check main.canon --verdict
+;; expect-not: (warning keys-gt-trans ...)
+;; expect: (proven sorted-above-keys-gt :uses (keys-gt-trans))
+;; expect: (verdict main.canon PROVEN)
+(deftype Entry (entry (key Nat) (val Nat)))
+(defun keys-gt ((m (List Entry)) (b Nat)) Bool
+  (match m
+    (nil true)
+    ((cons (entry k _) rest) (and (> k b) (keys-gt rest b)))))
+(defun sorted-above ((m (List Entry)) (b Nat)) Bool
+  (match m
+    (nil true)
+    ((cons (entry k _) rest) (and (< b k) (sorted-above rest k)))))
+(defthm keys-gt-trans ((m (List Entry)) (k Nat) (b Nat))
+  (implies (and (keys-gt m k) (<= b k)) (keys-gt m b)))
+(defthm sorted-above-keys-gt ((m (List Entry)) (b Nat))
+  (implies (sorted-above m b) (keys-gt m b)))
+
+;;;; case many-rule-applications-pass-mm0-c
+;; feature: rewrite rules
+;; H25: every rule application filled the theorem's binder of function terms
+;; (w) with a fresh dummy, a bound variable of the proof, and mm0-c allows 55
+;; in a proof ("too many bound variables"). rev-120 applies rev-rev 60 times;
+;; the filler is now one dummy per context.
+;; $ canon check main.canon --verdict
+;; expect: (proven rev-120 :uses (rev-rev))
+;; expect: (verdict main.canon PROVEN)
+(defun rev ((x (List A))) (List A)
+  (match x (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defthm rev-append ((x (List A)) (y (List A)))
+  (= (rev (append x y)) (append (rev y) (rev x))))
+(defthm rev-rev ((x (List A))) (= (rev (rev x)) x))
+(defthm rev-120 ((x (List A)))
+  (= (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev x)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) x)
+  :hints (("Goal" :do-not-induct t)))
