@@ -21,6 +21,7 @@ use crate::hints::{Hint, ThmSpec};
 use crate::induct::Cand;
 use crate::kernel::{Ctx, Env, KResult, Node, VarInfo, E, P};
 use crate::proof::{used_thms, Fail, Hints, Plan, Session, R};
+use std::collections::HashSet;
 use crate::proofs::{self as pf, Context};
 use crate::logic::mangle;
 use crate::lossy::Elim;
@@ -103,6 +104,22 @@ pub struct Pool {
   pub steps: usize,
   pub pushed_steps: usize,
   pub limit: Option<usize>,
+  /// In a group induction that failed: the theorem whose case failed.
+  pub group_failed: Option<usize>,
+}
+
+/// A theorem of a `(mutual (defthm ..) ..)` group: its "Goal" hints, in
+/// force while its cases of the group's induction are proved.
+#[derive(Default, Clone)]
+pub struct MemberState {
+  pub rules: Vec<crate::rules::Rule>,
+  pub defs: std::collections::HashSet<u32>,
+  pub insts: Vec<(u32, Vec<E>, Vec<P>, Vec<E>)>,
+  pub law_insts: Vec<(P, Vec<E>, Vec<E>)>,
+  pub splits: Vec<E>,
+  pub expand: Vec<E>,
+  /// Pushes on (no `:do-not-induct t`).
+  pub on: bool,
 }
 
 /// The hints on one induction case, prepared at "Goal" (their terms are over
@@ -502,6 +519,305 @@ impl<'a, 'p> Session<'a, 'p> {
     Err(Fail::Open("E021"))
   }
 
+  /// A `(mutual (defthm a ..) (defthm b ..) ..)` group (ADR 0004), proved
+  /// together by the induction that follows a mutual group of defs (ACL2's
+  /// `defthm-flag` / `defret-mutual`): each theorem is about a call of one of
+  /// the group's defs, with a variable where that def recurses (`:induct
+  /// (f x ..)` on its "Goal" picks the call; else a call of the group whose
+  /// every theorem has one, the conclusion's first). Each theorem's cases are
+  /// those of its def, with induction hypotheses at the calls of every def of
+  /// the group that a theorem is about. Its "Goal" hints (`:in-theory`,
+  /// `:expand`, `:use`, `:cases`, `:do-not`, `:do-not-induct`) are in force
+  /// while its cases are proved. Each theorem is then a rule of its own; none
+  /// is a rule for the others. The uses, of every theorem.
+  pub(crate) fn prove_group(&mut self, names: &[Sym]) -> R<Vec<Sym>> {
+    for n in names {
+      if let Some(e) = self.prog.thm_errors.get(n) {
+        return Err(Fail::Canon(e.clone()));
+      }
+    }
+    let props: Vec<crate::elab::Prop> = names.iter().map(|n| self.prog.props[n].clone()).collect();
+    let specs: Vec<ThmSpec> = names.iter().map(|n| self.prog.thms.get(n).cloned().unwrap_or_default()).collect();
+    let first = names[0].clone();
+    let gerr = |code: &'static str, m: String| Fail::Canon(CanonError::new(&*first, code, m));
+    for p in &props {
+      if p.params.iter().any(|q| q.ty.is_template()) {
+        return Err(gerr("E020", format!("mutual {}: a theorem of a mutual group cannot take function or interface parameters ({})", first, p.name)));
+      }
+      let mut calls = vec![];
+      crate::elab::walk(&p.body, &mut |x| {
+        if let crate::elab::ExprK::Call { name, .. } = &x.k {
+          calls.push(name.clone());
+        }
+      });
+      for c in calls {
+        self.admit(&c)?;
+      }
+    }
+    // the variables: every theorem's, by name
+    let obj = self.pr.lg.obj();
+    let mut vinfo: Vec<VarInfo> = vec![];
+    let mut tys: Vec<(Sym, Ty)> = vec![];
+    for p in &props {
+      for q in &p.params {
+        let n = format!("v_{}", mangle(&q.name));
+        if !vinfo.iter().any(|v| v.name == n) {
+          vinfo.push(VarInfo { name: n, sort: obj, bound: false });
+          tys.push((q.name.clone(), q.ty.clone()));
+        }
+      }
+    }
+    vinfo.push(VarInfo { name: "w".into(), sort: obj, bound: true });
+    let mut cx = Ctx::new(&self.pr.lg.env, vinfo);
+    let wv = cx.var(cx.vars.len() - 1);
+    let saved_lam = self.pr.lg.lam_var.replace((cx.id, wv));
+    let r = self.prove_group1(names, &props, &specs, &mut cx, &tys);
+    self.pr.lg.lam_var = saved_lam;
+    r
+  }
+
+  fn prove_group1(&mut self, names: &[Sym], props: &[crate::elab::Prop], specs: &[ThmSpec], cx: &mut Ctx, tys: &[(Sym, Ty)]) -> R<Vec<Sym>> {
+    let first = names[0].clone();
+    let gerr = |code: &'static str, m: String| Fail::Canon(CanonError::new(&*first, code, m));
+    let all: Vec<(Sym, E, Ty)> = tys.iter().enumerate().map(|(i, (n, t))| (n.clone(), cx.var(i), t.clone())).collect();
+    let sc: Vec<(Sym, E)> = all.iter().map(|(n, v, _)| (n.clone(), *v)).collect();
+    // each theorem's plan and goal
+    let mut plans = vec![];
+    let mut goals = vec![];
+    for p in props {
+      let vars: Vec<(Sym, E, Ty)> = p.params.iter().map(|q| all.iter().find(|(n, _, _)| *n == q.name).cloned().unwrap()).collect();
+      let mut hyps = vec![];
+      for (_, v, t) in &vars {
+        if let Some(h) = self.pr.lg.type_hyp(cx, t, *v)? {
+          hyps.push(h);
+        }
+      }
+      self.pr.refresh_defs();
+      let body = self.pr.lg.term(cx, &p.body, &sc, &[])?;
+      self.pr.refresh_defs();
+      let mut goal = body;
+      for &h in hyps.iter().rev() {
+        goal = cx.app_n(&self.pr.lg.env, "IMPLIES", &[h, goal])?;
+      }
+      goals.push(goal);
+      plans.push(Plan { prop: p.clone(), vars, hyps, uses: vec![], tparams: vec![], tsc: vec![], laws: vec![], law_hyps: vec![], used: HashSet::new() });
+    }
+    // each theorem's call: `:induct`, else a call of the group every theorem has one of
+    let mut calls: Vec<Option<(u32, Vec<E>)>> = vec![None; props.len()];
+    for (i, sp) in specs.iter().enumerate() {
+      for h in sp.for_goal("Goal") {
+        if let Hint::Induct(a) = h {
+          let (_, f, args, _) = self.induction(cx, &plans[i], a)?;
+          if !self.pr.lg.groups.contains_key(&f) {
+            return Err(gerr("E020", format!("mutual {}: :induct {} in {}: not a call of a def of a mutual group", first, show(a), names[i])));
+          }
+          calls[i] = Some((f, args));
+        }
+      }
+    }
+    let imp = self.pr.lg.env.term_id("IMPLIES");
+    let found = |s: &Self, cx: &Ctx, g: E| -> Vec<(u32, Vec<E>, bool)> {
+      // (the calls in the conclusion first)
+      let mut concl = g;
+      while let Node::App(t, xs) = cx.node(concl) {
+        if *t != imp {
+          break;
+        }
+        concl = xs[1];
+      }
+      let mut out: Vec<(u32, Vec<E>, bool)> = vec![];
+      fn go(s: &Session, cx: &Ctx, e: E, inc: bool, out: &mut Vec<(u32, Vec<E>, bool)>) {
+        if let Node::App(f, xs) = cx.node(e) {
+          if let (true, Some(&k)) = (s.pr.lg.groups.contains_key(f), s.pr.lg.measured.get(f)) {
+            if matches!(cx.node(xs[k]), Node::Var(_)) && !out.iter().any(|(g, a, _)| g == f && **a == **xs) {
+              out.push((*f, xs.to_vec(), inc));
+            }
+          }
+          xs.iter().for_each(|&a| go(s, cx, a, inc, out));
+        }
+      }
+      go(s, cx, concl, true, &mut out);
+      go(s, cx, g, false, &mut out);
+      out
+    };
+    let cands: Vec<Vec<(u32, Vec<E>, bool)>> = goals.iter().map(|&g| found(self, cx, g)).collect();
+    // the group: that of the :induct calls, else one every theorem calls (most in conclusions)
+    let group: Vec<u32> = match calls.iter().flatten().next() {
+      Some((f, _)) => self.pr.lg.groups[f].clone(),
+      None => {
+        let mut best: Option<(usize, Vec<u32>)> = None;
+        for c in cands.iter().flatten() {
+          let g = self.pr.lg.groups[&c.0].clone();
+          if !cands.iter().all(|cs| cs.iter().any(|(f, _, _)| g.contains(f))) {
+            continue;
+          }
+          let score = cands.iter().filter(|cs| cs.iter().any(|(f, _, inc)| *inc && g.contains(f))).count();
+          if best.as_ref().is_none_or(|(s, _)| score > *s) {
+            best = Some((score, g));
+          }
+        }
+        match best {
+          Some((_, g)) => g,
+          None => return Err(gerr("E020", format!("mutual {}: no mutual group of defs has a call in every theorem with a variable where the def recurses; give each theorem's call with :induct (f x ..) on \"Goal\"", first))),
+        }
+      }
+    };
+    for (i, c) in calls.iter_mut().enumerate() {
+      if let Some((f, _)) = c {
+        if !group.contains(f) {
+          return Err(gerr("E020", format!("mutual {}: the :induct calls are of defs of different mutual groups", first)));
+        }
+        continue;
+      }
+      let Some((f, a, _)) = cands[i].iter().find(|(f, _, _)| group.contains(f)) else {
+        return Err(gerr("E020", format!("mutual {}: {} has no call of the group with a variable where the def recurses; give it with :induct (f x ..) on \"Goal\"", first, names[i])));
+      };
+      *c = Some((*f, a.clone()));
+    }
+    // each theorem's hints on "Goal", in force while its cases are proved
+    let mut states = vec![];
+    let mut do_not: Vec<String> = vec![];
+    for (i, sp) in specs.iter().enumerate() {
+      let pname = names[i].clone();
+      if let Some(g) = sp.hints.iter().find(|g| !g.goal.eq_ignore_ascii_case("Goal")) {
+        return Err(Fail::Canon(CanonError::new(&*pname, "E016", format!("defthm {pname}: hints on \"{}\" are not implemented for a theorem of a mutual group yet (only \"Goal\", for the theorem's cases)", g.goal))));
+      }
+      let mut disabled = sp.disabled.clone();
+      let mut cited = Hints::default();
+      let mut ms = MemberState { on: true, ..Default::default() };
+      for h in sp.for_goal("Goal") {
+        match h {
+          Hint::InTheory(x) => {
+            let prog = &self.prog;
+            crate::hints::apply_theory(x, &mut disabled, |n| prog.props.contains_key(n) || prog.defs.contains_key(n)).map_err(|m| Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {pname}: :in-theory: {m}"))))?;
+          }
+          Hint::DoNotInduct => ms.on = false,
+          Hint::DoNot(xs) => {
+            for x in xs {
+              match x.as_sym() {
+                Some("induct") => ms.on = false,
+                Some(p) if PROCESSES.contains(&p) => do_not.push(p.into()),
+                _ => return Err(Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {pname}: :do-not: {} is not a process", show(x))))),
+              }
+            }
+          }
+          Hint::Induct(_) => {}
+          Hint::Use(us) => {
+            for u in us {
+              let x = self.use_instance(&plans[i], u)?;
+              self.hint(cx, &mut plans[i], &x, &mut cited)?;
+            }
+          }
+          Hint::Cases(ts) => {
+            for t in ts {
+              let (x, ty) = self.canon_term(cx, &plans[i], t)?;
+              let sp = self.split_terms(cx, &plans[i], t, x, &ty)?;
+              cited.splits.extend(sp);
+            }
+          }
+          Hint::Expand(ts) => {
+            for t in ts {
+              ms.expand.push(self.expand_term(cx, &plans[i], t)?);
+            }
+          }
+        }
+      }
+      let env = &self.pr.lg.env;
+      ms.rules = self.global_rules.enabled_rules(&disabled);
+      ms.defs = disabled.iter().filter(|n| self.prog.defs.contains_key(n.as_str())).map(|n| format!("c_{}", mangle(n))).filter(|t| env.has_term(t)).map(|t| env.term_id(&t)).collect();
+      ms.insts = cited.insts;
+      ms.law_insts = cited.law_insts;
+      ms.splits = cited.splits;
+      states.push(ms);
+    }
+    // the group's induction, with the theorems' one budget
+    let budget = self.pr.wf.limit.unwrap_or(BUDGET) * names.len();
+    self.pr.budget = budget;
+    self.pr.wf.pushed_steps = 0;
+    self.pr.wf.do_not = do_not;
+    self.pr.wf.subs = vec![];
+    self.pr.wf.top = None;
+    self.pr.wf.failed.clear();
+    self.pr.wf.group_failed = None;
+    self.pr.law_hyps = vec![];
+    self.pr.ih_cites = vec![];
+    self.pr.ih_vars = vec![];
+    self.pr.stuck_at = None;
+    self.pr.recent_rules.clear();
+    self.pr.recent_rewrites.clear();
+    self.pr.open_counts.clear();
+    self.pr.split_count = 0;
+    self.pr.near.clear();
+    self.pr.wf.dead = false;
+    self.pr.wf.frames.clear();
+    self.pr.wf.out_at = None;
+    self.pr.wf.top_pushed = 0;
+    self.pr.wf.case = "Goal".into();
+    self.pr.wf.next_label = Some("*1".to_string());
+    self.pr.wf.log.push("*1 (the initial Goal) is pushed for proof by induction".into());
+    let members: Vec<(E, u32, Vec<E>)> = goals.iter().zip(&calls).map(|(&g, c)| (g, c.as_ref().unwrap().0, c.as_ref().unwrap().1.clone())).collect();
+    let t0 = std::time::Instant::now();
+    let r = self.pr.induct_group(cx, &members, &states);
+    if debug() {
+      eprintln!("[wf] {first} group induction {:?}, {} steps", t0.elapsed(), budget.saturating_sub(self.pr.budget));
+    }
+    self.pr.wf.on = false;
+    self.pr.wf.steps = budget.saturating_sub(self.pr.budget);
+    let dbg = debug();
+    if dbg {
+      for l in self.pr.wf.log.drain(..) {
+        eprintln!("[wf] {first} {l}");
+      }
+    }
+    self.pr.wf.log.clear();
+    self.pr.disabled.clear();
+    self.pr.expand.clear();
+    let at = self.pr.wf.group_failed.unwrap_or(0);
+    let ind = Some((members[at].1, members[at].2.clone()));
+    let pfs = match r {
+      Ok(Ok(pfs)) => pfs,
+      Ok(Err(stuck)) => {
+        self.wf_record_stuck(cx, stuck)?;
+        self.report_checkpoints(cx, &plans[at], stuck, ind.as_ref());
+        return Err(Fail::Open("E021"));
+      }
+      Err(e) => {
+        let rep = self.steps_checkpoint(cx, &plans[at], &e.0);
+        self.reports.push(rep);
+        return Err(Fail::Open("E021"));
+      }
+    };
+    // each theorem over its own variables, then its rule
+    let mut used = HashSet::new();
+    for &p in &pfs {
+      used_thms(cx, p, &mut used);
+    }
+    let named: Vec<(String, Vec<VarInfo>)> = names.iter().zip(&plans).map(|(n, pl)| (format!("t_{}", mangle(n)), pl.vars.iter().map(|(v, _, _)| VarInfo { name: format!("v_{}", mangle(v)), sort: self.pr.lg.obj(), bound: false }).collect())).collect();
+    let t0 = std::time::Instant::now();
+    let ids = self.pr.split_theorems(&format!("t_{}_mutual", mangle(&first)), cx, &pfs, &named)?;
+    if debug() {
+      eprintln!("[wf] {first} theorems {:?}", t0.elapsed());
+    }
+    for (i, &id) in ids.iter().enumerate() {
+      self.thm_of.insert(names[i].clone(), id);
+      if specs[i].rule_classes.contains(&crate::hints::RuleClass::Linear) {
+        if let Ok(r) = crate::rules::linear_rule_of(&self.pr.lg.env, id, &names[i]) {
+          self.global_rules.add(r);
+        }
+      }
+      if specs[i].rule_classes.contains(&crate::hints::RuleClass::Rewrite) {
+        self.add_rule(id, &names[i]);
+      }
+    }
+    let mut uses: Vec<Sym> = vec![];
+    for r in self.global_rules.enabled_rules(&Default::default()).iter().rev() {
+      if used.contains(&r.thm) && !names.iter().any(|n| **n == *r.name) && !uses.iter().any(|u| **u == *r.name) {
+        uses.push(r.name.as_str().into());
+      }
+    }
+    Ok(uses)
+  }
+
   /// The report of a failed theorem: its key checkpoints (M4.2); the stuck
   /// goal `s` when none was recorded.
   fn report_checkpoints(&mut self, cx: &Ctx, plan: &Plan, s: E, ind: Option<&(u32, Vec<E>)>) {
@@ -857,6 +1173,18 @@ impl<'a, 'p> Prover<'a, 'p> {
     }
     let total = bodies.iter().map(|&b| leaves(cx, b, defs, if_t)).sum();
     self.wf.frames.push(Frame { label, total, next: 0, pushed: 0, restore: None });
+  }
+
+  /// A theorem of a group begins its cases (`induct_group`): its hints in force.
+  pub(crate) fn wf_member_begin(&mut self, ms: &MemberState) {
+    self.set_global_rules(ms.rules.clone());
+    self.disabled = ms.defs.clone();
+    self.insts = ms.insts.clone();
+    self.law_insts = ms.law_insts.clone();
+    self.splits = ms.splits.clone();
+    self.expand = ms.expand.clone();
+    self.wf.on = ms.on;
+    self.simp_gen += 1;
   }
 
   pub(crate) fn wf_induction_end(&mut self, proved: bool) {

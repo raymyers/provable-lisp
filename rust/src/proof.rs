@@ -41,7 +41,7 @@ pub struct Session<'a, 'p> {
   /// A copy of the program, for elaborating the terms written in proofs.
   pub(crate) prog: Program,
   results: HashMap<Sym, Status>,
-  thm_of: HashMap<Sym, u32>,
+  pub(crate) thm_of: HashMap<Sym, u32>,
   stack: Vec<Sym>,
   pub(crate) reports: Vec<Sexp>,
   /// Every proven property that can be a rule, in the order proved, and the
@@ -100,7 +100,7 @@ impl<'a, 'p> Session<'a, 'p> {
   /// obligations proved with the theorems proved so far as rules (in the
   /// gate's order, those before it). Blocked, on its measure items, when it
   /// cannot be shown to terminate.
-  fn admit(&mut self, name: &str) -> R<crate::logic::DefInfo> {
+  pub(crate) fn admit(&mut self, name: &str) -> R<crate::logic::DefInfo> {
     if let Some(i) = self.pr.lg.defs.get(name) {
       return Ok(i.clone());
     }
@@ -236,6 +236,31 @@ impl<'a, 'p> Session<'a, 'p> {
   fn prove_named(&mut self, name: &str, prop: Prop, self_impl: Option<Sym>) -> Result<Status, CanonError> {
     if let Some(r) = self.results.get(name) {
       return Ok(r.clone());
+    }
+    // a theorem of a mutual group: the group, proved together (each member's status)
+    if let Some(group) = self.prog.thm_group.get(name).cloned() {
+      let saved = (std::mem::take(&mut self.pr.rules), std::mem::take(&mut self.pr.insts), std::mem::take(&mut self.pr.splits), self.pr.budget);
+      let r = self.prove_group(&group);
+      (self.pr.rules, self.pr.insts, self.pr.splits, self.pr.budget) = saved;
+      let st = match r {
+        Ok(uses) => Status::Proven { uses },
+        Err(Fail::Open(code)) => Status::Open { code },
+        Err(Fail::Blocked(w)) => Status::Blocked { waits_on: w },
+        Err(Fail::Kernel(e)) => {
+          self.reports.push(Sexp::list(vec![Sexp::sym("stuck"), Sexp::sym(name), Sexp::sym(":code"), Sexp::sym("E021"), Sexp::sym(":message"), Sexp::str(&e.0)]));
+          Status::Open { code: "E021" }
+        }
+        Err(Fail::Canon(e)) => {
+          for g in &group {
+            self.results.insert(g.clone(), Status::Open { code: e.code });
+          }
+          return Err(e);
+        }
+      };
+      for g in &group {
+        self.results.insert(g.clone(), st.clone());
+      }
+      return Ok(st);
     }
     if self.stack.iter().any(|n| &**n == name) {
       let mut cycle: Vec<Sym> = self.stack.iter().skip_while(|n| &***n != name).cloned().collect();

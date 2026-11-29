@@ -414,7 +414,7 @@ impl Typing {
         members.push((goal, *f, args));
       }
       RUNNING.with(|r| r.borrow_mut().push(Running { fs: ms.iter().map(|(g, f, _, _)| (*f, g.clone())).collect(), m: Inst::new(), hyps: true, ty: Some(std::mem::take(self)) }));
-      let r = p.induct_group(&mut cx, &members);
+      let r = p.induct_group(&mut cx, &members, &[]);
       let top = RUNNING.with(|r| r.borrow_mut().pop().unwrap());
       *self = top.ty.ok_or_else(|| KernelError("internal: the walk's state was not given back".into()))?;
       let pfs = match r? {
@@ -650,7 +650,7 @@ impl Typing {
         _ => return kerr(format!("the fixed lemma {key}: the predicate's case is not decided by the test")),
       };
       let pis = c3.holds_fact(&p.lg.env, cx, is)?.ok_or_else(|| KernelError(format!("the fixed lemma {key}: no tag fact")))?;
-      let Some(tne) = p.ground_ne(cx, tag, other)? else { return kerr(format!("the fixed lemma {key}: the tags are not shown distinct")) };
+      let Some(tne) = p.tag_ne(cx, tag, other)? else { return kerr(format!("the fixed lemma {key}: the tags are not shown distinct")) };
       let env = &p.lg.env;
       let pcar = env.use_thm(cx, "holds_EQUAL", &[pis], &[], None)?;
       let rw: HashMap<E, (E, P)> = [(car, (tag, pcar))].into();

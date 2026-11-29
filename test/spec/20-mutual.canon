@@ -116,3 +116,139 @@
 
 (defthm size-pos ((e Expr)) (> (size e) 0))
 (defthm ro-size ((e Expr)) (> (size (ro e)) 0) :hints (("Goal" :do-not-induct t)))
+
+;;;; case mutual-theorems-proved-together
+;; feature: mutual
+;; Three theorems, one per def of the group, proved by one induction that
+;; follows the group: each case's hypotheses are the theorems at the calls of
+;; the group's defs. Each is then a rule (ro-twice uses no-if1-ro); mm0-c
+;; checks it.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven no-if1-ro) (proven no-if1s-ros) (proven no-if1b-rob) (proven ro-twice :uses (no-if1-ro)) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(deftype (Bind E) (bind (name Nat) (value E)))
+(deftype Expr
+  (var (name Nat))
+  (if1 (test Expr) (then Expr))
+  (if2 (test Expr) (then Expr) (else Expr))
+  (call (fn Expr) (args (List Expr)))
+  (letx (bindings (List (Bind Expr))) (body (List Expr)) (last Expr)))
+
+(mutual
+  (defun ro ((e Expr)) Expr
+    (match e
+      ((var n) (var n))
+      ((if1 a b) (if2 (ro a) (ro b) (var 0)))
+      ((if2 a b c) (if2 (ro a) (ro b) (ro c)))
+      ((call f xs) (call (ro f) (ros xs)))
+      ((letx bs es l) (letx (rob bs) (ros es) (ro l)))))
+  (defun ros ((es (List Expr))) (List Expr)
+    (match es (nil nil) ((cons h t) (cons (ro h) (ros t)))))
+  (defun rob ((bs (List (Bind Expr)))) (List (Bind Expr))
+    (match bs (nil nil) ((cons (bind n v) t) (cons (bind n (ro v)) (rob t))))))
+
+(mutual
+  (defun no-if1 ((e Expr)) Bool
+    (match e
+      ((var _) true)
+      ((if1 _ _) false)
+      ((if2 a b c) (and (no-if1 a) (and (no-if1 b) (no-if1 c))))
+      ((call f xs) (and (no-if1 f) (no-if1s xs)))
+      ((letx bs es l) (and (no-if1b bs) (and (no-if1s es) (no-if1 l))))))
+  (defun no-if1s ((es (List Expr))) Bool
+    (match es (nil true) ((cons h t) (and (no-if1 h) (no-if1s t)))))
+  (defun no-if1b ((bs (List (Bind Expr)))) Bool
+    (match bs (nil true) ((cons (bind _ v) t) (and (no-if1 v) (no-if1b t))))))
+
+(mutual
+  (defthm no-if1-ro ((e Expr)) (no-if1 (ro e)))
+  (defthm no-if1s-ros ((es (List Expr))) (no-if1s (ros es)))
+  (defthm no-if1b-rob ((bs (List (Bind Expr)))) (no-if1b (rob bs))))
+
+(defthm ro-twice ((e Expr)) (no-if1 (ro (ro e))))
+
+;;;; case mutual-theorems-checkpoint-names-the-member
+;; feature: mutual
+;; A failed group: the checkpoint names the theorem whose case failed, and the
+;; case by the group induction's numbering; every theorem of the group is open.
+;; $ canon check main.canon
+;; expect: (checkpoint ok-twice :goal-name "Subgoal *1/6'" :where ((e (var n))) ... :goal (< n (+ 2 (twice (+ -1 k)))) ...)
+;; expect: (gate main.canon (open ok-twice :code E021) (open oks-twice :code E021) OPEN)
+(deftype Expr (var (n Nat)) (call (f Expr) (args (List Expr))))
+
+(mutual
+  (defun ok ((k Nat) (e Expr)) Bool
+    (and (< 0 k) (match e ((var n) (< n k)) ((call f xs) (and (ok k f) (oks k xs))))))
+  (defun oks ((k Nat) (es (List Expr))) Bool
+    (match es (nil true) ((cons h t) (and (ok k h) (oks k t))))))
+
+(defun twice ((k Nat)) Nat (if (= k 0) 0 (+ 2 (twice (- k 1)))))
+
+(mutual
+(defthm ok-twice ((k Nat) (e Expr))
+  (implies (ok k e) (ok (twice k) e)))
+(defthm oks-twice ((k Nat) (es (List Expr)))
+  (implies (oks k es) (oks (twice k) es))))
+
+;;;; case mutual-theorems-with-a-lemma
+;; feature: mutual
+;; The same group, with the lemma its checkpoint asks for: every theorem of
+;; the group uses it.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven twice-ge) (proven ok-twice :uses (twice-ge)) (proven oks-twice :uses (twice-ge)) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(deftype Expr (var (n Nat)) (call (f Expr) (args (List Expr))))
+
+(mutual
+  (defun ok ((k Nat) (e Expr)) Bool
+    (and (< 0 k) (match e ((var n) (< n k)) ((call f xs) (and (ok k f) (oks k xs))))))
+  (defun oks ((k Nat) (es (List Expr))) Bool
+    (match es (nil true) ((cons h t) (and (ok k h) (oks k t))))))
+
+(defun twice ((k Nat)) Nat (if (= k 0) 0 (+ 2 (twice (- k 1)))))
+
+(defthm twice-ge ((k Nat)) (>= (twice k) k) :rule-classes :linear)
+
+(mutual
+(defthm ok-twice ((k Nat) (e Expr))
+  (implies (ok k e) (ok (twice k) e)))
+(defthm oks-twice ((k Nat) (es (List Expr)))
+  (implies (oks k es) (oks (twice k) es))))
+
+;;;; case mutual-theorems-need-a-group-call
+;; feature: mutual
+;; $ canon check main.canon
+;; expect: (error c :code E020 _)
+;; contains: no mutual group of defs has a call in every theorem
+(mutual
+  (defthm c ((x Nat)) (= (+ x 0) x))
+  (defthm d ((x Nat)) (= (+ 0 x) x)))
+
+;;;; case mutual-theorems-goal-hints
+;; feature: mutual
+;; A theorem's "Goal" hints are in force while its cases are proved: with
+;; vars-in disabled the case of a call cannot open it, and an :expand of the
+;; hypothesis puts it back.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (open closed-up :code E021) (open closed-up-list :code E021) (proven open-up) (proven open-up-list) OPEN)
+(deftype Expr (var (n Nat)) (call (f Expr) (args (List Expr))))
+
+(mutual
+  (defun ok ((k Nat) (e Expr)) Bool
+    (and (< 0 k) (match e ((var n) (< n k)) ((call f xs) (and (ok k f) (oks k xs))))))
+  (defun oks ((k Nat) (es (List Expr))) Bool
+    (match es (nil true) ((cons h t) (and (ok k h) (oks k t))))))
+
+(mutual
+(defthm closed-up ((k Nat) (e Expr))
+  (implies (ok k e) (ok (+ k 1) e))
+  :hints (("Goal" :in-theory (disable ok))))
+(defthm closed-up-list ((k Nat) (es (List Expr)))
+  (implies (oks k es) (oks (+ k 1) es))))
+
+(mutual
+(defthm open-up ((k Nat) (e Expr))
+  (implies (ok k e) (ok (+ k 1) e))
+  :hints (("Goal" :in-theory (disable ok) :expand ((ok k e) (ok (+ k 1) e)))))
+(defthm open-up-list ((k Nat) (es (List Expr)))
+  (implies (oks k es) (oks (+ k 1) es))))

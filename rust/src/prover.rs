@@ -1037,7 +1037,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         let goal = cx.app_n(&self.lg.env, "BOOLEANP", &[call])?;
         members.push((goal, *g, args));
       }
-      let pfs = match self.induct_group(&mut cx, &members)? {
+      let pfs = match self.induct_group(&mut cx, &members, &[])? {
         Ok(p) => p,
         Err(st) => {
           if std::env::var("CANON_DEBUG").is_ok() {
@@ -3001,7 +3001,11 @@ impl<'a, 'p> Prover<'a, 'p> {
     // a type predicate opens when its shape test is decided; a def, when every
     // constructor test guarding one of its calls is
     let pred = env.terms[t as usize].name.starts_with("p_");
-    let blocked = if pred { self.top_undecided(cx, c, body)? } else { self.undecided_guard(cx, c, body, t)? };
+    // (the predicate of a record of a type group, as `(Bind Expr)`, opens as a
+    // non-recursive one does: it has one shape, and its calls are of the
+    // group's other predicates, which open when their shape test is decided)
+    let record = pred && self.lg.groups.contains_key(&t) && self.lg.pred_types.iter().any(|(ty, p)| *p == t && matches!(ty, crate::types::Ty::Con(n, _) if self.lg.prog.types.get(n).is_some_and(|d| d.ctors.len() == 1)));
+    let blocked = if record { false } else if pred { self.top_undecided(cx, c, body)? } else { self.undecided_guard(cx, c, body, t)? };
     if std::env::var("CANON_DEBUG_OPEN").is_ok() {
       let env = &self.lg.env;
       eprintln!("[open] blocked={blocked} {} => {}", env.show(cx, e), env.show(cx, body).chars().take(400).collect::<String>());
@@ -4163,7 +4167,10 @@ impl Prover<'_, '_> {
   /// `g`, `a` its measured argument (smaller than `x`). The other variables
   /// are the same in the hypotheses (no generalization). Then each `p_i` is
   /// `Q(v_i)`'s conjunct. Err with the stuck goal of a case.
-  pub fn induct_group(&mut self, cx: &mut Ctx, members: &[(E, u32, Vec<E>)]) -> KResult<Result<Vec<P>, E>> {
+  ///
+  /// `states`: for a `(mutual (defthm ..) ..)` group, each theorem's hints,
+  /// in force while its cases are proved (empty for the prover's own lemmas).
+  pub fn induct_group(&mut self, cx: &mut Ctx, members: &[(E, u32, Vec<E>)], states: &[crate::waterfall::MemberState]) -> KResult<Result<Vec<P>, E>> {
     let obj = self.lg.obj();
     let Some(defs) = self.lg.groups.get(&members[0].1).cloned() else { return Err(KernelError("a group induction on a def that is not of a mutual group".into())) };
     let mut vs = vec![];
@@ -4223,16 +4230,21 @@ impl Prover<'_, '_> {
       let st = IndState { x, y, ly, fy: qy, ih, f: *f, k: self.lg.measured[f], px: pxs[i], gens: vec![], cites: vec![], v: vs[i], lex: None, group: Some(gi.clone()) };
       let id = cx.id;
       self.renames.push((id, x, vs[i]));
+      if let Some(ms) = states.get(i) {
+        self.wf_member_begin(ms);
+      }
       let saved = std::mem::replace(&mut self.subst_var, vec![(vs[i], x)]);
       let r = self.ind_split(cx, &c0, bodies[i], &st);
       self.subst_var = saved;
       match r {
         Ok(Ok(p)) => hs.push(p),
         Ok(Err(e)) => {
+          self.wf.group_failed = Some(i);
           stuck = Some(Ok(Err(e)));
           break;
         }
         Err(e) => {
+          self.wf.group_failed = Some(i);
           stuck = Some(Err(e));
           break;
         }
@@ -4284,16 +4296,18 @@ impl Prover<'_, '_> {
     }
     let h = env.use_thm(cx, "trud", &[h], &[], None)?;
     let gid = self.lg.env.add_thm(gname, cx, h, true)?;
-    let names: Vec<String> = cx.vars.iter().map(|v| v.name.clone()).collect();
+    let names: Vec<(String, bool, u8)> = cx.vars.iter().map(|v| (v.name.clone(), v.bound, v.sort)).collect();
     let n = members.len();
     let mut out = vec![];
     for (i, (name, vars)) in members.iter().enumerate() {
       let env = &self.lg.env;
       let mut c2 = Ctx::new(env, vars.clone());
       let mut sub = vec![];
-      for nm in &names {
+      for (nm, bound, sort) in &names {
         let e = match c2.var_named(nm) {
           Some(v) => v,
+          // (a bound variable, the binder of function terms, takes a dummy)
+          None if *bound => c2.dummy(*sort),
           None => c2.app_n(env, "NIL", &[])?,
         };
         sub.push((nm.as_str(), e));
@@ -4968,6 +4982,24 @@ impl Prover<'_, '_> {
       }
       _ => Ok(None),
     }
+  }
+
+  /// `a != b` for two different constructor tags, by the theorem that they
+  /// differ, proved once (`ground_ne` proves it again each time).
+  pub(crate) fn tag_ne(&mut self, cx: &mut Ctx, a: E, b: E) -> KResult<Option<P>> {
+    let (Node::App(ta, xa), Node::App(tb, xb)) = (cx.node(a).clone(), cx.node(b).clone()) else { return Ok(None) };
+    let tag = |t: u32| self.lg.env.terms[t as usize].name.starts_with("Q_");
+    if !xa.is_empty() || !xb.is_empty() || ta == tb || !tag(ta) || !tag(tb) {
+      return self.ground_ne(cx, a, b);
+    }
+    let name = format!("{}_ne_{}", self.lg.env.terms[ta as usize].name, self.lg.env.terms[tb as usize].name);
+    if !self.lg.env.has_thm(&name) {
+      let mut c0 = Ctx::new(&self.lg.env, vec![]);
+      let (a0, b0) = (c0.app(&self.lg.env, ta, &[])?, c0.app(&self.lg.env, tb, &[])?);
+      let Some(p) = self.ground_ne(&mut c0, a0, b0)? else { return Ok(None) };
+      self.lg.env.add_thm(&name, &mut c0, p, false)?;
+    }
+    Ok(Some(self.lg.env.use_thm(cx, &name, &[], &[], None)?))
   }
 
   /// `G -> EQUAL a b = NIL` for two different constructor tags (the theorem
