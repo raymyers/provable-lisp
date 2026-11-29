@@ -1,0 +1,242 @@
+; M7.1 (docs/plans/0003-waterfall-plan.md): the cases of
+; 10-worked-example.canon ported to defthm, each named after its source case
+; with a port- prefix. isort-runs has no defprop and needs no port.
+
+;;;; case port-isort-spec-proven
+;; feature: worked example
+;; By hand. The defproof proved sorted-insert with (have (O.le h x) (use
+;; (O.total x h))) inside a case; the defthm form is a lemma, le-flip, from
+;; the interface law O.total, after which sorted-insert and isort-sorted
+;; need no hints. But a defthm cannot use an interface law: :use of O.total
+;; is E020 ("not a theorem"), and without it le-flip is stuck (H15 in the
+;; plan). With le-flip proved (as a defprop, checked by hand on 2026-11-28)
+;; the file is SPEC-PROVEN; when H15 is fixed, expect that here:
+;;   (proven le-flip) (proven sorted-insert :uses (le-flip))
+;;   (proven isort-sorted :uses (sorted-insert)) ... SPEC-PROVEN
+;; $ canon check PROOF.canon
+;; expect: (proven count-insert)
+;; expect: (proven isort-count :uses (count-insert))
+;; expect: (error le-flip :code E020 _)
+;; contains: O.total is not a theorem
+;; expect: (gate PROOF.canon ... (open le-flip :code E020) (open sorted-insert :code E021) (open isort-sorted :code E021) ... SPEC-OPEN)
+;;; file SPEC.canon
+(declare isort ((O (Order T)) (xs (List T))) (List T))
+
+(defun sorted ((O (Order T)) (xs (List T))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
+    (_ true)))
+
+(defun count ((x T) (xs (List T))) Nat
+  (match xs
+    (nil 0)
+    ((cons h t) (+ (if (= h x) 1 0) (count x t)))))
+;;; file sort.canon
+(import "SPEC.canon")
+
+(defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
+  (match xs
+    (nil (list x))
+    ((cons h t) (if (O.le x h) (cons x xs) (cons h (insert O x t))))))
+
+(defun isort ((O (Order T)) (xs (List T))) (List T)
+  (match xs
+    (nil nil)
+    ((cons h t) (insert O h (isort O t)))))
+;;; file PROOF.canon
+(import "SPEC.canon")
+(import "sort.canon")
+
+(defthm count-insert ((O (Order T)) (x T) (y T) (xs (List T)))
+  (= (count x (insert O y xs)) (count x (cons y xs))))
+
+(defthm le-flip ((O (Order T)) (a T) (b T))
+  (implies (not (O.le a b)) (O.le b a))
+  :hints (("Goal" :use ((:instance O.total (a a) (b b))))))
+
+(defthm sorted-insert ((O (Order T)) (x T) (xs (List T)))
+  (implies (sorted O xs) (sorted O (insert O x xs))))
+
+(defthm isort-sorted ((O (Order T)) (xs (List T)))
+  (sorted O (isort O xs)))
+(defthm isort-count ((O (Order T)) (x T) (xs (List T)))
+  (= (count x (isort O xs)) (count x xs)))
+
+;;;; case port-isort-at-natorder
+;; feature: worked example
+;; By hand. "Nothing mentions a concrete ordering, so (isort NatOrder xs) gets
+;; both properties for free": the generic theorem's instance at NatOrder is
+;; given with :use. isort-sorted is open (H15, as in port-isort-spec-proven),
+;; so nat-sorted waits on it; isort-count is added to show the instance at
+;; NatOrder proving. When H15 is fixed, expect (proven nat-sorted ...) and
+;; SPEC-PROVEN.
+;; $ canon check NAT.canon
+;; expect: (proven nat-count :uses (isort-count))
+;; expect: (blocked nat-sorted :waits-on (isort-sorted))
+;; expect: (gate NAT.canon ... SPEC-OPEN)
+;;; file SPEC.canon
+(declare isort ((O (Order T)) (xs (List T))) (List T))
+
+(defun sorted ((O (Order T)) (xs (List T))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
+    (_ true)))
+
+(defun count ((x T) (xs (List T))) Nat
+  (match xs
+    (nil 0)
+    ((cons h t) (+ (if (= h x) 1 0) (count x t)))))
+;;; file sort.canon
+(import "SPEC.canon")
+
+(defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
+  (match xs
+    (nil (list x))
+    ((cons h t) (if (O.le x h) (cons x xs) (cons h (insert O x t))))))
+
+(defun isort ((O (Order T)) (xs (List T))) (List T)
+  (match xs
+    (nil nil)
+    ((cons h t) (insert O h (isort O t)))))
+;;; file PROOF.canon
+(import "SPEC.canon")
+(import "sort.canon")
+
+(defthm count-insert ((O (Order T)) (x T) (y T) (xs (List T)))
+  (= (count x (insert O y xs)) (count x (cons y xs))))
+
+(defthm le-flip ((O (Order T)) (a T) (b T))
+  (implies (not (O.le a b)) (O.le b a))
+  :hints (("Goal" :use ((:instance O.total (a a) (b b))))))
+
+(defthm sorted-insert ((O (Order T)) (x T) (xs (List T)))
+  (implies (sorted O xs) (sorted O (insert O x xs))))
+
+(defthm isort-sorted ((O (Order T)) (xs (List T)))
+  (sorted O (isort O xs)))
+(defthm isort-count ((O (Order T)) (x T) (xs (List T)))
+  (= (count x (isort O xs)) (count x xs)))
+;;; file NAT.canon
+(import "PROOF.canon")
+
+(defthm nat-count ((x Nat) (xs (List Nat)))
+  (= (count x (isort NatOrder xs)) (count x xs))
+  :hints (("Goal" :do-not-induct t :use ((:instance isort-count (O NatOrder) (x x) (xs xs))))))
+(defthm nat-sorted ((xs (List Nat)))
+  (sorted NatOrder (isort NatOrder xs))
+  :hints (("Goal" :use ((:instance isort-sorted (O NatOrder) (xs xs))))))
+
+;;;; case port-run-length-encoding-proves
+;; feature: worked example
+;; By hand. decode-push is mechanical; ok-push proves without the defproof's
+;; nested split. A rule about (decode (push ..)) cannot match once push has
+;; opened (W002), so push is disabled after the two lemmas, as in ACL2; then
+;; decode-encode and encode-ok are proved by the waterfall's induction with
+;; the lemmas as rules.
+;; $ canon check main.canon --verdict
+;; expect: (proven decode-encode :uses (decode-push))
+;; expect: (proven encode-ok :uses (ok-push))
+;; expect: (verdict main.canon SPEC-PROVEN)
+(deftype Run (run (count Nat) (item Nat)))
+(defun repeat ((n Nat) (x Nat)) (List Nat)
+  (if (= n 0) nil (cons x (repeat (- n 1) x))))
+(defun decode ((rs (List Run))) (List Nat)
+  (match rs
+    (nil nil)
+    ((cons (run n x) t) (append (repeat n x) (decode t)))))
+(defun runs-ok ((rs (List Run))) Bool
+  (match rs
+    ((cons (run n x) (cons (run m y) t))
+     (and (> n 0) (not (= x y)) (runs-ok (cons (run m y) t))))
+    ((cons (run n _) nil) (> n 0))
+    (nil true)))
+(defun push ((x Nat) (rs (List Run))) (List Run)
+  (match rs
+    ((cons (run n y) t) (if (= x y) (cons (run (+ n 1) y) t) (cons (run 1 x) rs)))
+    (nil (cons (run 1 x) nil))))
+(defun encode ((xs (List Nat))) (List Run)
+  (match xs (nil nil) ((cons h t) (push h (encode t)))))
+(defthm decode-push ((x Nat) (rs (List Run)))
+  (= (decode (push x rs)) (cons x (decode rs)))
+  :hints (("Goal" :cases (rs))))
+(defthm ok-push ((x Nat) (rs (List Run)))
+  (implies (runs-ok rs) (runs-ok (push x rs))))
+(in-theory (disable push))
+(defthm decode-encode ((xs (List Nat))) (= (decode (encode xs)) xs))
+(defthm encode-ok ((xs (List Nat))) (runs-ok (encode xs)))
+
+;;;; case port-merge-proves
+;; feature: worked example
+;; By hand. lb-merge proves without the defproof's nested split, and
+;; merge-ordered by :induct (merge xs ys) with lb-merge as a rule: the
+;; instances the defproof cited in each case are not needed. ordered-cons is
+;; kept with :rule-classes nil: as a rule it makes the waterfall simplify a
+;; true induction case of merge-ordered to the empty clause (H16 in the plan).
+;; $ canon check main.canon --verdict
+;; expect: (proven merge-ordered ...)
+;; expect: (proven merge-occ)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun ordered ((xs (List Nat))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (<= a b) (ordered (cons b t))))
+    (_ true)))
+(defun occ ((x Nat) (xs (List Nat))) Nat
+  (match xs (nil 0) ((cons h t) (if (= h x) (+ 1 (occ x t)) (occ x t)))))
+(defun merge ((xs (List Nat)) (ys (List Nat))) (List Nat)
+  (match xs
+    (nil ys)
+    ((cons a s)
+      (match ys
+        (nil xs)
+        ((cons b t) (if (<= a b) (cons a (merge s ys)) (cons b (merge xs t))))))))
+(defun lb ((a Nat) (xs (List Nat))) Bool
+  (match xs (nil true) ((cons h t) (<= a h))))
+(defthm lb-merge ((a Nat) (xs (List Nat)) (ys (List Nat)))
+  (implies (and (lb a xs) (lb a ys)) (lb a (merge xs ys))))
+(defthm ordered-cons ((a Nat) (l (List Nat)))
+  (= (ordered (cons a l)) (and (lb a l) (ordered l)))
+  :hints (("Goal" :cases (l)))
+  :rule-classes nil)
+(defthm merge-ordered ((xs (List Nat)) (ys (List Nat)))
+  (implies (and (ordered xs) (ordered ys)) (ordered (merge xs ys)))
+  :hints (("Goal" :induct (merge xs ys))))
+(defthm merge-occ ((x Nat) (xs (List Nat)) (ys (List Nat)))
+  (= (occ x (merge xs ys)) (+ (occ x xs) (occ x ys)))
+  :hints (("Goal" :induct (merge xs ys))))
+
+;;;; case port-merge-with-measure-proves
+;; feature: worked example
+;; By hand, as port-merge-proves, with :measure (+ (len xs) (len ys)), a
+;; measure over both parameters; :induct (merge xs ys) follows it as for a
+;; lexicographic order.
+;; $ canon check main.canon --verdict
+;; expect: (proven merge-ordered ...)
+;; expect: (proven merge-occ)
+;; expect: (verdict main.canon SPEC-PROVEN)
+(defun ordered ((xs (List Nat))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (<= a b) (ordered (cons b t))))
+    (_ true)))
+(defun occ ((x Nat) (xs (List Nat))) Nat
+  (match xs (nil 0) ((cons h t) (if (= h x) (+ 1 (occ x t)) (occ x t)))))
+(defun merge ((xs (List Nat)) (ys (List Nat))) (List Nat) :measure (+ (len xs) (len ys))
+  (match xs
+    (nil ys)
+    ((cons a s)
+      (match ys
+        (nil xs)
+        ((cons b t) (if (<= a b) (cons a (merge s ys)) (cons b (merge xs t))))))))
+(defun lb ((a Nat) (xs (List Nat))) Bool
+  (match xs (nil true) ((cons h t) (<= a h))))
+(defthm lb-merge ((a Nat) (xs (List Nat)) (ys (List Nat)))
+  (implies (and (lb a xs) (lb a ys)) (lb a (merge xs ys))))
+(defthm ordered-cons ((a Nat) (l (List Nat)))
+  (= (ordered (cons a l)) (and (lb a l) (ordered l)))
+  :hints (("Goal" :cases (l)))
+  :rule-classes nil)
+(defthm merge-ordered ((xs (List Nat)) (ys (List Nat)))
+  (implies (and (ordered xs) (ordered ys)) (ordered (merge xs ys)))
+  :hints (("Goal" :induct (merge xs ys))))
+(defthm merge-occ ((x Nat) (xs (List Nat)) (ys (List Nat)))
+  (= (occ x (merge xs ys)) (+ (occ x xs) (occ x ys)))
+  :hints (("Goal" :induct (merge xs ys))))

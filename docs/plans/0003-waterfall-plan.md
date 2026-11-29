@@ -345,7 +345,45 @@ Done when: the suite passes with no `defprop`/`defproof`, and the store trial is
 - [ ] **P2 (P) The guide.** `cannon-lisp-core.md` rewritten section by section as features land: `defthm`, rules and `in-theory` (from M1), the waterfall and checkpoints (M3–M4), where typed Canon and ACL2 differ. Its examples run in `test/lessons.mjs`.
   M1 sections written (2026-11-28): "Theorems" with Rules, Theories, Hints, What the waterfall does; pointers from Properties and Proofs. Its examples run as `test/spec/13-theorems.canon` (19 cases), not `test/lessons.mjs`, which checks the untyped ACL2 lessons in `lessons/` with the JS checker and cannot read typed Canon.
 - [ ] **P3 (P) The lessons for the new prover.** `lessons/*.md` are untyped ACL2 run by the JS prover (`test/lessons.mjs`, `src/prover.js`); the Rust `canon` rejects them (`(defun app (x y) ..)`: E007). Checked by hand 2026-11-28 for `02-the-method.md` in typed Canon: the loop works (triple-rev open, rev-app open, app-assoc + rev-app proven, then triple-rev proven, SPEC-PROVEN), but rev-app's first checkpoint is its base case `(= (rev b) (app (rev b) nil))`, suggesting `app-nil`, where the lesson leads to associativity. Needs a typed version of each lesson, a runner on the Rust `canon` (spec cases would do), and the text or the checkpoint order adjusted.
-- [ ] **M7.1 Port `test/spec/05`–`07`, `10`** and the trials used as benchmarks to `defthm`.
+- [x] **M7.1 Port `test/spec/05`–`07`, `10`** and the trials used as benchmarks to `defthm`.
+  Done 2026-11-28 (branch `m7.1-port`). The ports are new files, one per source file, so 01–10 are untouched (rule 6): `test/spec/15-port-05.canon`, `16-port-06`, `17-port-07`, `18-port-10`, each case named after its source with a `port-` prefix and saying how it was ported. Each case was drafted by running `bench/to-defthm.mjs` on the source case's files, then its expectations rewritten (a defproof's `stuck` is a defthm's `checkpoint`, `E021` its `open`). Where a test depends on simplification alone, a proof with no `induct` step gets `:do-not-induct t` (the waterfall would otherwise induct and prove it); that one addition is still counted as mechanical. Of the 82 cases in 05, 06, 07 and 10 that use `defprop`/`defproof` (the other 6 do not, and stay as they are): **69 ported, 48 mechanically and 21 by hand; 13 have no port.**
+
+  | File | Cases with defprop | Mechanical | By hand | No port |
+  | --- | --- | --- | --- | --- |
+  | 05-properties | 9 | 7 | 1 | 1 |
+  | 06-proofs | 43 (of 44) | 25 | 13 | 5 |
+  | 07-feedback | 25 (of 30) | 16 | 2 | 7 |
+  | 10-worked-example | 5 (of 6) | 0 | 5 | 0 |
+
+  By hand means: a `have` became `:use` instances with the lemma disabled (have-step, have-sees-implies-hypothesis); an `ih` citation became the def's own scheme with `:induct (f ..)` (ih-with-changed-accumulator, ih-at-measure-smaller-arguments, nested-match-split-inside-case, ih-under-order-on-several-arguments); a `todo` lemma became one the waterfall does not prove (citing-open-lemma-blocks, open-simp-property-is-not-a-rule); a def or lemma is disabled so that the hint or rule under test is what proves the goal (use-instance-as-hypothesis, use-instance-is-per-case, auto-permutative-rule-terminates, rule-about-non-recursive-def, and run-length-encoding-proves, where `push` is disabled after `decode-push`, as W002 says); steps inside a case were dropped where the waterfall needs none (merge-proves, merge-with-measure-proves, `ok-push`, `lb-merge`) or the expectation moved to the checkpoint that shows the feature (stuck-report-suggests-fact, stuck-report-suggests-split-on-condition). Three ports record a gap instead of the source's result: port-isort-spec-proven and port-isort-at-natorder are SPEC-OPEN on H15, port-merge-proves keeps `ordered-cons` with `:rule-classes nil` because of H16, and port-stuck-report-names-fields-of-elements drops the source's "no `cdr`" check because of H17; each says what to expect once the gap is fixed.
+
+  **No port** (the cases M7.2 deletes with the old forms):
+
+  | Case | Why there is no port |
+  | --- | --- |
+  | 05 simp-rule-not-in-other-files | `:simp`'s scope of one file; a `defthm` is a rule in every file that imports it (port-use-opts-in-across-files) |
+  | 06 cite-ih-explicitly | an `ih` citation; the waterfall's step case has both hypotheses by itself (port-tree-induction-two-ihs) |
+  | 06 ih-at-larger-argument-rejected | E022 for an `ih` citation; a `defthm` cites no `ih` |
+  | 06 question-mark-leaves-open | the `?` step |
+  | 06 todo-leaves-open | the `todo` step; a `defthm` always carries its proof (an open theorem is port-property-without-proof-is-open) |
+  | 06 ih-in-have-explains | E022 for `ih` inside a `have` (the E022 half of ih-under-order-on-several-arguments goes too; its `hv` half is ported) |
+  | 07 stuck-report-counterexample-found | the counterexample of a false `have`; a `defthm`'s checkpoints are cases of a tested theorem and have none |
+  | 07 warn-unused-hint | the warning for an unneeded `use`; a `:use` instance is a hypothesis, and neither Canon nor ACL2 warns when it was not needed (`:uses` lists it) |
+  | 07 question-mark-shows-case | the `?` step |
+  | 07 ask-plan | `ask (plan ..)`, which M7.2 deletes (the waterfall's scheme shows under `CANON_WF_DEBUG=1`; H11) |
+  | 07 ask-plan-follows-real-calls | `ask (plan ..)` |
+  | 07 ask-plan-if-def | `ask (plan ..)` |
+  | 07 ask-plan-if-before-match | `ask (plan ..)` |
+
+  **The trials**, converted with `node bench/to-defthm.mjs [--bare] -o OUT T/PROOF.canon` and checked with `canon check PROOF.canon --verdict` (2026-11-28; no error, no rejection):
+
+  | Trial | Theorems | Mechanical | Need a person | Proven with hints | Proven `--bare` | The defproof original today |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | `bench/isaplanner/agents/A` | 22 | 17 | 5 | 18 | 18 | 22 |
+  | `bench/isaplanner/agents/B` | 10 | 3 | 7 | 7 | 7 | 10 |
+  | store rerun (`docs/trials/2026-11-27-store/rerun`) | 70 | 52 | 18 | 29 | 31 | 59 (10 blocked, 1 open) |
+
+  A: rev-drop, rev-take open, so p72, p74 (as P1 found). B: p83, p84, p85 open. Store: with hints 24 open and 17 blocked on them by `:use`; `--bare` proves those two more (rotr-lo, rotl-lo, which with hints wait on the open rotr-inv, rotl-inv). The converted files are not committed: they are one command away, and the defthm benchmarks the gate runs (`lemmas/A`, `lemmas/B`, `store/types`) are the hand-ported ones. M7.3 reruns the store trial in `defthm` from scratch.
 - [ ] **M7.2 Delete** `proof.rs`'s step interpreter, `defprop`, `defproof`, `ask (plan …)`, the E-codes only they raise, `bench/run.sh`.
 - [ ] **M7.3 Rerun the store trial** with a fresh agent against the ACL2 numbers (12 minutes, 1 check) and write it up in `docs/trials/`.
 
@@ -382,6 +420,12 @@ Found while writing the guide (P2, 2026-11-28); each is a gap the guide or a `13
 - [x] **H14** `canon check` overflows its stack in 0.4 s on `(import "defs.canon")` (IsaPlanner's) and `(defthm l ((h Nat) (t (List Nat))) (= (count h (append (rev t) (cons h nil))) (+ 1 (count h t))))` (one of the advisor's candidates for p52; similar ones for p53, p73 crash or time out). Found by M6.2, which runs candidates in a child process for this reason.
   Done 2026-11-28: not the prover but the report. The case's fields were named after the inducted def's pattern (`rev`'s `(cons h t)`) even where the theorem has a variable of that name, giving `:where ((t (cons h t)))`; `report::at_patterns` then expanded `t` inside itself forever. Pattern names the theorem uses are no longer taken (`Session::stuck`; the fields get fresh names, `(cons head tail)`), and `at_patterns` does not expand a variable inside its own expansion. Case `checkpoint-names-avoid-the-theorems-variables` (12-hardening; it crashed before).
 - ~~The push's untyped generalization of `(car x)`/`(cdr x)` (finding 7's pushes) can make a true clause false (rev-rev: the fresh variables lose their link to `x`). That is M5.1 (destructor elimination with the equation), not a separate task.~~ Done by M5.1.
+
+Found by the port (M7.1, 2026-11-28); not fixed there, each has a port case that records it:
+
+- [ ] **H15** A `defthm` cannot use an interface's laws. `(defthm le-total ((O (Order T)) (a T) (b T)) (or (O.le a b) (O.le b a)))`, which is `Order`'s own `total`, is stuck (`:hyps ((not (O.le a b))) :goal (O.le b a)`), and `:hints (("Goal" :use ((:instance O.total (a a) (b b)))))` is E020 `O.total is not a theorem`. The guide (Interfaces) says the interface's properties are a generic proof's hypotheses; a `defproof` gets them with `(use (O.total x h))`; in ACL2 an `encapsulate`'s constraints are theorems a `:use` names. So the worked example's `sorted-insert` has no `defthm` proof (port-isort-spec-proven, port-isort-at-natorder). Checked: with the lemma `le-flip` (`(implies (not (O.le a b)) (O.le b a))`) proved as a `defprop` by `(use (O.total a b))`, `sorted-insert` and `isort-sorted` prove as bare `defthm`s and the file is SPEC-PROVEN. M7.2 needs this first: the laws themselves are written with `defprop` inside `definterface`.
+- [ ] **H16** A rule makes the waterfall simplify a true induction case to the empty clause. With `ordered`, `merge` and `lb` as in `test/spec/18-port-10.canon`, `(defthm ordered-cons ((a Nat) (l (List Nat))) (= (ordered (cons a l)) (and (lb a l) (ordered l))))` then `(defthm merge-ordered ((xs (List Nat)) (ys (List Nat))) (implies (and (ordered xs) (ordered ys)) (ordered (merge xs ys))) :hints (("Goal" :induct (merge xs ys))))`: `CANON_WF_DEBUG=1` shows Subgoal *1/2 `pushed, not proved (depth 1, 0 literals): NIL`, and the checkpoint is `:goal-name "Subgoal *1/2'" :goal false :counterexample ()` with no hypotheses (also with `:do-not (eliminate-irrelevance fertilize generalize)`). Without `ordered-cons` (or with `:rule-classes nil`) `merge-ordered` proves. Not unsound (false implies the case), but a true clause is lost, and the tester's empty counterexample was not taken as a sign of it.
+- [ ] **H17** A checkpoint's `:hyps` show a record's encoding: for `(defthm p ((x Nat) (rs (List Run))) (= (firsts (append rs (list (run x x)))) (append (firsts rs) (list x))) :hints (("Goal" :cases (rs) :do-not-induct t)))` (port-stuck-report-names-fields-of-elements), `:hyps ((consp (cdr (cdr (run count item)))) (consp (cdr (run count item))))`, which are true of every `Run` and were not printed by the `defproof` report. The same appears in the converted run-length example's checkpoint of `decode-encode`.
 
 ## 6. Risk register
 
