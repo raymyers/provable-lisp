@@ -188,3 +188,66 @@
      (or (mem e a) (mem e b))))
 (defthm dupsp-app ((x (List A)) (e A))
   (implies (not (mem e x)) (= (dupsp (app x (list e))) (dupsp x))))
+
+;;;; case backchain-sum-allz-rev
+;; feature: rewrite rules
+;; H20/R2: sum-allz's condition (allz (rev x)) is relieved by allz-rev, whose
+;; own condition (allz x) is the theorem's hypothesis (ACL2 proves it so).
+;; $ canon check main.canon --verdict
+;; expect: (proven sum-rev-allz :uses (sum-allz allz-rev))
+;; expect: (verdict main.canon PROVEN)
+(defun app ((x (List A)) (y (List A))) (List A)
+  (match x
+    (nil y)
+    ((cons h t) (cons h (app t y)))))
+(defun rev ((x (List A))) (List A)
+  (match x
+    (nil nil)
+    ((cons h t) (app (rev t) (list h)))))
+(defun allz ((x (List Nat))) Bool
+  (match x
+    (nil true)
+    ((cons h t) (and (= h 0) (allz t)))))
+(defun sum ((x (List Nat))) Nat
+  (match x
+    (nil 0)
+    ((cons h t) (+ h (sum t)))))
+(defthm sum-allz ((x (List Nat)))
+  (implies (allz x) (= (sum x) 0)))
+(defthm allz-rev ((x (List Nat)))
+  (implies (allz x) (allz (rev x))))
+(defthm sum-rev-allz ((x (List Nat)))
+  (implies (allz x) (= (sum (rev x)) 0))
+  :hints (("Goal" :do-not-induct t)))
+
+;;;; case backchain-in-an-induction-case
+;; feature: rewrite rules
+;; H20's second reproducer: in dupsp-rev's case where h is in t,
+;; dupsp-app-member's condition (mem h (rev t)) is relieved by mem-rev.
+;; $ canon check main.canon
+;; expect-not: (checkpoint dupsp-rev :goal-name "Subgoal *1/1'" ... :goal (dupsp (app (rev t) (cons h nil))) ...)
+;; expect: (proven dupsp-app-member ...)
+(defun app ((x (List A)) (y (List A))) (List A)
+  (match x
+    (nil y)
+    ((cons h t) (cons h (app t y)))))
+(defun rev ((x (List A))) (List A)
+  (match x
+    (nil nil)
+    ((cons h t) (app (rev t) (list h)))))
+(defun mem ((e A) (x (List A))) Bool
+  (match x
+    (nil false)
+    ((cons h t) (if (= e h) true (mem e t)))))
+(defun dupsp ((x (List A))) Bool
+  (match x
+    (nil false)
+    ((cons h t) (if (mem h t) true (dupsp t)))))
+(defthm mem-app ((e A) (a (List A)) (b (List A)))
+  (= (mem e (app a b)) (or (mem e a) (mem e b))))
+(defthm mem-rev ((e A) (x (List A)))
+  (= (mem e (rev x)) (mem e x)))
+(defthm dupsp-app-member ((x (List A)) (e A))
+  (implies (mem e x) (dupsp (app x (list e)))))
+(defthm dupsp-rev ((x (List A)))
+  (= (dupsp (rev x)) (dupsp x)))

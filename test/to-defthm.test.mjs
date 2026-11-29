@@ -5,8 +5,9 @@
 // with its SPEC.canon) with and without --bare, and checks both outputs with
 // canon (CANON, default rust/target/release/canon): no error, no defprop or
 // defproof left, the expected split between mechanical and needs-a-person,
-// and at least MIN proven (18 of 22 on 2026-11-28: rev-drop and rev-take need
-// their case-level hints, and p72 and p74 cite them). Then a small project with
+// and at least MIN proven (18 of 22 on 2026-11-28: rev-drop and rev-take
+// needed their case-level hints, and p72 and p74 cite them; 22 of 22 since R2,
+// backchaining). Then a small project with
 // a `declare` (gone since M8): the declare goes, a def calling the declared
 // function and a defprop with no proof move after the code, and it checks.
 
@@ -18,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CANON = process.env.CANON ?? join(root, 'rust/target/release/canon');
-const MIN = 18;
+const MIN = 22;
 const src = join(root, 'bench/isaplanner/agents/A/PROOF.canon');
 const work = mkdtempSync(join(tmpdir(), 'to-defthm-'));
 let fail = 0;

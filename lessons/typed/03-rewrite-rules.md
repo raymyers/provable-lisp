@@ -205,7 +205,7 @@ in the last lesson.)
 
 Now the earlier failure, again.
 
-```lisp run expect=fail
+```lisp run
 (defthm sum-rev-allz ((x (List Nat)))
   (implies (allz x)
            (= (sum (rev x)) 0))
@@ -214,53 +214,28 @@ Now the earlier failure, again.
 
 :::after
 ```lisp output
-(checkpoint sum-rev-allz
-  :goal-name "Goal'"
-  ...
-  :near-misses ((sum-allz (allz (rev x))))
-  ...)
+(proven sum-rev-allz :uses (sum-allz allz-rev))
 ```
 
-The same near-miss. Here Canon differs from ACL2. ACL2 relieves a hypothesis
-by rewriting it with the other rules (**backchaining**): it would rewrite
-`(allz (rev x))` with `allz-rev`, relieve `allz-rev`'s own hypothesis
-`(allz x)` from the theorem's, and fire `sum-allz`. Canon does not chain yet:
-a rule's hypotheses must follow from the goal's hypotheses and the
-definitions, without other rules.
+It proves, and `:uses` names both rules. To relieve `sum-allz`'s hypothesis
+`(allz (rev x))`, the prover rewrote it with the other rules
+(**backchaining**): `allz-rev` proves `(allz (rev x))` once its own
+hypothesis, `(allz x)`, is relieved, and that one is the theorem's. ACL2 does
+the same.
 
-There are two ways through: hand the prover the fact, or state a better rule.
-:::
-
----
-
-### Hand it the fact
-
-A `:use` hint adds a theorem as a hypothesis of the goal. (The lesson on hints
-has more.) With `allz-rev` as a hypothesis, `(allz (rev x))` follows from the
-hypotheses, and `sum-allz` fires.
-
-```lisp run
-(defthm sum-rev-allz ((x (List Nat)))
-  (implies (allz x)
-           (= (sum (rev x)) 0))
-  :hints (("Goal" :do-not-induct t :use (allz-rev))))
-```
-
-:::after
-```lisp output
-(proven sum-rev-allz :uses (allz-rev sum-allz))
-```
-
-That fixes this one proof. The next theorem about the sum of a reverse will
-need the same hint.
+Backchaining has limits. It goes only a few hypotheses deep, and a rule may
+not relieve a hypothesis by one like it but larger (`(allz y)` by
+`(allz (cons 0 y))`, say), which would go on forever. A hypothesis it cannot
+relieve is still listed in `:near-misses`.
 :::
 
 ---
 
 ### A better rule
 
-The other way is a rule that needs no hypothesis at all. What is the sum of a
-reverse, for any list?
+Chaining works, but `sum-allz` only fires where the prover can show `allz`
+of its argument. A rule that needs no hypothesis at all fires everywhere.
+What is the sum of a reverse, for any list?
 
 ```lisp exercise goal=sum-rev
 (defthm sum-rev ((x (List Nat)))
@@ -296,7 +271,8 @@ Reversing does not change the elements, so it does not change their sum:
 ```
 
 `sum-rev` rewrote `(sum (rev x))` to `(sum x)`, and there `sum-allz`'s
-hypothesis is `(allz x)`, which the theorem has. No chaining, and no hint.
+hypothesis is `(allz x)`, which the theorem has. No chaining was needed, and
+`allz-rev` is not among the rules used.
 `sum-rev` moves `rev` inward, away from `sum`, which is the kind of rule the
 last lesson ended on.
 :::
@@ -498,9 +474,10 @@ What this lesson covered:
 - A rule is used when its left-hand side **matches** and its hypotheses can
   be **relieved**.
 - A rule that is not used usually has a hypothesis that needs a lemma of its
-  own. Canon lists it under `:near-misses`. Canon does not use one rule to
-  relieve another's hypothesis (ACL2 does): give the fact with `:use`, or,
-  better, state a rule that needs no hypothesis there.
+  own. Canon lists it under `:near-misses`. The other rules relieve a
+  hypothesis too (backchaining, as in ACL2), so the lemma is often a rule
+  about the hypothesis; better still, state a rule that needs no hypothesis
+  there.
 - A theorem that is not an equation is a rule that rewrites to `true`.
 - A non-recursive function in a left-hand side may be expanded away before the
   rule is tried (W002): restate the rule, or disable the function.

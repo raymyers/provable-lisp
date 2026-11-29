@@ -150,11 +150,13 @@
   (implies (all-lt xs 5) (= (mem (+ x 5) xs) false))
   :hints (("Goal" :use ((:instance all-lt-not-mem (b 5) (x (+ x 5)))))))
 
-;;;; case guide-rules-hypotheses-do-not-chain
+;;;; case guide-rules-hypotheses-backchain
 ;; feature: guide-rules
-;; A rule's condition is not relieved by another rule (ACL2 backchains).
-;; $ canon check main.canon
-;; expect: (checkpoint big-pos ... :hyps ((big n)) :goal (pos n) :blocked () :near-misses ((ok-pos (ok n))) ...)
+;; R2: a rule's condition is relieved by the other rules (backchaining, as
+;; ACL2): ok-pos's (ok n) by big-ok, whose (big n) is a hypothesis.
+;; $ canon check main.canon --verdict
+;; expect: (proven big-pos :uses (big-ok ok-pos))
+;; expect: (verdict main.canon PROVEN)
 (defun big ((n Nat)) Bool (> n 10))
 (defun ok ((n Nat)) Bool (> n 1))
 (defun pos ((n Nat)) Bool (> n 0))
@@ -162,6 +164,29 @@
 (defthm ok-pos ((n Nat)) (implies (ok n) (pos n)))
 (in-theory (disable big ok pos))
 (defthm big-pos ((n Nat)) (implies (big n) (pos n)))
+
+;;;; case guide-rules-backchain-no-loop
+;; feature: guide-rules
+;; R2's guards: allz-cons relieves (allz y) by (allz (cons 0 y)), which it
+;; would relieve by (allz (cons 0 (cons 0 y))), and so on. A condition like
+;; an ancestor's but larger fails at once (ACL2's ancestors check), so the
+;; theorem is a quick checkpoint with the near-miss, not a run out of steps.
+;; $ canon check main.canon
+;; expect: (checkpoint any-allz ... :near-misses ((allz-cons (allz (cons 0 y)))) ...)
+;; expect-not: (checkpoint any-allz ... :steps _ ...)
+(defun allz ((x (List Nat))) Bool
+  (match x
+    (nil true)
+    ((cons h t) (and (= h 0) (allz t)))))
+(defun app ((x (List A)) (y (List A))) (List A)
+  (match x
+    (nil y)
+    ((cons h t) (cons h (app t y)))))
+(defthm allz-cons ((x (List Nat))) (implies (allz (cons 0 x)) (allz x)))
+(in-theory (disable allz))
+(defthm any-allz ((y (List Nat)) (z (List Nat)))
+  (implies (allz (app y z)) (allz y))
+  :hints (("Goal" :do-not-induct t)))
 
 ;;;; case guide-rules-permutative
 ;; feature: guide-rules

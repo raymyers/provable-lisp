@@ -50,6 +50,9 @@ pub struct Rule {
   pub flip: bool,
   /// The theorem is `(not P)`: `eq` is `P = NIL` (ACL2 rewrites `P` to false).
   pub neg: bool,
+  /// Per hypothesis: it is the type of a variable ([`is_type_hyp`]), which
+  /// the type lemmas relieve, without the cited rules (no backchaining, R2).
+  pub type_hyps: Vec<bool>,
 }
 
 impl Rule {
@@ -140,7 +143,28 @@ fn rule_parts(env: &Env, thm: u32, name: &str) -> Option<(Rule, Vec<u32>)> {
   // (the bound variables of interface laws, hypotheses of a generic theorem, are bound by matching them)
   let free: Vec<u32> = (0..th.args.len() as u32).filter(|&i| !vs.contains(&i) && !th.args[i as usize].bound).collect();
   let perm = eq.as_ref().is_some_and(|(l, r)| variant(l, r));
-  Some((Rule { thm, hyps, concl: c, eq, name: name.into(), perm, flip, neg }, free))
+  let type_hyps = hyps.iter().map(|h| is_type_hyp(env, h)).collect();
+  Some((Rule { thm, hyps, concl: c, eq, name: name.into(), perm, flip, neg, type_hyps }, free))
+}
+
+/// A hypothesis that is a variable's declared type (`Logic::type_hyp`):
+/// `(p_T v)`, `(INTEGERP v)`, `(BOOLEANP v)`, `(STRINGP v)`, or Nat's
+/// `(AND (INTEGERP v) (NOT (LT v ZERO)))`.
+pub fn is_type_hyp(env: &Env, h: &Tmpl) -> bool {
+  let name = |t: u32| env.terms[t as usize].name.as_str();
+  match h {
+    Tmpl::App(t, xs) if xs.len() == 1 && matches!(xs[0], Tmpl::Var(_)) => {
+      let n = name(*t);
+      n.starts_with("p_") || ["INTEGERP", "BOOLEANP", "STRINGP"].contains(&n)
+    }
+    Tmpl::App(t, xs) if name(*t) == "AND" && xs.len() == 2 => match (&xs[0], &xs[1]) {
+      (Tmpl::App(i, a), Tmpl::App(n, b)) if name(*i) == "INTEGERP" && name(*n) == "NOT" && matches!(a[0], Tmpl::Var(_)) => {
+        matches!(&b[0], Tmpl::App(lt, c) if name(*lt) == "LT" && c.len() == 2 && c[0] == a[0] && matches!(&c[1], Tmpl::App(z, _) if name(*z) == "ZERO"))
+      }
+      _ => false,
+    },
+    _ => false,
+  }
 }
 
 /// `a` and `b` are the same template up to a one-to-one renaming of variables.

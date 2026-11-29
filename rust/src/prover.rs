@@ -119,6 +119,11 @@ impl Shell {
   }
 }
 
+/// Backchaining (R2, plan 0003 section 3.3): the cited rules relieve a rule's
+/// conditions down to this many conditions deep (`Prover::relieving`); below
+/// that only the type lemmas do, as before R2.
+pub const BACKCHAIN_LIMIT: usize = 2;
+
 /// The defs that always open (the connectives).
 const OPENABLE: &[&str] = &["NOT", "AND", "OR", "IMPLIES", "IFF", "BOOLEANP"];
 
@@ -133,6 +138,8 @@ pub(crate) struct Isolated {
   law_insts: Vec<(P, Vec<E>, Vec<E>)>,
   opened: HashMap<u32, usize>,
   relieving: usize,
+  ancestors: Vec<(u64, E)>,
+  type_hyp: bool,
   depth: usize,
   fact_splits: usize,
   goal_simp: bool,
@@ -188,8 +195,18 @@ pub struct Prover<'a, 'p> {
   /// the typing walk, `typing.rs`, and the size, subtype lemmas): always on,
   /// also when relieving conditions.
   pub type_rules: Vec<Rule>,
-  /// Relieving a rule's condition: cited rules are off.
+  /// How many rule conditions deep the prover is relieving: the cited rules
+  /// are on to [`BACKCHAIN_LIMIT`] (backchaining), off below.
   pub(crate) relieving: usize,
+  /// The conditions being relieved, outermost first (context id, condition):
+  /// ACL2's ancestors. A condition equal to one of them, or of the same head
+  /// and not smaller in the loop-stopper's order, fails at once, so that a
+  /// rule does not relieve its own condition by a larger instance of it.
+  ancestors: Vec<(u64, E)>,
+  /// Relieving a variable's type condition (`Rule::type_hyps`): by the type
+  /// lemmas only, cited rules off (ACL2's type reasoning; backchaining
+  /// through them costs steps for nothing).
+  type_hyp: bool,
   /// Cited instances (theorem, arguments): hypotheses of every leaf goal.
   /// Cited instances: theorem, substitution, hypothesis proofs, and the
   /// citing case's tests (an instance is left out of a case that decides
@@ -560,7 +577,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         None => panic!("internal: built-in rule {n} is not of a table rule's shape"),
       }
     }
-    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), disabled: Default::default(), expand: vec![], nonrec_tried: Default::default(), walk: Default::default() };
+    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, ancestors: vec![], type_hyp: false, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), disabled: Default::default(), expand: vec![], nonrec_tried: Default::default(), walk: Default::default() };
     p.refresh_defs();
     // (division and remainder, when the program uses them: admitted by the prover, as their measure needs proofs)
     let prog = p.lg.prog;
@@ -950,6 +967,8 @@ impl<'a, 'p> Prover<'a, 'p> {
       law_insts: std::mem::take(&mut self.law_insts),
       opened: std::mem::take(&mut self.opened),
       relieving: std::mem::replace(&mut self.relieving, 0),
+      ancestors: std::mem::take(&mut self.ancestors),
+      type_hyp: std::mem::replace(&mut self.type_hyp, false),
       depth: std::mem::replace(&mut self.depth, 0),
       fact_splits: std::mem::replace(&mut self.fact_splits, 0),
       goal_simp: std::mem::replace(&mut self.goal_simp, false),
@@ -975,6 +994,8 @@ impl<'a, 'p> Prover<'a, 'p> {
     self.law_insts = s.law_insts;
     self.opened = s.opened;
     self.relieving = s.relieving;
+    self.ancestors = s.ancestors;
+    self.type_hyp = s.type_hyp;
     self.depth = s.depth;
     self.fact_splits = s.fact_splits;
     self.goal_simp = s.goal_simp;
@@ -1058,16 +1079,23 @@ impl<'a, 'p> Prover<'a, 'p> {
         continue;
       }
       let key = self.arith_key(cx, c, hi, 2);
-      if self.relieve_failed.contains(&key) {
+      if self.relieve_failed.contains(&key) || self.ancestor_loop(cx, hi) {
         if cited {
           self.note_near(cx, r, sub, hi, k)?;
         }
         return Ok(None);
       }
       self.relieving += 1;
+      self.ancestors.push((cx.id, hi));
+      let ty = self.type_hyp;
+      self.type_hyp |= r.type_hyps.get(k).copied().unwrap_or(false);
       let saved = self.budget;
       let res = self.prove(cx, c, hi);
+      self.type_hyp = ty;
+      self.ancestors.pop();
       self.relieving -= 1;
+      // (remembered also when the ancestors check made it fail, which depends
+      // on what is being relieved: retrying such failures costs too many steps)
       if matches!(res, Ok(Err(_))) {
         self.relieve_failed.insert(key);
       }
@@ -1103,6 +1131,21 @@ impl<'a, 'p> Prover<'a, 'p> {
       p = env.use_thm(cx, "IMPLIES_mp", &[p, hp], &[], None)?;
     }
     Ok(Some(p))
+  }
+
+  /// Whether the cited rules are on: at the top, and while relieving a
+  /// condition down to [`BACKCHAIN_LIMIT`] deep (R2).
+  fn rules_on(&self) -> bool { self.relieving <= BACKCHAIN_LIMIT && !self.type_hyp }
+
+  /// ACL2's ancestors check: condition `h` is one being relieved, or has the
+  /// head of one and is not smaller than it in the loop-stopper's order (the
+  /// rule would relieve its condition by a larger instance of it, and so on).
+  fn ancestor_loop(&self, cx: &Ctx, h: E) -> bool {
+    let head = |e: E| match cx.node(e) {
+      Node::App(t, _) => Some(*t),
+      _ => None,
+    };
+    self.ancestors.iter().any(|&(id, a)| id == cx.id && (a == h || (head(a).is_some() && head(a) == head(h) && !crate::rules::term_lt(cx, h, a))))
   }
 
   fn note_near(&mut self, cx: &mut Ctx, r: &Rule, sub: &[E], needs: E, k: usize) -> KResult<()> {
@@ -1141,7 +1184,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       }
     }
     let mut cands: Vec<Rule> = self.type_rules.clone();
-    if self.relieving == 0 {
+    if self.rules_on() {
       cands.extend(self.rules.with_head(h).cloned());
     }
     for r in cands {
@@ -1703,7 +1746,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       return kerr("the simplifier recursed too deeply");
     }
     // (memo: the same term in the same context, with the same facts and mode)
-    let key = (cx.id, c.g, c.facts.len(), e, self.quiet, self.goal_simp, self.relieving.min(3), self.simp_gen);
+    let key = (cx.id, c.g, c.facts.len(), e, self.quiet, self.goal_simp, if self.rules_on() { self.relieving } else { BACKCHAIN_LIMIT + 1 }, self.simp_gen);
     if let Some(r) = self.simp_memo.get(&key) {
       return Ok(*r);
     }
@@ -2058,7 +2101,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       }
       // (and one a cited rule concludes, its conditions relieved, T: the rule
       // `p` as the rewrite `p = true`)
-      let cited = self.relieving == 0 && self.rules.with_head(t).any(|r| r.eq.is_none());
+      let cited = self.rules_on() && self.rules.with_head(t).any(|r| r.eq.is_none());
       if self.goal_simp && cited {
         let rules: Vec<Rule> = self.rules.with_head(t).filter(|r| r.eq.is_none()).cloned().collect();
         for r in rules {
@@ -2112,7 +2155,7 @@ impl<'a, 'p> Prover<'a, 'p> {
 
   /// A cited equation at `e` (head `t`), its conditions relieved.
   fn cited_eq(&mut self, cx: &mut Ctx, c: &Context, e: E, t: u32) -> KResult<Option<(E, P)>> {
-    if self.relieving > 0 {
+    if !self.rules_on() {
       return Ok(None);
     }
     let rules: Vec<Rule> = self.rules.with_head(t).filter(|r| r.eq.is_some()).cloned().collect();
@@ -2359,7 +2402,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       }
       "ACL2_COUNT" => self.count_nat(cx, c, xs[0]),
       "INTEGERP" => {
-        let mut k = Known { env: &self.lg.env, type_rules: &self.type_rules, rules: if self.relieving == 0 { &self.rules } else { &[] }, missed: Default::default(), laws: &self.law_hyps };
+        let mut k = Known { env: &self.lg.env, type_rules: &self.type_rules, rules: if self.rules_on() { &self.rules } else { &[] }, missed: Default::default(), laws: &self.law_hyps };
         let Some(p) = int_proof(&mut k, cx, c, xs[0], 0)? else { return Ok(None) };
         let env = &self.lg.env;
         let b = env.use_thm(cx, "INTEGERP_bool", &[], &[("a", xs[0])], None)?;
@@ -2478,7 +2521,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     let Some(na) = self.num_proof(cx, c, a)? else { return Ok(None) };
     let Some(nb) = self.num_proof(cx, c, b)? else { return Ok(None) };
     let lin = Lin { env: &self.lg.env };
-    let mut k = Known { env: &self.lg.env, type_rules: &self.type_rules, rules: if self.relieving == 0 { &self.rules } else { &[] }, missed: Default::default(), laws: &self.law_hyps };
+    let mut k = Known { env: &self.lg.env, type_rules: &self.type_rules, rules: if self.rules_on() { &self.rules } else { &[] }, missed: Default::default(), laws: &self.law_hyps };
     let env = &self.lg.env;
     let mut hs = vec![];
     for (x, y) in [(a, b), (b, a)] {
@@ -2513,8 +2556,9 @@ impl<'a, 'p> Prover<'a, 'p> {
     let mut fs: Vec<E> = c.facts.iter().map(|(f, _)| *f).collect();
     fs.sort();
     fs.dedup();
-    let rel = self.relieving.min(1) as u8;
-    (cx.id, fs, e, kind * 2 + rel)
+    // (at the top, with cited rules while relieving, without them)
+    let rel = if self.relieving == 0 { 0 } else if self.rules_on() { 1 } else { 2 };
+    (cx.id, fs, e, kind * 3 + rel)
   }
 
   fn lt_decide1(&mut self, cx: &mut Ctx, c: &Context, e: E) -> KResult<Option<(bool, P)>> {
@@ -2546,7 +2590,7 @@ impl<'a, 'p> Prover<'a, 'p> {
   fn lt_decide2(&mut self, cx: &mut Ctx, c: &Context, e: E, missed: &mut Vec<E>) -> KResult<Option<(bool, P)>> {
     let Node::App(_, xs) = cx.node(e).clone() else { return Ok(None) };
     let lin = Lin { env: &self.lg.env };
-    let mut k = Known { env: &self.lg.env, type_rules: &self.type_rules, rules: if self.relieving == 0 { &self.rules } else { &[] }, missed: Default::default(), laws: &self.law_hyps };
+    let mut k = Known { env: &self.lg.env, type_rules: &self.type_rules, rules: if self.rules_on() { &self.rules } else { &[] }, missed: Default::default(), laws: &self.law_hyps };
     for want in [true, false] {
       if let Some(p) = lin.prove_lt(cx, c, e, want, &mut k, true)? {
         return Ok(Some((want, p)));
@@ -3050,7 +3094,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     let key = self.arith_key(cx, c, g, 1);
     if !self.arith_failed.contains(&key) {
       let lin = Lin { env: &self.lg.env };
-      let mut k = Known { env: &self.lg.env, type_rules: &self.type_rules, rules: if self.relieving == 0 { &self.rules } else { &[] }, missed: Default::default(), laws: &self.law_hyps };
+      let mut k = Known { env: &self.lg.env, type_rules: &self.type_rules, rules: if self.rules_on() { &self.rules } else { &[] }, missed: Default::default(), laws: &self.law_hyps };
       if let Some(p) = lin.refute_ctx(cx, c, g, &mut k)? {
         return Ok(Some(p));
       }

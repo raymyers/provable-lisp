@@ -18,5 +18,5 @@ drop-append-short	proven
 len-drop	proven
 rev-drop	open
 rev-take	open
-p72	open
-p74	open
+p72	proven
+p74	proven
