@@ -1,5 +1,6 @@
 //! The `canon` command:
-//!   canon run FILE | check FILE [--verdict] [-o CERT] [--only NAME,...] | ask FILE 'QUERY' | audit SPEC | explain CODE | guide TOPIC
+//!   canon run FILE | check FILE [--verdict] [-o CERT] [--only NAME,...] | ask FILE 'QUERY' | advise FILE NAME [--candidates]
+//!   | audit SPEC | explain CODE | guide TOPIC
 
 use canon::ask::{ask, Answer};
 use canon::elab::{FileId, FsSource, Program};
@@ -65,11 +66,23 @@ fn ask_cmd(args: &[String]) -> Result<u8, CanonError> {
   Ok(0)
 }
 
+fn advise_cmd(args: &[String]) -> Result<u8, CanonError> {
+  let pos: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
+  let [file, name] = pos[..] else {
+    eprintln!("usage: canon advise FILE NAME [--candidates]");
+    return Ok(2);
+  };
+  let opts = canon::advise::AdviseOptions { candidates: args.iter().any(|a| a == "--candidates") };
+  let found = canon::advise::advise(file, name, &opts, &mut |x| print(x))?;
+  Ok(if found { 0 } else { 1 })
+}
+
 fn main_inner(args: Vec<String>) -> u8 {
   let res = match args.first().map(String::as_str) {
     Some("check") => Ok(check(&args[1..])),
     Some("run") => run(&args[1..]),
     Some("ask") => ask_cmd(&args[1..]),
+    Some("advise") => advise_cmd(&args[1..]),
     Some("audit") => load(args.get(1).map(String::as_str).unwrap_or("")).and_then(|(mut prog, id)| {
       print(&canon::audit::audit(&mut prog, id)?);
       Ok(0)
@@ -111,7 +124,7 @@ fn main_inner(args: Vec<String>) -> u8 {
       }
     }),
     _ => {
-      eprintln!("usage: canon (run|check|ask|audit|explain|guide) ...");
+      eprintln!("usage: canon (run|check|ask|advise|audit|explain|guide) ...");
       Ok(2)
     }
   };

@@ -1,0 +1,35 @@
+; The guide's section "Advice: canon advise" (cannon-lisp-core.md, under
+; Theorems; plan M6). Each case is an example of that section, with the
+; output the section shows or describes.
+
+;;;; case guide-advise-candidates
+;; feature: guide-advise
+;; rv-ln without the lemma about the length of an append is stuck at its step
+;; case (Subgoal *1/1'). With --candidates the advisor lists the lemmas it
+;; would try, not verified: the checkpoint's clause, cross-fertilized with the induction
+;; hypothesis, with (rv t), which then occurs twice, generalized to ys.
+;; $ canon advise main.canon rv-ln --candidates
+;; expect: (candidates rv-ln ...
+;;   (lemma (defthm rv-ln-lemma ((ys (List A)) (h A)) (= (ln (app ys (cons h nil))) (+ 1 (ln ys))))
+;;     :from "Subgoal *1/1'" :by generalize) ...)
+;; expect: (lemma (defthm rv-ln-lemma _ (= (ln (app ys (cons h nil))) (+ 1 k))) :from "Subgoal *1/1'" :by generalize)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun rv ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rv t) (list h)))))
+(defthm rv-ln ((xs (List A)))
+  (= (ln (rv xs)) (ln xs)))
+
+;;;; case guide-advise-proven
+;; feature: guide-advise
+;; A theorem that proves needs no advice.
+;; $ canon advise main.canon app-ln
+;; output: (advise app-ln :proven)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defthm app-ln ((xs (List A)) (ys (List A)))
+  (= (ln (app xs ys)) (+ (ln xs) (ln ys))))

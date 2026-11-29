@@ -19,6 +19,7 @@ Everything the tool prints is an s-expression in the same language you write: go
 | `canon check PROOF.canon` | The gate: ends with SPEC-PROVEN or SPEC-OPEN. |
 | `canon check PROOF.canon --only a,b` | Checks only those items, and what they cite (for a `defthm`, every property before it: Theorems): a quick run while working on a proof. Ends ITEMS-PROVEN or ITEMS-OPEN. |
 | `canon ask FILE 'QUERY'` | Asks the checker a question (see Feedback). |
+| `canon advise FILE NAME` | Proposes edits that make a failed `defthm` prove (see Theorems, Advice). |
 | `canon audit SPEC.canon` | Checks how strong the spec is (see Checking the Spec). |
 | `canon explain CODE` | A short page with an example for any error code. |
 | `canon guide TOPIC` | Subguides: `base` (implemented); `io`, `arrays`, `par`, `ints` (planned: designs only). |
@@ -313,6 +314,32 @@ A rewriting loop is reported with `:looped`, as under Feedback. `CANON_WF_DEBUG=
 
 **Not in the waterfall yet** (planned, as in ACL2): fertilization, generalization and eliminating irrelevant hypotheses; hints on pushed goals.
 - ACL2 proves `(implies (true-listp x) (equal (rev (rev x)) x))` with no lemma. After eliminating destructors it uses the induction hypothesis `(= (rev (rev d)) d)` to replace `d` in the goal, generalizes `(rev d)` to a fresh variable and inducts again. Canon pushes the same clause, `(= (rev (append (rev d) (list a))) (cons a d))` under that hypothesis, but cannot prove it yet, so it needs `rev-append`. (`bench/generalize/` holds five such theorems.)
+
+### Advice: `canon advise`
+
+The waterfall commits to one route and never searches. When a theorem fails, `canon advise FILE NAME` searches for you, outside the checked semantics: it reruns the theorem, reads its key checkpoints and proposes edits to the file. A proof never depends on the advisor; an edit it proposes is ordinary source.
+
+The candidate lemmas come from each checkpoint, in this order:
+
+- **Generalized checkpoints.** The checkpoint's clause as a lemma. First it is cross-fertilized: an equality hypothesis, such as the induction hypothesis `(= (ln (rv t)) (ln t))`, has one side replaced by the other in the goal and is dropped. Then each subterm that occurs twice or more is replaced by a fresh variable, named after its type (`ys` for a list, `k` for a number). Hypotheses that no longer share a variable with the goal are dropped.
+- **Near-miss conditions:** the condition of a near-miss, as a lemma under the clause's hypotheses.
+- **The `:suggest` lemmas** of the checkpoint report.
+
+A lemma's variables get their types by inference; the theorem's own variables keep theirs, and a type left open is a type variable. An equation is written with its larger side on the left, the side a rule rewrites. `--candidates` prints the candidates without verifying them:
+
+```lisp
+(candidates rv-ln
+  ...
+  (lemma
+    (defthm rv-ln-lemma
+      ((ys (List A)) (h A))
+      (= (ln (app ys (cons h nil))) (+ 1 (ln ys))))
+    :from "Subgoal *1/1'"
+    :by generalize)
+  ...)
+```
+
+for `rv-ln`, `(= (ln (rv xs)) (ln xs))`, without a lemma about `(ln (app xs ys))`: its step case is stuck at `(= (ln (app (rv t) (cons h nil))) (+ 1 (ln t)))` under the induction hypothesis. A theorem that proves prints `(advise NAME :proven)`, and one with a counterexample prints its `false` line and `(advise NAME :false)`.
 
 ## Feedback
 

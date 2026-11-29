@@ -2,6 +2,7 @@
 //! is checked by Metamath Zero (mm0-c). See
 //! `docs/adr/0002-rust-rewrite-and-proof-steps.md`.
 
+pub mod advise;
 pub mod ask;
 pub mod audit;
 pub mod docs;
