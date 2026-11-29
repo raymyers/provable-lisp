@@ -80,6 +80,12 @@ marker, and hovering it shows what `canon check` printed about it:
 checkpoints, counterexamples and warnings. A query box runs `(eval ..)`,
 `(test ..)`, `(simp ..)` and `(rules f)`.
 
+Clicking a failed theorem's marker lists its checkpoints' suggestions in the
+side panel. "Add lemma" puts the suggested `defthm` before the theorem, and
+"Add hint" adds the hint to its `:hints`, merged with an entry for the same
+goal. A lemma shows how many tests it passed; it is not proved until the
+check proves it. Each edit is one undo step, and is checked like any edit.
+
 The check is incremental (ADR 0005). After an edit, the worker keeps the
 work for every top-level form above the first changed one and checks the
 rest one form at a time. Comments and layout do not count as changes. mm0-c
@@ -90,6 +96,7 @@ web/build.sh                # web/canon.wasm, and web/vendor/ from ../nqthm-repl
 node web/serve.js 8000      # http://127.0.0.1:8000/web/
 node web/cli.mjs FILE       # the wasm build in Node, like canon check FILE --verdict
 node web/incremental-test.mjs   # resumed checks against fresh ones, after edits
+node web/suggest-test.mjs URL    # accepting suggestions on the page (headless Chromium)
 ```
 
 The wasm build prints what the CLI prints. It runs about 1.5 times slower:

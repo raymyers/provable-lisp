@@ -34,6 +34,23 @@
   aside #answer { flex: 0 0 auto; max-height: 30%; border-bottom: 1px solid var(--line); }
   aside h2 { font-size: 13px; margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--line); font-weight: 600; }
   aside pre { margin: 0; padding: 12px; overflow: auto; flex: 1; font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
+  #suggest { border-bottom: 1px solid var(--line); max-height: 55%; overflow: auto; flex: 0 0 auto; }
+  #suggest[hidden] { display: none; }
+  #suggest h2 { display: flex; align-items: center; gap: 8px; }
+  #suggest h2 .spacer { flex: 1; }
+  #suggest h2 button { padding: 0 8px; font-size: 12px; }
+  #suggest .body { padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+  #suggest .note { color: var(--muted); font-size: 12px; margin: 0; }
+  #suggest .applied { color: var(--ok); background: var(--ok-bg); border-radius: 6px; padding: 4px 8px; font-size: 12px; margin: 0; }
+  #suggest h3 { font-size: 12px; font-weight: 600; margin: 4px 0 0; font-family: ui-monospace, Menlo, monospace; }
+  #suggest .card { border: 1px solid var(--line); border-radius: 6px; background: var(--code); padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; }
+  #suggest .card pre { padding: 0; flex: none; overflow: visible; }
+  #suggest .card .row { display: flex; align-items: center; gap: 8px; }
+  #suggest .card .row .what { color: var(--muted); font-size: 12px; flex: 1; }
+  #suggest .card .tested { color: var(--warn); }
+  #suggest .card button { font-size: 12px; padding: 2px 10px; }
+  #suggest .card.done { opacity: 0.6; }
+  .cm-status-gutter .cm-gutterElement { cursor: pointer; }
   footer { display: flex; gap: 16px; align-items: center; padding: 6px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; flex-wrap: wrap; }
   .legend { display: flex; gap: 12px; flex-wrap: wrap; }
   .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; vertical-align: middle; margin-right: 4px; }
@@ -59,6 +76,10 @@
 <main>
   <div id="editor"></div>
   <aside id="side">
+    <section id="suggest" hidden aria-live="polite">
+      <h2><span id="suggest-title">Suggestions</span><span class="spacer"></span><button id="suggest-close" aria-label="Close suggestions">Close</button></h2>
+      <div class="body" id="suggest-body"></div>
+    </section>
     <h2>Query <span style="font-weight:400;color:var(--muted)">· (eval (rev (list 1 2 3))), (test ..), (simp ..), (rules f); Enter runs it</span></h2>
     <input id="query" spellcheck="false" placeholder="(eval ..)">
     <pre id="answer"></pre>

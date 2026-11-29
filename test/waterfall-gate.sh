@@ -8,6 +8,8 @@
 #   4. test/to-defthm.test.mjs: agent A's proof converted to defthm still checks.
 #   5. test/require-store.test.mjs: the trial checker (canon check --require) on
 #      the store trial's REQUIRED.canon.
+#      web/suggest-test.mjs: the edits that accept suggestions (without the
+#      page; with a URL it tests the page in headless Chromium).
 #   6. web/incremental-test.mjs --quick: the editor's incremental checker (the
 #      wasm build, web/build.sh) prints what fresh checks print after edits.
 #
@@ -49,6 +51,7 @@ bench store-types file bench/store/types.canon
 bench generalize file bench/generalize/rev.canon
 bench compiler-01 file bench/compiler/01-remove-one-armed-if.canon
 td=$(node test/to-defthm.test.mjs) || { echo "FAIL: test/to-defthm.test.mjs"; fail=1; }; echo "$td" | head -1
+sg=$(node web/suggest-test.mjs) || { echo "FAIL: web/suggest-test.mjs"; fail=1; }; echo "suggest: $(echo "$sg" | tail -1)"
 rq=$(node test/require-store.test.mjs) || { echo "FAIL: test/require-store.test.mjs"; fail=1; }; echo "$rq" | tail -1
 # the store trial's proven file (M7.3) against its requirements (M8.2)
 rq=$(cd docs/trials/2026-11-28-store-defthm && "$CANON" check store.canon --require REQUIRED.canon 2>&1 | tail -1)

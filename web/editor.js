@@ -2,7 +2,9 @@
 // worker after each pause in typing, then re-checked by mm0-c. The worker
 // keeps what it checked above the first changed top-level form. Each
 // item (defun, deftype, defthm, ..) gets a gutter marker; hover it for what
-// canon printed about it (checkpoints, counterexamples, warnings).
+// canon printed about it (checkpoints, counterexamples, warnings). Click a
+// failed theorem's marker for its suggestions, each with a button that adds
+// it to the file (web/suggest.js).
 
 import {
   basicSetup, EditorState, StateField, StateEffect, RangeSet, Prec,
@@ -11,6 +13,7 @@ import {
 } from './vendor/codemirror.js';
 import { highlight } from './highlight.js';
 import { fileItems, parseLine } from './forms.js';
+import { suggestions, addLemma, addHint } from './suggest.js';
 
 const $ = (id) => document.getElementById(id);
 const MAIN = 'main.canon';
@@ -66,6 +69,15 @@ const statusGutter = gutter({
     return RangeSet.of(ms.filter((m, i) => i === 0 || m.from !== ms[i - 1].from));
   },
   initialSpacer: () => new StatusMarker('pending', ''),
+  domEventHandlers: {
+    // (a click on an item's marker opens its suggestions)
+    click(view, line) {
+      const e = view.state.field(itemsField).items.find((x) => view.state.doc.lineAt(Math.min(x.from, view.state.doc.length)).from === line.from);
+      if (!e || e.head !== 'defthm') return false;
+      openSuggestions(view, e.name);
+      return true;
+    },
+  },
 });
 
 const errMark = Decoration.mark({ class: 'cm-ev-error' });
@@ -84,7 +96,9 @@ const details = hoverTooltip((view, pos) => {
   // (only near the item's first line, so that hovering inside a long body stays quiet)
   const e = items.find((x) => pos >= x.from && pos <= x.to && view.state.doc.lineAt(pos).number === view.state.doc.lineAt(x.from).number);
   if (!e) return null;
-  const text = [`${e.head} ${e.name ?? ''}: ${LABEL[e.state]}`, ...e.lines].join('\n\n');
+  const n = suggestionsOf(e).reduce((k, c) => k + c.list.length, 0);
+  const more = n ? [`Click the marker for ${n === 1 ? 'the suggestion' : `the ${n} suggestions`}, with buttons that add ${n === 1 ? 'it' : 'them'} to the file.`] : [];
+  const text = [`${e.head} ${e.name ?? ''}: ${LABEL[e.state]}`, ...e.lines, ...more].join('\n\n');
   return tip(e.from, e.state, text);
 });
 function tip(pos, state, text) {
@@ -157,7 +171,85 @@ function update(view, f) {
   const next = items.map((e) => ({ ...e, lines: e.lines.slice() }));
   const s = f(next, syntax) ?? syntax;
   view.dispatch({ effects: setItems.of({ items: next, syntax: s }) });
+  renderSuggestions(view);
 }
+
+// ---------------------------------------------------------------------------
+// Suggestions: a failed theorem's checkpoints suggest lemmas and hints, each
+// printed as the text to add (the guide's Feedback). The panel lists them for
+// the theorem whose marker was clicked; a button makes the edit, in one
+// transaction (so Ctrl/Cmd-Z undoes it), and the edit is checked as any is.
+
+let panel = null; // {name, applied: message or null}
+
+/** The checkpoints of an item with suggestions: [{goalName, list}]. */
+function suggestionsOf(e) {
+  return e.lines.filter((l) => l.startsWith('(checkpoint ')).map(suggestions).filter((c) => c.list.length);
+}
+
+function openSuggestions(view, name) {
+  panel = { name, applied: panel?.name === name ? panel.applied : null };
+  $('side').classList.remove('closed');
+  renderSuggestions(view);
+}
+
+const el = (tag, cls, text) => { const d = document.createElement(tag); if (cls) d.className = cls; if (text != null) d.textContent = text; return d; };
+
+function renderSuggestions(view) {
+  const box = $('suggest');
+  if (!panel) { box.hidden = true; return; }
+  box.hidden = false;
+  $('suggest-title').textContent = `Suggestions for ${panel.name}`;
+  const body = $('suggest-body');
+  body.replaceChildren();
+  if (panel.applied) body.append(el('p', 'applied', panel.applied));
+  const e = view.state.field(itemsField).items.find((x) => x.name === panel.name && x.head === 'defthm');
+  if (!e) { body.append(el('p', 'note', 'The theorem is no longer in the file.')); return; }
+  if (e.state === 'running' || e.state === 'pending') { body.append(el('p', 'note', 'Checking…')); return; }
+  if (e.state !== 'failed') { body.append(el('p', 'note', `${panel.name} is ${LABEL[e.state]}.`)); return; }
+  const cps = suggestionsOf(e);
+  if (!cps.length) { body.append(el('p', 'note', 'Its checkpoints suggest nothing to add. Hover the marker for them.')); return; }
+  body.append(el('p', 'note', 'Each lemma passed the tests shown, but is not proved: once added, it is checked like any theorem. A hint goes in the theorem\'s :hints.'));
+  for (const c of cps) {
+    body.append(el('h3', null, c.goalName));
+    for (const s of c.list) {
+      const card = el('div', 'card');
+      card.append(el('pre', null, s.kind === 'lemma' ? s.defthm : s.entry));
+      const row = el('div', 'row');
+      const what = el('span', 'what');
+      if (s.kind === 'lemma') {
+        what.append('lemma, before the theorem · ');
+        what.append(el('span', 'tested', s.tested ? `tested on ${s.tested} cases, not proved` : 'not proved'));
+      } else what.textContent = `hint on "${s.goal}", into :hints`;
+      const b = el('button', null, s.kind === 'lemma' ? 'Add lemma' : 'Add hint');
+      b.onclick = () => acceptSuggestion(view, e, s);
+      row.append(what, b);
+      card.append(row);
+      body.append(card);
+    }
+  }
+}
+
+function acceptSuggestion(view, e, s) {
+  const text = view.state.doc.toString();
+  // (the theorem's form where it is now)
+  const item = fileItems(text).items.find((x) => x.name === e.name && x.head === 'defthm');
+  if (!item) return;
+  const edit = s.kind === 'lemma' ? addLemma(text, item.from, s.defthm) : addHint(text, item.from, s.goal, s.key, s.value);
+  if (!edit) {
+    panel.applied = `${s.entry ?? s.name} is in the file already.`;
+    renderSuggestions(view);
+    return;
+  }
+  panel.applied = s.kind === 'lemma'
+    ? `Added the lemma ${s.name} before ${e.name}. Ctrl/Cmd-Z undoes it.`
+    : `Added ${s.key} ${s.value} on "${s.goal}" to the hints of ${e.name}. Ctrl/Cmd-Z undoes it.`;
+  view.dispatch({ changes: edit, userEvent: 'input.suggest', scrollIntoView: true, selection: { anchor: edit.from + edit.insert.length } });
+  view.focus();
+  clearTimeout(timer);
+  check(view);
+}
+$('suggest-close').onclick = () => { panel = null; renderSuggestions(view); };
 
 function showOut() {
   const lines = [...outs.flat(), ...(run.finished ?? [])];
@@ -247,7 +339,7 @@ function status(view) {
   else if (run.gate) {
     const proved = thms.filter((e) => e.state === 'accepted' || e.state === 'proved').length;
     parts.push(`${proved} of ${thms.length} theorems proved`);
-    if (n('failed')) parts.push(`${n('failed')} items not proved (hover a red marker)`);
+    if (n('failed')) parts.push(`${n('failed')} items not proved (hover a red marker; click a theorem's for its suggestions)`);
     if (run.verdict) parts.push(run.verdict.ok ? `mm0-c accepted the proof (${(run.size / 1024).toFixed(0)} KB, ${(run.verdict.ms / 1000).toFixed(1)} s)` : 'mm0-c REJECTED the proof');
     else if (run.size) parts.push('mm0-c is checking…');
     parts.push(`prover ${(run.proveMs / 1000).toFixed(1)} s` + (run.kept ? ` (${run.kept} of ${run.units} forms kept)` : ''));
@@ -279,7 +371,7 @@ const view = new EditorView({
     ],
   }),
 });
-window.canonEditor = { view, items: () => view.state.field(itemsField) };
+window.canonEditor = { view, items: () => view.state.field(itemsField), suggestions: () => panel };
 
 function setText(text) {
   view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
