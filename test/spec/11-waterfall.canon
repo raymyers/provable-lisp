@@ -917,3 +917,15 @@
 (in-theory (disable ln))
 (defthm ln-len ((x A) (xs (List A))) (= (ln xs) (len xs))
   :hints (("Goal" :expand ((cons x xs)))))
+
+;;;; case defthm-use-an-interface-law
+;; feature: hints
+;; H15: a law of an interface parameter is used as a theorem is, by its name
+;; O.total; its variables are the law's own.
+;; $ canon check main.canon
+;; expect: (open le-total :code E021)
+;; expect: (proven le-total-2)
+(defthm le-total ((O (Order T)) (x T) (y T)) (or (O.le y x) (O.le x y))
+  :rule-classes nil)
+(defthm le-total-2 ((O (Order T)) (x T) (y T)) (or (O.le y x) (O.le x y))
+  :hints (("Goal" :use ((:instance O.total (a x) (b y))))))

@@ -569,7 +569,17 @@ impl<'a, 'p> Session<'a, 'p> {
       },
       _ => return Err(bad("expected a theorem name or (:instance name (var term) ..)".into())),
     };
-    let Some(q) = self.prog.props.get(thm) else { return Err(bad(format!("{thm} is not a theorem"))) };
+    // a theorem, or a law of an interface parameter, `O.total` (H15)
+    let law = thm.split_once('.').and_then(|(o, l)| {
+      let (_, t) = plan.tparams.iter().find(|(n, _)| &**n == o)?;
+      let crate::types::Ty::Iface(i, _) = t else { return None };
+      self.prog.ifaces.get(&**i)?.props.iter().find(|p| &*p.short == l).cloned()
+    });
+    let q = match (self.prog.props.get(thm), &law) {
+      (Some(q), _) => q,
+      (None, Some(l)) => l,
+      (None, None) => return Err(bad(format!("{thm} is not a theorem, nor a law of an interface parameter"))),
+    };
     let mut sub: Vec<(&str, &Sexp)> = vec![];
     for b in binds {
       match b.as_list() {
@@ -584,7 +594,8 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     }
     let mut out = vec![Sexp::sym(thm)];
-    for p in &q.params {
+    // (a law takes its value arguments only: its interface is the parameter's)
+    for p in q.params.iter().filter(|p| law.is_none() || !p.ty.is_template()) {
       match sub.iter().find(|(v, _)| *v == &*p.name) {
         Some((_, t)) => out.push((*t).clone()),
         None if plan.vars.iter().any(|(n, _, _)| *n == p.name) || plan.tparams.iter().any(|(n, _)| *n == p.name) => out.push(Sexp::Sym(p.name.clone())),
