@@ -326,7 +326,7 @@ length.
 ```lisp output
 (warning len-rot
   :code W002
-  "the rule's left side calls the non-recursive def rot, which opens before the rule can match a call that rewriting produces (a call written in the goal still matches)"
+  "the rule's left side calls the non-recursive def rot, which opens before the rule can match a call that rewriting produces (a call written in the goal still matches); disable rot once its lemmas are proved"
   :defs (rot))
 ```
 

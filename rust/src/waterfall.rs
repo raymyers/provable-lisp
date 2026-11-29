@@ -209,7 +209,7 @@ impl<'a, 'p> Session<'a, 'p> {
       .filter(|n| !disabled.contains(n))
       .collect();
     if !names.is_empty() {
-      let msg = format!("the rule's left side calls the non-recursive {} {}, which opens before the rule can match a call that rewriting produces (a call written in the goal still matches)", if names.len() == 1 { "def" } else { "defs" }, names.join(", "));
+      let msg = format!("the rule's left side calls the non-recursive {} {}, which opens before the rule can match a call that rewriting produces (a call written in the goal still matches); disable {} once {} lemmas are proved", if names.len() == 1 { "def" } else { "defs" }, names.join(", "), names.join(", "), if names.len() == 1 { "its" } else { "their" });
       let w = vec![Sexp::sym("warning"), Sexp::sym(name), Sexp::sym(":code"), Sexp::sym("W002"), Sexp::str(&msg), Sexp::sym(":defs"), Sexp::list(names.iter().map(|d| Sexp::sym(d)).collect())];
       self.reports.push(Sexp::list(w));
     }

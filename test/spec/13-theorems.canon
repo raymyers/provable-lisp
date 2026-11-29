@@ -334,7 +334,7 @@
 ;; the goal has as written, but not on the (len (rot y)) that opening rot2
 ;; produces, where rot opens first.
 ;; $ canon check main.canon
-;; expect: (warning len-rot :code W002 "the rule's left side calls the non-recursive def rot, which opens before the rule can match a call that rewriting produces (a call written in the goal still matches)" :defs (rot))
+;; expect: (warning len-rot :code W002 "the rule's left side calls the non-recursive def rot, which opens before the rule can match a call that rewriting produces (a call written in the goal still matches); disable rot once its lemmas are proved" :defs (rot))
 ;; expect: (proven len-rot-rev :uses (len-rev len-rot))
 ;; expect: (checkpoint len-rot2 ...)
 ;; expect: (proven len-rot2-disabled :uses (len-rot))

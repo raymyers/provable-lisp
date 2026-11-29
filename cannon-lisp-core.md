@@ -234,11 +234,11 @@ Every proved `defthm` is a `:rewrite` rule for the theorems after it, unless it 
   ```lisp
   (warning max2-assoc
     :code W002
-    "the rule's left side calls the non-recursive def max2, which opens before the rule can match a call that rewriting produces (a call written in the goal still matches)"
+    "the rule's left side calls the non-recursive def max2, which opens before the rule can match a call that rewriting produces (a call written in the goal still matches); disable max2 once its lemmas are proved"
     :defs (max2))
   ```
 
-  To use the rule wherever the call arises, disable the def (Theories). A def at the head, as in `(= (max2 a b) (max2 b a))`, gets no warning, since the rules at a term are tried before its def opens. ACL2 warns there too.
+  This is by design, and ACL2's behaviour too: an enabled def is its body, so the theorems after it see the body, not the call. The usual pattern is ACL2's: prove the lemmas about a def while it is enabled (their proofs open it), then disable it with `(in-theory (disable max2))`, so that the theorems after it use the def only through its lemmas. Until it is disabled, a later theorem opens the def where its rule would have applied, and may be stuck, or run out of steps with the def among `:opened`: in the store trial, `to-list-bal` ran out of steps until `node`, `rot-r`, `rot-l` and `bal` were each disabled after their lemmas. A def at the head, as in `(= (max2 a b) (max2 b a))`, gets no warning, since the rules at a term are tried before its def opens. ACL2 warns there too.
 
 ### Theories
 
