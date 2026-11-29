@@ -3384,7 +3384,7 @@ impl Prover<'_, '_> {
   }
 
   /// `G -> holds (IMPLIES a b)` from `pb: G /\ holds a -> holds b`.
-  fn implies_intro(&mut self, cx: &mut Ctx, c: &Context, a: E, b: E, pb: P) -> KResult<P> {
+  pub(crate) fn implies_intro(&mut self, cx: &mut Ctx, c: &Context, a: E, b: E, pb: P) -> KResult<P> {
     let env = &self.lg.env;
     let (tru, nil) = (cx.app_n(env, "T", &[])?, cx.app_n(env, "NIL", &[])?);
     let x = cx.app_n(env, "IF", &[b, tru, nil])?;

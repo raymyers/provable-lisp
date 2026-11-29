@@ -22,7 +22,7 @@
 //! parent under the constructor test it eliminates on) and is not gated.
 
 use crate::elab::Program;
-use crate::kernel::{Ctx, Env, KResult, Node, E, P};
+use crate::kernel::{Ctx, Env, KResult, Node, VarInfo, E, P};
 use crate::proofs::{self as pf, Context};
 use crate::prover::Prover;
 use crate::report::{self as rp, Names};
@@ -158,11 +158,102 @@ fn rename(x: &Sexp, m: &HashMap<Sym, Sym>) -> Sexp {
 }
 
 impl<'a, 'p> Prover<'a, 'p> {
+  /// The types of the clause's variables that its type literals give
+  /// (`(p_List_Nat x)`; `(INTEGERP x)`, as Nat beside `(NOT (LT x 0))`;
+  /// `(BOOLEANP x)`; `(STRINGP x)`), from the first literal of a variable.
+  pub(crate) fn lit_types(&self, cx: &Ctx, hyps: &[E]) -> Vec<(E, Ty)> {
+    let env = &self.lg.env;
+    let none = HashMap::new();
+    let mut tys: Vec<(E, Ty)> = vec![];
+    let cons_t = env.term_id("CONS");
+    // (p x), and (p_List_T (CONS a d)): a is a T, d a (List T)
+    let lit = |h: E, out: &mut Vec<(E, Ty)>| {
+      let Node::App(t, xs) = cx.node(h) else { return };
+      let n = env.terms[*t as usize].name.as_str();
+      let Some(&x) = xs.first() else { return };
+      if xs.len() != 1 {
+        return;
+      }
+      let ty = match n {
+        "INTEGERP" => crate::types::int(),
+        "BOOLEANP" => crate::types::bool_(),
+        "STRINGP" => crate::types::string(),
+        _ => match self.lg.pred_types.iter().find(|(_, p)| p == t) {
+          Some((ty, _)) => ty.clone(),
+          None => return,
+        },
+      };
+      let (mut x, ty) = (x, ty);
+      loop {
+        match cx.node(x) {
+          Node::Var(_) => return out.push((x, ty)),
+          Node::App(c, ys) if *c == cons_t => {
+            let Ty::Con(l, a) = &ty else { return };
+            if &**l != "List" || a.len() != 1 {
+              return;
+            }
+            if matches!(cx.node(ys[0]), Node::Var(_)) {
+              out.push((ys[0], a[0].clone()));
+            }
+            x = ys[1];
+          }
+          _ => return,
+        }
+      }
+    };
+    // (NOT (LT x 0)) or (IF (LT x 0) NIL T) beside (INTEGERP x): x is a Nat
+    let lt0 = |e: E| -> Option<E> {
+      let s = rp::tree(env, cx, e, &none);
+      let [l, _, z] = s.as_list()? else { return None };
+      if !(l.is_sym("LT") && matches!(z, Sexp::Num(k) if k == &0.into())) {
+        return None;
+      }
+      let Node::App(_, ys) = cx.node(e) else { return None };
+      matches!(cx.node(ys[0]), Node::Var(_)).then_some(ys[0])
+    };
+    let nonneg = |h: E| -> Option<E> {
+      let Node::App(t, xs) = cx.node(h) else { return None };
+      match env.terms[*t as usize].name.as_str() {
+        "NOT" => lt0(xs[0]),
+        "IF" if rp::tree(env, cx, xs[1], &none).is_sym("NIL") && rp::tree(env, cx, xs[2], &none).is_sym("T") => lt0(xs[0]),
+        _ => None,
+      }
+    };
+    // (literals may be conjunctions: (AND a b), (IF a b NIL))
+    let (and_t, if_t) = (env.term_id("AND"), env.term_id("IF"));
+    let mut lits = vec![];
+    let mut stack: Vec<E> = hyps.to_vec();
+    while let Some(h) = stack.pop() {
+      match cx.node(h) {
+        Node::App(t, xs) if *t == and_t => stack.extend(xs.iter().copied()),
+        Node::App(t, xs) if *t == if_t && rp::tree(env, cx, xs[2], &none).is_sym("NIL") => stack.extend([xs[0], xs[1]]),
+        _ => lits.push(h),
+      }
+    }
+    let nonnegs: HashSet<E> = lits.iter().filter_map(|&h| nonneg(h)).collect();
+    let mut found = vec![];
+    for &h in &lits {
+      lit(h, &mut found);
+    }
+    for (x, mut ty) in found {
+      if ty.is_con("Int") && nonnegs.contains(&x) {
+        ty = crate::types::nat();
+      }
+      if !tys.iter().any(|(y, _)| *y == x) {
+        tys.push((x, ty));
+      }
+    }
+    tys
+  }
+
   /// The tester gate: test `child`, proposed by `process`; on a miss, record it.
   pub fn gate(&mut self, process: &str, child: &Child<'_>) -> GateResult {
     let (r, clause) = self.gate_test(child);
     if !r.passed() {
-      self.wf.gate.rejected.push(Rejected { process: process.into(), clause, why: r.clone() });
+      let rej = Rejected { process: process.into(), clause, why: r.clone() };
+      // (shown under CANON_WF_DEBUG, its clause cut short)
+      self.wf.log.push(rej.sexp().to_string().chars().take(600).collect());
+      self.wf.gate.rejected.push(rej);
     }
     r
   }
@@ -212,52 +303,8 @@ impl<'a, 'p> Prover<'a, 'p> {
     // the variables' types: given, else from a type literal
     let obj = self.lg.obj();
     let mut tys: HashMap<E, Ty> = child.types.iter().cloned().collect();
-    let lit = |h: E| -> Option<(E, Ty)> {
-      let Node::App(t, xs) = cx.node(h) else { return None };
-      let n = env.terms[*t as usize].name.as_str();
-      let x = *xs.first()?;
-      if !matches!(cx.node(x), Node::Var(_)) || xs.len() != 1 {
-        return None;
-      }
-      let ty = match n {
-        "INTEGERP" => crate::types::int(),
-        "BOOLEANP" => crate::types::bool_(),
-        "STRINGP" => crate::types::string(),
-        _ => self.lg.pred_types.iter().find(|(_, p)| p == t)?.0.clone(),
-      };
-      Some((x, ty))
-    };
-    // (NOT (LT x 0)) beside (INTEGERP x): x is a Nat
-    let nonneg = |h: E| -> Option<E> {
-      let s = rp::tree(env, cx, h, &none);
-      let [n, lt] = s.as_list()? else { return None };
-      let [l, _, z] = lt.as_list()? else { return None };
-      if !(n.is_sym("NOT") && l.is_sym("LT") && matches!(z, Sexp::Num(k) if k == &0.into())) {
-        return None;
-      }
-      let Node::App(_, xs) = cx.node(h) else { return None };
-      let Node::App(_, ys) = cx.node(xs[0]) else { return None };
-      matches!(cx.node(ys[0]), Node::Var(_)).then_some(ys[0])
-    };
-    // (literals may be conjunctions: (AND a b), (IF a b NIL))
-    let (and_t, if_t) = (env.term_id("AND"), env.term_id("IF"));
-    let mut lits = vec![];
-    let mut stack: Vec<E> = child.hyps.clone();
-    while let Some(h) = stack.pop() {
-      match cx.node(h) {
-        Node::App(t, xs) if *t == and_t => stack.extend(xs.iter().copied()),
-        Node::App(t, xs) if *t == if_t && rp::tree(env, cx, xs[2], &none).is_sym("NIL") => stack.extend([xs[0], xs[1]]),
-        _ => lits.push(h),
-      }
-    }
-    let nonnegs: HashSet<E> = lits.iter().filter_map(|&h| nonneg(h)).collect();
-    for &h in &lits {
-      if let Some((x, mut ty)) = lit(h) {
-        if ty.is_con("Int") && nonnegs.contains(&x) {
-          ty = crate::types::nat();
-        }
-        tys.entry(x).or_insert(ty);
-      }
+    for (x, ty) in self.lit_types(cx, &child.hyps) {
+      tys.entry(x).or_insert(ty);
     }
     // Canon names: the kernel's (`v_xs` is `xs`, `s0` stays), unless taken
     let mut taken: HashSet<String> = ["true", "false", "nil", "_"].iter().map(|s| s.to_string()).collect();
@@ -485,6 +532,215 @@ impl<'a, 'p> Prover<'a, 'p> {
     let Some((s2, q)) = pf::congr(env, cx, g, s, &rw)? else { return Ok((s, p)) };
     let iff = env.use_thm(cx, "holdseqd", &[q], &[], None)?;
     Ok((s2, env.use_thm(cx, "mpbid", &[iff, p], &[], None)?))
+  }
+}
+
+
+/// The child of a pushed clause after the lossy processes (plan M5.2 to
+/// M5.4), in the order ACL2's waterfall runs them after simplification and
+/// destructor elimination: fertilize, generalize, eliminate irrelevance. Each
+/// step is gated (`Prover::gate`); the child implies the parent, and is proved
+/// as a lemma of its own (`Prover::push` inducts on it). The parent is then the
+/// lemma's instance ([`Prover::lossy_restore`]): the generalized variables at
+/// the terms they replace, the child's hypotheses discharged from the parent's,
+/// the fertilized conclusion rewritten back by the hypothesis it used.
+pub struct Lossy {
+  /// The child lemma `(IMPLIES h1 (.. g))`, in a context of its own: the
+  /// parent's variables, then one per generalized term.
+  pub cx: Ctx,
+  pub goal: E,
+  /// The steps taken, for the log (`fertilize (EQUAL a b): x by a`, ..).
+  pub steps: Vec<String>,
+  /// The parent's hypotheses assumed one by one: `ctxs[i]` has the first `i`.
+  ctxs: Vec<Context>,
+  hyps: Vec<E>,
+  concl: E,
+  /// The child's hypotheses in the parent's terms, each proved under all of the parent's.
+  kept: Vec<(E, P)>,
+  /// The child's conclusion in the parent's terms, and the rewrite that gives
+  /// back the parent's: `y` to `x` by `q: G -> y = x` (fertilize).
+  concl_f: E,
+  fert: Option<(E, E, P)>,
+  /// The generalized terms: the child's variables from `nvars` on.
+  gens: Vec<E>,
+  nvars: usize,
+}
+
+fn closed(cx: &Ctx, e: E) -> bool {
+  match cx.node(e) {
+    Node::App(_, xs) => xs.iter().all(|&a| closed(cx, a)),
+    _ => false,
+  }
+}
+
+impl<'a, 'p> Prover<'a, 'p> {
+  /// The lossy processes on a pushed clause `goal` (the lemma `(IMPLIES h1 (..
+  /// g))` that `push` builds, which simplification did not prove). None when
+  /// no step is taken.
+  pub(crate) fn lossy(&mut self, cx: &mut Ctx, goal: E) -> KResult<Option<Lossy>> {
+    let imp = self.tid("IMPLIES");
+    let (mut hyps, mut g) = (vec![], goal);
+    while let Node::App(t, xs) = cx.node(g).clone() {
+      if t != imp {
+        break;
+      }
+      hyps.push(xs[0]);
+      g = xs[1];
+    }
+    if cx.vars.iter().any(|v| v.bound) || cx.vars.iter().any(|v| v.sort != self.lg.obj()) {
+      return Ok(None);
+    }
+    let env = &self.lg.env;
+    let tru = cx.app_n(env, "tru", &[])?;
+    let mut ctxs = vec![Context::of(env, cx, tru)?];
+    for &h in &hyps {
+      let hh = pf::holds(env, cx, h)?;
+      let c = ctxs.last().unwrap().extend(env, cx, hh)?;
+      ctxs.push(c);
+    }
+    let cn = ctxs.last().unwrap().clone();
+    let mut kept: Vec<(E, P)> = vec![];
+    for &h in &hyps {
+      let hh = pf::holds(env, cx, h)?;
+      kept.push((h, cn.find(hh).unwrap()));
+    }
+    let types = self.lit_types(cx, &hyps);
+    let mut steps = vec![];
+    let (mut concl_f, mut fert) = (g, None);
+    // M5.2 fertilize: an equality hypothesis (EQUAL a b) whose side `x` occurs
+    // in the conclusion and whose other side `y` does not: `x` is replaced by
+    // `y` (in the right side only, when the conclusion is an equality with `x`
+    // on both sides: ACL2's cross-fertilization), and the hypothesis is
+    // dropped, with every hypothesis that contains it
+    let eq_t = self.tid("EQUAL");
+    'fert: for i in 0..hyps.len() {
+      let Node::App(t, xs) = cx.node(hyps[i]).clone() else { continue };
+      if t != eq_t {
+        continue;
+      }
+      for (x, y) in [(xs[1], xs[0]), (xs[0], xs[1])] {
+        if !pf::contains(cx, g, x) || pf::contains(cx, g, y) || closed(cx, x) {
+          continue;
+        }
+        let env = &self.lg.env;
+        let gf = match cx.node(g).clone() {
+          Node::App(t, ys) if t == eq_t && pf::contains(cx, ys[0], x) && pf::contains(cx, ys[1], x) => {
+            let b = pf::replace(env, cx, ys[1], x, y, &mut HashMap::new())?;
+            cx.app(env, t, &[ys[0], b])?
+          }
+          _ => pf::replace(env, cx, g, x, y, &mut HashMap::new())?,
+        };
+        // (the rewrite back must give the conclusion)
+        if pf::replace(env, cx, gf, y, x, &mut HashMap::new())? != g {
+          continue;
+        }
+        let keep: Vec<(E, P)> = kept.iter().copied().filter(|&(h, _)| !pf::contains(cx, h, hyps[i])).collect();
+        let child = Child { cx: &*cx, hyps: keep.iter().map(|k| k.0).collect(), goal: gf, types: types.clone() };
+        if !self.gate("fertilize", &child).passed() {
+          continue;
+        }
+        let env = &self.lg.env;
+        let hp = cn.find(pf::holds(env, cx, hyps[i])?).unwrap();
+        let mut q = env.use_thm(cx, "holds_EQUAL", &[hp], &[], None)?;
+        if x == xs[0] {
+          q = env.use_thm(cx, "eqcomd", &[q], &[], None)?;
+        }
+        steps.push(format!("fertilize: {} by {} (from {})", env.show(cx, x), env.show(cx, y), env.show(cx, hyps[i])));
+        (concl_f, fert, kept) = (gf, Some((y, x, q)), keep);
+        break 'fert;
+      }
+    }
+    if steps.is_empty() {
+      return Ok(None);
+    }
+    let gens: Vec<E> = vec![];
+    let nvars = cx.vars.len();
+    let (cx3, hs3, g3) = self.lossy_child(cx, &kept.iter().map(|k| k.0).collect::<Vec<_>>(), concl_f, &gens)?;
+    let mut cx3 = cx3;
+    let env = &self.lg.env;
+    let mut goal3 = g3;
+    for &h in hs3.iter().rev() {
+      goal3 = cx3.app_n(env, "IMPLIES", &[h, goal3])?;
+    }
+    Ok(Some(Lossy { cx: cx3, goal: goal3, steps, ctxs, hyps, concl: g, kept, concl_f, fert, gens, nvars }))
+  }
+
+  /// The child's context (the variables of `cx`, then one per term of `gens`,
+  /// named `s<n>` on) and the hypotheses and conclusion there.
+  fn lossy_child(&self, cx: &Ctx, hyps: &[E], g: E, gens: &[E]) -> KResult<(Ctx, Vec<E>, E)> {
+    let env = &self.lg.env;
+    let n = cx.vars.len();
+    let mut vars = cx.vars.clone();
+    for j in 0..gens.len() {
+      let mut name = format!("s{}", n + j);
+      while vars.iter().any(|v| v.name == name) {
+        name.push('_');
+      }
+      vars.push(VarInfo { name, sort: self.lg.obj(), bound: false });
+    }
+    let mut cx3 = Ctx::new(env, vars);
+    fn tr(env: &Env, cx: &Ctx, cx3: &mut Ctx, e: E, gens: &[E], n: usize, memo: &mut HashMap<E, E>) -> KResult<E> {
+      if let Some(j) = gens.iter().position(|&t| t == e) {
+        return Ok(cx3.var(n + j));
+      }
+      if let Some(&r) = memo.get(&e) {
+        return Ok(r);
+      }
+      let r = match cx.node(e).clone() {
+        Node::Var(i) => cx3.var(i as usize),
+        Node::App(t, xs) => {
+          let mut ys = vec![];
+          for &a in xs.iter() {
+            ys.push(tr(env, cx, cx3, a, gens, n, memo)?);
+          }
+          cx3.app(env, t, &ys)?
+        }
+        Node::Dummy(..) => return Err(crate::kernel::KernelError("internal: a dummy in a pushed clause".into())),
+      };
+      memo.insert(e, r);
+      Ok(r)
+    }
+    let mut memo = HashMap::new();
+    let mut hs = vec![];
+    for &h in hyps {
+      hs.push(tr(env, cx, &mut cx3, h, gens, n, &mut memo)?);
+    }
+    let g3 = tr(env, cx, &mut cx3, g, gens, n, &mut memo)?;
+    Ok((cx3, hs, g3))
+  }
+
+  /// The parent clause from the child's proof `p` (closed, of `holds goal` in
+  /// `l.cx`): `holds goal` of the parent, closed, in `cx`.
+  pub(crate) fn lossy_restore(&mut self, cx: &mut Ctx, mut l: Lossy, p: P) -> KResult<P> {
+    let name = format!("t_lossy_{}", self.lg.env.thms.len());
+    self.lg.env.add_thm(&name, &mut l.cx, p, false)?;
+    let mut sub: Vec<(String, E)> = (0..l.nvars).map(|i| (cx.vars[i].name.clone(), cx.var(i))).collect();
+    for (j, &t) in l.gens.iter().enumerate() {
+      sub.push((l.cx.vars[l.nvars + j].name.clone(), t));
+    }
+    let sub: Vec<(&str, E)> = sub.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+    let env = &self.lg.env;
+    let cn = l.ctxs.last().unwrap();
+    let inst = env.use_thm(cx, &name, &[], &sub, None)?;
+    let mut p = pf::a1i(env, cx, inst, cn.g)?;
+    for &(_, hp) in &l.kept {
+      p = env.use_thm(cx, "IMPLIES_mp", &[p, hp], &[], None)?;
+    }
+    if let Some((y, x, q)) = l.fert {
+      let rw: HashMap<E, (E, P)> = [(y, (x, q))].into();
+      let Some((g2, e)) = pf::congr(env, cx, cn.g, l.concl_f, &rw)? else { return Err(crate::kernel::KernelError("internal: fertilize".into())) };
+      if g2 != l.concl {
+        return Err(crate::kernel::KernelError("internal: fertilize does not give the conclusion back".into()));
+      }
+      let iff = env.use_thm(cx, "holdseqd", &[e], &[], None)?;
+      p = env.use_thm(cx, "mpbid", &[iff, p], &[], None)?;
+    }
+    let mut b = l.concl;
+    for i in (0..l.hyps.len()).rev() {
+      p = self.implies_intro(cx, &l.ctxs[i], l.hyps[i], b, p)?;
+      b = cx.app_n(&self.lg.env, "IMPLIES", &[l.hyps[i], b])?;
+    }
+    self.lg.env.use_thm(cx, "trud", &[p], &[], None)
   }
 }
 

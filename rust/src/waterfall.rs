@@ -1075,6 +1075,35 @@ impl<'a, 'p> Prover<'a, 'p> {
       if let Ok(p) = r1? {
         return Ok(Some(self.lg.env.use_thm(&mut cx2, "trud", &[p], &[], None)?));
       }
+      // the lossy processes (fertilize ..), gated: their child is proved
+      // instead, by simplification and then induction, and gives the clause back
+      if self.law_hyps.is_empty() {
+        if let Some(mut l) = self.lossy(&mut cx2, goal2)? {
+          for s in &l.steps {
+            self.wf.log.push(format!("{label} ({clause_name}) {s}"));
+          }
+          let tru = l.cx.app_n(&self.lg.env, "tru", &[])?;
+          let c0 = Context::of(&self.lg.env, &mut l.cx, tru)?;
+          let on = std::mem::replace(&mut self.wf.on, false);
+          let r1 = self.prove_leaf(&mut l.cx, &c0, l.goal);
+          self.wf.on = on;
+          let p3 = match r1? {
+            Ok(p) => Some(self.lg.env.use_thm(&mut l.cx, "trud", &[p], &[], None)?),
+            Err(_) => {
+              let cands = self.induction_candidates(&mut l.cx, l.goal, 0)?;
+              let Some(c) = cands.first() else { return Ok(None) };
+              self.wf.log.push(format!("{label} ({clause_name}) is pushed for proof by induction"));
+              self.wf.next_label = Some(label.clone());
+              let goal3 = l.goal;
+              self.induct_cand(&mut l.cx, goal3, c)?.ok()
+            }
+          };
+          return match p3 {
+            Some(p3) => Ok(Some(self.lossy_restore(&mut cx2, l, p3)?)),
+            None => Ok(None),
+          };
+        }
+      }
       // Process::Induct on the pushed clause, hook on
       let cands = self.induction_candidates(&mut cx2, goal2, 0)?;
       let Some(c) = cands.first() else { return Ok(None) };
@@ -1216,11 +1245,12 @@ mod tests {
     // (the induction hypothesis is a literal of the clause)
     assert!(failed[0].hyps.iter().any(|h| h.to_string() == "(EQUAL (c_ln (c_rv (CDR v_xs))) (c_ln (CDR v_xs)))"), "{:?}", failed[0].hyps);
     assert_eq!(failed[0].goal.to_string(), "(EQUAL (c_ln (c_app (c_rv (CDR v_xs)) (CONS (CAR v_xs) NIL))) (BINARY_PLUS 1 (c_ln (CDR v_xs))))");
-    // ln-app-sym: the step case of the induction on xs, then of the pushed clause's on ys
+    // ln-app-sym: the step case of the induction on xs, then of the pushed
+    // clause's, fertilized by the induction hypothesis (M5.2), again on xs
     let (top, failed) = &r[1];
     assert_eq!(top.as_ref().unwrap().name, "Goal");
     assert_eq!(names(&failed[..2]), vec![(s("Subgoal *1/2'"), 0), (s("Subgoal *1.1/2'"), 1)]);
-    assert!(failed[1].hyps.contains(&Sexp::list(vec![Sexp::sym("CONSP"), Sexp::sym("v_ys")])), "{:?}", failed[1].hyps);
+    assert!(failed[1].hyps.contains(&Sexp::list(vec![Sexp::sym("CONSP"), Sexp::list(vec![Sexp::sym("CDR"), Sexp::sym("v_xs")])])), "{:?}", failed[1].hyps);
     // the clauses from inside pushes are over the theorem's own variables
     for (_, f) in &r {
       for c in f {
