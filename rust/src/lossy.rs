@@ -535,10 +535,10 @@ impl<'a, 'p> Prover<'a, 'p> {
   }
 }
 
-
 /// The child of a pushed clause after the lossy processes (plan M5.2 to
 /// M5.4), in the order ACL2's waterfall runs them after simplification and
-/// destructor elimination: fertilize, generalize, eliminate irrelevance. Each
+/// destructor elimination: (equal variables substituted,) fertilize,
+/// generalize, eliminate irrelevance. Each
 /// step is gated (`Prover::gate`); the child implies the parent, and is proved
 /// as a lemma of its own (`Prover::push` inducts on it). The parent is then the
 /// lemma's instance ([`Prover::lossy_restore`]): the generalized variables at
@@ -607,7 +607,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     let mut steps = vec![];
     // (`:do-not` on "Goal" rules a process out)
     let off = |p: &str| self.wf.do_not.iter().any(|x| x == p);
-    let (no_fert, no_gen) = (off("fertilize"), off("generalize"));
+    let (no_fert, no_gen, no_irr) = (off("fertilize"), off("generalize"), off("eliminate-irrelevance"));
     // the child's conclusion, and `G -> concl_f = g` (None while it is `g`)
     let (mut concl_f, mut back): (E, Option<P>) = (g, None);
     let eq_t = self.tid("EQUAL");
@@ -733,7 +733,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     // the conclusion, or to a hypothesis and the conclusion, become fresh
     // variables, each with the type hypothesis of the call's type (proved
     // from the clause's own hypotheses by simplification with the type lemmas)
-    let mut gens: Vec<E> = vec![];
+    let (mut gens, mut gen_tys): (Vec<E>, Vec<Ty>) = (vec![], vec![]);
     let cands = self.gen_candidates(cx, &kept.iter().map(|k| k.0).collect::<Vec<_>>(), concl_f);
     if !cands.is_empty() && !no_gen {
       let mut lits: Vec<(E, P)> = vec![];
@@ -754,20 +754,29 @@ impl<'a, 'p> Prover<'a, 'p> {
         let mut hs: Vec<(E, P)> = kept.clone();
         hs.extend(lits.iter().copied());
         let hs_e: Vec<E> = hs.iter().map(|k| k.0).collect();
-        let (cx3, hs3, g3) = self.lossy_child(cx, &hs_e, concl_f, &ok_gens)?;
-        let n = cx.vars.len();
-        let mut types3: Vec<(E, Ty)> = types.iter().filter_map(|(e, ty)| match cx.node(*e) {
-          Node::Var(i) => Some((cx3.var(*i as usize), ty.clone())),
-          _ => None,
-        }).collect();
-        types3.extend(tys.iter().enumerate().map(|(j, ty)| (cx3.var(n + j), ty.clone())));
-        let child = Child { cx: &cx3, hyps: hs3, goal: g3, types: types3 };
-        if self.gate("generalize", &child).passed() {
+        if let Some(names) = self.gate_child("generalize", cx, &hs_e, concl_f, &ok_gens, &tys, &types)? {
           let env = &self.lg.env;
-          for (j, &t) in ok_gens.iter().enumerate() {
-            steps.push(format!("generalize: {} to {}", env.show(cx, t), cx3.vars[n + j].name));
+          for (&t, n) in ok_gens.iter().zip(names) {
+            steps.push(format!("generalize: {} to {n}", env.show(cx, t)));
           }
-          (gens, kept) = (ok_gens, hs);
+          (gens, kept, gen_tys) = (ok_gens, hs, tys);
+        }
+      }
+    }
+    // M5.4 eliminate irrelevance: the hypotheses that share no variable (a
+    // generalized term counts as one) with the conclusion, nor with the
+    // hypotheses that do, are dropped. Type hypotheses join no variables: one
+    // is kept when it is about a variable that stays.
+    if !no_irr {
+      let hs_e: Vec<E> = kept.iter().map(|k| k.0).collect();
+      let keep = self.relevant(cx, &hs_e, concl_f, &gens);
+      if keep.iter().any(|k| !k) {
+        let sub: Vec<E> = hs_e.iter().zip(&keep).filter(|x| *x.1).map(|x| *x.0).collect();
+        if self.gate_child("irrelevance", cx, &sub, concl_f, &gens, &gen_tys, &types)?.is_some() {
+          let env = &self.lg.env;
+          let dropped: Vec<String> = hs_e.iter().zip(&keep).filter(|x| !*x.1).map(|x| env.show(cx, *x.0)).collect();
+          steps.push(format!("irrelevance: drop {}", dropped.join(", ")));
+          kept = kept.into_iter().zip(keep).filter(|x| x.1).map(|x| x.0).collect();
         }
       }
     }
@@ -783,6 +792,81 @@ impl<'a, 'p> Prover<'a, 'p> {
       goal3 = cx3.app_n(env, "IMPLIES", &[h, goal3])?;
     }
     Ok(Some(Lossy { cx: cx3, goal: goal3, steps, ctxs, hyps, concl: g, kept, back, gens, nvars }))
+  }
+
+  /// Gate the child with hypotheses `hyps` and conclusion `g` (terms of `cx`),
+  /// `gens` generalized to variables of types `gen_tys`: the new variables'
+  /// names when it passes.
+  #[allow(clippy::too_many_arguments)]
+  fn gate_child(&mut self, process: &str, cx: &Ctx, hyps: &[E], g: E, gens: &[E], gen_tys: &[Ty], types: &[(E, Ty)]) -> KResult<Option<Vec<String>>> {
+    let (cx3, hs3, g3) = self.lossy_child(cx, hyps, g, gens)?;
+    let n = cx.vars.len();
+    let mut types3: Vec<(E, Ty)> = types.iter().filter_map(|(e, ty)| match cx.node(*e) {
+      Node::Var(i) => Some((cx3.var(*i as usize), ty.clone())),
+      _ => None,
+    }).collect();
+    types3.extend(gen_tys.iter().enumerate().map(|(j, ty)| (cx3.var(n + j), ty.clone())));
+    let child = Child { cx: &cx3, hyps: hs3, goal: g3, types: types3 };
+    Ok(self.gate(process, &child).passed().then(|| (0..gens.len()).map(|j| cx3.vars[n + j].name.clone()).collect()))
+  }
+
+  /// Which hypotheses are relevant (M5.4): those whose variables (each term
+  /// of `gens` counting as one) meet the conclusion's, or those of a relevant
+  /// hypothesis that is not a type hypothesis; a type hypothesis is relevant
+  /// when one of its variables is.
+  fn relevant(&self, cx: &Ctx, hyps: &[E], g: E, gens: &[E]) -> Vec<bool> {
+    fn atoms(cx: &Ctx, e: E, gens: &[E], out: &mut Vec<E>) {
+      if gens.contains(&e) || matches!(cx.node(e), Node::Var(_) | Node::Dummy(..)) {
+        if !out.contains(&e) {
+          out.push(e);
+        }
+        return;
+      }
+      if let Node::App(_, xs) = cx.node(e) {
+        xs.iter().for_each(|&a| atoms(cx, a, gens, out));
+      }
+    }
+    let none = HashMap::new();
+    // (p x), (INTEGERP x) .., (NOT (LT x 0)), and conjunctions of them
+    fn is_type(p: &Prover<'_, '_>, cx: &Ctx, e: E, none: &HashMap<E, E>) -> bool {
+      let env = &p.lg.env;
+      let Node::App(t, xs) = cx.node(e) else { return false };
+      let n = env.terms[*t as usize].name.as_str();
+      let lt0 = |a: E| matches!(rp::tree(env, cx, a, none).as_list(), Some([l, _, z]) if l.is_sym("LT") && matches!(z, Sexp::Num(k) if k == &0.into()));
+      match n {
+        "INTEGERP" | "BOOLEANP" | "STRINGP" | "ACL2_NUMBERP" | "natp" => true,
+        "NOT" => lt0(xs[0]),
+        "AND" => is_type(p, cx, xs[0], none) && is_type(p, cx, xs[1], none),
+        "IF" if rp::tree(env, cx, xs[2], none).is_sym("NIL") => is_type(p, cx, xs[0], none) && is_type(p, cx, xs[1], none),
+        "IF" if rp::tree(env, cx, xs[1], none).is_sym("NIL") && rp::tree(env, cx, xs[2], none).is_sym("T") => lt0(xs[0]),
+        _ => xs.len() == 1 && p.lg.pred_types.iter().any(|(_, q)| q == t),
+      }
+    }
+    let av: Vec<Vec<E>> = hyps.iter().map(|&h| {
+      let mut o = vec![];
+      atoms(cx, h, gens, &mut o);
+      o
+    }).collect();
+    let ty: Vec<bool> = hyps.iter().map(|&h| is_type(self, cx, h, &none)).collect();
+    let mut rel = vec![];
+    atoms(cx, g, gens, &mut rel);
+    loop {
+      let mut grew = false;
+      for (i, a) in av.iter().enumerate() {
+        if !ty[i] && a.iter().any(|x| rel.contains(x)) {
+          for &x in a {
+            if !rel.contains(&x) {
+              rel.push(x);
+              grew = true;
+            }
+          }
+        }
+      }
+      if !grew {
+        break;
+      }
+    }
+    av.iter().map(|a| a.iter().any(|x| rel.contains(x))).collect()
   }
 
   /// The terms generalization replaces (M5.3): the calls of defs, with a

@@ -92,3 +92,27 @@
     ((cons h t) (if (= n h) (+ 1 (count n t)) (count n t)))))
 (defthm count-rev ((n Nat) (xs (List Nat)))
   (= (count n (rev xs)) (count n xs)))
+
+;;;; case irrelevance-lets-the-pushed-clause-induct
+;; feature: lossy
+;; The hypothesis about ys has nothing to do with the goal about xs. In the
+;; pushed step case it is dropped (ACL2's eliminate-irrelevance), and *1.1
+;; inducts on the generalized (rev d) and proves. Kept, its calls of rev and
+;; append on ys win the induction (*1.1 inducts on ys) and the proof fails,
+;; as the second theorem, with the step ruled out, shows.
+;; $ CANON_WF_DEBUG=1 canon check main.canon 2>&1
+;; contains: irrelevance: drop p_List__ s0, p_List__ s2, EQUAL (c_len (c_append (c_rev s2) s2)) (BINARY_PLUS (c_len s2) (c_len (c_rev s2)))
+;; contains: (proven i4)
+;; contains: (open i4o :code E021)
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defthm i4 ((xs (List A)) (ys (List A)))
+  (implies (= (len (append (rev ys) ys)) (+ (len ys) (len (rev ys))))
+           (= (rev (rev xs)) xs))
+  :rule-classes nil
+  :hints (("Goal" :induct (rev xs))))
+(defthm i4o ((xs (List A)) (ys (List A)))
+  (implies (= (len (append (rev ys) ys)) (+ (len ys) (len (rev ys))))
+           (= (rev (rev xs)) xs))
+  :rule-classes nil
+  :hints (("Goal" :induct (rev xs) :do-not '(eliminate-irrelevance))))
