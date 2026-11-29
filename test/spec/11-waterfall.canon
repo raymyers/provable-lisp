@@ -924,6 +924,102 @@
 (defthm ln-len ((xs (List A))) (= (ln xs) (len xs))
   :hints (("Subgoal *1/2" :expand ((ln xs)))))
 
+;;;; case subgoal-hint-names-case-variables
+;; feature: subgoal-hints
+;; The store trial's transitivity: the step case Subgoal *1/2 is stuck with
+;; (keys-gt rest k) and (< b k) for the goal (keys-gt rest b), and the
+;; transitivity lemma has a free variable (W003). Its checkpoint prints
+;; :where ((m (cons (entry k val) rest))); the hint names the case's rest and
+;; k (the parts of m: (CDR m), (key (CAR m))) as the checkpoint does.
+;; $ canon check main.canon --verdict
+;; expect: (proven sorted-above-keys-gt :uses (keys-gt-weaken))
+;; expect: (verdict main.canon PROVEN)
+(deftype Entry (entry (key Nat) (val Nat)))
+(defun keys-gt ((m (List Entry)) (b Nat)) Bool
+  (match m (nil true) ((cons (entry k _) rest) (and (> k b) (keys-gt rest b)))))
+(defun sorted-above ((m (List Entry)) (b Nat)) Bool
+  (match m (nil true) ((cons (entry k _) rest) (and (< b k) (sorted-above rest k)))))
+(defthm keys-gt-weaken ((m (List Entry)) (c Nat) (b Nat))
+  (implies (and (keys-gt m c) (<= b c)) (keys-gt m b)))
+(defthm sorted-above-keys-gt ((m (List Entry)) (b Nat))
+  (implies (sorted-above m b) (keys-gt m b))
+  :hints (("Subgoal *1/2" :use ((:instance keys-gt-weaken (m rest) (c k))))))
+
+;;;; case subgoal-hint-without-case-variables-is-stuck
+;; feature: subgoal-hints
+;; The same without the hint: the checkpoint the hint's names come from.
+;; $ canon check main.canon
+;; expect: (checkpoint sorted-above-keys-gt :goal-name "Subgoal *1/2'"
+;;   :where ((m (cons (entry k val) rest))) ... :goal (keys-gt rest b) ...)
+;; expect: (open sorted-above-keys-gt :code E021)
+(deftype Entry (entry (key Nat) (val Nat)))
+(defun keys-gt ((m (List Entry)) (b Nat)) Bool
+  (match m (nil true) ((cons (entry k _) rest) (and (> k b) (keys-gt rest b)))))
+(defun sorted-above ((m (List Entry)) (b Nat)) Bool
+  (match m (nil true) ((cons (entry k _) rest) (and (< b k) (sorted-above rest k)))))
+(defthm keys-gt-weaken ((m (List Entry)) (c Nat) (b Nat))
+  (implies (and (keys-gt m c) (<= b c)) (keys-gt m b)))
+(defthm sorted-above-keys-gt ((m (List Entry)) (b Nat))
+  (implies (sorted-above m b) (keys-gt m b)))
+
+;;;; case subgoal-hint-names-fields
+;; feature: subgoal-hints
+;; IsaPlanner's rev-drop and rev-take (bench/isaplanner/lemmas/A.canon), with agent A's
+;; citations (agents/A/PROOF.canon) as hints. drop tests n before it matches
+;; xs, so the step case's checkpoint names xs's parts by List's fields,
+;; :where ((xs (cons head tail))), and so do the hints.
+;; $ canon check main.canon --verdict
+;; expect: (proven rev-drop :uses (len-rev take-all len-drop take-append-short drop-all))
+;; expect: (proven rev-take :uses (len-rev drop-all len-drop drop-append-short take-all))
+;; expect: (verdict main.canon PROVEN)
+(defun take ((n Nat) (xs (List A))) (List A)
+  (if (= n 0) nil (match xs (nil nil) ((cons h t) (cons h (take (- n 1) t))))))
+(defun drop ((n Nat) (xs (List A))) (List A)
+  (if (= n 0) xs (match xs (nil nil) ((cons h t) (drop (- n 1) t)))))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defthm len-append ((xs (List A)) (ys (List A)))
+  (= (len (append xs ys)) (+ (len xs) (len ys))))
+(defthm len-rev ((xs (List A))) (= (len (rev xs)) (len xs)))
+(defthm take-all ((n Nat) (xs (List A)))
+  (implies (>= n (len xs)) (= (take n xs) xs)))
+(defthm drop-all ((n Nat) (xs (List A)))
+  (implies (>= n (len xs)) (= (drop n xs) nil)))
+(defthm take-append-short ((n Nat) (a (List A)) (b (List A)))
+  (implies (<= n (len a)) (= (take n (append a b)) (take n a))))
+(defthm drop-append-short ((n Nat) (a (List A)) (b (List A)))
+  (implies (<= n (len a)) (= (drop n (append a b)) (append (drop n a) b))))
+(defthm len-drop ((i Nat) (xs (List A)))
+  (= (len (drop i xs)) (- (len xs) i)))
+(defthm rev-drop ((i Nat) (xs (List Nat)))
+  (= (rev (drop i xs)) (take (len (drop i xs)) (rev xs)))
+  :hints (("Subgoal *1/3" :use (len-rev (:instance take-all (n (len xs)) (xs (rev xs)))))
+          ("Subgoal *1/1" :use ((:instance len-rev (xs tail))
+                                (:instance len-drop (i (- i 1)) (xs tail))
+                                (:instance take-append-short (n (len (drop (- i 1) tail))) (a (rev tail)) (b (list head)))))))
+(defthm rev-take ((i Nat) (xs (List Nat)))
+  (= (rev (take i xs)) (drop (len (drop i xs)) (rev xs)))
+  :hints (("Subgoal *1/3" :use (len-rev (:instance drop-all (n (len xs)) (xs (rev xs)))))
+          ("Subgoal *1/1" :use ((:instance len-rev (xs tail))
+                                (:instance len-drop (i (- i 1)) (xs tail))
+                                (:instance drop-append-short (n (len (drop (- i 1) tail))) (a (rev tail)) (b (list head)))))))
+
+;;;; case subgoal-hint-unknown-name
+;; feature: subgoal-hints
+;; A name that is neither the theorem's variable nor the case's is E020,
+;; which names both (t is not a name here: drop's case calls them head, tail).
+;; $ canon check main.canon
+;; expect: (error rev-drop :code E020 ...)
+;; contains: t is neither a variable of the theorem nor of the case (the theorem's: i xs; the case's, as its checkpoint's :where names them: head tail)
+(defun drop ((n Nat) (xs (List A))) (List A)
+  (if (= n 0) xs (match xs (nil nil) ((cons h t) (drop (- n 1) t)))))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defthm len-rev ((xs (List A))) (= (len (rev xs)) (len xs)))
+(defthm rev-drop ((i Nat) (xs (List Nat)))
+  (= (len (rev (drop i xs))) (len (drop i xs)))
+  :hints (("Subgoal *1/1" :use ((:instance len-rev (xs t))))))
+
 ;;;; case hint-expand-needs-a-call
 ;; feature: hints
 ;; $ canon check main.canon

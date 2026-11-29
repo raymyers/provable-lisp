@@ -26,6 +26,7 @@ use crate::logic::mangle;
 use crate::lossy::Elim;
 use crate::prover::{rule_of, Prover};
 use crate::syntax::{show, CanonError, Sexp, Sym};
+use crate::types::Ty;
 use std::collections::HashMap;
 
 fn kerr<T>(msg: impl Into<String>) -> KResult<T> { Err(crate::kernel::KernelError(msg.into())) }
@@ -180,6 +181,9 @@ pub struct Frame {
 /// A term with a binder (`lam`): such terms stay out of pushed clauses.
 fn binder(cx: &Ctx, e: E, lam: u32) -> bool { matches!(cx.node(e), Node::App(t, xs) if *t == lam || xs.iter().any(|&a| binder(cx, a, lam))) }
 
+/// The process names `:do-not` takes.
+const PROCESSES: [&str; 7] = ["preprocess", "simplify", "eliminate-destructors", "fertilize", "generalize", "eliminate-irrelevance", "induct"];
+
 fn debug() -> bool { std::env::var("CANON_WF_DEBUG").is_ok() }
 
 impl<'a, 'p> Session<'a, 'p> {
@@ -256,9 +260,7 @@ impl<'a, 'p> Session<'a, 'p> {
       let prog = &s.prog;
       crate::hints::apply_theory(x, d, |n| prog.props.contains_key(n) || prog.defs.contains_key(n)).map_err(|m| Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {}: :in-theory: {m}", pname))))
     };
-    let unimpl = |h: &Hint, g: &str| Fail::Canon(CanonError::new(&*pname, "E016", format!("defthm {}: the hint {} on \"{}\" is not implemented yet", pname, h.key(), g)));
     let bad_do_not = |x: &Sexp| Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {}: :do-not: {} is not a process (preprocess, simplify, eliminate-destructors, fertilize, generalize, eliminate-irrelevance, induct)", pname, show(x))));
-    const PROCESSES: [&str; 7] = ["preprocess", "simplify", "eliminate-destructors", "fertilize", "generalize", "eliminate-irrelevance", "induct"];
     for g in spec.hints.iter().filter(|g| g.goal.eq_ignore_ascii_case("Goal")) {
       for h in &g.hints {
         match h {
@@ -295,58 +297,37 @@ impl<'a, 'p> Session<'a, 'p> {
         }
       }
     }
-    let mut subs: Vec<SubHints> = vec![];
-    for g in spec.hints.iter().filter(|g| !g.goal.eq_ignore_ascii_case("Goal")) {
-      // "Subgoal *1/2": a case of the induction on the original goal
-      let case = g.goal.strip_prefix("Subgoal *1/").or_else(|| g.goal.strip_prefix("subgoal *1/")).filter(|k| k.parse::<usize>().is_ok());
-      if case.is_none() {
-        return Err(Fail::Canon(CanonError::new(&*plan.prop.name, "E016", format!("defthm {}: hints on \"{}\" are not implemented yet (only \"Goal\" and the induction cases \"Subgoal *1/k\")", plan.prop.name, g.goal))));
-      }
-      let mut sh = SubHints { name: g.goal.clone(), ..Default::default() };
-      let mut own = Hints::default();
-      for h in &g.hints {
-        match h {
-          Hint::InTheory(x) => {
-            let mut d = disabled.clone();
-            thy(self, x, &mut d)?;
-            sh.theory = Some(d);
-          }
-          Hint::DoNotInduct => sh.do_not_induct = true,
-          Hint::DoNot(xs) => {
-            for x in xs {
-              match x.as_sym() {
-                Some("induct") => sh.do_not_induct = true,
-                Some(p) if PROCESSES.contains(&p) => {}
-                _ => return Err(bad_do_not(x)),
-              }
-            }
-          }
-          Hint::Use(us) => {
-            for u in us {
-              let x = self.use_instance(plan, u)?;
-              self.hint(cx, plan, &x, &mut own)?;
-            }
-          }
-          Hint::Cases(ts) => {
-            for t in ts {
-              let (x, ty) = self.canon_term(cx, plan, t)?;
-              let sp = self.split_terms(cx, plan, t, x, &ty)?;
-              own.splits.extend(sp);
-            }
-          }
-          Hint::Expand(ts) => {
-            for t in ts {
-              sh.expand.push(self.expand_term(cx, plan, t)?);
-            }
-          }
-          _ => return Err(unimpl(h, &g.goal)),
+    // the induction on the original goal, chosen now when a hint on one of
+    // its cases may name the case's variables (M3.5): `:induct`'s scheme, or
+    // the best-scored candidate (of the original goal, so the same later)
+    let has_subs = spec.hints.iter().any(|g| !g.goal.eq_ignore_ascii_case("Goal"));
+    let mut early: Option<Vec<Cand>> = None;
+    if let Some(arg) = &induct {
+      let cand = match arg {
+        None => match self.pr.induction_candidates(cx, goal, plan.hyps.len())?.into_iter().next() {
+          Some(c) => c,
+          None => return Err(Fail::Canon(CanonError::new(&*plan.prop.name, "E020", format!("defthm {}: :induct t: the goal suggests no induction", plan.prop.name)))),
+        },
+        Some(a) => {
+          let (_, f, args, _) = self.induction(cx, plan, a)?;
+          Cand { f, args, merged: vec![], subst: None, changed: vec![], fixed: vec![], flawed: false, score: 0, k: 0, pos: 0 }
         }
-      }
-      sh.insts = own.insts;
-      sh.law_insts = own.law_insts;
-      sh.splits = own.splits;
-      subs.push(sh);
+      };
+      early = Some(vec![cand]);
+    } else if has_subs && !do_not_induct {
+      early = Some(self.pr.induction_candidates(cx, goal, plan.hyps.len())?);
     }
+    let case_vars = match early.as_ref().and_then(|c| c.first()) {
+      Some(c) if has_subs => self.case_vars(cx, plan, c)?,
+      _ => vec![],
+    };
+    // (the hints on the cases are elaborated with the case's variables in scope)
+    let mut subs: Vec<SubHints> = vec![];
+    let n_vars = plan.vars.len();
+    plan.vars.extend(case_vars.iter().cloned());
+    let r = self.subgoal_hints(cx, plan, spec, &disabled, &case_vars, &mut subs);
+    plan.vars.truncate(n_vars);
+    r?;
     // (a subgoal's theory as rules and disabled defs)
     for sh in &mut subs {
       if let Some(d) = &sh.theory {
@@ -372,18 +353,9 @@ impl<'a, 'p> Session<'a, 'p> {
     self.pr.wf.top = None;
     self.pr.wf.failed.clear();
     // `:induct` on "Goal": that scheme, at once
-    if let Some(arg) = induct {
-      // (`:induct t`: the waterfall's own best candidate, as ACL2's heuristic choice)
-      let cand = match arg {
-        None => match self.pr.induction_candidates(cx, goal, plan.hyps.len())?.into_iter().next() {
-          Some(c) => c,
-          None => return Err(Fail::Canon(CanonError::new(&*plan.prop.name, "E020", format!("defthm {}: :induct t: the goal suggests no induction", plan.prop.name)))),
-        },
-        Some(a) => {
-          let (_, f, args, _) = self.induction(cx, plan, &a)?;
-          Cand { f, args, merged: vec![], subst: None, changed: vec![], fixed: vec![], flawed: false, score: 0, k: 0, pos: 0 }
-        }
-      };
+    // (`:induct t`: the waterfall's own best candidate, as ACL2's heuristic choice; chosen above)
+    if induct.is_some() {
+      let cand = early.take().and_then(|c| c.into_iter().next()).expect("the :induct scheme is chosen above");
       let (f, args) = (cand.f, cand.args.clone());
       self.pr.wf.on = true;
       let r = self.wf_attempt(cx, goal, Some(&cand));
@@ -472,7 +444,10 @@ impl<'a, 'p> Session<'a, 'p> {
       return Err(Fail::Open("E021"));
     }
     // Process::Induct on the original goal, hook (Process::Push) on
-    let cands = self.pr.induction_candidates(cx, goal, plan.hyps.len())?;
+    let cands = match early.take() {
+      Some(c) => c,
+      None => self.pr.induction_candidates(cx, goal, plan.hyps.len())?,
+    };
     if dbg {
       let shown: Vec<String> = cands.iter().map(|c| c.show(self.pr.lg, cx)).collect();
       eprintln!("[wf] {name} cands: {}", shown.join("; "));
@@ -557,6 +532,178 @@ impl<'a, 'p> Session<'a, 'p> {
       self.pr.wf.failed.push(cp);
     }
     Ok(())
+  }
+
+  /// The hints on the cases `"Subgoal *1/k"` (M3.5), prepared at Goal:
+  /// their terms are over the theorem's variables and the case's
+  /// (`case_vars`, in `plan.vars` while they are elaborated), and
+  /// `Prover::here` takes them into the case.
+  fn subgoal_hints(&mut self, cx: &mut Ctx, plan: &mut Plan, spec: &ThmSpec, disabled: &std::collections::BTreeSet<String>, case_vars: &[(Sym, E, Ty)], subs: &mut Vec<SubHints>) -> R<()> {
+    let pname = plan.prop.name.clone();
+    let thy = |s: &Self, x: &Sexp, d: &mut std::collections::BTreeSet<String>| -> R<()> {
+      let prog = &s.prog;
+      crate::hints::apply_theory(x, d, |n| prog.props.contains_key(n) || prog.defs.contains_key(n)).map_err(|m| Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {}: :in-theory: {m}", pname))))
+    };
+    let unimpl = |h: &Hint, g: &str| Fail::Canon(CanonError::new(&*pname, "E016", format!("defthm {}: the hint {} on \"{}\" is not implemented yet", pname, h.key(), g)));
+    let bad_do_not = |x: &Sexp| Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {}: :do-not: {} is not a process (preprocess, simplify, eliminate-destructors, fertilize, generalize, eliminate-irrelevance, induct)", pname, show(x))));
+    // (a name neither the theorem's variable nor the case's: E020, naming both)
+    let n_own = plan.vars.len() - case_vars.len();
+    let own: Vec<String> = plan.vars[..n_own].iter().map(|(n, _, _)| n.to_string()).collect();
+    let theirs: Vec<String> = case_vars.iter().map(|(n, _, _)| n.to_string()).collect();
+    let unknown = |e: Fail, g: &str| match e {
+      Fail::Canon(c) if c.code == "E002" && c.message.starts_with("unknown name ") => {
+        let n = &c.message["unknown name ".len()..];
+        let case = if theirs.is_empty() { "the induction takes no value apart".to_string() } else { format!("the case's, as its checkpoint's :where names them: {}", theirs.join(" ")) };
+        Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {}: the hints on \"{g}\": {n} is neither a variable of the theorem nor of the case (the theorem's: {}; {case})", pname, own.join(" "))))
+      }
+      e => e,
+    };
+    for g in spec.hints.iter().filter(|g| !g.goal.eq_ignore_ascii_case("Goal")) {
+      // "Subgoal *1/2": a case of the induction on the original goal
+      let case = g.goal.strip_prefix("Subgoal *1/").or_else(|| g.goal.strip_prefix("subgoal *1/")).filter(|k| k.parse::<usize>().is_ok());
+      if case.is_none() {
+        return Err(Fail::Canon(CanonError::new(&*pname, "E016", format!("defthm {}: hints on \"{}\" are not implemented yet (only \"Goal\" and the induction cases \"Subgoal *1/k\")", pname, g.goal))));
+      }
+      let mut sh = SubHints { name: g.goal.clone(), ..Default::default() };
+      let mut hs = Hints::default();
+      for h in &g.hints {
+        match h {
+          Hint::InTheory(x) => {
+            let mut d = disabled.clone();
+            thy(self, x, &mut d)?;
+            sh.theory = Some(d);
+          }
+          Hint::DoNotInduct => sh.do_not_induct = true,
+          Hint::DoNot(xs) => {
+            for x in xs {
+              match x.as_sym() {
+                Some("induct") => sh.do_not_induct = true,
+                Some(p) if PROCESSES.contains(&p) => {}
+                _ => return Err(bad_do_not(x)),
+              }
+            }
+          }
+          Hint::Use(us) => {
+            for u in us {
+              let x = self.use_instance(plan, u)?;
+              self.hint(cx, plan, &x, &mut hs).map_err(|e| unknown(e, &g.goal))?;
+            }
+          }
+          Hint::Cases(ts) => {
+            for t in ts {
+              let (x, ty) = self.canon_term(cx, plan, t).map_err(|e| unknown(e, &g.goal))?;
+              let sp = self.split_terms(cx, plan, t, x, &ty)?;
+              hs.splits.extend(sp);
+            }
+          }
+          Hint::Expand(ts) => {
+            for t in ts {
+              sh.expand.push(self.expand_term(cx, plan, t).map_err(|e| unknown(e, &g.goal))?);
+            }
+          }
+          _ => return Err(unimpl(h, &g.goal)),
+        }
+      }
+      sh.insts = hs.insts;
+      sh.law_insts = hs.law_insts;
+      sh.splits = hs.splits;
+      subs.push(sh);
+    }
+    Ok(())
+  }
+
+  /// The variables of the cases of the induction `cand` on the original
+  /// goal, as the cases' checkpoints name them in `:where` (`proof.rs`
+  /// `case_report`, `report::shape_names`), each the term over the theorem's
+  /// variables it stands for: for `xs := (cons h t)`, `h` is `(CAR xs)` and
+  /// `t` is `(CDR xs)`. The parts of each variable the induction changes (or
+  /// that its call takes) of a datatype, one constructor deep: named by the
+  /// followed def's first pattern for the variable it matches on, else by the
+  /// constructor's field names, a name the theorem has taken getting a number
+  /// (`t2`), as in the checkpoint.
+  fn case_vars(&mut self, cx: &mut Ctx, plan: &Plan, cand: &Cand) -> R<Vec<(Sym, E, Ty)>> {
+    use crate::elab::{ExprK, Pat};
+    let prog = self.prog.clone();
+    let mut used: std::collections::HashSet<Sym> = plan.prop.params.iter().map(|q| q.name.clone()).collect();
+    let mut out: Vec<(Sym, E, Ty)> = vec![];
+    let var_of = |e: E| plan.vars.iter().find(|(_, v, _)| *v == e).cloned();
+    // the followed def's first pattern with fields, for the argument it matches on
+    if let Some((dn, _)) = self.pr.lg.defs.iter().find(|(_, d)| d.term == cand.f) {
+      let d = &prog.defs[dn];
+      let nf = self.pr.lg.nfun.get(&cand.f).copied().unwrap_or(0);
+      let pos = crate::report::scrut_param(&prog, dn).and_then(|sv| d.params.iter().filter(|p| !p.ty.is_template()).position(|p| p.name == sv));
+      let cl = d.body.as_ref().and_then(|b| match &b.k {
+        ExprK::Match { clauses, .. } => clauses.iter().find(|c| matches!(&c.pat, Pat::Ctor(_, a, _) if !a.is_empty())),
+        _ => None,
+      });
+      if let (Some(pos), Some(cl)) = (pos, cl) {
+        if let Some((_, v, ty)) = cand.args.get(nf + pos).and_then(|&a| var_of(a)) {
+          // (a pattern name the theorem uses for a variable of its own is not taken, H14)
+          #[allow(clippy::too_many_arguments)]
+          fn go(s: &mut Session, cx: &mut Ctx, prog: &crate::elab::Program, p: &Pat, path: E, ty: &Ty, used: &mut std::collections::HashSet<Sym>, own: &std::collections::HashSet<Sym>, out: &mut Vec<(Sym, E, Ty)>) -> R<()> {
+            match p {
+              Pat::Var(n, _) if !own.contains(n) && !out.iter().any(|(m, e, _)| m == n || *e == path) => {
+                used.insert(n.clone());
+                out.push((n.clone(), path, ty.clone()));
+              }
+              Pat::Ctor(c, ps, _) => {
+                let fts = crate::report::field_types(prog, c, ty);
+                for (k, q) in ps.iter().enumerate() {
+                  let f = s.pr.lg.field(cx, c, k, path)?;
+                  go(s, cx, prog, q, f, &fts[k], used, own, out)?;
+                }
+              }
+              _ => {}
+            }
+            Ok(())
+          }
+          let own = used.clone();
+          go(self, cx, &prog, &cl.pat, v, &ty, &mut used, &own, &mut out)?;
+        }
+      }
+    }
+    // the fields of each value the induction takes apart, by their own names
+    // (a field of a record type, one constructor of another type, as its
+    // parts, as the checkpoint's nested pattern `(cons (entry k val) rest)`)
+    #[allow(clippy::too_many_arguments)]
+    fn parts(s: &mut Session, cx: &mut Ctx, prog: &crate::elab::Program, v: E, ty: &Ty, depth: usize, used: &mut std::collections::HashSet<Sym>, out: &mut Vec<(Sym, E, Ty)>) -> R<()> {
+      let Ty::Con(tn, _) = ty else { return Ok(()) };
+      let Some(td) = prog.types.get(tn).filter(|d| !d.opaque) else { return Ok(()) };
+      let record = |t: &Ty| match t {
+        Ty::Con(n, _) if n != tn => prog.types.get(n).is_some_and(|d| !d.opaque && d.ctors.iter().filter(|c| !prog.ctors[*c].fields.is_empty()).count() == 1),
+        _ => false,
+      };
+      for c in td.ctors.iter().filter(|c| !prog.ctors[*c].fields.is_empty()) {
+        let fts = crate::report::field_types(prog, c, ty);
+        for (k, fd) in prog.ctors[c].fields.iter().enumerate() {
+          let path = s.pr.lg.field(cx, c, k, v)?;
+          if out.iter().any(|(_, e, _)| *e == path) {
+            continue;
+          }
+          if depth < 4 && record(&fts[k]) {
+            parts(s, cx, prog, path, &fts[k], depth + 1, used, out)?;
+            continue;
+          }
+          let mut n: Sym = fd.name.clone();
+          let mut i = 1;
+          while used.contains(&n) {
+            i += 1;
+            n = format!("{}{i}", fd.name).into();
+          }
+          used.insert(n.clone());
+          out.push((n, path, fts[k].clone()));
+        }
+      }
+      Ok(())
+    }
+    let mut takes: Vec<E> = cand.changed.clone();
+    if let Some(&k) = self.pr.lg.measured.get(&cand.f) {
+      takes.extend(cand.args.get(k).copied());
+    }
+    for (_, v, ty) in plan.vars.iter().filter(|(_, v, _)| takes.contains(v)) {
+      parts(self, cx, &prog, *v, ty, 0, &mut used, &mut out)?;
+    }
+    Ok(out)
   }
 
   /// A `:use` item as a citation `(thm arg ..)`: `thm` alone or
