@@ -67,22 +67,12 @@ const statusGutter = gutter({
   initialSpacer: () => new StatusMarker('pending', ''),
 });
 
-const lineDeco = {
-  accepted: Decoration.line({ class: 'cm-ev-accepted' }),
-  failed: Decoration.line({ class: 'cm-ev-failed' }),
-  rejected: Decoration.line({ class: 'cm-ev-failed' }),
-};
 const errMark = Decoration.mark({ class: 'cm-ev-error' });
 
+// (the gutter markers carry the status; only a reading error is marked in the text)
 const decorations = EditorView.decorations.compute([itemsField], (state) => {
-  const { items, syntax } = state.field(itemsField);
+  const { syntax } = state.field(itemsField);
   const doc = state.doc, ds = [];
-  for (const e of items) {
-    const d = lineDeco[e.state];
-    if (!d) continue;
-    const l1 = doc.lineAt(Math.min(e.from, doc.length)).number, l2 = doc.lineAt(Math.min(e.to, doc.length)).number;
-    for (let l = l1; l <= l2; l++) ds.push(d.range(doc.line(l).from));
-  }
   if (syntax && syntax.to > syntax.from) ds.push(errMark.range(syntax.from, Math.min(syntax.to, doc.length)));
   return Decoration.set(ds, true);
 });
@@ -113,8 +103,6 @@ const theme = EditorView.theme({
   '.cm-content': { fontFamily: 'ui-monospace, Menlo, monospace', caretColor: 'var(--fg)' },
   '.cm-gutters': { backgroundColor: 'var(--panel)', color: 'var(--muted)', borderRight: '1px solid var(--line)' },
   '.cm-status-gutter .cm-gutterElement': { padding: '0 4px 0 6px', display: 'flex', alignItems: 'center' },
-  '.cm-ev-accepted': { backgroundColor: 'var(--ok-bg)' },
-  '.cm-ev-failed': { backgroundColor: 'var(--err-bg)' },
   '.cm-ev-error': { textDecoration: 'underline wavy var(--err)' },
   '.cm-activeLine': { backgroundColor: 'transparent' },
   '.cm-tooltip': { border: '1px solid var(--line)', backgroundColor: 'var(--panel)', color: 'var(--fg)' },
