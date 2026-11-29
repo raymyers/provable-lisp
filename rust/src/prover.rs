@@ -277,6 +277,15 @@ pub struct Prover<'a, 'p> {
   pub wf: crate::waterfall::Pool,
   /// The type lemmas proved by the typing walk (`typing.rs`, M2).
   pub walk: crate::typing::Typing,
+  /// In an induction step's leaf (context id): the subterms of its top clause
+  /// (the goal, the case's tests and induction hypotheses, the induction
+  /// def's body in the case), and the sides of the hypotheses' equalities.
+  /// A recursive call that is such a side opens there only when the
+  /// recursive calls it gives are on terms of the top clause (ACL2's
+  /// `rewrite-fncallp`, T6): `(to-list l)` stays closed in the hypothesis
+  /// `(= (cons .. (to-list (del-min l))) (to-list l))` and in the goal, and
+  /// cross-fertilization can replace it.
+  leaf_top: Option<(u64, std::collections::HashSet<E>, std::collections::HashSet<E>)>,
 }
 
 /// Integer and Nat facts for the arithmetic: the context's, the structure of
@@ -637,7 +646,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         None => panic!("internal: built-in rule {n} is not of a table rule's shape"),
       }
     }
-    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, ancestors: vec![], type_hyp: false, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), disabled: Default::default(), expand: vec![], nonrec_tried: Default::default(), walk: Default::default() };
+    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, ancestors: vec![], type_hyp: false, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), disabled: Default::default(), expand: vec![], nonrec_tried: Default::default(), walk: Default::default(), leaf_top: None };
     p.refresh_defs();
     // (division and remainder, when the program uses them: admitted by the prover, as their measure needs proofs)
     let prog = p.lg.prog;
@@ -2922,10 +2931,57 @@ impl<'a, 'p> Prover<'a, 'p> {
     if blocked && !forced {
       return Ok(None);
     }
+    if !forced && !built && !pred && !args.iter().all(|&a| ground(cx, a)) && self.leaf_top.as_ref().is_some_and(|x| x.0 == cx.id) && !self.calls_on_top(cx, c, e, body, t)? {
+      if std::env::var("CANON_DEBUG_OPEN").is_ok() {
+        eprintln!("[open] kept closed (calls off the top clause): {}", self.lg.env.show(cx, e));
+      }
+      return Ok(None);
+    }
     let q = pf::a1i(&self.lg.env, cx, q, c.g)?;
     self.last_open = Some(t);
     *self.open_counts.entry(t).or_insert(0) += 1;
     Ok(Some((body, q)))
+  }
+
+  /// In an induction step's leaf: may the call `e` of `f`, `body` its
+  /// opened form, open? When it is no side of an induction hypothesis's
+  /// equality, or the recursive calls of `f` in `body` (on the branches its
+  /// tests leave) are on terms of the top clause there, at the argument `f`
+  /// is measured on (every value argument, for a lexicographic order):
+  /// ACL2's `all-args-occur-in-top-clausep`.
+  fn calls_on_top(&mut self, cx: &mut Ctx, c: &Context, e: E, body: E, f: u32) -> KResult<bool> {
+    let Some((id, top, sides)) = self.leaf_top.take() else { return Ok(true) };
+    let measured = |p: &Self, xs: &[E]| -> Vec<E> {
+      match p.lg.measured.get(&f) {
+        Some(&k) => vec![xs[k]],
+        None => xs[p.lg.nfun.get(&f).copied().unwrap_or(0)..].to_vec(),
+      }
+    };
+    let mut stack = if sides.contains(&e) { vec![body] } else { vec![] };
+    let mut ok = true;
+    let mut res = Ok(());
+    while let Some(y) = stack.pop() {
+      let Node::App(t, xs) = cx.node(y).clone() else { continue };
+      if t == self.tid("IF") {
+        match self.test_value(cx, c, xs[0]) {
+          Ok(Some(true)) => stack.push(xs[1]),
+          Ok(Some(false)) => stack.push(xs[2]),
+          Ok(None) => stack.extend([xs[0], xs[1], xs[2]]),
+          Err(err) => {
+            res = Err(err);
+            break;
+          }
+        }
+        continue;
+      }
+      if t == f && !measured(self, &xs).iter().all(|m| top.contains(m)) {
+        ok = false;
+        break;
+      }
+      stack.extend(xs.iter().copied());
+    }
+    self.leaf_top = Some((id, top, sides));
+    res.map(|_| ok)
   }
 
   /// Is `e` one of the `:expand` terms, at the current case?
@@ -4274,7 +4330,39 @@ impl Prover<'_, '_> {
       self.pending.truncate(n0);
       return r;
     }
+    // the top clause, for the opening rule in the leaf (see `leaf_top`)
+    let mut top = std::collections::HashSet::new();
+    fn subterms(cx: &Ctx, e: E, out: &mut std::collections::HashSet<E>) {
+      if out.insert(e) {
+        if let Node::App(_, xs) = cx.node(e) {
+          xs.iter().for_each(|&a| subterms(cx, a, out));
+        }
+      }
+    }
+    for &e in self.pending.iter().chain([st.px, b].iter()) {
+      subterms(cx, e, &mut top);
+    }
+    // the sides of the induction hypotheses' equalities (under their implications and conjunctions)
+    let mut sides = std::collections::HashSet::new();
+    let (imp, and, if_, eq, nil) = (self.tid("IMPLIES"), self.tid("AND"), self.tid("IF"), self.tid("EQUAL"), self.tid("NIL"));
+    let mut stack: Vec<E> = self.pending[n0..].to_vec();
+    while let Some(h) = stack.pop() {
+      let Node::App(t, xs) = cx.node(h).clone() else { continue };
+      if t == imp {
+        stack.push(xs[1]);
+      } else if t == and {
+        stack.extend(xs.iter().copied());
+      } else if t == if_ && matches!(cx.node(xs[2]), Node::App(u, _) if *u == nil) {
+        stack.extend([xs[0], xs[1]]);
+      } else if t == eq {
+        sides.extend([xs[0], xs[1]]);
+      }
+    }
+    let saved_top = self.leaf_top.replace((cx.id, top, sides));
+    self.simp_gen += 1;
     let r = self.prove_leaf(cx, &c2, st.px);
+    self.leaf_top = saved_top;
+    self.simp_gen += 1;
     if std::env::var("CANON_DEBUG_INST").is_ok() {
       eprintln!("[leaf] done {:?}", r.as_ref().map(|x| x.is_ok()));
     }

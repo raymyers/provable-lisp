@@ -246,6 +246,20 @@ impl<'a, 'p> Prover<'a, 'p> {
     tys
   }
 
+  /// Is `h` `(NOT (EQUAL (CONS ..) NIL))` (or `(IF (EQUAL (CONS ..) NIL) NIL T)`, or a CONS)?
+  fn cons_not_nil(&self, cx: &Ctx, h: E) -> bool {
+    let env = &self.lg.env;
+    let (cons_t, not_t, if_t, eq_t, nil_t) = (env.term_id("CONS"), env.term_id("NOT"), env.term_id("IF"), env.term_id("EQUAL"), env.term_id("NIL"));
+    let is = |e: E, t: u32| matches!(cx.node(e), Node::App(u, _) if *u == t);
+    let cons_nil = |e: E| matches!(cx.node(e), Node::App(t, xs) if *t == eq_t && is(xs[0], cons_t) && is(xs[1], nil_t));
+    match cx.node(h) {
+      Node::App(t, _) if *t == cons_t => true,
+      Node::App(t, xs) if *t == not_t => cons_nil(xs[0]),
+      Node::App(t, xs) if *t == if_t => cons_nil(xs[0]) && is(xs[1], nil_t) && is(xs[2], env.term_id("T")),
+      _ => false,
+    }
+  }
+
   /// The tester gate: test `child`, proposed by `process`; on a miss, record it.
   pub fn gate(&mut self, process: &str, child: &Child<'_>) -> GateResult {
     let (r, clause) = self.gate_test(child);
@@ -266,7 +280,11 @@ impl<'a, 'p> Prover<'a, 'p> {
     let untested = |m: String, c: Sexp| (GateResult::Untested(m), c);
     // the logic trees, and the clause's variables in order of occurrence
     let none = HashMap::new();
-    let terms: Vec<E> = child.hyps.iter().copied().chain([child.goal]).collect();
+    // (a hypothesis that a CONS is not NIL is true: a tree's `(not (= t tip))`
+    // once the tree is eliminated to its parts; it is left out, as it need
+    // not decode: the parts of a tree are no list)
+    let hyps: Vec<E> = child.hyps.iter().copied().filter(|&h| !self.cons_not_nil(cx, h)).collect();
+    let terms: Vec<E> = hyps.iter().copied().chain([child.goal]).collect();
     let trees: Vec<Sexp> = terms.iter().map(|&e| rp::tree(env, cx, e, &none)).collect();
     // (the clause in the logic's syntax, for a report of a clause that is not decoded)
     let raw = trees.iter().rev().skip(1).fold(trees[trees.len() - 1].clone(), |g, h| Sexp::list(vec![Sexp::sym("IMPLIES"), h.clone(), g]));
@@ -303,7 +321,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     // the variables' types: given, else from a type literal
     let obj = self.lg.obj();
     let mut tys: HashMap<E, Ty> = child.types.iter().cloned().collect();
-    for (x, ty) in self.lit_types(cx, &child.hyps) {
+    for (x, ty) in self.lit_types(cx, &hyps) {
       tys.entry(x).or_insert(ty);
     }
     // Canon names: the kernel's (`v_xs` is `xs`, `s0` stays), unless taken

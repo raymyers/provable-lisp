@@ -341,3 +341,34 @@
   (implies (not (= m nil))
            (= (f (cons (entry (hd-key m) (hd-val m)) (tl m))) (f m)))
   :hints (("Goal" :do-not-induct t)))
+
+;;;; case induction-keeps-a-part-closed-for-fertilization
+;; feature: waterfall
+;; T6 (the store trial): in an induction step a recursive call on a part of
+;; the goal's variable stays closed when the calls it would give are on terms
+;; the step's clause does not have (ACL2's rewrite-fncallp). By del-min the
+;; hypothesis is about l; (to-list l) then stays closed in it and in the
+;; goal, and cross-fertilization replaces it. Opened on both, neither side of
+;; the hypothesis occurs in the goal. No hint: the scheme is min-key's,
+;; merged with min-val's and del-min's.
+;; $ canon check main.canon
+;; expect: (proven del-min-to-list :uses (to-list-bal))
+(deftype Entry (entry (key Nat) (val Nat)))
+(deftype Tree tip (bin (h Nat) (l Tree) (k Nat) (v Nat) (r Tree)))
+(defun to-list ((t Tree)) (List Entry)
+  (match t
+    (tip nil)
+    ((bin _ l k v r) (append (to-list l) (cons (entry k v) (to-list r))))))
+(defun bal ((l Tree) (k Nat) (v Nat) (r Tree)) Tree (bin 0 l k v r))
+(defthm to-list-bal ((l Tree) (k Nat) (v Nat) (r Tree))
+  (= (to-list (bal l k v r)) (append (to-list l) (cons (entry k v) (to-list r)))))
+(in-theory (disable bal))
+(defun min-key ((t Tree)) Nat
+  (match t (tip 0) ((bin _ l k _ _) (match l (tip k) (_ (min-key l))))))
+(defun min-val ((t Tree)) Nat
+  (match t (tip 0) ((bin _ l _ v _) (match l (tip v) (_ (min-val l))))))
+(defun del-min ((t Tree)) Tree
+  (match t (tip tip) ((bin _ l k v r) (match l (tip r) (_ (bal (del-min l) k v r))))))
+(defthm del-min-to-list ((t Tree))
+  (implies (not (= t tip))
+           (= (cons (entry (min-key t) (min-val t)) (to-list (del-min t))) (to-list t))))
