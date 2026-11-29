@@ -931,7 +931,9 @@
 ;; feature: subgoal-hints
 ;; The store trial's transitivity: the step case Subgoal *1/2 is stuck with
 ;; (keys-gt rest k) and (< b k) for the goal (keys-gt rest b), and the
-;; transitivity lemma has a free variable (W003). Its checkpoint prints
+;; transitivity lemma is kept out of the rules (since R3 it would be a rule,
+;; its free variable c bound from the facts, and prove the theorem alone:
+;; free-variable-transitivity-of-key-bounds). Its checkpoint prints
 ;; :where ((m (cons (entry k val) rest))); the hint names the case's rest and
 ;; k (the parts of m: (CDR m), (key (CAR m))) as the checkpoint does.
 ;; $ canon check main.canon --verdict
@@ -943,7 +945,8 @@
 (defun sorted-above ((m (List Entry)) (b Nat)) Bool
   (match m (nil true) ((cons (entry k _) rest) (and (< b k) (sorted-above rest k)))))
 (defthm keys-gt-weaken ((m (List Entry)) (c Nat) (b Nat))
-  (implies (and (keys-gt m c) (<= b c)) (keys-gt m b)))
+  (implies (and (keys-gt m c) (<= b c)) (keys-gt m b))
+  :rule-classes nil)
 (defthm sorted-above-keys-gt ((m (List Entry)) (b Nat))
   (implies (sorted-above m b) (keys-gt m b))
   :hints (("Subgoal *1/2" :use ((:instance keys-gt-weaken (m rest) (c k))))))
@@ -961,7 +964,8 @@
 (defun sorted-above ((m (List Entry)) (b Nat)) Bool
   (match m (nil true) ((cons (entry k _) rest) (and (< b k) (sorted-above rest k)))))
 (defthm keys-gt-weaken ((m (List Entry)) (c Nat) (b Nat))
-  (implies (and (keys-gt m c) (<= b c)) (keys-gt m b)))
+  (implies (and (keys-gt m c) (<= b c)) (keys-gt m b))
+  :rule-classes nil)
 (defthm sorted-above-keys-gt ((m (List Entry)) (b Nat))
   (implies (sorted-above m b) (keys-gt m b)))
 
