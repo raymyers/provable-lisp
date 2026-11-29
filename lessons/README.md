@@ -18,6 +18,13 @@ the tutorial pages of the ACL2 documentation.
 | `04-hints.md` | topic 6 | `:do-not-induct` to look; `:induct` with a poor and a good scheme; `:use`, the rule that rewrites its own instance away, and `:in-theory (disable ..)`; `:expand` on a disabled function |
 | `05-challenges.md` | challenge problems 2, 3 and 4 (first part) | generalizing a checkpoint (`subsetp-cdr`); a rule whose hypothesis is not relieved (`dupsp-append` until `member-rev`); `iff` rules; an incomplete specification (`collect-once`) |
 
+`typed/` has the same five lessons in typed Canon, for the Rust `canon` and
+its waterfall (`node test/lessons.mjs --typed`, in `test/waterfall-gate.sh`).
+They keep the steps and questions; where Canon prints something other than
+ACL2 they say so, and the outputs they quote are checked against `canon`'s
+(blocks marked ```` ```lisp output ````). The differences are listed under P3
+in `../docs/plans/0003-waterfall-plan.md`.
+
 Not yet a lesson: the database (topic 5), and the second part of challenge
 problem 4 (the loop with an accumulator, about a dozen lemmas).
 

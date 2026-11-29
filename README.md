@@ -134,7 +134,9 @@ part; they are kept as a regression suite. `node test/lessons.mjs` runs
 every lesson through the prover with the lesson's own answers and fails if
 a cell does not behave as the lesson says (a `run` cell that is not
 accepted, an answer that does not reach its goal, an `expect=fail` cell
-that succeeds).
+that succeeds). `lessons/typed/` has the same lessons in typed Canon;
+`node test/lessons.mjs --typed` runs them with the Rust `canon` and also
+checks the outputs they quote.
 
 `lessons/README.md` lists the sources (the ACL2 tutorial, adapted under its
 BSD license).
