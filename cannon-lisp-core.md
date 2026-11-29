@@ -52,7 +52,7 @@ Everything the tool prints is an s-expression in the same language you write: go
 - **Every type must be inhabited.** A `deftype` needs at least one constructor buildable without already having a value of the type, so `(deftype Void (loop (v Void)))` is rejected.
 - **Every type gets a built-in `(size x)`**, which counts constructors, including through nested types such as `(deftype Sexp (atom (n Nat)) (seq (items (List Sexp))))`. Numbers, Bools and strings count 0. Like any def, `size` unfolds when the constructor is known, so `(size (node l v r))` is `(+ 1 (size l) (size r))` and a field is smaller than its parent by simplification. A member of a list field takes an induction on the list. So `size` works as a measure anywhere.
 - **All values are first-order data,** so `=` is structural equality at every type, and anything can be printed or generated for tests.
-- **Function parameters are templates.** A parameter of type `(-> A B)` takes a def name or a `(fn ...)` lambda at compile time, and the lambda may capture variables. Each distinct argument compiles to its own first-order function, so no function value ever exists at runtime or in the logic. In a recursive call, a template argument must be the parameter itself, or a term that does not mention the def's template parameters. Otherwise compilation would create a new function at every level.
+- **Function parameters are templates.** A parameter of type `(-> A B)` takes a def name or a `(fn ...)` lambda at compile time, and the lambda may capture variables. A built-in operator (`+ - * / % < <= > >= = and or not`) or a constructor (`some`, `cons`, your own) can be passed by name too: `(apply-op + a b)` is `(apply-op (fn (x1 x2) (+ x1 x2)) a b)`. Its arity and types must fit the parameter's type; otherwise the error shows the `(fn ...)` to write. Each distinct argument compiles to its own first-order function, so no function value ever exists at runtime or in the logic. In a recursive call, a template argument must be the parameter itself, or a term that does not mention the def's template parameters. Otherwise compilation would create a new function at every level.
 - **Partial operations return `Maybe`** (`none` or `(some x)`); `(?? m d)` unwraps with a default. The only defaults in the language are arithmetic conventions: `Nat` subtraction truncates at 0, `(/ x 0)` is 0, and `(% x 0)` is `x`.
 - **Definitions come before use,** except in a mutual group: defs that call each other are written together, `(mutual (defun f ..) (defun g ..) ..)` (Mutual recursion, below).
 
@@ -567,7 +567,9 @@ The induction scheme the waterfall picks is printed under `CANON_WF_DEBUG=1` (Wh
 
 ### Codes and the gate
 
-Every error and warning has a stable code, and `canon explain E021` prints a short page with a minimal example and the usual fixes. The gate also warns about hints on goals a proof never reached (W004) and theorems that are no rule (W002, W003).
+Every error and warning has a stable code, and `canon explain E021` prints a short page with a minimal example and the usual fixes.
+
+An error ends with `:at (LINE COL)`: where the offending expression starts, counting lines and columns from 1. In an imported file it is `:at ("lib.canon" LINE COL)`. A type error names the expression, its type, and the type its place needs, as in `"(op a2 b2) has type Nat, but the case (some b2) must return (Maybe Nat), the result type of apply-op. Did you mean (some (op a2 b2))?"`. A type the checker has not worked out yet prints as `_`. The gate also warns about hints on goals a proof never reached (W004) and theorems that are no rule (W002, W003).
 
 ## Checking the Theorems
 

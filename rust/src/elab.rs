@@ -5,7 +5,7 @@
 //! expression type-checked and turned into a core [`Expr`]. Static errors are
 //! [`CanonError`]s naming the definition at fault.
 
-use crate::syntax::{read, show, CanonError, Result, Sexp, Sym};
+use crate::syntax::{node_key, read_spans, show, At, CanonError, Result, Sexp, Spans, Sym};
 use crate::types::*;
 use num_bigint::BigInt;
 use num_traits::Signed;
@@ -455,6 +455,9 @@ pub struct Program {
   /// The names of the lemmas a failed theorem's `:suggest` offers, by
   /// statement (`report::suggest`; cleared for each theorem).
   pub suggested: HashMap<String, Sym>,
+  /// The matches elaborated in the current def, theorem or term (scrutinee
+  /// type, patterns, source form), for `check_matches`.
+  matches: Vec<(Ty, Vec<Pat>, usize)>,
 }
 
 impl TypeScope for Program {
@@ -519,6 +522,59 @@ const SPECIAL: &[&str] = &[
 fn err(where_: &str, code: &'static str, msg: impl Into<String>) -> CanonError { CanonError::new(where_, code, msg) }
 
 fn mk(k: ExprK, ty: Ty) -> Expr { Expr { k, ty } }
+
+/// Give an error its source position (`:at`): the form it is about, else
+/// the top-level form `top` it comes from. An error placed already keeps
+/// its place.
+fn locate(e: &mut CanonError, spans: &Spans, top: &Sexp, file: Option<&str>) {
+  if e.at.is_none() {
+    let Some(pos) = e.node.and_then(|n| spans.get(n)).or_else(|| spans.get(node_key(top))) else { return };
+    let (line, col) = spans.line_col(pos);
+    e.at = Some(At { file: file.map(str::to_string), line, col });
+  }
+  e.node = None;
+}
+
+/// A form, short enough for a message.
+fn short(x: &Sexp) -> String {
+  let s = show(x);
+  if s.chars().count() <= 48 {
+    return s;
+  }
+  match x.head() {
+    Some(h) => format!("({h} ...)"),
+    None => format!("{}...", s.chars().take(40).collect::<String>()),
+  }
+}
+
+/// `n argument(s)`.
+fn args_n(n: usize) -> String { format!("{n} argument{}", if n == 1 { "" } else { "s" }) }
+
+/// The built-in operators that can be passed for a function parameter, with their arity.
+const OPS: &[(&str, usize)] = &[
+  ("+", 2), ("-", 2), ("*", 2), ("/", 2), ("%", 2), ("<", 2), ("<=", 2), (">", 2), (">=", 2), ("=", 2), ("and", 2), ("or", 2), ("not", 1),
+];
+
+/// The type a branch of a match or an if must have, and why (for the message).
+#[derive(Clone)]
+struct Want {
+  ty: Ty,
+  why: String,
+}
+
+/// The edit distance of two names (for "did you mean").
+fn edit_distance(a: &str, b: &str) -> usize {
+  let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+  let mut prev: Vec<usize> = (0..=b.len()).collect();
+  for i in 1..=a.len() {
+    let mut cur = vec![i; b.len() + 1];
+    for j in 1..=b.len() {
+      cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + usize::from(a[i - 1] != b[j - 1]));
+    }
+    prev = cur;
+  }
+  prev[b.len()]
+}
 
 fn is_io(t: &Ty) -> bool { matches!(t, Ty::Con(n, _) if &**n == "IO") }
 
@@ -585,8 +641,16 @@ impl Program {
 
   fn load_text(&mut self, path: PathBuf, text: &str, base: bool, src: &impl Source) -> Result<FileId> {
     let name = if base { BASE_NAME.to_string() } else { base_name(&path) };
+    // (a file loaded while another loads is imported: its errors name it)
+    let imported = !self.loading.is_empty();
+    let shown = imported.then(|| name.clone());
     self.loading.insert(path.clone());
-    let forms = read(text, &name)?;
+    let (forms, spans) = read_spans(text, &name).map_err(|mut e| {
+      if let Some(a) = &mut e.at {
+        a.file = shown.clone();
+      }
+      e
+    })?;
     for f in &forms {
       if let Some(l) = f.as_list() {
         if let Some(n) = l.get(1).and_then(Sexp::as_sym) {
@@ -607,10 +671,18 @@ impl Program {
       if f.head() == Some("import") {
         let l = f.as_list().unwrap();
         let Some(Sexp::Str(rel)) = l.get(1) else {
-          return Err(err(&name, "E001", "import takes a file name in quotes"));
+          return Err(err(&name, "E001", "import takes a file name in quotes").about(f)).map_err(|mut e| {
+            locate(&mut e, &spans, f, shown.as_deref());
+            e
+          });
         };
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        imports.push(self.load_file(&dir.join(&**rel), src)?);
+        // (a missing file, or a cycle, is about this import)
+        let r = self.load_file(&dir.join(&**rel), src).map_err(|mut e| {
+          locate(&mut e, &spans, f, shown.as_deref());
+          e
+        });
+        imports.push(r?);
       }
     }
     let id = self.files.len();
@@ -619,7 +691,16 @@ impl Program {
     self.loading.remove(&path);
     for (i, f) in forms.iter().enumerate() {
       let n = self.items.len();
-      self.top_form(f, id)?;
+      let thm_errors = self.thm_errors.len();
+      if let Err(mut e) = self.top_form(f, id) {
+        locate(&mut e, &spans, f, shown.as_deref());
+        return Err(e);
+      }
+      if self.thm_errors.len() != thm_errors {
+        for e in self.thm_errors.values_mut() {
+          locate(e, &spans, f, shown.as_deref());
+        }
+      }
       for it in &mut self.items[n..] {
         it.form = i;
       }
@@ -688,12 +769,12 @@ impl Program {
   }
 
   fn check_fresh(&self, name: &Sexp, where_: &str) -> Result<Sym> {
-    let Some(n) = name.as_sym() else { return Err(err(where_, "E001", format!("expected a name, got {name}"))) };
+    let Some(n) = name.as_sym() else { return Err(err(where_, "E001", format!("expected a name, got {name}")).about(name)) };
     if self.defs.contains_key(n) {
-      return Err(err(n, "E011", format!("{n} is already defined")));
+      return Err(err(n, "E011", format!("{n} is already defined")).about(name));
     }
     if self.ctors.contains_key(n) || self.types.contains_key(n) || self.props.contains_key(n) || self.ifaces.contains_key(n) || self.impls.contains_key(n) {
-      return Err(err(n, "E011", format!("{n} is already defined")));
+      return Err(err(n, "E011", format!("{n} is already defined")).about(name));
     }
     Ok(n.into())
   }
@@ -814,15 +895,15 @@ impl Program {
     let mut out = vec![];
     for p in items {
       if let Some(s) = p.as_sym() {
-        return Err(err(where_, "E007", format!("parameter {s} needs a type: write ({s} Type)")));
+        return Err(err(where_, "E007", format!("parameter {s} needs a type: write ({s} Type)")).about(p));
       }
       let Some(pair) = p.as_list().filter(|l| l.len() == 2 && l[0].as_sym().is_some()) else {
-        return Err(err(where_, "E001", format!("a parameter is (name Type), got {p}")));
+        return Err(err(where_, "E001", format!("a parameter is (name Type), got {p}")).about(p));
       };
       let ty = self.ptype(&pair[1], where_)?;
       let name = pair[0].as_sym().unwrap();
       if !allow_templates && ty.is_template() {
-        return Err(err(where_, "E003", format!("{name}: function and interface parameters are not allowed here")));
+        return Err(err(where_, "E003", format!("{name}: function and interface parameters are not allowed here")).about(p));
       }
       out.push(Param { name: name.into(), ty });
     }
@@ -915,10 +996,11 @@ impl Program {
       return Ok(());
     }
     if !heads.iter().all(|h| *h == Some("defun")) {
-      return Err(err(&first, "E001", format!("a mutual group is all defuns or all defthms: write {usage}")));
+      let odd = members.iter().find(|m| m.head() != heads[0]).unwrap_or(&members[0]);
+      return Err(err(&first, "E001", format!("a mutual group is all defuns or all defthms: write {usage}")).about(odd));
     }
     // the signatures first: every member is visible in every body
-    let mut defs: Vec<(Def, Sexp)> = vec![];
+    let mut defs: Vec<(Def, &Sexp)> = vec![];
     let mut names: Vec<Sym> = vec![];
     for m in members {
       let l = m.as_list().unwrap();
@@ -941,7 +1023,7 @@ impl Program {
       }
       names.push(name.clone());
       let def = Def { name: name.clone(), params, ret, tvs, body: None, measure: None, file, io: false, self_calls: 0, src_body: Some(l[4].clone()), templates: vec![], impl_of: None, group: vec![] };
-      defs.push((def, l[4].clone()));
+      defs.push((def, &l[4]));
     }
     for (d, _) in &mut defs {
       d.group = names.clone();
@@ -949,7 +1031,7 @@ impl Program {
     }
     let mut done = vec![];
     for (d, body) in defs {
-      match self.elab_def(d, &body, None) {
+      match self.elab_def(d, body, None) {
         Ok(d) => {
           self.defs.insert(d.name.clone(), d.clone());
           done.push(d);
@@ -981,6 +1063,7 @@ impl Program {
   }
 
   fn elab_def(&mut self, mut def: Def, body_s: &Sexp, measure_s: Option<&Sexp>) -> Result<Def> {
+    self.matches.clear();
     let mut scope = Scope::default();
     for p in &def.params {
       if scope.has(&p.name) {
@@ -993,19 +1076,20 @@ impl Program {
     // visible for recursion while its body is checked
     let prev = self.defs.insert(def.name.clone(), def.clone());
     let res = (|| -> Result<Def> {
-      let mut body = self.ex(body_s, &scope, &cx)?;
-      self.metas.expect(&def.name, &body.ty, &def.ret, &format!("the body of {}", def.name))?;
+      let want = Want { ty: def.ret.clone(), why: format!("the result type of {}", def.name) };
+      let mut body = self.ex_want(body_s, &scope, &cx, Some(&want))?;
+      self.expect_at(&cx, body_s, &body.ty, &def.ret, &format!("{} must return", def.name), None)?;
       let mut measure = None;
-      if let Some(m) = measure_s {
-        let m = self.ex(m, &scope, &Cx { io: false, ..cx.clone() })?;
-        self.metas.expect(&def.name, &m.ty, &nat(), "a :measure")?;
+      if let Some(ms) = measure_s {
+        let m = self.ex(ms, &scope, &Cx { io: false, ..cx.clone() })?;
+        self.expect_at(&cx, ms, &m.ty, &nat(), "a :measure must be", None)?;
         measure = Some(m);
       }
       self.finish(&mut body);
       if let Some(m) = &mut measure {
         self.finish(m);
       }
-      self.check_matches(&body, &def.name)?;
+      self.check_matches(&def.name)?;
       let mut d = def.clone();
       let mut n = 0;
       walk(&body, &mut |e| {
@@ -1059,11 +1143,12 @@ impl Program {
       scope = scope.with(p.name.clone(), local_of(&p.ty));
     }
     let cx = Cx { where_: name.clone(), self_: None, io: false, iface: iface.map(|i| i.name.clone()), in_prop: true, group: vec![] };
+    self.matches.clear();
     // (an interface's own methods are visible inside its properties)
     let mut body = self.ex_in_iface(body_s, &scope, &cx, iface)?;
-    self.metas.expect(&name, &body.ty, &bool_(), &format!("property {name}"))?;
+    self.expect_at(&cx, body_s, &body.ty, &bool_(), &format!("the statement of {name} must be"), None)?;
     self.finish(&mut body);
-    self.check_matches(&body, &name)?;
+    self.check_matches(&name)?;
     let mut tvs = BTreeSet::new();
     for p in &params {
       type_vars(&p.ty, &mut tvs);
@@ -1116,7 +1201,7 @@ impl Program {
       for g in &spec.hints {
         for h in &g.hints {
           if let crate::hints::Hint::InTheory(x) = h {
-            crate::hints::apply_theory(x, &mut self.theory.clone(), |n| self.theory_name(n)).map_err(|m| err(&name, "E020", format!("defthm {name}: :in-theory: {m}")))?;
+            crate::hints::apply_theory(x, &mut self.theory.clone(), |n| self.theory_name(n)).map_err(|m| err(&name, "E020", format!("defthm {name}: :in-theory: {m}")).about(x))?;
           }
         }
       }
@@ -1140,7 +1225,7 @@ impl Program {
   fn in_theory(&mut self, f: &[Sexp]) -> Result<()> {
     let [_, x] = f else { return Err(err("in-theory", "E020", format!("in-theory takes one theory expression, as (in-theory (disable name ..))"))) };
     let mut t = self.theory.clone();
-    crate::hints::apply_theory(x, &mut t, |n| self.theory_name(n)).map_err(|m| err("in-theory", "E020", format!("in-theory: {m}")))?;
+    crate::hints::apply_theory(x, &mut t, |n| self.theory_name(n)).map_err(|m| err("in-theory", "E020", format!("in-theory: {m}")).about(x))?;
     self.theory = t;
     Ok(())
   }
@@ -1227,8 +1312,8 @@ impl Program {
         impl_of: Some(name.clone()),
         group: vec![],
       };
-      let body_s = l.get(3).cloned().unwrap_or(Sexp::sym("?"));
-      let def = self.elab_def(def, &body_s, None)?;
+      let missing = Sexp::sym("?");
+      let def = self.elab_def(def, l.get(3).unwrap_or(&missing), None)?;
       self.defs.insert(dname.clone(), def);
       self.def_order.push(dname.clone());
       imp.methods.push((mname, dname));
@@ -1251,7 +1336,68 @@ impl Program {
   // -------------------------------------------------------------------------
   // expressions
 
-  fn ex(&mut self, x: &Sexp, scope: &Scope, cx: &Cx) -> Result<Expr> {
+  fn ex(&mut self, x: &Sexp, scope: &Scope, cx: &Cx) -> Result<Expr> { self.ex_want(x, scope, cx, None) }
+
+  /// Elaborate `x`; `want` is the type its value must have, which an `if`,
+  /// `match` or `let` checks at each branch (so that an error names the
+  /// branch). The caller checks the value's type itself. An error is about
+  /// `x` unless it names an inner form.
+  fn ex_want(&mut self, x: &Sexp, scope: &Scope, cx: &Cx, want: Option<&Want>) -> Result<Expr> { self.ex1(x, scope, cx, want).map_err(|e| e.about(x)) }
+
+  /// `got` must be `want`, else an E003 error about `x`: "X has type G, but
+  /// ROLE W, WHY." `role` ends in its verb ("argument xs of len must be").
+  fn expect_at(&mut self, cx: &Cx, x: &Sexp, got: &Ty, want: &Ty, role: &str, why: Option<&str>) -> Result<()> {
+    if self.metas.unify(got, want) {
+      return Ok(());
+    }
+    let hint = self.wrap_hint(x, got, want);
+    let why = why.map(|w| format!(", {w}")).unwrap_or_default();
+    Err(err(&cx.where_, "E003", format!("{} has type {}, but {role} {}{why}.{hint}", short(x), self.metas.show(got), self.metas.show(want))).about(x))
+  }
+
+  /// " Did you mean (C x)?" when the expected type is a datatype with just
+  /// one constructor of one field, and that constructor applied to `x` has
+  /// the expected type (as `(some e)` for a `(Maybe T)`).
+  fn wrap_hint(&self, x: &Sexp, got: &Ty, want: &Ty) -> String {
+    let w = self.metas.prune(want);
+    let Some(d) = w.con_name().and_then(|n| self.types.get(n)) else { return String::new() };
+    let ones: Vec<&Ctor> = d.ctors.iter().map(|c| &self.ctors[c]).filter(|c| c.fields.len() == 1).collect();
+    let [c] = ones[..] else { return String::new() };
+    let Ty::Con(_, targs) = &w else { return String::new() };
+    let m: HashMap<Sym, Ty> = d.params.iter().cloned().zip(targs.iter().cloned()).collect();
+    let mut metas = self.metas.clone();
+    if !metas.unify(got, &subst(&c.fields[0].ty, &m)) {
+      return String::new();
+    }
+    let s = show(x);
+    if s.chars().count() > 60 {
+      return format!(" Did you mean to wrap it in ({} ...)?", c.name);
+    }
+    format!(" Did you mean ({} {s})?", c.name)
+  }
+
+  /// A name of the program or the scope close to `s` (a likely typo), for "did you mean".
+  fn near_name(&self, s: &str, scope: &Scope, funs: bool) -> String {
+    if s.chars().count() < 3 {
+      return String::new();
+    }
+    let limit = if s.chars().count() <= 5 { 1 } else { 2 };
+    let mut names: Vec<&str> = scope.0.iter().map(|(n, _)| &**n).collect();
+    names.extend(self.defs.keys().filter(|n| !n.contains('.')).map(|n| &**n));
+    names.extend(self.ctors.keys().map(|n| &**n));
+    if funs {
+      names.extend(SPECIAL.iter().copied());
+    }
+    let mut best: Vec<(usize, &str)> = names.into_iter().map(|n| (edit_distance(s, n), n)).filter(|(d, _)| *d <= limit && *d > 0).collect();
+    best.sort();
+    best.dedup();
+    match &best[..] {
+      [(d, n), rest @ ..] if rest.first().is_none_or(|r| r.0 > *d) => format!(". Did you mean {n}?"),
+      _ => String::new(),
+    }
+  }
+
+  fn ex1(&mut self, x: &Sexp, scope: &Scope, cx: &Cx, want: Option<&Want>) -> Result<Expr> {
     let where_ = &*cx.where_;
     match x {
       Sexp::Num(n) => {
@@ -1270,7 +1416,7 @@ impl Program {
     let a = &items[1..];
     let arity = |n: usize| -> Result<()> {
       if a.len() != n {
-        Err(err(where_, "E001", format!("{h} takes {n} argument{}: {x}", if n == 1 { "" } else { "s" })))
+        Err(err(where_, "E001", format!("{h} takes {}, but {} gives it {}", args_n(n), short(x), a.len())))
       } else {
         Ok(())
       }
@@ -1280,25 +1426,30 @@ impl Program {
         "if" => {
           arity(3)?;
           let c = self.ex(&a[0], scope, cx)?;
-          self.metas.expect(where_, &c.ty, &bool_(), "an if test")?;
-          let t = self.ex(&a[1], scope, cx)?;
-          let e = self.ex(&a[2], scope, cx)?;
-          self.metas.expect(where_, &e.ty, &t.ty, "the branches of an if")?;
+          self.expect_at(cx, &a[0], &c.ty, &bool_(), "the test of an if must be", None)?;
+          let t = self.ex_want(&a[1], scope, cx, want)?;
+          if let Some(w) = want {
+            self.expect_at(cx, &a[1], &t.ty, &w.ty, "the then branch must return", Some(&w.why))?;
+          }
+          let w2 = want.cloned().unwrap_or_else(|| Want { ty: t.ty.clone(), why: "the type of the then branch".into() });
+          let e = self.ex_want(&a[2], scope, cx, Some(&w2))?;
+          self.expect_at(cx, &a[2], &e.ty, &w2.ty, "the else branch must return", Some(&w2.why))?;
           let ty = t.ty.clone();
           return Ok(mk(ExprK::If(Box::new(c), Box::new(t), Box::new(e)), ty));
         }
         "let" => {
           arity(2)?;
           let Some(binds) = a[0].as_list() else { return Err(err(where_, "E001", "let: expected ((x e) ...)")) };
-          return self.let_(binds, 0, &a[1], scope, cx);
+          return self.let_(binds, 0, &a[1], scope, cx, want);
         }
-        "match" => return self.match_(x, scope, cx),
+        "match" => return self.match_(x, scope, cx, want),
         "list" => {
           let el = self.metas.fresh(false);
           let mut its = vec![];
           for y in a {
             let it = self.ex(y, scope, cx)?;
-            self.metas.expect(where_, &it.ty, &el, "a list element")?;
+            let why = (!its.is_empty()).then_some("the type of the elements before it");
+            self.expect_at(cx, y, &it.ty, &el, "an element of the list must be", why)?;
             its.push(it);
           }
           let mut e = mk(ExprK::Ctor { name: "nil".into(), args: vec![] }, list_of(el.clone()));
@@ -1314,7 +1465,7 @@ impl Program {
           let mut its = vec![];
           for y in a {
             let it = self.ex(y, scope, cx)?;
-            self.metas.expect(where_, &it.ty, &bool_(), &format!("an argument of {h}"))?;
+            self.expect_at(cx, y, &it.ty, &bool_(), &format!("an argument of {h} must be"), None)?;
             its.push(it);
           }
           let op = if h == "and" { Prim::And } else { Prim::Or };
@@ -1327,29 +1478,31 @@ impl Program {
         "not" => {
           arity(1)?;
           let e = self.ex(&a[0], scope, cx)?;
-          self.metas.expect(where_, &e.ty, &bool_(), "not")?;
+          self.expect_at(cx, &a[0], &e.ty, &bool_(), "the argument of not must be", None)?;
           return Ok(mk(ExprK::Prim { op: Prim::Not, args: vec![e], nty: None }, bool_()));
         }
         "implies" => {
           arity(2)?;
           let p = self.ex(&a[0], scope, cx)?;
           let q = self.ex(&a[1], scope, cx)?;
-          self.metas.expect(where_, &p.ty, &bool_(), "a hypothesis")?;
-          self.metas.expect(where_, &q.ty, &bool_(), "a conclusion")?;
+          self.expect_at(cx, &a[0], &p.ty, &bool_(), "the hypothesis of implies must be", None)?;
+          self.expect_at(cx, &a[1], &q.ty, &bool_(), "the conclusion of implies must be", None)?;
           return Ok(mk(ExprK::Prim { op: Prim::Implies, args: vec![p, q], nty: None }, bool_()));
         }
         "=" => {
           arity(2)?;
           let p = self.ex(&a[0], scope, cx)?;
           let q = self.ex(&a[1], scope, cx)?;
-          self.metas.expect(where_, &q.ty, &p.ty, "=")?;
+          let why = format!("as the left side {} has", short(&a[0]));
+          self.expect_at(cx, &a[1], &q.ty, &p.ty, "the right side of = must have type", Some(&why))?;
           return Ok(mk(ExprK::Prim { op: Prim::Eq, args: vec![p, q], nty: None }, bool_()));
         }
         "??" => {
           arity(2)?;
           let m = self.ex(&a[0], scope, cx)?;
           let d = self.ex(&a[1], scope, cx)?;
-          self.metas.expect(where_, &m.ty, &maybe_of(d.ty.clone()), "??")?;
+          let why = format!("as the default {} has type {}", short(&a[1]), self.metas.show(&d.ty));
+          self.expect_at(cx, &a[0], &m.ty, &maybe_of(d.ty.clone()), "the first argument of ?? must be", Some(&why))?;
           let ty = d.ty.clone();
           return Ok(mk(ExprK::Prim { op: Prim::Default, args: vec![m, d], nty: None }, ty));
         }
@@ -1381,7 +1534,7 @@ impl Program {
             let mut its = vec![];
             for y in a {
               let it = self.ex(y, scope, cx)?;
-              self.metas.expect(where_, &it.ty, &n, &format!("an argument of {h}"))?;
+              self.expect_at(cx, y, &it.ty, &n, &format!("an argument of {h} must be"), None)?;
               its.push(it);
             }
             let mut it = its.into_iter();
@@ -1396,7 +1549,7 @@ impl Program {
             let mut its = vec![];
             for y in a {
               let it = self.ex(y, scope, cx)?;
-              self.metas.expect(where_, &it.ty, &n, &format!("an argument of {h}"))?;
+              self.expect_at(cx, y, &it.ty, &n, &format!("an argument of {h} must be"), None)?;
               its.push(it);
             }
             return Ok(mk(ExprK::Prim { op, args: its, nty: Some(n) }, bool_()));
@@ -1409,12 +1562,12 @@ impl Program {
       if local.kind == LocalKind::Fn {
         let Ty::Fn(targs, tret) = &local.ty else { unreachable!() };
         if a.len() != targs.len() {
-          return Err(err(where_, "E001", format!("{h} takes {} arguments", targs.len())));
+          return Err(err(where_, "E001", format!("{h} takes {}, but {} gives it {}", args_n(targs.len()), short(x), a.len())));
         }
         let mut args = vec![];
         for (k, y) in a.iter().enumerate() {
           let e = self.ex(y, scope, cx)?;
-          self.metas.expect(where_, &e.ty, &targs[k], &format!("argument {} of {h}", k + 1))?;
+          self.expect_at(cx, y, &e.ty, &targs[k], &format!("argument {} of {h} must be", k + 1), None)?;
           args.push(e);
         }
         return Ok(mk(ExprK::TCall { param: h.into(), args }, (**tret).clone()));
@@ -1442,26 +1595,26 @@ impl Program {
       return self.call_def(h, a, scope, cx);
     }
     if self.props.contains_key(h) {
-      return Err(err(where_, "E003", format!("{h} is a property; cite it in a proof with (use ({h} ...))")));
+      return Err(err(where_, "E003", format!("{h} is a theorem, not a function; cite it in a proof with :use")).about(&items[0]));
     }
     if self.all_names.contains(h) {
-      return Err(err(where_, "E006", format!("{h} is used before its definition (definitions come before use)")));
+      return Err(err(where_, "E006", format!("{h} is used before its definition (definitions come before use)")).about(&items[0]));
     }
-    Err(err(where_, "E002", format!("unknown function {h}")))
+    Err(err(where_, "E002", format!("unknown function {h}{}", self.near_name(h, scope, true))).about(&items[0]))
   }
 
-  fn let_(&mut self, binds: &[Sexp], k: usize, body: &Sexp, scope: &Scope, cx: &Cx) -> Result<Expr> {
+  fn let_(&mut self, binds: &[Sexp], k: usize, body: &Sexp, scope: &Scope, cx: &Cx, want: Option<&Want>) -> Result<Expr> {
     if k == binds.len() {
-      return self.ex(body, scope, cx);
+      return self.ex_want(body, scope, cx, want);
     }
     let b = &binds[k];
     let Some(pair) = b.as_list().filter(|l| l.len() == 2 && l[0].as_sym().is_some()) else {
-      return Err(err(&cx.where_, "E001", format!("let: a binding is (x e), got {b}")));
+      return Err(err(&cx.where_, "E001", format!("let: a binding is (x e), got {b}")).about(b));
     };
     let value = self.ex(&pair[1], scope, cx)?;
     let name: Sym = pair[0].as_sym().unwrap().into();
     let sc2 = scope.with(name.clone(), Local { ty: value.ty.clone(), kind: LocalKind::Val });
-    let body = self.let_(binds, k + 1, body, &sc2, cx)?;
+    let body = self.let_(binds, k + 1, body, &sc2, cx, want)?;
     let ty = body.ty.clone();
     Ok(mk(ExprK::Let { name, value: Box::new(value), body: Box::new(body) }, ty))
   }
@@ -1487,20 +1640,21 @@ impl Program {
     if self.all_names.contains(s) {
       return Err(err(where_, "E006", format!("{s} is used before its definition (definitions come before use)")));
     }
-    Err(err(where_, "E002", format!("unknown name {s}")))
+    Err(err(where_, "E002", format!("unknown name {s}{}", self.near_name(s, scope, false))))
   }
 
   fn ctor_app(&mut self, name: &str, a: &[Sexp], scope: &Scope, cx: &Cx) -> Result<Expr> {
     let (result, fields) = self.ctor_type(name);
     if a.len() != fields.len() {
       let n = fields.len();
-      return Err(err(&cx.where_, "E001", format!("{name} takes {n} argument{}", if n == 1 { "" } else { "s" })));
+      return Err(err(&cx.where_, "E001", format!("{name} takes {}, but is given {}", args_n(n), a.len())));
     }
     let fnames: Vec<Sym> = self.ctors[name].fields.iter().map(|f| f.name.clone()).collect();
     let mut args = vec![];
     for (k, y) in a.iter().enumerate() {
-      let e = self.ex(y, scope, cx)?;
-      self.metas.expect(&cx.where_, &e.ty, &fields[k], &format!("field {} of {name}", fnames[k]))?;
+      let w = Want { ty: fields[k].clone(), why: format!("the type of field {} of {name}", fnames[k]) };
+      let e = self.ex_want(y, scope, cx, Some(&w))?;
+      self.expect_at(cx, y, &e.ty, &fields[k], &format!("field {} of {name} must be", fnames[k]), None)?;
       args.push(e);
     }
     Ok(mk(ExprK::Ctor { name: name.into(), args }, result))
@@ -1512,12 +1666,12 @@ impl Program {
     let Some(m) = iface.method(mname).cloned() else { return Err(err(&cx.where_, "E002", format!("{} has no method {mname}", iface.name))) };
     let tm: HashMap<Sym, Ty> = iface.tparams.iter().cloned().zip(iargs.iter().cloned()).collect();
     if a.len() != m.params.len() {
-      return Err(err(&cx.where_, "E001", format!("{param}.{mname} takes {} arguments", m.params.len())));
+      return Err(err(&cx.where_, "E001", format!("{param}.{mname} takes {}, but is given {}", args_n(m.params.len()), a.len())));
     }
     let mut args = vec![];
     for (k, y) in a.iter().enumerate() {
       let e = self.ex(y, scope, cx)?;
-      self.metas.expect(&cx.where_, &e.ty, &subst(&m.params[k].ty, &tm), &format!("argument {} of {mname}", k + 1))?;
+      self.expect_at(cx, y, &e.ty, &subst(&m.params[k].ty, &tm), &format!("argument {} of {mname} must be", m.params[k].name), None)?;
       args.push(e);
     }
     Ok(mk(ExprK::ICall { param: param.into(), iface: iface.name.clone(), method: mname.into(), args }, subst(&m.ret, &tm)))
@@ -1532,7 +1686,7 @@ impl Program {
     }
     if a.len() != d.params.len() {
       let n = d.params.len();
-      return Err(err(&where_, "E001", format!("{name} takes {n} argument{}", if n == 1 { "" } else { "s" })));
+      return Err(err(&where_, "E001", format!("{name} takes {}, but is given {}", args_n(n), a.len())));
     }
     let tm = self.metas.instantiate(&d.tvs);
     let mut targs = vec![];
@@ -1542,8 +1696,9 @@ impl Program {
       if pt.is_template() {
         targs.push(self.targ(&a[k], &pt, scope, cx, &format!("argument {} of {name}", p.name))?);
       } else {
-        let e = self.ex(&a[k], scope, cx)?;
-        self.metas.expect(&where_, &e.ty, &pt, &format!("argument {} of {name}", p.name))?;
+        let w = Want { ty: pt.clone(), why: format!("the type of argument {} of {name}", p.name) };
+        let e = self.ex_want(&a[k], scope, cx, Some(&w))?;
+        self.expect_at(cx, &a[k], &e.ty, &pt, &format!("argument {} of {name} must be", p.name), None)?;
         args.push(e);
       }
     }
@@ -1590,27 +1745,32 @@ impl Program {
     Ok(())
   }
 
-  fn targ(&mut self, x: &Sexp, pt: &Ty, scope: &Scope, cx: &Cx, what: &str) -> Result<Targ> {
+  fn targ(&mut self, x: &Sexp, pt: &Ty, scope: &Scope, cx: &Cx, what: &str) -> Result<Targ> { self.targ1(x, pt, scope, cx, what).map_err(|e| e.about(x)) }
+
+  fn targ1(&mut self, x: &Sexp, pt: &Ty, scope: &Scope, cx: &Cx, what: &str) -> Result<Targ> {
     let where_ = cx.where_.clone();
     if let Ty::Fn(pargs, pret) = pt {
       if let Some(s) = x.as_sym() {
         if let Some(local) = scope.get(s).cloned() {
           if local.kind == LocalKind::Fn {
-            self.metas.expect(&where_, &local.ty, pt, what)?;
+            self.expect_at(cx, x, &local.ty, pt, &format!("{what} must be"), None)?;
             return Ok(Targ::TParam(s.into()));
           }
           return Err(err(&where_, "E003", format!("{what}: {s} is not a function")));
         }
         let Some(d) = self.defs.get(s).cloned() else {
+          if let Some(n) = OPS.iter().find(|o| o.0 == s).map(|o| o.1).or_else(|| self.ctors.get(s).map(|c| c.fields.len())) {
+            return self.op_targ(s, n, pt, scope, cx, what);
+          }
           let code = if self.all_names.contains(s) { "E006" } else { "E002" };
-          return Err(err(&where_, code, format!("{what}: unknown function {s}")));
+          return Err(err(&where_, code, format!("{what}: unknown function {s}{}", self.near_name(s, scope, true))));
         };
         if d.params.iter().any(|p| p.ty.is_template()) {
           return Err(err(&where_, "E003", format!("{what}: {s} takes function parameters itself; pass (fn ...) instead")));
         }
         let tm = self.metas.instantiate(&d.tvs);
         let fty = Ty::Fn(d.params.iter().map(|p| subst(&p.ty, &tm)).collect(), Rc::new(subst(&d.ret, &tm)));
-        self.metas.expect(&where_, &fty, pt, what)?;
+        self.expect_at(cx, x, &fty, pt, &format!("{what} must be"), None)?;
         if d.io {
           return Err(err(&where_, "E012", format!("{what}: {s} returns IO")));
         }
@@ -1625,7 +1785,7 @@ impl Program {
         let ps = l.get(1).and_then(Sexp::as_list);
         let Some(ps) = ps.filter(|ps| ps.len() == pargs.len() && l.len() == 3) else {
           let names: Vec<String> = (0..pargs.len()).map(|k| format!("x{}", k + 1)).collect();
-          return Err(err(&where_, "E001", format!("{what}: expected (fn ({}) body)", names.join(" "))));
+          return Err(err(&where_, "E001", format!("{what} is a function of {}, {}: write (fn ({}) body)", args_n(pargs.len()), self.metas.show(pt), names.join(" "))));
         };
         let mut sc = scope.clone();
         let mut names = vec![];
@@ -1633,7 +1793,7 @@ impl Program {
           let n: Sym = match p.as_list() {
             Some(pl) => {
               let t = self.ptype(pl.get(1).unwrap_or(&Sexp::sym("?")), &where_)?;
-              self.metas.expect(&where_, &t, &pargs[k], what)?;
+              self.expect_at(cx, p, &t, &pargs[k], &format!("parameter {} of {what} must be", k + 1), None)?;
               pl.first().and_then(Sexp::as_sym).unwrap_or("?").into()
             }
             None => p.as_sym().unwrap_or("?").into(),
@@ -1641,8 +1801,9 @@ impl Program {
           sc = sc.with(n.clone(), Local { ty: pargs[k].clone(), kind: LocalKind::Val });
           names.push(n);
         }
-        let b = self.ex(&l[2], &sc, cx)?;
-        self.metas.expect(&where_, &b.ty, pret, &format!("the body of a lambda for {what}"))?;
+        let w = Want { ty: (**pret).clone(), why: format!("the result type of {what}") };
+        let b = self.ex_want(&l[2], &sc, cx, Some(&w))?;
+        self.expect_at(cx, &l[2], &b.ty, pret, &format!("the lambda's body for {what} must return"), None)?;
         if mentions_call(&b, &where_) {
           return Err(err(&where_, "E008", format!("{what}: the lambda calls {where_} itself; recursion through a function argument is not supported: write the list case as a def of its own in a mutual-recursion group")));
         }
@@ -1654,15 +1815,43 @@ impl Program {
     let Ty::Iface(pname, _) = pt else { unreachable!() };
     let Some(s) = x.as_sym() else { return Err(err(&where_, "E003", format!("{what} must be an impl of {pname}"))) };
     if let Some(local) = scope.get(s).filter(|l| l.kind == LocalKind::Iface).cloned() {
-      self.metas.expect(&where_, &local.ty, pt, what)?;
+      self.expect_at(cx, x, &local.ty, pt, &format!("{what} must be"), None)?;
       return Ok(Targ::IParam(s.into()));
     }
     let Some(imp) = self.impls.get(s).cloned() else { return Err(err(&where_, "E002", format!("{what}: unknown impl {s}"))) };
-    self.metas.expect(&where_, &Ty::Iface(imp.iface.clone(), imp.targs.clone().into()), pt, what)?;
+    self.expect_at(cx, x, &Ty::Iface(imp.iface.clone(), imp.targs.clone().into()), pt, &format!("{what} must be"), None)?;
     Ok(Targ::Impl(s.into()))
   }
 
-  fn match_(&mut self, x: &Sexp, scope: &Scope, cx: &Cx) -> Result<Expr> {
+  /// A built-in operator or a constructor `s` of arity `n` passed for a
+  /// function parameter of type `pt`: the lambda `(fn (x1 .. xn) (s x1 .. xn))`.
+  fn op_targ(&mut self, s: &str, n: usize, pt: &Ty, scope: &Scope, cx: &Cx, what: &str) -> Result<Targ> {
+    let Ty::Fn(pargs, pret) = pt else { unreachable!() };
+    let names: Vec<Sym> = (1..=pargs.len()).map(|k| format!("x{k}").into()).collect();
+    let vars = names.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(" ");
+    let write = format!("write (fn ({vars}) ...) instead");
+    let what_ty = format!("{what} is a function of {}, {}", args_n(pargs.len()), self.metas.show(pt));
+    if n != pargs.len() {
+      let kind = if self.ctors.contains_key(s) { "the constructor" } else { "the operator" };
+      return Err(err(&cx.where_, "E003", format!("{what_ty}, but {kind} {s} takes {}: {write}", args_n(n))));
+    }
+    let mut sc = scope.clone();
+    for (k, v) in names.iter().enumerate() {
+      sc = sc.with(v.clone(), Local { ty: pargs[k].clone(), kind: LocalKind::Val });
+    }
+    let mut call = vec![Sexp::sym(s)];
+    call.extend(names.iter().map(|v| Sexp::Sym(v.clone())));
+    let call = Sexp::list(call);
+    let kind = if self.ctors.contains_key(s) { "the constructor" } else { "the operator" };
+    let misfit = || err(&cx.where_, "E003", format!("{what_ty}, and {kind} {s} does not fit it: {write}"));
+    let Ok(b) = self.ex(&call, &sc, cx) else { return Err(misfit()) };
+    if !self.metas.unify(&b.ty, pret) {
+      return Err(misfit());
+    }
+    Ok(Targ::Lam { params: names, body: Box::new(b), ty: pt.clone() })
+  }
+
+  fn match_(&mut self, x: &Sexp, scope: &Scope, cx: &Cx, want: Option<&Want>) -> Result<Expr> {
     let where_ = cx.where_.clone();
     let items = x.as_list().unwrap();
     if items.len() < 3 {
@@ -1670,18 +1859,28 @@ impl Program {
     }
     let scrut = self.ex(&items[1], scope, cx)?;
     let res = self.metas.fresh(false);
+    let mut w = want.cloned();
+    if let Some(w) = &w {
+      self.metas.unify(&res, &w.ty);
+    }
     let mut clauses = vec![];
     for cl in &items[2..] {
       let Some(pair) = cl.as_list().filter(|l| l.len() == 2) else {
-        return Err(err(&where_, "E001", format!("a match case is (pattern body), got {cl}")));
+        return Err(err(&where_, "E001", format!("a match case is (pattern body), got {cl}")).about(cl));
       };
       let mut sc = scope.clone();
       let mut bound = vec![];
-      let pat = self.pattern(&pair[0], &scrut.ty, &mut sc, &mut bound, cx)?;
-      let body = self.ex(&pair[1], &sc, cx)?;
-      self.metas.expect(&where_, &body.ty, &res, "the cases of a match")?;
+      let pat = self.pattern(&pair[0], &scrut.ty, &mut sc, &mut bound, cx).map_err(|e| e.about(&pair[0]))?;
+      let body = self.ex_want(&pair[1], &sc, cx, w.as_ref())?;
+      let why = w.as_ref().map(|w| w.why.clone());
+      self.expect_at(cx, &pair[1], &body.ty, &res, &format!("the case {} must return", short(&pair[0])), why.as_deref())?;
+      if w.is_none() {
+        w = Some(Want { ty: res.clone(), why: "the type of the cases before it".into() });
+      }
       clauses.push(Clause { pat, body });
     }
+    // (exhaustiveness is checked once the def's types are known: check_matches)
+    self.matches.push((scrut.ty.clone(), clauses.iter().map(|c| c.pat.clone()).collect(), node_key(x)));
     Ok(mk(ExprK::Match { scrut: Box::new(scrut), clauses }, res))
   }
 
@@ -1703,11 +1902,13 @@ impl Program {
       _ => (p.clone(), &[]),
     };
     let Some(c) = cn.as_sym().filter(|c| self.ctors.contains_key(*c)) else {
-      return Err(err(&where_, "E002", format!("unknown constructor {cn} in a pattern")));
+      return Err(err(&where_, "E002", format!("unknown constructor {cn} in a pattern{}", self.near_name(&cn.to_string(), &Scope::default(), false))).about(p));
     };
     let c: Sym = c.into();
     let (result, fields) = self.ctor_type(&c);
-    self.metas.expect(&where_, &result, ty, &format!("pattern {p}"))?;
+    if !self.metas.unify(&result, ty) {
+      return Err(err(&where_, "E003", format!("the pattern {} matches a {}, but the value matched has type {}", short(p), self.metas.show(&result), self.metas.show(ty))).about(p));
+    }
     if ps.len() != fields.len() {
       let n = fields.len();
       return Err(err(&where_, "E001", format!("{c} has {n} field{}", if n == 1 { "" } else { "s" })));
@@ -1719,22 +1920,20 @@ impl Program {
     Ok(Pat::Ctor(c, args, ty.clone()))
   }
 
-  /// Every match is exhaustive (once types are known).
-  fn check_matches(&self, e: &Expr, where_: &str) -> Result<()> {
-    let mut res = Ok(());
-    walk(e, &mut |n| {
-      if res.is_err() {
-        return;
+  /// Every match elaborated since `self.matches` was cleared is exhaustive
+  /// (once types are known); an error is about the match.
+  fn check_matches(&mut self, where_: &str) -> Result<()> {
+    let ms = std::mem::take(&mut self.matches);
+    for (ty, pats, key) in ms {
+      let rows: Vec<Vec<Pat>> = pats.into_iter().map(|p| vec![p]).collect();
+      if let Some(missing) = self.uncovered(&rows, &[ty]) {
+        let m = missing[0].clone();
+        let mut e = err(where_, "E004", format!("match is not exhaustive: {} is not covered", show(&m))).with_extra(vec![Sexp::sym(":missing"), m]);
+        e.node = Some(key);
+        return Err(e);
       }
-      if let ExprK::Match { scrut, clauses } = &n.k {
-        let rows: Vec<Vec<Pat>> = clauses.iter().map(|c| vec![c.pat.clone()]).collect();
-        if let Some(missing) = self.uncovered(&rows, &[scrut.ty.clone()]) {
-          let m = missing[0].clone();
-          res = Err(err(where_, "E004", format!("match is not exhaustive: {} is not covered", show(&m))).with_extra(vec![Sexp::sym(":missing"), m]));
-        }
-      }
-    });
-    res
+    }
+    Ok(())
   }
 
   /// A row of patterns (as s-expressions) that `rows` do not cover, or None.
@@ -1826,9 +2025,10 @@ impl Program {
       scope = scope.with(n.clone(), local_of(t));
     }
     let cx = Cx { where_: where_.into(), self_: None, io: false, iface: None, in_prop: true, group: vec![] };
+    self.matches.clear();
     let mut e = self.ex(x, &scope, &cx)?;
     self.finish(&mut e);
-    self.check_matches(&e, where_)?;
+    self.check_matches(where_)?;
     Ok(e)
   }
 
@@ -2022,7 +2222,11 @@ mod tests {
   #[test]
   fn errors() {
     let e = load("(defun f ((x Nat)) Bool x)").err().unwrap();
-    assert_eq!((e.code, e.message.as_str()), ("E003", "the body of f: expected Bool, got Nat"));
+    assert_eq!((e.code, e.message.as_str()), ("E003", "x has type Nat, but f must return Bool."));
+    assert_eq!(e.at.map(|a| (a.line, a.col)), Some((1, 25)));
+    let e = load("(defun f ((x Nat)) (Maybe Nat)\n  (match x (_ x)))").err().unwrap();
+    assert_eq!(e.message, "x has type Nat, but the case _ must return (Maybe Nat), the result type of f. Did you mean (some x)?");
+    assert_eq!(e.at.map(|a| (a.line, a.col)), Some((2, 15)));
     let e = load("(defun f ((xs (List Nat))) Nat (match xs (nil 0)))").err().unwrap();
     assert_eq!(e.code, "E004");
     assert_eq!(e.message, "match is not exhaustive: (cons _ _) is not covered");

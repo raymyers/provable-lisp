@@ -92,10 +92,11 @@ impl Metas {
       }
       Ty::Tv(n) => n.to_string(),
       Ty::Meta(m) => {
+        // (an unsolved variable: any type; a numeric one defaults to Nat)
         if self.num[*m as usize] {
           "Nat".into()
         } else {
-          format!("?{}", m + 1)
+          "_".into()
         }
       }
       Ty::Fn(a, r) => {
@@ -207,7 +208,7 @@ pub trait TypeScope {
 
 /// Parse a type written in source.
 pub fn parse_type(x: &Sexp, sc: &impl TypeScope, where_: &str) -> Result<Ty> {
-  let bad = || CanonError::new(where_, "E003", format!("bad type {x}"));
+  let bad = || CanonError::new(where_, "E003", format!("bad type {x}")).about(x);
   if let Some(s) = x.as_sym() {
     if let Some(n) = sc.type_arity(s) {
       if n > 0 {
@@ -218,7 +219,7 @@ pub fn parse_type(x: &Sexp, sc: &impl TypeScope, where_: &str) -> Result<Ty> {
     if is_type_var_name(s) {
       return Ok(tv(s));
     }
-    return Err(CanonError::new(where_, "E002", format!("unknown type {s}")));
+    return Err(CanonError::new(where_, "E002", format!("unknown type {s}")).about(x));
   }
   let items = x.as_list().filter(|l| !l.is_empty()).ok_or_else(bad)?;
   let head = items[0].as_sym().ok_or_else(bad)?;
@@ -238,8 +239,8 @@ pub fn parse_type(x: &Sexp, sc: &impl TypeScope, where_: &str) -> Result<Ty> {
     return Ok(Ty::Iface(head.into(), args.into()));
   }
   match sc.type_arity(head) {
-    None => Err(CanonError::new(where_, "E002", format!("unknown type {head}"))),
-    Some(n) if n != args.len() => Err(CanonError::new(where_, "E003", format!("{head} takes {n} type arguments"))),
+    None => Err(CanonError::new(where_, "E002", format!("unknown type {head}")).about(&items[0])),
+    Some(n) if n != args.len() => Err(CanonError::new(where_, "E003", format!("{head} takes {n} type argument{}, but {x} gives it {}", if n == 1 { "" } else { "s" }, args.len())).about(x)),
     Some(_) => Ok(Ty::Con(head.into(), args.into())),
   }
 }

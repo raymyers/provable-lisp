@@ -9,6 +9,7 @@
 
 use num_bigint::BigInt;
 use std::fmt::{self, Write as _};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 /// A symbol: an interned-by-sharing string.
@@ -40,33 +41,104 @@ impl Sexp {
 }
 
 /// A static error: `name` is the definition at fault (printed as
-/// `(error name :code CODE "message" extra...)`), `code` a stable code.
+/// `(error name :code CODE "message" extra... [:at (LINE COL)])`), `code` a
+/// stable code. `at` is where in the source: the file (when it is not the
+/// file checked, but one it imports), the line and the column, from 1.
 #[derive(Clone, Debug)]
 pub struct CanonError {
   pub name: String,
   pub code: &'static str,
   pub message: String,
   pub extra: Vec<Sexp>,
+  pub at: Option<At>,
+  /// The offending form, by address ([`node_key`]), until the loader turns
+  /// it into `at` through the file's [`Spans`].
+  pub node: Option<usize>,
+}
+
+/// A source position.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct At {
+  pub file: Option<String>,
+  pub line: usize,
+  pub col: usize,
 }
 
 impl CanonError {
   pub fn new(name: impl Into<String>, code: &'static str, message: impl Into<String>) -> CanonError {
-    CanonError { name: name.into(), code, message: message.into(), extra: vec![] }
+    CanonError { name: name.into(), code, message: message.into(), extra: vec![], at: None, node: None }
   }
   pub fn with_extra(mut self, extra: Vec<Sexp>) -> CanonError {
     self.extra = extra;
+    self
+  }
+  /// The error is about `x` (unless it names an inner form already).
+  pub fn about(mut self, x: &Sexp) -> CanonError {
+    if self.node.is_none() && self.at.is_none() {
+      self.node = Some(node_key(x));
+    }
     self
   }
   /// The error as the tool prints it.
   pub fn to_sexp(&self) -> Sexp {
     let mut v = vec![Sexp::sym("error"), Sexp::sym(&self.name), Sexp::sym(":code"), Sexp::sym(self.code), Sexp::str(&self.message)];
     v.extend(self.extra.iter().cloned());
+    if let Some(a) = &self.at {
+      v.push(Sexp::sym(":at"));
+      v.push(a.to_sexp());
+    }
+    Sexp::list(v)
+  }
+}
+
+impl At {
+  /// `(LINE COL)`, or `("FILE" LINE COL)` in another file.
+  pub fn to_sexp(&self) -> Sexp {
+    let mut v = vec![];
+    if let Some(f) = &self.file {
+      v.push(Sexp::str(f));
+    }
+    v.push(Sexp::num(self.line));
+    v.push(Sexp::num(self.col));
     Sexp::list(v)
   }
 }
 
 impl fmt::Display for CanonError {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "{} {}: {}", self.code, self.name, self.message) }
+}
+
+/// The key of a form in a [`Spans`] table: its address. A form read from a
+/// file stays at one place in its parent list (or the vector of the file's
+/// forms) while the file is loaded, so the address names it, and costs
+/// nothing to carry.
+pub fn node_key(x: &Sexp) -> usize { x as *const Sexp as usize }
+
+/// Where each form of a file starts (a byte offset), by [`node_key`];
+/// filled by [`read_spans`].
+#[derive(Default, Debug)]
+pub struct Spans {
+  text: Rc<str>,
+  by_node: HashMap<usize, u32>,
+}
+
+impl Spans {
+  /// Where a form of the file starts, if it is one.
+  pub fn get(&self, x: usize) -> Option<usize> { self.by_node.get(&x).map(|&a| a as usize) }
+  /// The line and column (from 1; the column in characters) of an offset.
+  pub fn line_col(&self, pos: usize) -> (usize, usize) { line_col_of(&self.text, pos) }
+}
+
+/// The line and column (from 1; the column in characters) of an offset of `text`.
+pub fn line_col_of(text: &str, pos: usize) -> (usize, usize) {
+  let mut pos = pos.min(text.len());
+  while !text.is_char_boundary(pos) {
+    pos -= 1;
+  }
+  let before = &text[..pos];
+  let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
+  let start = before.rfind('\n').map_or(0, |i| i + 1);
+  (line, before[start..].chars().count() + 1)
 }
 
 pub type Result<T> = std::result::Result<T, CanonError>;
@@ -76,15 +148,17 @@ pub type Result<T> = std::result::Result<T, CanonError>;
 
 /// Read every form of `text`. `file` names the source in errors.
 pub fn read(text: &str, file: &str) -> Result<Vec<Sexp>> {
-  let mut r = Reader { s: text.as_bytes(), text, i: 0, file };
-  let mut out = vec![];
-  loop {
-    r.skip();
-    if r.i >= r.s.len() {
-      return Ok(out);
-    }
-    out.push(r.one()?);
-  }
+  let mut r = Reader { s: text.as_bytes(), text, i: 0, file, spans: None };
+  r.all()
+}
+
+/// [`read`], and where each form starts (valid while the forms returned are
+/// neither moved nor dropped: the vector, and the lists inside it).
+pub fn read_spans(text: &str, file: &str) -> Result<(Vec<Sexp>, Spans)> {
+  let mut spans = Spans { text: text.into(), by_node: HashMap::new() };
+  let mut r = Reader { s: text.as_bytes(), text, i: 0, file, spans: Some(&mut spans) };
+  let forms = r.all()?;
+  Ok((forms, spans))
 }
 
 struct Reader<'a> {
@@ -92,12 +166,40 @@ struct Reader<'a> {
   text: &'a str,
   i: usize,
   file: &'a str,
+  spans: Option<&'a mut Spans>,
 }
 
 impl Reader<'_> {
   fn err(&self, msg: &str, at: usize) -> CanonError {
     let name = if self.file.is_empty() { "input" } else { self.file };
-    CanonError::new(name, "E001", format!("{msg} at {}", line_col(self.text, at)))
+    let (line, col) = line_col_of(self.text, at);
+    let mut e = CanonError::new(name, "E001", msg);
+    e.at = Some(At { file: None, line, col });
+    e
+  }
+
+  fn all(&mut self) -> Result<Vec<Sexp>> {
+    let mut out = vec![];
+    let mut starts = vec![];
+    loop {
+      self.skip();
+      if self.i >= self.s.len() {
+        break;
+      }
+      starts.push(self.i);
+      out.push(self.one()?);
+    }
+    self.record(&out, &starts);
+    Ok(out)
+  }
+
+  /// Record where the forms `xs` (in their final place) start.
+  fn record(&mut self, xs: &[Sexp], starts: &[usize]) {
+    if let Some(t) = self.spans.as_deref_mut() {
+      for (x, &a) in xs.iter().zip(starts) {
+        t.by_node.insert(node_key(x), a as u32);
+      }
+    }
   }
 
   fn skip(&mut self) {
@@ -122,6 +224,7 @@ impl Reader<'_> {
       Some(b'(') => {
         self.i += 1;
         let mut items = vec![];
+        let mut starts = vec![];
         loop {
           self.skip();
           if self.i >= self.s.len() {
@@ -131,9 +234,16 @@ impl Reader<'_> {
             self.i += 1;
             break;
           }
+          if self.spans.is_some() {
+            starts.push(self.i);
+          }
           items.push(self.one()?);
         }
-        Ok(Sexp::list(items))
+        let l = Sexp::list(items);
+        if let Sexp::List(xs) = &l {
+          self.record(xs, &starts);
+        }
+        Ok(l)
       }
       Some(b')') => Err(self.err("unexpected )", start)),
       Some(b'"') => {
@@ -184,12 +294,6 @@ impl Reader<'_> {
 fn is_integer(tok: &str) -> bool {
   let d = tok.strip_prefix('-').unwrap_or(tok);
   !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())
-}
-
-/// `line N` for a character offset.
-pub fn line_col(text: &str, pos: usize) -> String {
-  let line = text.as_bytes()[..pos.min(text.len())].iter().filter(|&&b| b == b'\n').count() + 1;
-  format!("line {line}")
 }
 
 // ---------------------------------------------------------------------------
@@ -303,9 +407,24 @@ mod tests {
 
   #[test]
   fn read_errors() {
-    assert_eq!(read("(a (b)", "f").unwrap_err().message, "unclosed ( at line 1");
-    assert_eq!(read("\n)", "f").unwrap_err().message, "unexpected ) at line 2");
+    let e = read("(a (b)", "f").unwrap_err();
+    assert_eq!((e.message.as_str(), e.at.map(|a| (a.line, a.col))), ("unclosed (", Some((1, 1))));
+    let e = read("\n  )", "f").unwrap_err();
+    assert_eq!((e.message.as_str(), e.at.map(|a| (a.line, a.col))), ("unexpected )", Some((2, 3))));
     assert_eq!(read("\"abc", "f").unwrap_err().code, "E001");
+  }
+
+  #[test]
+  fn spans() {
+    let (forms, sp) = read_spans("(a\n  (b \"é\" c)) x", "t").unwrap();
+    let l = forms[0].as_list().unwrap();
+    let inner = l[1].as_list().unwrap();
+    let at = |x: &Sexp| sp.get(node_key(x)).map(|p| sp.line_col(p));
+    assert_eq!(at(&forms[0]), Some((1, 1)));
+    assert_eq!(at(&l[1]), Some((2, 3)));
+    assert_eq!(at(&inner[2]), Some((2, 10)), "columns count characters");
+    assert_eq!(at(&forms[1]), Some((2, 14)));
+    assert_eq!(at(&Sexp::sym("a")), None);
   }
 
   #[test]

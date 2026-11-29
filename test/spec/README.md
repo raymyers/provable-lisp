@@ -58,7 +58,8 @@ fix. Change them here and in the cases if the implementation settles
 differently:
 
 - Errors print as `(error NAME :code Ennn ...)`, where NAME is the
-  definition or theorem at fault. A cycle of `:use` citations is printed as
+  definition or theorem at fault, ending `:at (LINE COL)` (or `:at ("FILE"
+  LINE COL)` in an imported file) where the source position is known. A cycle of `:use` citations is printed as
   a list of the names, such as `(p q p)`.
 - Warnings print as `(warning NAME :code Wnnn ...)`. They name the
   theorem.

@@ -145,7 +145,7 @@ fn flag(name: &str, key: &str, v: &Sexp) -> Result<bool, CanonError> {
   match v.as_sym() {
     Some("t") => Ok(true),
     Some("nil") => Ok(false),
-    _ => Err(bad(name, format!("{key} takes t or nil, not {}", show(v)))),
+    _ => Err(bad(name, format!("{key} takes t or nil, not {}", show(v))).about(v)),
   }
 }
 
@@ -166,18 +166,18 @@ pub fn parse(name: &str, opts: &[Sexp]) -> Result<ThmSpec, CanonError> {
   let mut i = 0;
   while i < opts.len() {
     let Some(key) = opts[i].as_sym().filter(|k| k.starts_with(':')) else {
-      return Err(bad(name, format!("expected an option (:hints, :rule-classes, :otf-flg), not {}", show(&opts[i]))));
+      return Err(bad(name, format!("expected an option (:hints, :rule-classes, :otf-flg), not {}", show(&opts[i]))).about(&opts[i]));
     };
-    let Some(v) = opts.get(i + 1) else { return Err(bad(name, format!("{key} has no value"))) };
+    let Some(v) = opts.get(i + 1) else { return Err(bad(name, format!("{key} has no value")).about(&opts[i])) };
     if seen.contains(&key) {
-      return Err(bad(name, format!("{key} is given twice")));
+      return Err(bad(name, format!("{key} is given twice")).about(&opts[i]));
     }
     seen.push(key);
     match key {
       ":hints" => spec.hints = parse_hints(name, v)?,
       ":rule-classes" => spec.rule_classes = rule_classes(name, v)?,
       ":otf-flg" => spec.otf_flg = flag(name, key, v)?,
-      _ => return Err(bad(name, format!("unknown option {key} (the options are :hints, :rule-classes, :otf-flg)")).with_extra(vec![Sexp::sym(":unknown"), Sexp::sym(key)])),
+      _ => return Err(bad(name, format!("unknown option {key} (the options are :hints, :rule-classes, :otf-flg)")).with_extra(vec![Sexp::sym(":unknown"), Sexp::sym(key)]).about(&opts[i])),
     }
     i += 2;
   }
@@ -188,7 +188,7 @@ fn rule_classes(name: &str, v: &Sexp) -> Result<Vec<RuleClass>, CanonError> {
   let one = |c: &Sexp| match c.as_sym() {
     Some(":rewrite") => Ok(RuleClass::Rewrite),
     Some(":linear") => Ok(RuleClass::Linear),
-    _ => Err(bad(name, format!("unknown rule class {} (supported: :rewrite, :linear, or nil for none)", show(c)))),
+    _ => Err(bad(name, format!("unknown rule class {} (supported: :rewrite, :linear, or nil for none)", show(c))).about(c)),
   };
   if v.is_sym("nil") {
     return Ok(vec![]);
@@ -203,15 +203,15 @@ fn parse_hints(name: &str, v: &Sexp) -> Result<Vec<GoalHints>, CanonError> {
   if v.is_sym("nil") {
     return Ok(vec![]);
   }
-  let Some(l) = v.as_list() else { return Err(bad(name, format!(":hints takes a list of (\"Goal\" :key value ..), not {}", show(v)))) };
+  let Some(l) = v.as_list() else { return Err(bad(name, format!(":hints takes a list of (\"Goal\" :key value ..), not {}", show(v))).about(v)) };
   let mut out: Vec<GoalHints> = vec![];
   for g in l {
-    let Some(gl) = g.as_list() else { return Err(bad(name, format!("a hint is (\"Goal\" :key value ..), not {}", show(g)))) };
+    let Some(gl) = g.as_list() else { return Err(bad(name, format!("a hint is (\"Goal\" :key value ..), not {}", show(g))).about(g)) };
     let Some(Sexp::Str(goal)) = gl.first() else {
-      return Err(bad(name, format!("a hint starts with a goal name in quotes, such as \"Goal\" or \"Subgoal *1/2\", not {}", gl.first().map_or("nothing".into(), show))));
+      return Err(bad(name, format!("a hint starts with a goal name in quotes, such as \"Goal\" or \"Subgoal *1/2\", not {}", gl.first().map_or("nothing".into(), show))).about(g));
     };
     if out.iter().any(|o| o.goal.eq_ignore_ascii_case(goal)) {
-      return Err(bad(name, format!("hints for \"{goal}\" are given twice")));
+      return Err(bad(name, format!("hints for \"{goal}\" are given twice")).about(g));
     }
     let mut hints: Vec<Hint> = vec![];
     let mut j = 1;
@@ -219,7 +219,7 @@ fn parse_hints(name: &str, v: &Sexp) -> Result<Vec<GoalHints>, CanonError> {
       let k = gl[j].as_sym().unwrap_or("");
       // (the reader gives `'x` as the symbol `'` and then x)
       let quoted = gl.get(j + 1).is_some_and(|v| v.is_sym("'"));
-      let Some(val) = gl.get(j + 1 + quoted as usize) else { return Err(bad(name, format!("the hint {} on \"{goal}\" has no value", show(&gl[j])))) };
+      let Some(val) = gl.get(j + 1 + quoted as usize) else { return Err(bad(name, format!("the hint {} on \"{goal}\" has no value", show(&gl[j]))).about(&gl[j])) };
       let val = &if quoted { Sexp::list(vec![Sexp::sym("quote"), val.clone()]) } else { val.clone() };
       let j0 = j;
       j += quoted as usize;
@@ -234,7 +234,7 @@ fn parse_hints(name: &str, v: &Sexp) -> Result<Vec<GoalHints>, CanonError> {
         ":expand" => Hint::Expand(terms(val)),
         ":cases" => match val.as_list() {
           Some(l) if !l.is_empty() => Hint::Cases(l.to_vec()),
-          _ => return Err(bad(name, format!(":cases takes a list of terms, not {}", show(val)))),
+          _ => return Err(bad(name, format!(":cases takes a list of terms, not {}", show(val))).about(&gl[j0])),
         },
         ":do-not" => Hint::DoNot(match val.as_list() {
           Some(l) if l.first().is_some_and(|h| h.is_sym("quote")) => l[1..].iter().flat_map(|x| x.as_list().map_or(vec![x.clone()], |l| l.to_vec())).collect(),
@@ -249,11 +249,11 @@ fn parse_hints(name: &str, v: &Sexp) -> Result<Vec<GoalHints>, CanonError> {
           Hint::DoNotInduct
         }
         _ => {
-          return Err(bad(name, format!("unknown hint {} on \"{goal}\" (the hints are {})", show(&gl[j0]), HINT_KEYS.join(", "))).with_extra(vec![Sexp::sym(":unknown"), gl[j0].clone()]));
+          return Err(bad(name, format!("unknown hint {} on \"{goal}\" (the hints are {})", show(&gl[j0]), HINT_KEYS.join(", "))).with_extra(vec![Sexp::sym(":unknown"), gl[j0].clone()]).about(&gl[j0]));
         }
       };
       if hints.iter().any(|x| x.key() == h.key()) {
-        return Err(bad(name, format!("the hint {k} on \"{goal}\" is given twice")));
+        return Err(bad(name, format!("the hint {k} on \"{goal}\" is given twice")).about(&gl[j0]));
       }
       hints.push(h);
       j += 2;

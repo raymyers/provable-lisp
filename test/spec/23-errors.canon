@@ -1,0 +1,96 @@
+; Errors (cannon-lisp-core.md, "Codes and the gate"): a type error names
+; the expression, its type and the type its place needs, and every error
+; says where with :at (LINE COL), or :at ("FILE" LINE COL) in an imported
+; file. Lines and columns count from 1.
+
+;;;; case error-match-case-type
+;; feature: errors
+;; The branch that returns the wrong type, at the branch's body, with the
+;; fix when wrapping it in the expected type's one-field constructor fits.
+;; $ canon check main.canon
+;; expect: (error apply-op :code E003 "(op a2 b2) has type Nat, but the case (some b2) must return (Maybe Nat), the result type of apply-op. Did you mean (some (op a2 b2))?" :at (6 39))
+;; expect: (gate main.canon OPEN)
+(defun apply-op ((op (-> Nat Nat Nat)) (a (Maybe Nat)) (b (Maybe Nat))) (Maybe Nat)
+  (match a
+         (none none)
+         ((some a2) (match b
+                           (none none)
+                           ((some b2) (op a2 b2))))))
+
+;;;; case error-argument-type
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error total :code E003 "3 has type Nat, but argument xs of len must be (List _)." :at (2 11))
+(defun total ((xs (List Nat))) Nat
+  (+ (len 3) (len xs)))
+
+;;;; case error-if-branch-type
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error f :code E003 "true has type Bool, but the else branch must return Nat, the result type of f." :at (4 5))
+(defun f ((x Nat)) Nat
+  (if (= x 0)
+    1
+    true))
+
+;;;; case error-unknown-function
+;; feature: errors
+;; The position of the unknown name, and a defined name one letter away.
+;; $ canon check main.canon
+;; expect: (error total :code E002 "unknown function lenn. Did you mean len?" :at (2 7))
+(defun total ((xs (List Nat))) Nat
+  (+ (lenn xs) 1))
+
+;;;; case error-not-exhaustive-at-the-match
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error f :code E004 "match is not exhaustive: nil is not covered" :missing nil :at (2 8))
+(defun f ((xs (List Nat))) Nat
+  (+ 1 (match xs ((cons h _) h))))
+
+;;;; case error-in-an-imported-file
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error k :code E003 "(+ x 1) has type Nat, but k must return Bool." :at ("lib.canon" 3 3))
+;; expect: (gate main.canon OPEN)
+(import "lib.canon")
+(defun h ((x Nat)) Bool (k x))
+;;; file lib.canon
+; a library
+(defun k ((x Nat)) Bool
+  (+ x 1))
+
+;;;; case error-reading
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error main.canon :code E001 "unexpected )" :at (2 15))
+(defun f ((x Nat)) Nat x)
+(defun g () 1))
+
+;;;; case error-hint-position
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error p :code E020 ... :unknown :indcut :at (2 19))
+(defthm p ((x Nat)) (= (+ x 0) x)
+  :hints (("Goal" :indcut x)))
+
+;;;; case error-type-of-a-theorem
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error p :code E003 "(+ x 1) has type Nat, but the statement of p must be Bool." :at (1 21))
+(defthm p ((x Nat)) (+ x 1))
+
+;;;; case error-operator-arity
+;; feature: errors
+;; An operator passed for a function parameter must fit its type.
+;; $ canon check main.canon
+;; expect: (error g :code E003 "argument op of twice is a function of 2 arguments, (-> Nat Nat Nat), but the operator not takes 1 argument: write (fn (x1 x2) ...) instead" :at (2 31))
+(defun twice ((op (-> Nat Nat Nat)) (a Nat)) Nat (op a a))
+(defun g ((a Nat)) Nat (twice not a))
+
+;;;; case error-operator-type
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error g :code E003 "argument op of twice is a function of 2 arguments, (-> Nat Nat Nat), and the operator and does not fit it: write (fn (x1 x2) ...) instead" :at (2 31))
+(defun twice ((op (-> Nat Nat Nat)) (a Nat)) Nat (op a a))
+(defun g ((a Nat)) Nat (twice and a))

@@ -677,6 +677,6 @@
 ;;;; case guide-types-field-names-are-not-functions
 ;; feature: guide-types
 ;; $ canon check main.canon
-;; expect: (error px :code E002 "unknown function x")
+;; expect: (error px :code E002 "unknown function x" :at (2 28))
 (deftype Point (point (x Nat) (y Nat)))
 (defun px ((p Point)) Nat (x p))

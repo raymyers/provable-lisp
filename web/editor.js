@@ -2,7 +2,8 @@
 // worker after each pause in typing, then re-checked by mm0-c. The worker
 // keeps what it checked above the first changed top-level form. Each
 // item (defun, deftype, defthm, ..) gets a gutter marker; hover it for what
-// canon printed about it (checkpoints, counterexamples, warnings). Click a
+// canon printed about it (checkpoints, counterexamples, warnings). An error's
+// :at underlines the expression it is about; hover it for the error. Click a
 // failed theorem's marker for its suggestions, each with a button that adds
 // it to the file (web/suggest.js); click a proved item's marker for its
 // proof steps and the MM0 it added (web/steps.js).
@@ -13,7 +14,7 @@ import {
   StreamLanguage, commonLisp,
 } from './vendor/codemirror.js';
 import { highlight } from './highlight.js';
-import { fileItems, parseLine } from './forms.js';
+import { fileItems, parseLine, errorAt, extentAt } from './forms.js';
 import { suggestions, addLemma, addHint, checkedText, checkedRank } from './suggest.js';
 import { renderSteps } from './steps.js';
 
@@ -39,7 +40,7 @@ const itemsField = StateField.define({
   update(v, tr) {
     let { items, syntax } = v;
     if (tr.docChanged) {
-      items = items.map((e) => ({ ...e, from: tr.changes.mapPos(e.from, 1), to: tr.changes.mapPos(e.to, -1) }));
+      items = items.map((e) => ({ ...e, from: tr.changes.mapPos(e.from, 1), to: tr.changes.mapPos(e.to, -1), at: e.at && { from: tr.changes.mapPos(e.at.from, 1), to: tr.changes.mapPos(e.at.to, -1) } }));
       if (syntax) syntax = { ...syntax, from: tr.changes.mapPos(syntax.from, 1), to: tr.changes.mapPos(syntax.to, -1) };
     }
     for (const ef of tr.effects) if (ef.is(setItems)) ({ items, syntax } = ef.value);
@@ -88,18 +89,23 @@ const statusGutter = gutter({
 
 const errMark = Decoration.mark({ class: 'cm-ev-error' });
 
-// (the gutter markers carry the status; only a reading error is marked in the text)
+// (the gutter markers carry the status; a reading error, and the expression
+// an error is about, are marked in the text)
 const decorations = EditorView.decorations.compute([itemsField], (state) => {
-  const { syntax } = state.field(itemsField);
+  const { items, syntax } = state.field(itemsField);
   const doc = state.doc, ds = [];
   if (syntax && syntax.to > syntax.from) ds.push(errMark.range(syntax.from, Math.min(syntax.to, doc.length)));
+  for (const e of items) if (e.at && e.at.to > e.at.from && e.at.to <= doc.length) ds.push(errMark.range(e.at.from, e.at.to));
   return Decoration.set(ds, true);
 });
 
 const details = hoverTooltip((view, pos) => {
   const { items, syntax } = view.state.field(itemsField);
   if (syntax && pos >= syntax.from && pos <= syntax.to) return tip(syntax.from, 'syntax', syntax.message);
-  // (only near the item's first line, so that hovering inside a long body stays quiet)
+  // (an underlined expression: its item's report; else only near the item's
+  // first line, so that hovering inside a long body stays quiet)
+  const under = items.find((x) => x.at && pos >= x.at.from && pos <= x.at.to);
+  if (under) return tip(under.at.from, under.state, [`${under.head} ${under.name ?? ''}: ${LABEL[under.state]}`, ...under.lines].join('\n\n'));
   const e = items.find((x) => pos >= x.from && pos <= x.to && view.state.doc.lineAt(pos).number === view.state.doc.lineAt(x.from).number);
   if (!e) return null;
   const n = suggestionsOf(e).reduce((k, c) => k + c.list.length, 0);
@@ -153,7 +159,7 @@ function itemsOf(text, old) {
   return {
     items: items.map((e) => {
       const o = old.find((x) => x.form === e.form && x.name === e.name && x.head === e.head);
-      return o ? { ...e, state: o.state, lines: o.lines.slice(), warned: o.warned } : { ...e, state: 'running', lines: [], warned: false };
+      return o ? { ...e, state: o.state, lines: o.lines.slice(), warned: o.warned, at: o.at } : { ...e, state: 'running', lines: [], warned: false, at: null };
     }),
     syntax: error ? { from: error.pos, to: error.pos + 1, message: error.message } : null,
   };
@@ -368,22 +374,33 @@ function showOut() {
   $('out').textContent = lines.map((l) => l + '\n').join('');
 }
 
+// Where in the document an error's :at points (in this file, not in one it
+// imports): the extent of the expression there, {from, to}, or null.
+function atRange(view, text) {
+  const at = errorAt(text);
+  if (!at || (at.file && at.file !== MAIN)) return null;
+  const doc = view.state.doc;
+  if (at.line < 1 || at.line > doc.lines) return null;
+  const line = doc.line(at.line);
+  const from = Math.min(line.from + at.col - 1, line.to);
+  return { from, to: extentAt(doc.toString(), from) };
+}
+
 // A line canon printed about an item (a report, an error, a warning).
 function noteLine(view, items, syntax, text) {
   const l = parseLine(text);
   if (l.head === 'error' && l.name === MAIN) {
-    // (E001: a reading error, "... at line N")
-    const n = /at line (\d+)/.exec(l.text)?.[1];
-    if (n) {
-      const line = view.state.doc.line(Math.min(Number(n), view.state.doc.lines));
-      return { from: line.from, to: line.to, message: l.text };
-    }
+    // (E001: a reading error, at :at; marked to the end of its line)
+    const r = atRange(view, l.text);
+    if (r) return { from: r.from, to: Math.max(view.state.doc.lineAt(r.from).to, r.from + 1), message: l.text };
     return syntax;
   }
+  const at = l.head === 'error' ? atRange(view, l.text) : null;
   for (const e of items.filter((x) => x.name === l.name)) {
     e.lines.push(l.text);
     if (l.head === 'warning') e.warned = true;
     if (l.head === 'error') e.state = 'failed';
+    if (at) e.at = at;
   }
   return syntax;
 }
@@ -405,7 +422,7 @@ function onMessage(view, m) {
       if (!e || e.form >= m.kept) { detail.data = null; detail.asked = false; }
     }
     // (the forms from the first changed one on are checked again)
-    update(view, (items) => { for (const e of items) if (e.form >= m.kept) { e.state = 'running'; e.lines = []; e.warned = false; } });
+    update(view, (items) => { for (const e of items) if (e.form >= m.kept) { e.state = 'running'; e.lines = []; e.warned = false; e.at = null; } });
     showOut();
   } else if (m.type === 'step') {
     outs[m.unit] = [...m.printed];

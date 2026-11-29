@@ -4,8 +4,8 @@
 pub const CODES: &[(&str, &str, &str, Option<&str>, Option<&str>)] = &[
   ("E000", "Not implemented", "The command or feature is not implemented yet.", None, None),
   ("E001", "Syntax", "A form does not have the expected shape.", Some("(defun f ((x Nat)) Nat)"), Some("Give every defun a body: (defun f ((x Nat)) Nat x).")),
-  ("E002", "Unknown name", "A name is not a parameter, constructor, def, impl or type in scope.", Some("(defun f ((x Nat)) Nat (g x))"), Some("Define g first, or import the file that defines it.")),
-  ("E003", "Type mismatch", "A term does not have the type its position needs.", Some("(defun f ((x Nat)) Bool (+ x 1))"), Some("Return a Bool, or change the declared return type.")),
+  ("E002", "Unknown name", "A name is not a parameter, constructor, def, impl or type in scope. When a defined name differs by a letter or two, the message asks whether you meant it.", Some("(defun f ((x Nat)) Nat (g x))"), Some("Define g first, or import the file that defines it.")),
+  ("E003", "Type mismatch", "A term does not have the type its position needs. The message names the term, its type, and the type its place needs; :at is where the term starts. Where wrapping the term in the only one-field constructor of the needed type would fit, it asks: did you mean (some e)?", Some("(defun f ((x Nat)) Bool (+ x 1))"), Some("Return a Bool, or change the declared return type.")),
   ("E004", "Match not exhaustive", "Some value of the scrutinee matches no case. The error shows one with :missing.", Some("(match xs ((cons h _) h))"), Some("Add the missing case: (nil 0), or end with a (_ ...) case.")),
   ("E005", "Empty type", "Every constructor needs a value of the type itself to build, so the type has no values.", Some("(deftype Void (loop (v Void)))"), Some("Add a constructor that does not need the type: (deftype T done (loop (v T))).")),
   ("E006", "Used before definition", "Definitions come before use, except inside a (mutual ..) group.", Some("(defun f ((x Nat)) Nat (g x))\n(defun g ((x Nat)) Nat x)"), Some("Move g above f. For two defs that call each other, write them as (mutual (defun f ..) (defun g ..)).")),

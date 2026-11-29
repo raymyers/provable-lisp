@@ -61,7 +61,7 @@
 ;;;; case mutual-nested-recursion
 ;; feature: mutual
 ;; $ canon check main.canon
-;; expect: (error f :code E009 _)
+;; expect: (error f :code E009 _ :at (2 64))
 (mutual
   (defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (g (list (f t))))))
   (defun g ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (f t)))))
@@ -70,14 +70,14 @@
 ;; feature: mutual
 ;; Outside a mutual group a def still comes before its use.
 ;; $ canon check main.canon
-;; expect: (error f :code E006 _)
+;; expect: (error f :code E006 _ :at (1 63))
 (defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (g t))))
 (defun g ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (f t))))
 
 ;;;; case mutual-group-mixes-forms
 ;; feature: mutual
 ;; $ canon check main.canon
-;; expect: (error f :code E001 _)
+;; expect: (error f :code E001 _ :at (3 3))
 (mutual
   (defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (f t))))
   (defthm f-nil () (= (f nil) 0)))

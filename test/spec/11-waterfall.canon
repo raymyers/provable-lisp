@@ -173,7 +173,7 @@
 ;; feature: defthm-options
 ;; A misspelt hint is an error naming it, not silently ignored.
 ;; $ canon check main.canon
-;; expect: (error ln-zero :code E020 ... :unknown :indcut)
+;; expect: (error ln-zero :code E020 ... :unknown :indcut :at (5 19))
 (defun ln ((xs (List A))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
 (defthm ln-zero ((xs (List A)))
@@ -183,7 +183,7 @@
 ;;;; case defthm-unknown-option
 ;; feature: defthm-options
 ;; $ canon check main.canon
-;; expect: (error ln-zero :code E020 ... :unknown :rule-class)
+;; expect: (error ln-zero :code E020 ... :unknown :rule-class :at (5 3))
 (defun ln ((xs (List A))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
 (defthm ln-zero ((xs (List A)))

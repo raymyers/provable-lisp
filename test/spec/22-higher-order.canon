@@ -87,3 +87,64 @@
 (defthm inc-all-cons ((x Nat) (xs (List Nat)))
   (= (inc-all (cons x xs)) (cons (+ x 1) (inc-all xs))))
 (defthm inc-all-len ((xs (List Nat))) (= (len (inc-all xs)) (len xs)))
+
+;;;; case operator-for-a-function-parameter
+;; feature: function parameters
+;; A built-in operator passed by name is the lambda of its arity.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven add-23) (proven add-none) PROVEN)
+;; expect: (verdict main.canon ... PROVEN)
+(defun apply-op ((op (-> Nat Nat Nat)) (a (Maybe Nat)) (b (Maybe Nat))) (Maybe Nat)
+  (match a
+    (none none)
+    ((some a2) (match b
+                 (none none)
+                 ((some b2) (some (op a2 b2)))))))
+(defthm add-23 () (= (apply-op + (some 2) (some 3)) (some 5)))
+(defthm add-none ((b (Maybe Nat))) (= (apply-op + none b) none))
+
+;;;; case operator-theorem-about-a-use
+;; feature: function parameters
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven add-maybe-some) PROVEN)
+;; expect: (verdict main.canon ... PROVEN)
+(defun apply-op ((op (-> Nat Nat Nat)) (a (Maybe Nat)) (b (Maybe Nat))) (Maybe Nat)
+  (match a
+    (none none)
+    ((some a2) (match b
+                 (none none)
+                 ((some b2) (some (op a2 b2)))))))
+(defun add-maybe ((a (Maybe Nat)) (b (Maybe Nat))) (Maybe Nat) (apply-op + a b))
+(defthm add-maybe-some ((x Nat) (y Nat))
+  (= (add-maybe (some x) (some y)) (some (+ x y))))
+
+;;;; case constructor-for-a-function-parameter
+;; feature: function parameters
+;; A constructor passed by name: some to a map, and a two-field one to a zip.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven somes-12) (proven somes-len) (proven pairs-1) (proven lts-1) PROVEN)
+;; expect: (verdict main.canon ... PROVEN)
+(defun mymap ((f (-> A B)) (xs (List A))) (List B)
+  (match xs (nil nil) ((cons h t) (cons (f h) (mymap f t)))))
+(defun somes ((xs (List Nat))) (List (Maybe Nat)) (mymap some xs))
+(defthm somes-12 () (= (somes (list 1 2)) (list (some 1) (some 2))))
+(defthm somes-len ((xs (List Nat))) (= (len (somes xs)) (len xs)))
+(deftype Pair (pair (a Nat) (b Nat)))
+(defun zipw ((f (-> A B C)) (xs (List A)) (ys (List B))) (List C)
+  (match xs
+    (nil nil)
+    ((cons x xt) (match ys (nil nil) ((cons y yt) (cons (f x y) (zipw f xt yt)))))))
+(defun pairs ((xs (List Nat)) (ys (List Nat))) (List Pair) (zipw pair xs ys))
+(defthm pairs-1 () (= (pairs (list 1) (list 2)) (list (pair 1 2))))
+(defthm lts-1 () (= (zipw < (list 1 3) (list 2 2)) (list true false)))
+
+;;;; case operator-eval
+;; feature: function parameters
+;; $ canon ask main.canon '(eval (apply-op + (some 2) (some 3)))'
+;; output: (some 5)
+(defun apply-op ((op (-> Nat Nat Nat)) (a (Maybe Nat)) (b (Maybe Nat))) (Maybe Nat)
+  (match a
+    (none none)
+    ((some a2) (match b
+                 (none none)
+                 ((some b2) (some (op a2 b2)))))))

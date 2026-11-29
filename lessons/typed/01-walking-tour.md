@@ -82,7 +82,7 @@ Now a stranger one. The second argument is not a list at all.
 
 :::after
 ```lisp output
-(error query :code E003 "argument y of app: expected (List Nat), got Nat")
+(error query :code E003 "27 has type Nat, but argument y of app must be (List Nat).")
 ```
 
 Canon is **typed**, and this call is rejected before it runs: `y` must be a

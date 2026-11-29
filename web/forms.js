@@ -75,3 +75,34 @@ export function parseLine(text) {
   const verdict = head === 'gate' || head === 'verdict' ? atom(x.items[x.items.length - 1]) : null;
   return { head, name, text, children, verdict };
 }
+
+/** An error line's `:at`: {file?, line, col} (from 1), or null. */
+export function errorAt(text) {
+  let x;
+  try { [x] = readAll(text); } catch { return null; }
+  const i = x?.items?.findIndex((y) => y.kind === 'atom' && y.text === ':at') ?? -1;
+  const a = i >= 0 ? x.items[i + 1] : null;
+  if (a?.kind !== 'list') return null;
+  const nums = a.items.filter((y) => y.kind === 'atom').map((y) => Number(y.text));
+  const file = a.items[0]?.kind === 'str' ? a.items[0].text : null;
+  return nums.length === 2 && nums.every(Number.isInteger) ? { file, line: nums[0], col: nums[1] } : null;
+}
+
+/** The end of the expression of `text` that starts at offset `pos` (a list,
+ * a string or a token), or of the token there if none starts there. */
+export function extentAt(text, pos) {
+  let forms;
+  try { forms = readAll(text); } catch { forms = null; }
+  const find = (xs) => {
+    for (const f of xs ?? []) {
+      if (f.start === pos) return f;
+      if (f.kind === 'list' && f.start < pos && pos < f.end) return find(f.items);
+    }
+    return null;
+  };
+  const f = forms && find(forms);
+  if (f) return f.end;
+  let j = pos;
+  while (j < text.length && !/[\s()";]/.test(text[j])) j++;
+  return Math.max(j, Math.min(pos + 1, text.length));
+}
