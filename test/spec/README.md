@@ -30,7 +30,7 @@ defaults to `node src/canon.js`.
 ;; expect: (open range.measure.1 :code E030 ...)
 ;; expect-not: (proven range.measure.1 ...)
 (defun range ...)                         ; the case's files (main.canon unless named)
-;;; file SPEC.canon                       ; starts a named file
+;;; file lib.canon                        ; starts a named file
 ...
 ```
 
@@ -73,9 +73,12 @@ differently:
   fields.
 - `canon audit` prints `(audit FILE ...)`, containing `(survivor ...)`,
   `(vacuous NAME ...)`, `(independent NAME ...)`, `(uncovered NAME ...)` and
-  `(unverified-io NAME ...)`. Audit finds the code in the same directory as
-  the spec.
-- `--verdict` prints a second `(verdict FILE ... SPEC-PROVEN|SPEC-OPEN)`
+  `(unverified-io NAME ...)`. It looks at FILE and what it imports, not at
+  the files that import it.
+- `canon check FILE` ends `(gate FILE ITEM... PROVEN|OPEN)`; with `--only`,
+  `ITEMS-PROVEN|ITEMS-OPEN` instead, never the file's verdict. There are no
+  spec, code or proof files (M8): a file is checked after what it imports.
+- `--verdict` prints a second `(verdict FILE ... PROVEN|OPEN)`
   from the kernel, which is mm0-c here. The format of `-o PROOF.cert` is
   not tested, only that the file is written.
 - A Base with `len`, `all`, `Maybe`, `Order` (with `le`, `total`, `trans`)

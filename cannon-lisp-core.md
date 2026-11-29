@@ -1,6 +1,6 @@
 # Canon v2: Lisp Core Guide
 
-Canon is a typed Lisp for writing programs, the spec they must meet, and proofs that they meet it. Its logic is Boyer and Moore's (NQTHM, ACL2): total first-order functions over datatypes, with induction. Each property in a spec is an ordinary Bool term, so every property can be run and tested.
+Canon is a typed Lisp for writing programs and the theorems they satisfy, with the prover that proves them. Its logic is Boyer and Moore's (NQTHM, ACL2): total first-order functions over datatypes, with induction. Each theorem is an ordinary Bool term, so every theorem can be run and tested before it is proved.
 
 **Status:** the core in this guide is implemented by the `canon` command in this directory, with mm0-c as the kernel; `test/spec/` has a case for each feature. Only the `base` subguide is implemented. `io`, `arrays`, `par` and `ints` are **planned, not implemented**: their pages are designs for future work. Until they land, the only action is `print`, there is no input, and there are no arrays, parallel calls, fixed-width integers or `Nat`/`Int` conversions. This tab is v2. Compared with v1 (the next tab), the syntax is s-expressions, a property is a `defthm` that an ACL2-style waterfall proves (Theorems), and the details live in the tool's own feedback rather than in this guide.
 
@@ -16,11 +16,11 @@ Everything the tool prints is an s-expression in the same language you write: go
 | Command | What it does |
 | --- | --- |
 | `canon run FILE` | Runs `main`. |
-| `canon check PROOF.canon` | The gate: ends with SPEC-PROVEN or SPEC-OPEN. |
-| `canon check PROOF.canon --only a,b` | Checks only those items, and what they cite (for a `defthm`, every property before it: Theorems): a quick run while working on a proof. Ends ITEMS-PROVEN or ITEMS-OPEN. |
+| `canon check FILE` | The gate: checks the file after what it imports, and ends with PROVEN or OPEN. |
+| `canon check FILE --only a,b` | Checks only those items, and what they cite (for a `defthm`, every property before it: Theorems): a quick run while working on a proof. Ends ITEMS-PROVEN or ITEMS-OPEN, never the file's verdict. |
 | `canon ask FILE 'QUERY'` | Asks the checker a question (see Feedback). |
 | `canon advise FILE NAME` | Proposes edits that make a failed `defthm` prove (see Theorems, Advice). |
-| `canon audit SPEC.canon` | Checks how strong the spec is (see Checking the Spec). |
+| `canon audit FILE` | Checks how much the theorems say about the defs (see Checking the Theorems). |
 | `canon explain CODE` | A short page with an example for any error code. |
 | `canon guide TOPIC` | Subguides: `base` (implemented); `io`, `arrays`, `par`, `ints` (planned: designs only). |
 
@@ -85,11 +85,11 @@ A parameter of interface type is a template, like a function parameter: `(defun 
 
 A theorem about `sort` is proven once, generically. In that proof `O.le` is an unknown function, and the interface's laws are its only hypotheses. A law is no rule: a proof uses it by name with `:use`, as `:hints (("Goal" :use ((:instance O.total (a x) (b y)))))`, or through a lemma proved that way (Hints). Each use at a concrete impl is then checked by replaying the proof with the impl substituted, the same way templates compile. Each impl's laws are obligations of their own (`NatOrder.trans`). The waterfall proves them, with the theorems before the impl as rules, and any that fail become open obligations.
 
-**An interface needs a witness.** If an interface's properties contradict each other, every generic property over it is vacuously true. So each interface that a spec theorem quantifies over must have at least one `defimpl` with all its obligations proven. Until then, the gate reports those theorems as `vacuous-risk`. Base's `Order` has `NatOrder`.
+**An interface needs a witness.** If an interface's properties contradict each other, every generic property over it is vacuously true. So each interface that a theorem quantifies over must have at least one `defimpl` with all its obligations proven. Until then, the gate reports those theorems as `vacuous-risk`. Base's `Order` has `NatOrder`.
 
 ## Properties
 
-A property is a named Bool term that must be `true` for every value of its parameters. It is stated, and proved, as a `defthm` (Theorems). The spec is the set of theorems in `SPEC.canon`; lemmas in `PROOF.canon` are theorems too.
+A property is a named Bool term that must be `true` for every value of its parameters. It is stated, and proved, as a `defthm` (Theorems). There is no separate kind of lemma: every theorem is one.
 
 ```lisp
 (defthm len-append ((xs (List A)) (ys (List A)))
@@ -148,7 +148,7 @@ A theorem is stated and proved in one form. It has no proof steps:
   (proven append-assoc)
   (proven rev-append :uses (append-nil append-assoc))
   (proven rev-rev :uses (rev-append))
-  SPEC-PROVEN)
+  PROVEN)
 ```
 
 - **The form** is `(defthm name ((param Type) ...) body option ...)`. The parameters and body are a property's, with `implies` for hypotheses, so a theorem is tested before it is proved: a false one is `(false name :counterexample ...)`.
@@ -393,19 +393,19 @@ The induction scheme the waterfall picks is printed under `CANON_WF_DEBUG=1` (Wh
 
 Every error and warning has a stable code, and `canon explain E021` prints a short page with a minimal example and the usual fixes. The gate also warns about hints on goals a proof never reached (W004) and theorems that are no rule (W002, W003).
 
-## Checking the Spec
+## Checking the Theorems
 
-A proof is only as good as the spec it proves. `canon audit SPEC.canon` tells whoever writes the spec where it is weak. It runs five checks:
+A proof is only as good as what it proves. `canon audit FILE` says where the theorems of a file, and of what it imports, leave the defs' behaviour open. It runs five checks:
 
 | Check | Flags |
 | --- | --- |
-| Vacuity | A property whose hypotheses were never true in testing, or whose interface has no witness impl, so it says nothing. |
-| Independence | A property that still passes when the code's functions are replaced by random ones, so it doesn't constrain the code. |
-| Mutation | A small change to the code that still meets the whole spec. Mutations include a flipped comparison, a branch returning a different value, a dropped recursive call, an off-by-one constant and swapped arguments. |
-| Coverage | A def reachable from `main` that no property mentions, directly or through another def. |
-| Unverified IO | Every `IO` def, since none of them are verified, and (once `do` blocks exist) each place a `do` block computes a pure value and never uses it. Keep `IO` thin: put the logic in a pure function the spec covers, such as `(step state input)`. |
+| Vacuity | A theorem whose hypotheses were never true in testing, or whose interface has no witness impl, so it says nothing. |
+| Independence | A theorem that still passes when the defs it calls are replaced by random ones, so it says nothing about them. |
+| Mutation | A small change to a def under which every theorem about it still tests true. A theorem is about a def when its statement reaches the def through calls: `isort-sorted` is about `isort`, `insert` and `sorted`. Mutations include a flipped comparison, a branch returning a different value, a dropped recursive call, an off-by-one constant and swapped arguments. |
+| Coverage | A def reachable from `main` that no theorem mentions, directly or through another def. |
+| Unverified IO | Every `IO` def, since none of them are verified, and (once `do` blocks exist) each place a `do` block computes a pure value and never uses it. Keep `IO` thin: put the logic in a pure function the theorems cover, such as `(step state input)`. |
 
-Suppose `SPEC.canon` stated only `isort-sorted`. The audit would print:
+Every def of the file and its imports is mutated, Base aside; files that import it are not looked at. Suppose `sort.canon` (Worked Example) stated only `isort-sorted`. The audit would print, among others:
 
 ```lisp
 (survivor isort :code A003
@@ -414,35 +414,31 @@ Suppose `SPEC.canon` stated only `isort-sorted`. The audit would print:
   :passes (isort-sorted))
 ```
 
-That is, a sort that always returns the empty list meets the spec, and `isort-count` is missing. An audit that finds nothing prints the bare `(audit SPEC.canon)`.
+That is, a sort that always returns the empty list is still sorted, and `isort-count` is missing. With it, the survivor left is `count`'s, `(off-by-one 0 1)`: nothing proved pins down what `count` counts, only that `isort` keeps it. Whether that matters is for whoever reads the audit. An audit that finds nothing prints the bare `(audit sort.canon)`.
 
-The code the audit checks is every `.canon` file in the spec's directory that imports `SPEC.canon` and holds no `defthm`, so helpers in `PROOF.canon`, a file of theorems, are not mutated. A mutant counts as a survivor only if it differs from the code on an input the spec is about: when every theorem calling a def on its own parameters has a hypothesis, such as `(bst t)` for `(member x t)`, a difference on an input that violates all of them is behaviour the spec leaves open. Agents should run the audit too. They may not edit `SPEC.canon`, so they report survivors to the human with a proposed property.
+A mutant counts as a survivor only if it differs from the def on an input the theorems are about: when every theorem calling a def on its own parameters has a hypothesis, such as `(bst t)` for `(member x t)`, a difference on an input that violates all of them is behaviour the theorems leave open. A theorem that is false as written kills no mutant and is not counted.
 
 Testing an interface parameter uses every `defimpl` in scope, plus small lawful models: all relations on 2 or 3 elements that satisfy the interface's properties. Random functions would almost never satisfy properties like `total` and `trans`, so testing with them would skip nearly every case.
 
 ## Project and Gate
 
-| File | Written by | Holds |
-| --- | --- | --- |
-| `SPEC.canon` | the human | The public types and interfaces, a `(declare name ((param Type) ...) ReturnType)` for each function the agent must write, the predicates the spec needs, and the properties, as `defthm`s. It imports nothing the agent writes, so it type-checks before any code exists. The agent never edits it. |
-| code files | the agent | Import `SPEC.canon` and define each declared function with exactly the declared signature, plus any private types and helpers. They may not redefine a type from `SPEC.canon`. |
-| `PROOF.canon` | the agent | Imports the spec and the code. The lemmas, each a `defthm`, with any hints. |
+A file is a file: there are no spec, code or proof files. Each file is checked top to bottom, after the files it imports (`(import "lib.canon")`, a path relative to the importing file; a cycle of imports is E015). A name must be defined before it is used (E006), so a theorem can use only the defs and theorems that come before it, in its own file or in one it imports, as in ACL2: a theorem's rules are those proved before it, and a lemma stated after a theorem does not help it. A name defined twice, in a file or across an import, is E011.
 
-`canon check PROOF.canon` tests every theorem, proves it, and prints the status of each item, with what each proof used:
+`canon check FILE` tests every theorem, proves it, and prints the status of each item, the imported files' first, with what each proof used:
 
 ```lisp
-(gate PROOF.canon
+(gate main.canon
   (proven isort-sorted :uses (sorted-insert))
   (proven isort-count :uses (count-insert))
   (open range.measure.1 :code E030)
   (blocked range-len :waits-on (range.measure.1))
   (false rev-append :counterexample ((xs (list 0)) (ys (list 1))))
-  SPEC-OPEN)
+  OPEN)
 ```
 
-The items are the spec's properties, the lemmas, termination obligations and impl obligations. The statuses are `proven`, `open`, `false`, `blocked` (it waits on a def that is not yet admitted, or a theorem its `:use` names that is not yet proven, named in `:waits-on`) and `vacuous-risk` (its interface has no proven witness). SPEC-PROVEN requires every item to be `proven`. Theorems that name each other with `:use` in a cycle are rejected and the cycle is printed (E013).
+The items are the theorems, termination obligations and impl obligations. The statuses are `proven`, `open`, `false`, `blocked` (it waits on a def that is not yet admitted, or a theorem its `:use` names that is not yet proven, named in `:waits-on`) and `vacuous-risk` (its interface has no proven witness). PROVEN requires every item to be `proven`. Theorems that name each other with `:use` in a cycle are rejected and the cycle is printed (E013). There are no axioms outside Base, and `IO` defs and foreign code cannot appear in properties.
 
-**Gap (M7.2):** the items are proved in file order, so a theorem stated in `SPEC.canon` is proved before the lemmas of `PROOF.canon` exist, and cannot use them. Until that is settled, a spec theorem that needs lemmas is stated in `PROOF.canon` after them, as in the worked example below. There are no axioms outside Base, and `IO` defs and foreign code cannot appear in properties.
+What a task requires (statements an agent must prove and may not weaken) is not a kind of file but the task's own check, as ACL2's books are checked by a harness.
 
 `--verdict` checks everything again with a separate small kernel. The elaborator does all the work that needs types or templates, so the kernel sees only concrete first-order terms:
 
@@ -455,11 +451,9 @@ The kernel's rules are equality, instantiation, definition equations, constructo
 
 ## Worked Example: Generic Insertion Sort
 
-`SPEC.canon` is the human's. It declares the one function the agent must write, so it type-checks before any code exists. `Order` and its witness `NatOrder` come from Base.
+`sort.canon` holds the defs and then the theorems about them, each theorem after the lemmas it needs. `Order` and its witness `NatOrder` come from Base. `sorted` and `count` say what a sort must do; `insert` and `isort` do it:
 
 ```lisp
-(declare isort ((O (Order T)) (xs (List T))) (List T))
-
 (defun sorted ((O (Order T)) (xs (List T))) Bool
   (match xs
     ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
@@ -469,12 +463,6 @@ The kernel's rules are equality, instantiation, definition equations, constructo
   (match xs
     (nil 0)
     ((cons h t) (+ (if (= h x) 1 0) (count x t)))))
-```
-
-`sort.canon` is the agent's code. `insert` is a private helper, so the spec says nothing about it:
-
-```lisp
-(import "SPEC.canon")
 
 (defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
   (match xs
@@ -485,13 +473,6 @@ The kernel's rules are equality, instantiation, definition equations, constructo
   (match xs
     (nil nil)
     ((cons h t) (insert O h (isort O t)))))
-```
-
-`PROOF.canon` is the agent's. The spec's two properties, `isort-sorted` and `isort-count`, come last, after the lemmas they need (the gap under Project and Gate):
-
-```lisp
-(import "SPEC.canon")
-(import "sort.canon")
 
 (defthm count-insert ((O (Order T)) (x T) (y T) (xs (List T)))
   (= (count x (insert O y xs)) (count x (cons y xs))))
@@ -510,13 +491,13 @@ The kernel's rules are equality, instantiation, definition equations, constructo
 ```
 
 ```lisp
-(gate PROOF.canon
+(gate sort.canon
   (proven count-insert)
   (proven le-flip)
   (proven sorted-insert :uses (le-flip))
   (proven isort-sorted :uses (sorted-insert))
   (proven isort-count :uses (count-insert))
-  SPEC-PROVEN)
+  PROVEN)
 ```
 
 How the agent got there:
@@ -529,12 +510,12 @@ Nothing mentions a concrete ordering, so `(isort NatOrder xs)` gets both propert
 
 ## Workflow
 
-1. Write the code. Run `canon check PROOF.canon`, which tests the spec before proving it, until nothing is `false`. If a property is false and the code looks right, report the counterexample.
-2. Run `canon audit SPEC.canon` and report any survivors.
-3. Run `canon check PROOF.canon`: the waterfall tries every theorem.
+1. Write the defs and the theorems they must satisfy. Run `canon check FILE`, which tests every theorem before proving it, until nothing is `false`. If a theorem you were given is false and the code looks right, report the counterexample.
+2. Run `canon audit FILE` and look at the survivors: each is behaviour no theorem pins down.
+3. Run `canon check FILE`: the waterfall tries every theorem.
 4. When a theorem fails, read its checkpoints: `:suggest` first, then `:near-misses`, then `:blocked`. Test any lemma with `(test ...)` before proving it, or ask `canon advise`. Put a lemma before the theorems that need it.
 5. Orient lemmas toward simpler terms, with the complicated side on the left. Prefer several small lemmas that the waterfall proves outright to hints.
-6. Finish when the gate prints SPEC-PROVEN, then run `--verdict`.
+6. Finish when the gate prints PROVEN, then run `--verdict`: `(verdict FILE PROVEN)` is mm0-c's.
 
 **Larger programs.** A program of a few hundred lines needs lemmas in layers, as in any prover:
 - Write helpers (node builders, rotations, rebalancing) as ordinary non-recursive defs. Don't restructure code to suit the prover.

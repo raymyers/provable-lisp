@@ -1,61 +1,75 @@
-; Project and Gate: SPEC / code / PROOF files, declare, gate statuses,
-; circularity, axioms, IO in properties, --verdict and certificates.
+; Project and Gate: files and imports, gate statuses, circularity, axioms,
+; IO in properties, --verdict and certificates. A file is checked top to
+; bottom after the files it imports, and a theorem uses only what comes
+; before it (M8: there are no spec, code or proof files).
 
-;;;; case spec-checks-before-code-exists
+;;;; case imports-checked-first
 ;; feature: project
-;; $ canon check SPEC.canon
-;; expect: (open double-def ...)
-;; expect: (gate SPEC.canon ... SPEC-OPEN)
-;; expect-not: (error ...)
-;;; file SPEC.canon
-(declare double ((x Nat)) Nat)
-(defthm double-def ((x Nat)) (= (double x) (+ x x)))
-
-;;;; case declared-signature-must-match
-;; feature: project
-;; $ canon check code.canon
-;; expect: (error double ...)
-;;; file SPEC.canon
-(declare double ((x Nat)) Nat)
-;;; file code.canon
-(import "SPEC.canon")
-(defun double ((x Int)) Int (+ x x))
-
-;;;; case code-may-not-redefine-spec-type
-;; feature: project
-;; $ canon check code.canon
-;; expect: (error Color ...)
-;;; file SPEC.canon
-(deftype Color red green)
-;;; file code.canon
-(import "SPEC.canon")
-(deftype Color red green blue)
-
-;;;; case three-file-project-proven
-;; feature: project
-;; $ canon check PROOF.canon
-;; expect: (proven double-def ...)
-;; expect: (gate PROOF.canon ... SPEC-PROVEN)
-;;; file SPEC.canon
-(declare double ((x Nat)) Nat)
-(defthm double-def ((x Nat)) (= (double x) (+ x x)))
-;;; file code.canon
-(import "SPEC.canon")
+;; The gate of a file lists the items of what it imports, then its own.
+;; $ canon check main.canon
+;; expect: (gate main.canon (proven double-plus) (proven double-def ...) PROVEN)
+;;; file lib.canon
 (defun double ((x Nat)) Nat (* 2 x))
-;;; file PROOF.canon
-(import "SPEC.canon")
-(import "code.canon")
+(defthm double-plus ((x Nat)) (= (double x) (+ x x)))
+;;; file main.canon
+(import "lib.canon")
+(defthm double-def ((x Nat)) (= (double (+ x 1)) (+ (double x) 2)))
 
-;;;; case undefined-declare-is-open
+;;;; case use-before-definition
 ;; feature: project
-;; $ canon check PROOF.canon
-;; expect: (gate PROOF.canon ... SPEC-OPEN)
-;; expect-not: (proven double-def ...)
-;;; file SPEC.canon
-(declare double ((x Nat)) Nat)
+;; A theorem uses only what comes before it: a def defined after it is E006.
+;; $ canon check main.canon
+;; expect: (error double-def :code E006 ...)
+;; expect: (gate main.canon OPEN)
 (defthm double-def ((x Nat)) (= (double x) (+ x x)))
-;;; file PROOF.canon
-(import "SPEC.canon")
+(defun double ((x Nat)) Nat (* 2 x))
+
+;;;; case later-theorem-is-no-rule-for-an-earlier-one
+;; feature: project
+;; As in ACL2, a theorem's rules are those proved before it: rev-rev stated
+;; before rev-app is not helped by it; after it, it is.
+;; $ canon check main.canon
+;; expect: (open rev-rev-early ...)
+;; expect: (proven rev-app ...)
+;; expect: (proven rev-rev :uses (... rev-app ...))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rev t) (list h)))))
+(defthm rev-rev-early ((xs (List Nat))) (= (rev (rev xs)) xs)
+  :hints (("Goal" :do-not '(generalize))))
+(defthm app-nil ((xs (List A))) (= (app xs nil) xs))
+(defthm app-assoc ((xs (List A)) (ys (List A)) (zs (List A)))
+  (= (app (app xs ys) zs) (app xs (app ys zs))))
+(defthm rev-app ((xs (List A)) (ys (List A)))
+  (= (rev (app xs ys)) (app (rev ys) (rev xs))))
+(defthm rev-rev ((xs (List Nat))) (= (rev (rev xs)) xs)
+  :hints (("Goal" :do-not '(generalize))))
+
+;;;; case declare-is-gone
+;; feature: project
+;; There is no declare (M8): a function is defined before what uses it.
+;; $ canon check main.canon
+;; expect: (error double :code E001 ...)
+(declare double ((x Nat)) Nat)
+(defun double ((x Nat)) Nat (* 2 x))
+
+;;;; case impl-signature-must-match
+;; feature: project
+;; $ canon check main.canon
+;; expect: (error NatSz.size :code E010 ...)
+(definterface (Sz T) (size ((x T)) Nat))
+(defimpl NatSz (Sz Nat) (size ((x Int)) Nat 0))
+
+;;;; case imported-type-may-not-be-redefined
+;; feature: project
+;; $ canon check main.canon
+;; expect: (error Color :code E011 ...)
+;;; file colors.canon
+(deftype Color red green)
+;;; file main.canon
+(import "colors.canon")
+(deftype Color red green blue)
 
 ;;;; case gate-proven-lists-uses
 ;; feature: gate
@@ -77,7 +91,7 @@
 ;; feature: gate
 ;; The guide's gate example, one item of each status.
 ;; $ canon check main.canon
-;; expect: (gate main.canon ... (proven ok ...) ... SPEC-OPEN)
+;; expect: (gate main.canon ... (proven ok ...) ... OPEN)
 ;; expect: (open range.measure.1 :code E030 ...)
 ;; expect: (blocked range-len :waits-on (range.measure.1) ...)
 ;; expect: (false rev-app :counterexample ((xs (list 0)) (ys (list 1))))
@@ -140,8 +154,8 @@
 ;; feature: --verdict
 ;; The second check is by the kernel; here that is mm0-c on the generated proof.
 ;; $ canon check main.canon --verdict
-;; expect: (gate main.canon ... (proven app-ln ...) ... SPEC-PROVEN)
-;; expect: (verdict main.canon ... SPEC-PROVEN)
+;; expect: (gate main.canon ... (proven app-ln ...) ... PROVEN)
+;; expect: (verdict main.canon ... PROVEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun ln ((xs (List A))) Nat
@@ -153,7 +167,7 @@
 ;;;; case certificate-written
 ;; feature: --verdict
 ;; $ canon check main.canon --verdict -o PROOF.cert
-;; expect: (gate main.canon ... SPEC-PROVEN)
+;; expect: (gate main.canon ... PROVEN)
 ;; creates: PROOF.cert
 (defthm ok ((x Nat)) (= (+ x 0) x))
 

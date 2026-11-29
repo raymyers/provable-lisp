@@ -4,7 +4,7 @@
 ;;;; case structural-recursion-admitted
 ;; feature: termination
 ;; $ canon check main.canon
-;; expect: (gate main.canon ... (proven len2-cons ...) ... SPEC-PROVEN)
+;; expect: (gate main.canon ... (proven len2-cons ...) ... PROVEN)
 (defun len2 ((xs (List Nat))) Nat
   (match xs
     (nil 0)
@@ -18,7 +18,7 @@
 ;; The first call shrinks xs (ys grows), the second shrinks ys (xs is the
 ;; same), so only the ordering (xs ys) works, which is not the parameter order.
 ;; $ canon check main.canon
-;; expect: (gate main.canon ... SPEC-PROVEN)
+;; expect: (gate main.canon ... PROVEN)
 ;; expect-not: (open ...)
 (defun lex ((ys (List Nat)) (xs (List Nat))) Nat
   (match xs
@@ -32,7 +32,7 @@
 ;; feature: measure
 ;; $ canon check main.canon
 ;; expect: (proven range.measure.1 ...)
-;; expect: (gate main.canon ... SPEC-PROVEN)
+;; expect: (gate main.canon ... PROVEN)
 (defun range ((lo Nat) (hi Nat)) (List Nat)
   :measure (- hi lo)
   (if (>= lo hi) nil (cons lo (range (+ lo 1) hi))))
@@ -42,7 +42,7 @@
 ;; True, but auto treats (* x y) as opaque, so it cannot prove the decrease.
 ;; $ canon check main.canon
 ;; expect: (open range.measure.1 :code E030 ...)
-;; expect: (gate main.canon ... SPEC-OPEN)
+;; expect: (gate main.canon ... OPEN)
 (defun range ((lo Nat) (hi Nat)) (List Nat)
   :measure (* (- hi lo) (- hi lo))
   (if (>= lo hi) nil (cons lo (range (+ lo 1) hi))))
@@ -95,7 +95,7 @@
 ;;;; case io-defs-may-loop
 ;; feature: IO
 ;; $ canon check main.canon
-;; expect: (gate main.canon ... SPEC-PROVEN)
+;; expect: (gate main.canon ... PROVEN)
 ;; expect-not: (open ...)
 (defun forever () (IO Unit)
   (forever))
@@ -222,7 +222,7 @@
 ;; proved before the def are its rules. The obligation sees the parameters'
 ;; types, so a lemma about typed values applies.
 ;; $ canon check main.canon
-;; expect: (gate main.canon ... (proven encode.measure.1 ...) ... SPEC-PROVEN)
+;; expect: (gate main.canon ... (proven encode.measure.1 ...) ... PROVEN)
 (deftype Run (run (count Nat) (item Nat)))
 
 (defun drop-prefix ((x Nat) (xs (List Nat))) (List Nat)

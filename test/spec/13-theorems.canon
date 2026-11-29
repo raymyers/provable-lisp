@@ -10,8 +10,8 @@
 ;; The section's first example: four theorems, no proof steps; each is a rule
 ;; for the ones after it.
 ;; $ canon check main.canon --verdict
-;; expect: (gate main.canon (proven append-nil) (proven append-assoc) (proven rev-append :uses (append-nil append-assoc)) (proven rev-rev :uses (rev-append)) SPEC-PROVEN)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (gate main.canon (proven append-nil) (proven append-assoc) (proven rev-append :uses (append-nil append-assoc)) (proven rev-rev :uses (rev-append)) PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun rev ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
 
@@ -71,7 +71,7 @@
 ;; $ canon check main.canon
 ;; expect: (error ln-rev :code E020 ...)
 ;; contains: unknown rule class :linear
-;; expect: (gate main.canon (proven append-nil) (open ln-rev :code E020) (proven append-nil-2 :uses (append-nil)) SPEC-OPEN)
+;; expect: (gate main.canon (proven append-nil) (open ln-rev :code E020) (proven append-nil-2 :uses (append-nil)) OPEN)
 (defun rev ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
 (defthm append-nil ((xs (List A))) (= (append xs nil) xs))
@@ -86,7 +86,7 @@
 ;; $ canon check main.canon --verdict
 ;; expect: (proven again :uses (mem-nil))
 ;; expect: (proven again-2 :uses (mem-nil-2))
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun mem ((x Nat) (xs (List Nat))) Bool
   (match xs (nil false) ((cons h t) (or (= x h) (mem x t)))))
 (defthm mem-nil ((x Nat)) (not (mem x nil)))
@@ -169,7 +169,7 @@
 ;; $ canon check main.canon --verdict
 ;; expect: (proven mx-comm)
 ;; expect: (proven mx-swap :uses (mx-comm))
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun mx ((a Nat) (b Nat)) Nat
   :measure a
   (if (= a 0) b (if (= b 0) a (+ 1 (mx (- a 1) (- b 1))))))
@@ -198,7 +198,7 @@
 ;; $ canon check main.canon --verdict
 ;; expect: (proven len-rev :uses (len-append))
 ;; expect: (proven len-rev-rev :uses (len-rev))
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun rev ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
 (defthm len-append ((xs (List A)) (ys (List A)))
@@ -372,7 +372,7 @@
 ;; $ CANON_WF_DEBUG=1 canon check main.canon --verdict 2>&1
 ;; contains: [wf] take-zip cands: (c_zip v_xs v_ys)+(c_take v_n v_xs)+(c_take v_n v_ys)
 ;; expect: (proven take-zip)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (deftype (Pr A B) (pr (fst A) (snd B)))
 (defun take ((n Nat) (xs (List A))) (List A)
   (if (= n 0)
@@ -394,7 +394,7 @@
 ;; $ CANON_WF_DEBUG=1 canon check main.canon --verdict 2>&1
 ;; contains: pushed and proved (depth 1, 4 literals)
 ;; expect: (proven take-all)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun take ((n Nat) (xs (List A))) (List A)
   (if (= n 0)
       nil

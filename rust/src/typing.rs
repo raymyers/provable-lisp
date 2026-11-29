@@ -1256,6 +1256,8 @@ mod tests {
   use super::*;
   use crate::elab::{Program, Source};
   use crate::logic::Logic;
+  use crate::syntax::Sexp;
+  use std::collections::HashSet;
   use std::path::{Path, PathBuf};
 
   struct Mem(String);
@@ -1324,10 +1326,43 @@ mod tests {
     walk_prog(&prog, &path.file_stem().unwrap().to_string_lossy(), rec)
   }
 
-  /// The files as they are, a trial's top-level `defprop`s (gone in M7.2) read as `defthm`s.
+  /// The files as they are, a trial's top-level `defprop`s (gone in M7.2) read
+  /// as `defthm`s. A trial's `SPEC.canon` with `declare`s (gone in M8) is read
+  /// into the file that imports it, as `bench/to-defthm.mjs` converts it: the
+  /// declares dropped, its forms that call a declared function (or such a
+  /// form's def) after the importing file's own, the others before.
   struct OldProps;
   impl crate::elab::Source for OldProps {
-    fn read(&self, path: &std::path::Path) -> Option<String> { std::fs::read_to_string(path).ok().map(|t| t.replace("\n(defprop ", "\n(defthm ")) }
+    fn read(&self, path: &std::path::Path) -> Option<String> {
+      let old = |p: &std::path::Path| std::fs::read_to_string(p).ok().map(|t| t.replace("\n(defprop ", "\n(defthm "));
+      let text = old(path)?;
+      let forms = crate::syntax::read(&text, "old").ok()?;
+      let spec = forms.iter().enumerate().find_map(|(i, f)| match f.as_list() {
+        Some([h, Sexp::Str(rel)]) if h.is_sym("import") => Some((i, path.parent()?.join(&**rel))).filter(|(_, p)| old(p).is_some_and(|t| t.contains("\n(declare "))),
+        _ => None,
+      });
+      let Some((at, spec)) = spec else { return Some(text) };
+      fn mentions(x: &Sexp, names: &HashSet<String>) -> bool {
+        match x {
+          Sexp::Sym(s) => names.contains(&**s),
+          _ => x.as_list().is_some_and(|l| l.iter().any(|y| mentions(y, names))),
+        }
+      }
+      let (mut early, mut late, mut declared) = (vec![], vec![], HashSet::new());
+      for f in crate::syntax::read(&old(&spec)?, "old").ok()? {
+        let name = f.as_list().and_then(|l| l.get(1)).and_then(Sexp::as_sym).map(str::to_string);
+        if f.head() == Some("declare") {
+          declared.extend(name);
+        } else if mentions(&f, &declared) {
+          declared.extend(name.filter(|_| f.head() == Some("defun")));
+          late.push(f.to_string());
+        } else {
+          early.push(f.to_string());
+        }
+      }
+      let own = forms.iter().enumerate().filter(|(i, _)| *i != at).map(|(_, f)| f.to_string());
+      Some(early.into_iter().chain(own).chain(late).collect::<Vec<_>>().join("\n"))
+    }
   }
 
   fn walk_prog(prog: &Program, tag: &str, rec: bool) -> Vec<String> {

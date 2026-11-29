@@ -14,7 +14,7 @@
 ;; Mechanical: the waterfall inducts by itself.
 ;; $ canon check main.canon
 ;; expect: (proven app-ln ...)
-;; expect: (gate main.canon ... SPEC-PROVEN)
+;; expect: (gate main.canon ... PROVEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun ln ((xs (List A))) Nat
@@ -207,7 +207,7 @@
 ;; is lifted out of a call it blocks.
 ;; $ canon check main.canon --verdict
 ;; expect: (proven cnt-bal)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (deftype Tree tip (bin (h Nat) (l Tree) (k Nat) (v Nat) (r Tree)))
 (defun hh ((t Tree)) Nat (match t (tip 0) ((bin h _ _ _ _) h)))
 (defun mk ((l Tree) (k Nat) (r Tree)) Tree (bin (+ 1 (if (< (hh l) (hh r)) (hh r) (hh l))) l k 0 r))
@@ -456,7 +456,7 @@
 ;; $ canon check main.canon --verdict
 ;; expect: (warning all-lt-not-in :code W003 _ :vars (b))
 ;; expect: (proven above-bound :uses (all-lt-not-in))
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (deftype Tree leaf (node (left Tree) (val Nat) (right Tree)))
 (defun in ((x Nat) (t Tree)) Bool
   (match t (leaf false) ((node l v r) (or (= x v) (in x l) (in x r)))))
@@ -477,7 +477,7 @@
 ;; $ canon check main.canon --verdict
 ;; expect: (proven no-member :uses (member-in))
 ;; expect: (checkpoint no-member-alone ... :near-misses ((member-in (member x t))) ...)
-;; expect: (verdict main.canon SPEC-OPEN)
+;; expect: (verdict main.canon OPEN)
 ;; expect-not: (rejected ...)
 (deftype Tree leaf (node (left Tree) (val Nat) (right Tree)))
 (defun in ((x Nat) (t Tree)) Bool
@@ -499,7 +499,7 @@
 ;; disabled after ln-twice, as in ACL2.
 ;; $ canon check main.canon --verdict
 ;; expect: (proven use-it :uses (ln-twice))
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun app ((xs (List Nat)) (ys (List Nat))) (List Nat)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun ln ((xs (List Nat))) Nat
@@ -517,7 +517,7 @@
 ;; $ canon check main.canon --verdict
 ;; expect: (proven both-bounds)
 ;; expect: (proven both-bounds-int)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defthm both-bounds ((x Nat) (v Nat)) (implies (and (>= x v) (>= v x)) (= x v))
   :hints (("Goal" :do-not-induct t)))
 (defthm both-bounds-int ((x Int) (v Int)) (implies (and (<= x v) (<= v x)) (= x v))
@@ -529,7 +529,7 @@
 ;; (enc n xs) gives that hypothesis by itself.
 ;; $ canon check main.canon --verdict
 ;; expect: (proven enc-short)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun ln ((xs (List Nat))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
 (defun dp ((h Nat) (t (List Nat))) (List Nat)
@@ -547,7 +547,7 @@
 ;; matches, with the hypothesis at the def's own call.
 ;; $ canon check main.canon --verdict
 ;; expect: (proven q1)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun ln ((xs (List Nat))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
 (defun dp ((h Nat) (t (List Nat))) (List Nat)
@@ -566,7 +566,7 @@
 ;; port, since a defthm cites no ih.
 ;; $ canon check main.canon --verdict
 ;; expect: (proven hv)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun merge ((xs (List Nat)) (ys (List Nat))) (List Nat)
   (match xs
     (nil ys)

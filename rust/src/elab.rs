@@ -283,14 +283,10 @@ pub struct Def {
   pub tvs: BTreeSet<Sym>,
   pub body: Option<Expr>,
   pub measure: Option<Expr>,
-  /// Declared with `declare` and not (yet) defined.
-  pub declared_only: bool,
   pub file: FileId,
   pub io: bool,
   /// The recursive calls of the body, in source order (as call expressions).
   pub self_calls: usize,
-  /// The file of the `declare` this def implements.
-  pub declared_file: Option<FileId>,
   pub src_body: Option<Sexp>,
   /// The names of the function and interface parameters.
   pub templates: Vec<Sym>,
@@ -397,7 +393,7 @@ pub struct Program {
   /// The names disabled by the `in-theory` events so far (each `defthm`
   /// keeps a copy in its `ThmSpec`).
   pub theory: std::collections::BTreeSet<String>,
-  /// The order defs were defined (or first declared) in.
+  /// The order defs were defined in.
   pub def_order: Vec<Sym>,
   /// The order impls were defined in (testing tries them in this order).
   pub impl_order: Vec<Sym>,
@@ -585,7 +581,11 @@ impl Program {
       }
       "deftype" => self.deftype(l, file),
       "defun" => self.defun(l, file),
-      "declare" => self.declare(l, file),
+      // (M8: a file is a file; there is no signature without a definition)
+      "declare" => {
+        let n = l.get(1).and_then(Sexp::as_sym).unwrap_or(head);
+        Err(err(n, "E001", format!("declare is gone: define {n} with (defun {n} (params) Ret body) before the theorems about it")))
+      }
       // (ADR 0003: a property is a defthm, proved by the waterfall; defprop
       // states an interface's laws, inside definterface only)
       "defprop" | "defproof" => {
@@ -609,7 +609,7 @@ impl Program {
 
   fn check_fresh(&self, name: &Sexp, where_: &str) -> Result<Sym> {
     let Some(n) = name.as_sym() else { return Err(err(where_, "E001", format!("expected a name, got {name}"))) };
-    if self.defs.get(n).is_some_and(|d| !d.declared_only) {
+    if self.defs.contains_key(n) {
       return Err(err(n, "E011", format!("{n} is already defined")));
     }
     if self.ctors.contains_key(n) || self.types.contains_key(n) || self.props.contains_key(n) || self.ifaces.contains_key(n) || self.impls.contains_key(n) {
@@ -762,33 +762,6 @@ impl Program {
     Ok((params, ret, tvs))
   }
 
-  fn declare(&mut self, f: &[Sexp], file: FileId) -> Result<()> {
-    let name = self.check_fresh(f.get(1).unwrap_or(&Sexp::sym("?")), "declare")?;
-    let (params, ret, tvs) = self.signature(&name, f, 2)?;
-    let io = is_io(&ret);
-    let d = Def {
-      name: name.clone(),
-      params,
-      ret,
-      tvs,
-      body: None,
-      measure: None,
-      declared_only: true,
-      file,
-      io,
-      self_calls: 0,
-      declared_file: None,
-      src_body: None,
-      templates: vec![],
-      impl_of: None,
-    };
-    if !self.def_order.contains(&name) {
-      self.def_order.push(name.clone());
-    }
-    self.defs.insert(name, d);
-    Ok(())
-  }
-
   fn sig_string(&self, params: &[Param], ret: &Ty) -> String {
     let ps: Vec<String> = params.iter().map(|p| format!("({} {})", p.name, self.metas.show(&p.ty))).collect();
     format!("({}) {}", ps.join(" "), self.metas.show(ret))
@@ -806,19 +779,6 @@ impl Program {
     if f.len() != i + 1 {
       return Err(err(&name, "E001", format!("defun {name}: expected (defun {name} (params) Ret [:measure m] body)")));
     }
-    let prev = self.defs.get(&name).cloned();
-    if let Some(prev) = prev.as_ref().filter(|p| p.declared_only) {
-      let same = prev.params.len() == params.len()
-        && prev.params.iter().zip(&params).all(|(a, b)| a.name == b.name && self.metas.show(&a.ty) == self.metas.show(&b.ty))
-        && self.metas.show(&prev.ret) == self.metas.show(&ret);
-      if !same {
-        return Err(err(
-          &name,
-          "E010",
-          format!("{name} must have the declared signature {}, not {}", self.sig_string(&prev.params, &prev.ret), self.sig_string(&params, &ret)),
-        ));
-      }
-    }
     let io = is_io(&ret);
     let def = Def {
       name: name.clone(),
@@ -827,11 +787,9 @@ impl Program {
       tvs,
       body: None,
       measure: None,
-      declared_only: false,
       file,
       io,
       self_calls: 0,
-      declared_file: prev.map(|p| p.file),
       src_body: Some(f[i].clone()),
       templates: vec![],
       impl_of: None,
@@ -840,10 +798,7 @@ impl Program {
     let n = def.self_calls;
     let io = def.io;
     self.defs.insert(name.clone(), def);
-    // (a declared def keeps the declare's place, as in the JS)
-    if !self.def_order.contains(&name) {
-      self.def_order.push(name.clone());
-    }
+    self.def_order.push(name.clone());
     if !io && n > 0 && !self.files[file].base {
       for k in 0..n {
         self.items.push(Item { kind: ItemKind::Measure { def: name.clone(), call: k }, name: format!("{name}.measure.{}", k + 1).into(), file });
@@ -863,7 +818,7 @@ impl Program {
     def.templates = def.params.iter().filter(|p| p.ty.is_template()).map(|p| p.name.clone()).collect();
     let cx = Cx { where_: def.name.clone(), self_: Some((def.name.clone(), def.templates.clone())), io: def.io, iface: None, in_prop: false };
     // visible for recursion while its body is checked
-    let prev = self.defs.insert(def.name.clone(), Def { declared_only: false, ..def.clone() });
+    let prev = self.defs.insert(def.name.clone(), def.clone());
     let res = (|| -> Result<Def> {
       let mut body = self.ex(body_s, &scope, &cx)?;
       self.metas.expect(&def.name, &body.ty, &def.ret, &format!("the body of {}", def.name))?;
@@ -1005,7 +960,7 @@ impl Program {
   }
 
   /// A name a theory may mention: a theorem (or property) or a def.
-  fn theory_name(&self, n: &str) -> bool { self.props.contains_key(n) || self.defs.get(n).is_some_and(|d| !d.declared_only) }
+  fn theory_name(&self, n: &str) -> bool { self.props.contains_key(n) || self.defs.contains_key(n) }
 
   /// `(in-theory (disable name ..))`, `(in-theory (enable name ..))`: the
   /// theory of the `defthm`s after it (`hints::apply_theory`).
@@ -1091,11 +1046,9 @@ impl Program {
         tvs,
         body: None,
         measure: None,
-        declared_only: false,
         file,
         io: false,
         self_calls: 0,
-        declared_file: None,
         src_body: l.get(3).cloned(),
         templates: vec![],
         impl_of: Some(name.clone()),

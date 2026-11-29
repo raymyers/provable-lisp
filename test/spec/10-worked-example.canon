@@ -5,11 +5,7 @@
 ;; feature: worked example
 ;; $ canon run main.canon
 ;; output: (list 1 2 3)
-;;; file SPEC.canon
-(declare isort ((O (Order T)) (xs (List T))) (List T))
 ;;; file sort.canon
-(import "SPEC.canon")
-
 (defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
   (match xs
     (nil (list x))

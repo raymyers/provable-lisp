@@ -156,7 +156,7 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
     print(&Sexp::list(g));
     return GateResult { proven: false };
   }
-  g.push(Sexp::sym(if proven { "SPEC-PROVEN" } else { "SPEC-OPEN" }));
+  g.push(Sexp::sym(if proven { "PROVEN" } else { "OPEN" }));
   print(&Sexp::list(g));
   drop(sess);
   if !opts.verdict && opts.cert.is_none() {
@@ -182,7 +182,7 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
     let _ = std::fs::remove_dir_all(&dir);
     let mut l = vec![Sexp::sym("verdict"), Sexp::sym(&prog.file(file).name)];
     l.append(&mut v);
-    l.push(Sexp::sym(if proven && ok { "SPEC-PROVEN" } else { "SPEC-OPEN" }));
+    l.push(Sexp::sym(if proven && ok { "PROVEN" } else { "OPEN" }));
     print(&Sexp::list(l));
     return GateResult { proven: proven && ok && wrote };
   }

@@ -256,7 +256,7 @@
 ;; repeat opens on (+ 1 count).
 ;; $ canon check main.canon --verdict
 ;; expect: (proven decode-push)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (deftype Run (run (count Nat) (item Nat)))
 (defun repeat ((n Nat) (x Nat)) (List Nat)
   (if (= n 0) nil (cons x (repeat (- n 1) x))))

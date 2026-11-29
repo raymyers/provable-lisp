@@ -1,7 +1,7 @@
 # cannon-lisp
 
 The starting point for Canon (`cannon-lisp-core.md`): a typed Lisp whose
-programs, specs and proofs are checked, with MM0 as the final verifier.
+programs and theorems are checked, with MM0 as the final verifier.
 
 This directory began as a copy of `../nqthm-repl` (commit 37993f65) and
 is now developed independently. It does not import anything from

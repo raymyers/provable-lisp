@@ -6,7 +6,7 @@
 ;; $ canon check main.canon
 ;; expect: (proven NatPre.refl ...)
 ;; expect: (proven NatPre.trans ...)
-;; expect: (gate main.canon ... SPEC-PROVEN)
+;; expect: (gate main.canon ... PROVEN)
 (definterface (Pre T)
   (le ((a T) (b T)) Bool)
   (defprop refl ((a T)) (le a a))
@@ -20,7 +20,7 @@
 ;; feature: defimpl
 ;; $ canon check main.canon
 ;; expect: (false LtPre.refl :counterexample ...)
-;; expect: (gate main.canon ... SPEC-OPEN)
+;; expect: (gate main.canon ... OPEN)
 (definterface (Pre T)
   (le ((a T) (b T)) Bool)
   (defprop refl ((a T)) (le a a)))
@@ -46,7 +46,7 @@
 ;; feature: generic proofs
 ;; $ canon check main.canon
 ;; expect: (proven le-self ...)
-;; expect: (gate main.canon ... SPEC-PROVEN)
+;; expect: (gate main.canon ... PROVEN)
 (definterface (Pre T)
   (le ((a T) (b T)) Bool)
   (defprop refl ((a T)) (le a a)))
@@ -97,7 +97,7 @@
 ;; feature: witnesses
 ;; $ canon check main.canon
 ;; expect: (vacuous-risk le-self ...)
-;; expect: (gate main.canon ... SPEC-OPEN)
+;; expect: (gate main.canon ... OPEN)
 (definterface (Pre T)
   (le ((a T) (b T)) Bool)
   (defprop refl ((a T)) (le a a)))

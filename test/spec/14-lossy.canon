@@ -25,7 +25,7 @@
 ;; induction. The case is its instance, rewritten back by the hypothesis.
 ;; $ CANON_WF_DEBUG=1 canon check main.canon --verdict 2>&1
 ;; contains: fertilize: c_last s2 by c_last (c_append s1 s2)
-;; contains: (verdict main.canon SPEC-PROVEN)
+;; contains: (verdict main.canon PROVEN)
 (defun null ((xs (List A))) Bool
   (match xs (nil true) (_ false)))
 (defun last ((xs (List Nat))) Nat
@@ -45,8 +45,8 @@
 ;; generalized lemma's instance at (rev d).
 ;; $ CANON_WF_DEBUG=1 canon check main.canon --verdict 2>&1
 ;; contains: *1.1 (Subgoal *1/1') generalize: c_rev s0 to s2
-;; contains: (gate main.canon (proven rev-rev) SPEC-PROVEN)
-;; contains: (verdict main.canon SPEC-PROVEN)
+;; contains: (gate main.canon (proven rev-rev) PROVEN)
+;; contains: (verdict main.canon PROVEN)
 (defun rev ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
 (defthm rev-rev ((xs (List A))) (= (rev (rev xs)) xs))
@@ -83,7 +83,7 @@
 ;; like rev-rev's. No lemma is needed.
 ;; $ CANON_WF_DEBUG=1 canon check main.canon --verdict 2>&1
 ;; contains: substitute: s2 by s0
-;; contains: (verdict main.canon SPEC-PROVEN)
+;; contains: (verdict main.canon PROVEN)
 (defun rev ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
 (defun count ((n Nat) (xs (List Nat))) Nat

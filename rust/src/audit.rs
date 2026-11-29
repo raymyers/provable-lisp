@@ -1,21 +1,23 @@
-//! `canon audit SPEC.canon`: how strong is the spec? (the JS `audit.js`)
+//! `canon audit FILE`: how much do the theorems say? (the JS `audit.js`)
+//!
+//! It looks at the file and what it imports (Base aside): every def is
+//! mutated, every theorem is tested.
 //!
 //! ```text
-//! vacuous        a property whose hypotheses never held in testing, or whose
+//! vacuous        a theorem whose hypotheses never held in testing, or whose
 //!                interface has no impl (A001)
-//! independent    a property that still passes when the code's functions are
+//! independent    a theorem that still passes when the defs it calls are
 //!                replaced by random ones (A002)
-//! survivor       a small change to the code that still meets the whole spec (A003)
-//! uncovered      a def reachable from main that no property mentions (A004)
+//! survivor       a small change to a def under which every theorem about it
+//!                (one whose statement reaches the def through calls) still
+//!                tests true (A003)
+//! uncovered      a def reachable from main that no theorem reaches (A004)
 //! unverified-io  every IO def (A005)
 //! ```
-//!
-//! The code is every `.canon` file in the spec's directory that imports it and
-//! has no `defthm` (a file of theorems, such as PROOF.canon, is not code).
 
-use crate::elab::{absolute, walk, Def, Expr, ExprK, FileId, FsSource, ItemKind, Pat, Prim, Program, Prop, Targ};
+use crate::elab::{walk, Def, Expr, ExprK, FileId, ItemKind, Pat, Prim, Program, Prop, Targ};
 use crate::eval::{value_sexp, Closure, Interp, Override, Value};
-use crate::syntax::{read, Result, Sexp, Sym};
+use crate::syntax::{Result, Sexp, Sym};
 use crate::testing::{Options, Rng, Tester};
 use crate::types::Ty;
 use num_bigint::BigInt;
@@ -27,34 +29,6 @@ const TESTS: usize = 300;
 
 fn sym(s: &str) -> Sexp { Sexp::sym(s) }
 fn list(v: Vec<Sexp>) -> Sexp { Sexp::list(v) }
-
-/// Load the code files that import the spec (and hold no defthm).
-fn load_code(prog: &mut Program, spec: FileId) -> Result<()> {
-  let spath = prog.files[spec].path.clone();
-  let Some(dir) = spath.parent().map(|d| d.to_path_buf()) else { return Ok(()) };
-  let Ok(rd) = std::fs::read_dir(&dir) else { return Ok(()) };
-  let mut names: Vec<String> = rd.filter_map(|e| e.ok()?.file_name().into_string().ok()).filter(|n| n.ends_with(".canon")).collect();
-  names.sort();
-  for f in names {
-    let p = absolute(&dir.join(&f));
-    if prog.files.iter().any(|x| x.path == p) {
-      continue;
-    }
-    let Ok(text) = std::fs::read_to_string(&p) else { continue };
-    let Ok(forms) = read(&text, &f) else { continue };
-    if forms.iter().any(|x| x.head() == Some("defthm")) {
-      continue;
-    }
-    let imports_spec = forms.iter().filter(|x| x.head() == Some("import")).any(|x| match x.as_list().and_then(|l| l.get(1)) {
-      Some(Sexp::Str(rel)) => absolute(&dir.join(&**rel)) == spath,
-      _ => false,
-    });
-    if imports_spec {
-      prog.load_file(&p, &FsSource)?;
-    }
-  }
-  Ok(())
-}
 
 fn calls_in(e: &Expr) -> Vec<Sym> {
   let mut s: Vec<Sym> = vec![];
@@ -256,7 +230,7 @@ fn random_def<'p>(prog: &'p Program, d: &Def, seed: u32) -> Override<'p> {
 
 /// The inputs of d that some property is about: a property calling d on its
 /// own parameters, `(member x t)`, is about the inputs where its hypothesis
-/// holds. A difference elsewhere is behaviour the spec leaves open. `None`:
+/// holds. A difference elsewhere is behaviour the theorems leave open. `None`:
 /// every input.
 struct View<'p> {
   hyp: &'p Expr,
@@ -357,17 +331,19 @@ fn find_difference<'p>(prog: &'p Program, tester: &Tester<'p>, d: &'p Def, body:
   None
 }
 
-pub fn audit(prog: &mut Program, spec: FileId) -> Result<Sexp> {
-  load_code(prog, spec)?;
-  let spec_name = prog.files[spec].name.clone();
+pub fn audit(prog: &mut Program, file: FileId) -> Result<Sexp> {
+  let name = prog.files[file].name.clone();
   let mut metas = prog.metas.clone();
   let prog: &Program = prog;
   let base = |f: FileId| prog.files[f].base;
-  let props: Vec<&Prop> = prog.items.iter().filter(|it| matches!(it.kind, ItemKind::Prop)).map(|it| &prog.props[&it.name]).filter(|p| p.file == spec).collect();
-  let code_defs: Vec<&Def> = prog.def_order.iter().filter_map(|n| prog.defs.get(n)).filter(|d| d.body.is_some() && d.file != spec && !base(d.file) && d.impl_of.is_none()).collect();
-  // the mutants of each code def (made first: testing borrows them)
+  let files = prog.closure(file);
+  let mine = |f: FileId| files.contains(&f) && !base(f);
+  // the theorems and defs of the file and its imports, in order
+  let props: Vec<&Prop> = prog.items.iter().filter(|it| matches!(it.kind, ItemKind::Prop) && mine(it.file)).map(|it| &prog.props[&it.name]).collect();
+  let defs: Vec<&Def> = prog.def_order.iter().filter_map(|n| prog.defs.get(n)).filter(|d| d.body.is_some() && mine(d.file) && d.impl_of.is_none()).collect();
+  // the mutants of each def (made first: testing borrows them)
   let mut mutants: Vec<Vec<(Sexp, Expr)>> = vec![];
-  for d in &code_defs {
+  for d in &defs {
     let mut m = Mutator { prog, metas: std::mem::take(&mut metas), d };
     let mut out = vec![];
     if !d.io {
@@ -376,7 +352,7 @@ pub fn audit(prog: &mut Program, spec: FileId) -> Result<Sexp> {
     metas = m.metas;
     mutants.push(out);
   }
-  // (`not hyp` of each property with a hypothesis)
+  // (`not hyp` of each theorem with a hypothesis)
   let negs: Vec<Option<Expr>> = props
     .iter()
     .map(|p| match &p.body.k {
@@ -385,7 +361,7 @@ pub fn audit(prog: &mut Program, spec: FileId) -> Result<Sexp> {
     })
     .collect();
   let tester = Tester::new(prog);
-  let mut out = vec![sym("audit"), sym(&spec_name)];
+  let mut out = vec![sym("audit"), sym(&name)];
 
   // vacuity
   for (p, neg) in props.iter().zip(&negs) {
@@ -401,10 +377,10 @@ pub fn audit(prog: &mut Program, spec: FileId) -> Result<Sexp> {
     }
   }
 
-  // independence: the code's functions replaced by random ones
-  let declared: Vec<Sym> = code_defs.iter().filter(|d| d.declared_file == Some(spec)).map(|d| d.name.clone()).collect();
+  // independence: the defs a theorem calls replaced by random ones
+  let def_names: Vec<Sym> = defs.iter().filter(|d| !d.io).map(|d| d.name.clone()).collect();
   for p in &props {
-    let mentioned: Vec<Sym> = calls_in(&p.body).into_iter().filter(|n| declared.contains(n)).collect();
+    let mentioned: Vec<Sym> = calls_in(&p.body).into_iter().filter(|n| def_names.contains(n)).collect();
     if mentioned.is_empty() {
       continue;
     }
@@ -422,46 +398,48 @@ pub fn audit(prog: &mut Program, spec: FileId) -> Result<Sexp> {
     }
   }
 
-  // mutation
-  let testable: Vec<&&Prop> = props.iter().filter(|p| no_witness(prog, p).is_none()).collect();
-  let passes_all = |ov: Vec<(Sym, Override<'_>)>| -> Result<bool> {
-    for p in &testable {
-      if !tester.test(&p.params, &p.body, Options { tests: TESTS, overrides: ov.clone(), ..Options::default() })?.ok {
-        return Ok(false);
-      }
+  // mutation: each def against the theorems about it that pass as written
+  let passes = |p: &Prop, ov: Vec<(Sym, Override<'_>)>| -> Result<bool> { Ok(tester.test(&p.params, &p.body, Options { tests: TESTS, overrides: ov, ..Options::default() })?.ok) };
+  let mut testable: Vec<(&Prop, Vec<Sym>)> = vec![];
+  for p in props.iter().filter(|p| no_witness(prog, p).is_none()) {
+    if passes(p, vec![])? {
+      testable.push((p, closure(prog, &calls_in(&p.body))));
     }
-    Ok(true)
-  };
-  if !props.is_empty() && passes_all(vec![])? {
-    for (d, ms) in code_defs.iter().zip(&mutants) {
-      let dom = domain(&props, d);
-      for (desc, body) in ms {
-        if !passes_all(vec![(d.name.clone(), Override::Body(body))])? {
-          continue;
+  }
+  for (d, ms) in defs.iter().zip(&mutants) {
+    let about: Vec<&Prop> = testable.iter().filter(|(_, reach)| reach.contains(&d.name)).map(|(p, _)| *p).collect();
+    if about.is_empty() {
+      continue;
+    }
+    let dom = domain(&about, d);
+    'mutant: for (desc, body) in ms {
+      for p in &about {
+        if !passes(p, vec![(d.name.clone(), Override::Body(body))])? {
+          continue 'mutant;
         }
-        // (an equivalent mutant, or one differing only where the spec is silent)
-        let Some(differs) = find_difference(prog, &tester, d, body, dom.as_deref()) else { continue };
-        out.push(list(vec![
-          sym("survivor"),
-          Sexp::Sym(d.name.clone()),
-          sym(":code"),
-          sym("A003"),
-          sym(":mutant"),
-          desc.clone(),
-          sym(":differs-on"),
-          differs,
-          sym(":passes"),
-          list(props.iter().map(|p| Sexp::Sym(p.name.clone())).collect()),
-        ]));
-        break; // one survivor per def is enough to report
       }
+      // (an equivalent mutant, or one differing only where the theorems are silent)
+      let Some(differs) = find_difference(prog, &tester, d, body, dom.as_deref()) else { continue };
+      out.push(list(vec![
+        sym("survivor"),
+        Sexp::Sym(d.name.clone()),
+        sym(":code"),
+        sym("A003"),
+        sym(":mutant"),
+        desc.clone(),
+        sym(":differs-on"),
+        differs,
+        sym(":passes"),
+        list(about.iter().map(|p| Sexp::Sym(p.name.clone())).collect()),
+      ]));
+      break; // one survivor per def is enough to report
     }
   }
 
-  // coverage: defs reachable from main that no property mentions, directly or through a def
+  // coverage: defs reachable from main that no theorem mentions, directly or through a def
   if prog.defs.contains_key("main") {
     let reach = closure(prog, &["main".into()]);
-    let all: Vec<Sym> = prog.items.iter().filter(|it| matches!(it.kind, ItemKind::Prop)).flat_map(|it| calls_in(&prog.props[&it.name].body)).collect();
+    let all: Vec<Sym> = props.iter().flat_map(|p| calls_in(&p.body)).collect();
     let covered = closure(prog, &all);
     for n in reach {
       let Some(d) = prog.defs.get(&n) else { continue };
@@ -475,7 +453,7 @@ pub fn audit(prog: &mut Program, spec: FileId) -> Result<Sexp> {
   // IO
   for n in &prog.def_order {
     let d = &prog.defs[n];
-    if d.io && !base(d.file) {
+    if d.io && mine(d.file) {
       out.push(list(vec![sym("unverified-io"), Sexp::Sym(n.clone()), sym(":code"), sym("A005")]));
     }
   }

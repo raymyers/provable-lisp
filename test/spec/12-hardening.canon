@@ -29,7 +29,7 @@
 ;; H2 (store rerun checks 24 and 25): -o without --verdict wrote nothing and
 ;; said nothing. The guide: every run leaves a certificate, and -o writes it.
 ;; $ canon check main.canon -o PROOF.cert
-;; expect: (gate main.canon ... SPEC-PROVEN)
+;; expect: (gate main.canon ... PROVEN)
 ;; creates: PROOF.cert
 (defthm ok ((x Nat)) (= (+ x 0) x))
 
@@ -42,8 +42,8 @@
 ;; the two went round until "the simplifier recursed too deeply". Records in
 ;; the list also need the parts written out below the car.
 ;; $ canon check main.canon --verdict
-;; expect: (gate main.canon ... (proven to-list-from-list :uses (to-list-ins-min)) ... SPEC-PROVEN)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (gate main.canon ... (proven to-list-from-list :uses (to-list-ins-min)) ... PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (deftype Entry (entry (key Nat) (val Nat)))
 (deftype T2 tip (bin (l T2) (k Nat) (v Nat) (r T2)))
 
@@ -75,8 +75,8 @@
 ;; It is used as (id2 t) = t, the term rewritten to the variable; it was not
 ;; used at all (rewriting t into a term containing t would not end).
 ;; $ canon check main.canon --verdict
-;; expect: (gate main.canon (proven id2-id) SPEC-PROVEN)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (gate main.canon (proven id2-id) PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun id2 ((xs (List Nat))) (List Nat)
   (match xs (nil nil) ((cons x t) (cons x (id2 t)))))
 (defthm id2-id ((xs (List Nat))) (= xs (id2 xs)))
@@ -86,8 +86,8 @@
 ;; H3: a global rule (= xs (app xs nil)) rewrites (app xs nil) to xs; it
 ;; was no rule at all (its left side is a variable).
 ;; $ canon check main.canon --verdict
-;; expect: (gate main.canon (proven app-nil) (proven use-it :uses (app-nil)) SPEC-PROVEN)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (gate main.canon (proven app-nil) (proven use-it :uses (app-nil)) PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun app ((xs (List Nat)) (ys (List Nat))) (List Nat)
   (match xs (nil ys) ((cons x t) (cons x (app t ys)))))
 (defun rv ((xs (List Nat))) (List Nat)

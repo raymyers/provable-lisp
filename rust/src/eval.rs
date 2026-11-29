@@ -89,7 +89,7 @@ impl<'p> Interp<'p> {
       }
     }
     let Some(d) = self.prog.defs.get(name) else { return Err(CanonError::new(name, "E017", format!("{name} is not defined"))) };
-    let Some(body) = &d.body else { return Err(CanonError::new(name, "E017", format!("{name} is declared but has no definition yet"))) };
+    let Some(body) = &d.body else { return Err(CanonError::new(name, "E017", format!("{name} has no definition"))) };
     self.call_body(name, body, args, targs)
   }
 

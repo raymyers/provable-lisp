@@ -9,16 +9,14 @@
 ;; the interface law O.total, after which sorted-insert and isort-sorted
 ;; need no hints. le-flip uses the law with :use (:instance O.total ..)
 ;; (before H15 was fixed that was E020, "not a theorem").
-;; $ canon check PROOF.canon --verdict
+;; $ canon check sort.canon --verdict
 ;; expect: (proven count-insert)
 ;; expect: (proven isort-count :uses (count-insert))
 ;; expect: (proven le-flip)
 ;; expect: (proven sorted-insert :uses (le-flip))
 ;; expect: (proven isort-sorted :uses (sorted-insert))
-;; expect: (verdict PROOF.canon SPEC-PROVEN)
-;;; file SPEC.canon
-(declare isort ((O (Order T)) (xs (List T))) (List T))
-
+;; expect: (verdict sort.canon PROVEN)
+;;; file sort.canon
 (defun sorted ((O (Order T)) (xs (List T))) Bool
   (match xs
     ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
@@ -28,8 +26,6 @@
   (match xs
     (nil 0)
     ((cons h t) (+ (if (= h x) 1 0) (count x t)))))
-;;; file sort.canon
-(import "SPEC.canon")
 
 (defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
   (match xs
@@ -40,9 +36,6 @@
   (match xs
     (nil nil)
     ((cons h t) (insert O h (isort O t)))))
-;;; file PROOF.canon
-(import "SPEC.canon")
-(import "sort.canon")
 
 (defthm count-insert ((O (Order T)) (x T) (y T) (xs (List T)))
   (= (count x (insert O y xs)) (count x (cons y xs))))
@@ -67,10 +60,8 @@
 ;; $ canon check NAT.canon --verdict
 ;; expect: (proven nat-count :uses (isort-count))
 ;; expect: (proven nat-sorted :uses (isort-sorted))
-;; expect: (verdict NAT.canon SPEC-PROVEN)
-;;; file SPEC.canon
-(declare isort ((O (Order T)) (xs (List T))) (List T))
-
+;; expect: (verdict NAT.canon PROVEN)
+;;; file sort.canon
 (defun sorted ((O (Order T)) (xs (List T))) Bool
   (match xs
     ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
@@ -80,8 +71,6 @@
   (match xs
     (nil 0)
     ((cons h t) (+ (if (= h x) 1 0) (count x t)))))
-;;; file sort.canon
-(import "SPEC.canon")
 
 (defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
   (match xs
@@ -92,9 +81,6 @@
   (match xs
     (nil nil)
     ((cons h t) (insert O h (isort O t)))))
-;;; file PROOF.canon
-(import "SPEC.canon")
-(import "sort.canon")
 
 (defthm count-insert ((O (Order T)) (x T) (y T) (xs (List T)))
   (= (count x (insert O y xs)) (count x (cons y xs))))
@@ -111,7 +97,7 @@
 (defthm isort-count ((O (Order T)) (x T) (xs (List T)))
   (= (count x (isort O xs)) (count x xs)))
 ;;; file NAT.canon
-(import "PROOF.canon")
+(import "sort.canon")
 
 (defthm nat-count ((x Nat) (xs (List Nat)))
   (= (count x (isort NatOrder xs)) (count x xs))
@@ -130,7 +116,7 @@
 ;; $ canon check main.canon --verdict
 ;; expect: (proven decode-encode :uses (decode-push))
 ;; expect: (proven encode-ok :uses (ok-push))
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (deftype Run (run (count Nat) (item Nat)))
 (defun repeat ((n Nat) (x Nat)) (List Nat)
   (if (= n 0) nil (cons x (repeat (- n 1) x))))
@@ -169,7 +155,7 @@
 ;; $ canon check main.canon --verdict
 ;; expect: (proven merge-ordered ...)
 ;; expect: (proven merge-occ)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun ordered ((xs (List Nat))) Bool
   (match xs
     ((cons a (cons b t)) (and (<= a b) (ordered (cons b t))))
@@ -206,7 +192,7 @@
 ;; $ canon check main.canon --verdict
 ;; expect: (proven merge-ordered ...)
 ;; expect: (proven merge-occ)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun ordered ((xs (List Nat))) Bool
   (match xs
     ((cons a (cons b t)) (and (<= a b) (ordered (cons b t))))

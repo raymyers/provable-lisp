@@ -13,7 +13,7 @@
 ;; $ canon check main.canon
 ;; expect: (checkpoint app-nil ...)
 ;; expect: (open app-nil :code E021)
-;; expect: (gate main.canon ... SPEC-OPEN)
+;; expect: (gate main.canon ... OPEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs
     (nil ys)

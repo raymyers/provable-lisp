@@ -10,14 +10,14 @@
 ;;;; case check-empty-is-proven
 ;; feature: check/gate
 ;; $ canon check main.canon
-;; expect: (gate main.canon ... SPEC-PROVEN)
+;; expect: (gate main.canon ... PROVEN)
 (defun id ((x Nat)) Nat x)
 
 ;;;; case check-ends-open
 ;; feature: check/gate
 ;; $ canon check main.canon
 ;; A theorem the waterfall does not prove (kept from inducting) is open.
-;; expect: (gate main.canon ... SPEC-OPEN)
+;; expect: (gate main.canon ... OPEN)
 (defthm no-proof ((xs (List Nat))) (= (append xs nil) xs)
   :hints (("Goal" :do-not-induct t)))
 

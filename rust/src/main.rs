@@ -1,6 +1,6 @@
 //! The `canon` command:
 //!   canon run FILE | check FILE [--verdict] [-o CERT] [--only NAME,...] | ask FILE 'QUERY' | advise FILE NAME [--candidates] [--budget N]
-//!   | audit SPEC | explain CODE | guide TOPIC
+//!   | audit FILE | explain CODE | guide TOPIC
 
 use canon::ask::{ask, Answer};
 use canon::elab::{FileId, FsSource, Program};
@@ -29,7 +29,7 @@ fn check(args: &[String]) -> u8 {
     Ok(x) => x,
     Err(e) => {
       print(&e.to_sexp());
-      print(&Sexp::list(vec![Sexp::sym("gate"), Sexp::sym(&file), Sexp::sym("SPEC-OPEN")]));
+      print(&Sexp::list(vec![Sexp::sym("gate"), Sexp::sym(&file), Sexp::sym("OPEN")]));
       return 1;
     }
   };

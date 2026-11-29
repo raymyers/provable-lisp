@@ -54,7 +54,7 @@
 ;;;; case template-recursion-closed-argument-allowed
 ;; feature: templates
 ;; $ canon check main.canon
-;; expect: (gate main.canon ... SPEC-PROVEN)
+;; expect: (gate main.canon ... PROVEN)
 ;; expect-not: (error ...)
 (defun swap-in ((f (-> Nat Nat)) (xs (List Nat))) (List Nat)
   (match xs
@@ -146,7 +146,7 @@
 ;;;; case arithmetic-conventions-in-logic
 ;; feature: arithmetic
 ;; $ canon check main.canon
-;; expect: (gate main.canon ... (proven conventions ...) ... SPEC-PROVEN)
+;; expect: (gate main.canon ... (proven conventions ...) ... PROVEN)
 (defthm conventions ((x Nat))
   (and (= (- 2 5) 0) (= (/ x 0) 0) (= (% x 0) x)))
 

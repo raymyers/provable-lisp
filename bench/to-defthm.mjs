@@ -20,6 +20,10 @@
 // hints that map, the original proof is kept above it as a comment, and the
 // theorem is listed as needing a person, with the reason, on stderr.
 // A defproof with no defprop (a termination or impl obligation) is kept as it is.
+// A `(declare ..)` is removed (M8: a function is defined before what uses it);
+// a defun after it that calls a declared function (or such a defun) moves to
+// FILE, after its imports, and a defprop with no defproof in a file that had a
+// declare goes to the end of FILE: both after the code that defines them.
 // A theorem whose right side contains an instance of its left side, which as
 // a rewrite rule would loop, gets :rule-classes nil.
 //
@@ -219,7 +223,8 @@ function loops(name) {
 // ---- output ----
 
 const edits = new Map();  // file -> [{ start, end, text }]
-const edit = (file, start, end, text) => { if (!edits.has(file)) edits.set(file, []); edits.get(file).push({ start, end, text }); };
+let nedit = 0;
+const edit = (file, start, end, text) => { if (!edits.has(file)) edits.set(file, []); edits.get(file).push({ start, end, text, i: nedit++ }); };
 const report = [];
 let mech = 0, person = 0, kept = 0, total = 0;
 const placed = new Map();  // theorem -> [file index, offset] where its defthm goes
@@ -228,6 +233,24 @@ for (const [name, prop] of props) {
   const pf = proofs.get(name);
   const at = pf && (files.indexOf(pf.file) > files.indexOf(prop.file) || (pf.file === prop.file && pf.form.start > prop.form.start)) ? pf : prop;
   placed.set(name, [files.indexOf(at.file), at.form.start]);
+}
+
+// (M8: no declare; the code defines the function)
+const declFiles = new Set();
+const top = files[files.length - 1];
+const lastImport = top.forms.filter((f) => head(f) === 'import').pop();
+const afterImports = lastImport ? lastImport.end : 0;
+for (const file of files) {
+  const declared = new Set();
+  const mentions = (x) => (x.atom && declared.has(x.atom)) || (!!x.list && x.list.some(mentions));
+  for (const f of file.forms) {
+    if (head(f) === 'declare' && f.list[1]?.atom) { declFiles.add(file); declared.add(f.list[1].atom); edit(file, f.start, f.end, null); }
+    else if (head(f) === 'defun' && file !== top && declared.size && mentions(f.list.slice(2).at(-1))) {
+      declared.add(f.list[1].atom);
+      edit(file, f.start, f.end, null);
+      edit(top, afterImports, afterImports, `\n\n${file.text.slice(f.start, f.end)}`);
+    }
+  }
 }
 
 for (const [name, prop] of props) {
@@ -268,7 +291,10 @@ for (const [name, prop] of props) {
     const orig = pf.file.text.slice(pf.form.start, pf.form.end).split('\n').map((l) => `; ${l}`).join('\n');
     block = `; to-defthm: needs a person: ${reasons.join('; ')}\n; the proof was:\n${orig}\n${thm}`;
   } else mech++;
-  if (pf && placed.get(name)[0] === files.indexOf(pf.file) && placed.get(name)[1] === pf.form.start) {
+  if (!pf && declFiles.has(prop.file) && prop.file !== top) {
+    edit(prop.file, prop.form.start, prop.form.end, null);
+    edit(top, top.text.length, top.text.length, `\n${block}\n`);
+  } else if (pf && placed.get(name)[0] === files.indexOf(pf.file) && placed.get(name)[1] === pf.form.start) {
     edit(prop.file, prop.form.start, prop.form.end, null);
     edit(pf.file, pf.form.start, pf.form.end, block);
   } else {
@@ -283,7 +309,8 @@ for (const [name, pf] of proofs) {
 }
 
 function apply(file) {
-  const es = (edits.get(file) ?? []).sort((a, b) => b.start - a.start);
+  // (insertions at one place keep their order: the later one is applied first)
+  const es = (edits.get(file) ?? []).sort((a, b) => b.start - a.start || b.i - a.i);
   let t = file.text;
   for (const e of es) {
     if (e.text !== null) { t = t.slice(0, e.start) + e.text + t.slice(e.end); continue; }
@@ -297,7 +324,6 @@ function apply(file) {
   return t;
 }
 
-const top = files[files.length - 1];
 if (outDir) {
   const base = files.map((f) => dirname(f.path)).reduce((a, b) => { while (!(b + '/').startsWith(a + '/')) a = dirname(a); return a; });
   for (const file of files) {

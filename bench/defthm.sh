@@ -17,7 +17,7 @@ TIMEOUT=${TIMEOUT:-60}
 NORULE=${NORULE:-p04,p52,p53}
 WORK=$(mktemp -d)
 run() { (cd "$(dirname "$1")" && perl -e "alarm $2; exec @ARGV" "$CANON" check "$(basename "$1")" --verdict 2>"$1.err"); }
-status() {  # $1 output, $2 name, $3 the kernel's verdict was SPEC-PROVEN for the whole file
+status() {  # $1 output, $2 name, $3 the kernel's verdict was PROVEN for the whole file
   if printf '%s' "$1" | grep -q "(false $2[ )]"; then echo false
   elif printf '%s' "$1" | grep -q "(proven $2[ )]"; then echo proven
   else echo open; fi
@@ -31,7 +31,7 @@ iso)
     n=$(basename "$f" .canon); out=$(run "$f" "$TIMEOUT")
     r=$(status "$out" "$n")
     # (alone in its file: proven only with the kernel's verdict)
-    if [ "$r" = proven ] && ! printf '%s' "$out" | grep -q "(verdict $n.canon SPEC-PROVEN)"; then r=rejected; fi
+    if [ "$r" = proven ] && ! printf '%s' "$out" | grep -q "(verdict $n.canon PROVEN)"; then r=rejected; fi
     printf '%s\t%s\t%s\n' "$n" "$r" "$(how "$n" "$f.err")"
   done ;;
 cum|file)

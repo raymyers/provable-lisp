@@ -6,10 +6,12 @@
 // canon (CANON, default rust/target/release/canon): no error, no defprop or
 // defproof left, the expected split between mechanical and needs-a-person,
 // and at least MIN proven (18 of 22 on 2026-11-28: rev-drop and rev-take need
-// their case-level hints, and p72 and p74 cite them).
+// their case-level hints, and p72 and p74 cite them). Then a small project with
+// a `declare` (gone since M8): the declare goes, a def calling the declared
+// function and a defprop with no proof move after the code, and it checks.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +49,25 @@ const results = await Promise.all(['--bare', null].map(async (flag) => {
   if (proven < MIN) bad(`${label}: ${proven} proven, expected at least ${MIN}`);
   return `${label}: ${proven} of 22 proven`;
 }));
+{
+  const d = join(work, 'declare'), o = join(work, 'declare-out');
+  mkdirSync(d);
+  writeFileSync(join(d, 'SPEC.canon'), [
+    '(declare double ((x Nat)) Nat)',
+    '(defun quad ((x Nat)) Nat (double (double x)))',
+    '(defun inc ((x Nat)) Nat (+ x 1))',
+    '(defprop double-def ((x Nat)) (= (double x) (+ x x)))',
+    '(defprop quad-def ((x Nat)) (= (quad x) (* 4 x)))', ''].join('\n'));
+  writeFileSync(join(d, 'code.canon'), '(import "SPEC.canon")\n(defun double ((x Nat)) Nat (* 2 x))\n');
+  writeFileSync(join(d, 'PROOF.canon'), '(import "SPEC.canon")\n(import "code.canon")\n(defproof quad-def)\n');
+  const conv = spawnSync(process.execPath, [join(root, 'bench/to-defthm.mjs'), '-o', o, join(d, 'PROOF.canon')], { encoding: 'utf8' });
+  if (conv.status !== 0) bad(`declare: to-defthm exited ${conv.status}: ${conv.stderr}`);
+  const text = ['SPEC.canon', 'code.canon', 'PROOF.canon'].map((f) => readFileSync(join(o, f), 'utf8')).join('');
+  if (/\(declare /.test(text)) bad('declare: a declare is left');
+  const out = await run(CANON, ['check', 'PROOF.canon'], o);
+  if (!/\(proven double-def/.test(out) || !/\(proven quad-def/.test(out) || !/PROVEN\)\s*$/.test(out)) bad(`declare: ${out.trim()}`);
+  else results.push('declare: moved and proven');
+}
 rmSync(work, { recursive: true, force: true });
 console.log(results.filter(Boolean).join('; '));
 console.log(fail ? `to-defthm: ${fail} failed` : 'to-defthm: ok');

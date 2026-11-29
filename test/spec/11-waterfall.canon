@@ -7,7 +7,7 @@
 ;; No hints: simplification fails, then the induction the goal suggests.
 ;; $ canon check main.canon --verdict
 ;; expect: (proven app-ln)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun ln ((xs (List A))) Nat
@@ -20,7 +20,7 @@
 ;; feature: defthm
 ;; $ canon check main.canon --verdict
 ;; expect: (proven twice-2)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun twice ((n Nat)) Nat (+ n n))
 (defthm twice-2 ((n Nat)) (= (twice n) (* 2 n)))
 
@@ -29,7 +29,7 @@
 ;; rv-ln needs app-ln; nothing cites it.
 ;; $ canon check main.canon --verdict
 ;; expect: (proven rv-ln :uses (app-ln))
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun ln ((xs (List A))) Nat
@@ -68,7 +68,7 @@
 ;; $ canon check main.canon --verdict
 ;; expect: (proven cnt-cons)
 ;; expect: (proven cnt-app-one)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun cnt ((n Nat) (xs (List Nat))) Nat
@@ -88,7 +88,7 @@
 ;; arguments is taken (ACL2's score), and the proof needs it.
 ;; $ canon check main.canon --verdict
 ;; expect: (proven drp-mp)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun mp ((f (-> A B)) (xs (List A))) (List B)
   (match xs (nil nil) ((cons h t) (cons (f h) (mp f t)))))
 (defun drp ((n Nat) (xs (List A))) (List A)
@@ -105,7 +105,7 @@
 ;; (<= (ln xs) 0): pushed, and proved by a second induction.
 ;; $ canon check main.canon --verdict
 ;; expect: (proven tk-all)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun ln ((xs (List A))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
 (defun tk ((n Nat) (xs (List A))) (List A)
@@ -152,7 +152,7 @@
 ;; $ canon check main.canon --verdict
 ;; expect: (proven app-ln)
 ;; expect: (proven rv-ln)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun ln ((xs (List A))) Nat
@@ -213,7 +213,7 @@
 ;; expect: (proven max2-comm)
 ;; expect: (proven max2-assoc :uses (max2-comm))
 ;; expect: (proven f-max2 :uses (max2-comm max2-assoc))
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
 (defthm max2-comm ((a Nat) (b Nat)) (= (max2 a b) (max2 b a)))
 (defthm max2-assoc ((a Nat) (b Nat) (c Nat))
@@ -228,7 +228,7 @@
 ;; $ canon check main.canon --verdict
 ;; expect: (proven mx-comm)
 ;; expect: (proven rp-mx :uses (mx-comm))
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun mx ((a Nat) (b Nat)) Nat
   :measure a
   (if (= a 0) b (if (= b 0) a (+ 1 (mx (- a 1) (- b 1))))))
@@ -266,7 +266,7 @@
 ;; app-ln is no rule; the goal needs its instance at ys := xs, given by :use.
 ;; $ canon check main.canon --verdict
 ;; expect: (proven ln-dbl :uses (app-ln))
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun ln ((xs (List A))) Nat
@@ -326,7 +326,7 @@
 ;; fails; rva's own induction, with the accumulator generalized, proves it.
 ;; $ canon check main.canon --verdict
 ;; expect: (proven rva-ln)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun ln ((xs (List A))) Nat
@@ -358,7 +358,7 @@
 ;; to a constant go (M3.1). The debug line counts them.
 ;; $ CANON_WF_DEBUG=1 canon check main.canon --verdict 2>&1
 ;; contains: pushed and proved (depth 1, 4 literals)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun ln ((xs (List A))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
 (defun tk ((n Nat) (xs (List A))) (List A)
@@ -374,7 +374,7 @@
 ;; hypotheses; a pushed clause takes them along as hypotheses of its lemma.
 ;; $ canon check main.canon --verdict
 ;; expect: (proven tk-all-o)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun ln ((xs (List A))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
 (defun tk ((n Nat) (xs (List A))) (List A)
@@ -444,7 +444,7 @@
 ;; expect: (proven ln-dbl ...)
 ;; expect: (proven ln-dbl-dbl :uses (ln-dbl))
 ;; expect-not: (warning ln-dbl ...)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun app ((xs (List Nat)) (ys (List Nat))) (List Nat)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun ln ((xs (List A))) Nat
@@ -673,7 +673,7 @@
 ;; pushed (*1, *2) and proved by its own induction (IsaPlanner p49).
 ;; $ canon check main.canon --verdict
 ;; expect: (proven bl-concat)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun null ((xs (List A))) Bool
   (match xs (nil true) (_ false)))
 (defun butlast ((xs (List A))) (List A)
@@ -695,7 +695,7 @@
 ;; had lost ys. With destructor elimination ys is (cons a d) there, and it proves.
 ;; $ CANON_WF_DEBUG=1 canon check main.canon --verdict 2>&1
 ;; contains: [wf] bl-concat *1 (the initial Goal) is pushed for proof by induction
-;; contains: (verdict main.canon SPEC-PROVEN)
+;; contains: (verdict main.canon PROVEN)
 (defun null ((xs (List A))) Bool
   (match xs (nil true) (_ false)))
 (defun butlast ((xs (List A))) (List A)
@@ -734,7 +734,7 @@
 ;; proves rv-ln. (The cases are numbered as under CANON_WF_DEBUG.)
 ;; $ canon check main.canon --verdict
 ;; expect: (proven rv-ln :uses (app-ln))
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun ln ((xs (List A))) Nat
@@ -772,7 +772,7 @@
 ;; are taken into the case (xs is the case's list there).
 ;; $ canon check main.canon --verdict
 ;; expect: (proven ln-dbl ...)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun ln ((xs (List A))) Nat
@@ -822,7 +822,7 @@
 ;; With the case split on xs given, Subgoal *1/3 closes without an induction.
 ;; $ canon check main.canon --verdict
 ;; expect: (proven tk-all)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun ln ((xs (List A))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
 (defun tk ((n Nat) (xs (List A))) (List A)
@@ -907,7 +907,7 @@
 ;; On the step case the theorem's (ln xs) is the case's (ln (cons h t)).
 ;; $ canon check main.canon --verdict
 ;; expect: (proven ln-len)
-;; expect: (verdict main.canon SPEC-PROVEN)
+;; expect: (verdict main.canon PROVEN)
 (defun ln ((xs (List A))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
 (in-theory (disable ln))
