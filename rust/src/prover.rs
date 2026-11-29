@@ -749,7 +749,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     } else {
       match self.lg.admit(name) {
         Ok(i) => Ok(i),
-        Err(e) if e.0.contains("does not shrink") => match self.admit_nat(name)? {
+        Err(e) if e.0.contains("does not shrink") && d.group.is_empty() => match self.admit_nat(name)? {
           Some(i) => Ok(i),
           None => Err(e),
         },
@@ -961,6 +961,9 @@ impl<'a, 'p> Prover<'a, 'p> {
     if !self.lg.prog.defs[&cname].ret.is_con("Bool") || self.bool_thms.contains_key(&f) {
       return;
     }
+    if let Some(g) = self.lg.groups.get(&f).cloned() {
+      return self.infer_bool_group(&g);
+    }
     let Some(&def_thm) = self.rec_defs.get(&f) else { return };
     let names = self.lg.env.thms[def_thm as usize].var_names.clone();
     let vars: Vec<crate::kernel::VarInfo> = names.iter().enumerate().map(|(i, n)| crate::kernel::VarInfo { name: n.clone(), sort: self.lg.env.thms[def_thm as usize].args[i].sort, bound: false }).collect();
@@ -992,6 +995,81 @@ impl<'a, 'p> Prover<'a, 'p> {
     (self.rules, self.insts, self.splits, self.pending, self.ih_cites) = saved;
     self.budget = saved_budget;
     if !matches!(r, Ok(true)) {
+      self.restore_env(snap);
+    }
+  }
+
+  /// The Bool lemmas of the Bool defs of a mutual group, by one group
+  /// induction (`induct_group`); once per group.
+  fn infer_bool_group(&mut self, group: &[u32]) {
+    if !self.typed.insert(u32::MAX - group[0]) {
+      return;
+    }
+    let mut ms: Vec<(u32, String, Vec<crate::kernel::VarInfo>)> = vec![];
+    let mut all: Vec<crate::kernel::VarInfo> = vec![];
+    for &g in group {
+      let Some(cname) = self.lg.defs.iter().find(|(_, d)| d.term == g).map(|(n, _)| n.clone()) else { continue };
+      if !self.lg.prog.defs[&cname].ret.is_con("Bool") || self.bool_thms.contains_key(&g) {
+        continue;
+      }
+      let Some(&def_thm) = self.rec_defs.get(&g) else { return };
+      let th = &self.lg.env.thms[def_thm as usize];
+      let vars: Vec<crate::kernel::VarInfo> = th.var_names.iter().zip(&th.args).map(|(n, a)| crate::kernel::VarInfo { name: n.clone(), sort: a.sort, bound: false }).collect();
+      for v in &vars {
+        if !all.iter().any(|w| w.name == v.name) {
+          all.push(v.clone());
+        }
+      }
+      ms.push((g, format!("{}_boolp", self.lg.env.terms[g as usize].name), vars));
+    }
+    if ms.is_empty() {
+      return;
+    }
+    let mut cx = Ctx::new(&self.lg.env, all);
+    let snap = self.lg.env.snapshot();
+    let saved_budget = std::mem::replace(&mut self.budget, 20_000 * ms.len());
+    let saved = (std::mem::take(&mut self.rules), std::mem::take(&mut self.insts), std::mem::take(&mut self.splits), std::mem::take(&mut self.pending), std::mem::take(&mut self.ih_cites));
+    let r = (|| -> KResult<bool> {
+      let mut members = vec![];
+      for (g, _, vars) in &ms {
+        let args: Vec<E> = vars.iter().map(|v| cx.var_named(&v.name).unwrap()).collect();
+        let call = cx.app(&self.lg.env, *g, &args)?;
+        let goal = cx.app_n(&self.lg.env, "BOOLEANP", &[call])?;
+        members.push((goal, *g, args));
+      }
+      let pfs = match self.induct_group(&mut cx, &members)? {
+        Ok(p) => p,
+        Err(st) => {
+          if std::env::var("CANON_DEBUG").is_ok() {
+            eprintln!("[infer_bool] group stuck at {}", self.lg.env.show(&cx, st));
+          }
+          return Ok(false);
+        }
+      };
+      let named: Vec<(String, Vec<crate::kernel::VarInfo>)> = ms.iter().map(|(_, n, v)| (n.clone(), v.clone())).collect();
+      let gname = format!("{}_g", ms[0].1);
+      let ids = self.split_theorems(&gname, &mut cx, &pfs, &named)?;
+      for ((g, _, vars), id) in ms.iter().zip(ids) {
+        let env = &self.lg.env;
+        let mut c2 = Ctx::new(env, vars.clone());
+        let sub: Vec<(String, E)> = vars.iter().enumerate().map(|(i, v)| (v.name.clone(), c2.var(i))).collect();
+        let sub: Vec<(&str, E)> = sub.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+        let q = env.use_thm(&mut c2, &env.thms[id as usize].name.clone(), &[], &sub, None)?;
+        let q = env.use_thm(&mut c2, "booleanp_bool", &[q], &[], None)?;
+        let name = format!("{}_bool", env.terms[*g as usize].name);
+        let bid = self.lg.env.add_thm(&name, &mut c2, q, false)?;
+        self.bool_thms.insert(*g, bid);
+      }
+      Ok(true)
+    })();
+    (self.rules, self.insts, self.splits, self.pending, self.ih_cites) = saved;
+    self.budget = saved_budget;
+    if !matches!(r, Ok(true)) {
+      if let Err(e) = &r {
+        if std::env::var("CANON_DEBUG").is_ok() {
+          eprintln!("[infer_bool] group: {}", e.0);
+        }
+      }
       self.restore_env(snap);
     }
   }
@@ -3918,7 +3996,7 @@ impl Prover<'_, '_> {
     let sub: Vec<(&str, E)> = sub.iter().map(|(a, b)| (a.as_str(), *b)).collect();
     let eqn = self.lg.env.use_thm(cx, &thm.name.clone(), &[], &sub, None)?;
     let body = cx.concl_rhs(eqn, &self.lg.env);
-    let st = IndState { x, y, ly, fy, ih, f, k, px, gens: gs.clone(), cites: if changing { cites } else { vec![] }, v, lex: None };
+    let st = IndState { x, y, ly, fy, ih, f, k, px, gens: gs.clone(), cites: if changing { cites } else { vec![] }, v, lex: None, group: None };
     let mut subst = vec![(v, x)];
     subst.extend(gs.iter().map(|g| (g.u, g.s)));
     let id = cx.id;
@@ -4059,7 +4137,7 @@ impl Prover<'_, '_> {
     let eqn = self.lg.env.use_thm(cx, &thm.name.clone(), &[], &sub, None)?;
     let body = cx.concl_rhs(eqn, &self.lg.env);
     let lx = LexInd { order, thms, projs: projs.clone(), w, mw, beta_x };
-    let st = IndState { x, y, ly, fy, ih, f, k: 0, px, gens: vec![], cites: vec![], v: x, lex: Some(lx) };
+    let st = IndState { x, y, ly, fy, ih, f, k: 0, px, gens: vec![], cites: vec![], v: x, lex: Some(lx), group: None };
     let subst: Vec<(E, E)> = args.iter().copied().zip(projs.iter().copied()).collect();
     let id = cx.id;
     self.renames.extend(subst.iter().map(|&(a, b)| (id, b, a)));
@@ -4073,6 +4151,166 @@ impl Prover<'_, '_> {
       Err(e) => return Ok(Err(e)),
     };
     Ok(Ok(self.lg.env.use_thm(cx, "meas_ind", &[hm, ha, hy, hh], &[], None)?))
+  }
+
+  /// The theorems `holds p_i` of a mutual group (ADR 0004), proved together
+  /// by one induction that follows the group (ACL2's flag induction): each
+  /// `p_i` is about a call `(f_i args_i)` of a def of one mutual group whose
+  /// measured argument is a variable `v_i`. With `Q(x)` the conjunction of
+  /// the `p_i[v_i := x]`, `count_ind` on `x`: in each case of each `f_i`'s
+  /// defining equation at `x`, a call `(g .. a ..)` of a def of the group
+  /// gives the induction hypotheses `p_j[v_j := a]` of the theorems about
+  /// `g`, `a` its measured argument (smaller than `x`). The other variables
+  /// are the same in the hypotheses (no generalization). Then each `p_i` is
+  /// `Q(v_i)`'s conjunct. Err with the stuck goal of a case.
+  pub fn induct_group(&mut self, cx: &mut Ctx, members: &[(E, u32, Vec<E>)]) -> KResult<Result<Vec<P>, E>> {
+    let obj = self.lg.obj();
+    let Some(defs) = self.lg.groups.get(&members[0].1).cloned() else { return Err(KernelError("a group induction on a def that is not of a mutual group".into())) };
+    let mut vs = vec![];
+    for (_, f, args) in members {
+      if !defs.contains(f) {
+        return Err(KernelError("a group induction on defs of different groups".into()));
+      }
+      let k = self.lg.measured[f];
+      if !matches!(cx.node(args[k]), Node::Var(_)) {
+        return Err(KernelError("a group induction: a theorem's call does not have a variable at the argument its def recurses on".into()));
+      }
+      vs.push(args[k]);
+    }
+    let x = cx.dummy(obj);
+    let y = cx.dummy(obj);
+    let env = &self.lg.env;
+    let mut pxs = vec![];
+    for (i, (p, _, _)) in members.iter().enumerate() {
+      pxs.push(pf::replace(env, cx, *p, vs[i], x, &mut HashMap::new())?);
+    }
+    // Q(t) = holds p_0[t] /\ (holds p_1[t] /\ ..)
+    let q_of = |cx: &mut Ctx, ps: &[E]| -> KResult<E> {
+      let mut w = pf::holds(env, cx, *ps.last().unwrap())?;
+      for &p in ps[..ps.len() - 1].iter().rev() {
+        let h = pf::holds(env, cx, p)?;
+        w = cx.app_n(env, "an", &[h, w])?;
+      }
+      Ok(w)
+    };
+    let qx = q_of(cx, &pxs)?;
+    let pys: Vec<E> = pxs.iter().map(|&p| pf::replace(env, cx, p, x, y, &mut HashMap::new())).collect::<KResult<_>>()?;
+    let qy = q_of(cx, &pys)?;
+    let (_, hy) = pf::subst_eq(env, cx, x, y, qx)?;
+    let cy = cx.app_n(env, "ACL2_COUNT", &[y])?;
+    let cxx = cx.app_n(env, "ACL2_COUNT", &[x])?;
+    let lt = cx.app_n(env, "LT", &[cy, cxx])?;
+    let ly = pf::holds(env, cx, lt)?;
+    let imy = pf::im(env, cx, ly, qy)?;
+    let ih = cx.app_n(env, "al", &[y, imy])?;
+    let c0 = Context::of(env, cx, ih)?;
+    let gi = std::rc::Rc::new(GroupInd { defs: defs.clone(), thms: members.iter().map(|m| m.1).collect() });
+    // the cases of every theorem, numbered as one induction
+    let mut bodies = vec![];
+    for (i, (_, f, args)) in members.iter().enumerate() {
+      let def_thm = *self.rec_defs.get(f).ok_or_else(|| KernelError("induction on a def that is not recursive".into()))?;
+      let args_x: Vec<E> = args.iter().map(|&a| pf::replace(&self.lg.env, cx, a, vs[i], x, &mut HashMap::new())).collect::<KResult<_>>()?;
+      let thm = &self.lg.env.thms[def_thm as usize];
+      let sub: Vec<(String, E)> = thm.var_names.iter().cloned().zip(args_x.iter().copied()).collect();
+      let sub: Vec<(&str, E)> = sub.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+      let eqn = self.lg.env.use_thm(cx, &thm.name.clone(), &[], &sub, None)?;
+      bodies.push(cx.concl_rhs(eqn, &self.lg.env));
+    }
+    self.wf_group_induction_begin(cx, &bodies, &defs);
+    let mut hs = vec![];
+    let mut stuck = None;
+    for (i, (_, f, _)) in members.iter().enumerate() {
+      let st = IndState { x, y, ly, fy: qy, ih, f: *f, k: self.lg.measured[f], px: pxs[i], gens: vec![], cites: vec![], v: vs[i], lex: None, group: Some(gi.clone()) };
+      let id = cx.id;
+      self.renames.push((id, x, vs[i]));
+      let saved = std::mem::replace(&mut self.subst_var, vec![(vs[i], x)]);
+      let r = self.ind_split(cx, &c0, bodies[i], &st);
+      self.subst_var = saved;
+      match r {
+        Ok(Ok(p)) => hs.push(p),
+        Ok(Err(e)) => {
+          stuck = Some(Ok(Err(e)));
+          break;
+        }
+        Err(e) => {
+          stuck = Some(Err(e));
+          break;
+        }
+      }
+    }
+    self.wf_induction_end(stuck.is_none());
+    if let Some(s) = stuck {
+      return s;
+    }
+    // IH -> Q(x)
+    let env = &self.lg.env;
+    let mut h = *hs.last().unwrap();
+    for &p in hs[..hs.len() - 1].iter().rev() {
+      h = env.use_thm(cx, "iand", &[p, h], &[], None)?;
+    }
+    let mut out = vec![];
+    for i in 0..members.len() {
+      let (_, ha) = pf::subst_eq(env, cx, x, vs[i], qx)?;
+      let res = env.use_thm(cx, "count_ind", &[ha, hy, h], &[], None)?;
+      // the conjunct of p_i (at v_i, it is p_i)
+      let mut q = res;
+      let n = members.len();
+      for _ in 0..i {
+        let Node::App(_, ab) = cx.node(cx.concl(q)).clone() else { unreachable!() };
+        let e1 = env.use_thm(cx, "anr", &[], &[("a", ab[0]), ("b", ab[1])], None)?;
+        q = env.use_thm(cx, "ax_mp", &[e1, q], &[], None)?;
+      }
+      if i + 1 < n {
+        let Node::App(_, ab) = cx.node(cx.concl(q)).clone() else { unreachable!() };
+        let e1 = env.use_thm(cx, "anl", &[], &[("a", ab[0]), ("b", ab[1])], None)?;
+        q = env.use_thm(cx, "ax_mp", &[e1, q], &[], None)?;
+      }
+      out.push(q);
+    }
+    Ok(Ok(out))
+  }
+
+  /// The theorems `holds p_i` proved in `cx` (by `induct_group`), each as a
+  /// theorem `name_i` over its own variables `vars_i` (by name, a subset of
+  /// `cx`'s): one theorem `gname`, `holds (AND p_0 (AND p_1 ..))` over all of
+  /// `cx`'s variables, instantiated per member, its conjunct taken.
+  pub(crate) fn split_theorems(&mut self, gname: &str, cx: &mut Ctx, pfs: &[P], members: &[(String, Vec<VarInfo>)]) -> KResult<Vec<u32>> {
+    let env = &self.lg.env;
+    let tru = cx.app_n(env, "tru", &[])?;
+    let mut h = pf::a1i(env, cx, *pfs.last().unwrap(), tru)?;
+    for &p in pfs[..pfs.len() - 1].iter().rev() {
+      let q = pf::a1i(env, cx, p, tru)?;
+      h = env.use_thm(cx, "AND_i", &[q, h], &[], None)?;
+    }
+    let h = env.use_thm(cx, "trud", &[h], &[], None)?;
+    let gid = self.lg.env.add_thm(gname, cx, h, true)?;
+    let names: Vec<String> = cx.vars.iter().map(|v| v.name.clone()).collect();
+    let n = members.len();
+    let mut out = vec![];
+    for (i, (name, vars)) in members.iter().enumerate() {
+      let env = &self.lg.env;
+      let mut c2 = Ctx::new(env, vars.clone());
+      let mut sub = vec![];
+      for nm in &names {
+        let e = match c2.var_named(nm) {
+          Some(v) => v,
+          None => c2.app_n(env, "NIL", &[])?,
+        };
+        sub.push((nm.as_str(), e));
+      }
+      let q = env.use_thm(&mut c2, &env.thms[gid as usize].name.clone(), &[], &sub, None)?;
+      let tru = c2.app_n(env, "tru", &[])?;
+      let mut q = pf::a1i(env, &mut c2, q, tru)?;
+      for _ in 0..i {
+        q = env.use_thm(&mut c2, "AND_r", &[q], &[], None)?;
+      }
+      if i + 1 < n {
+        q = env.use_thm(&mut c2, "AND_l", &[q], &[], None)?;
+      }
+      let q = env.use_thm(&mut c2, "trud", &[q], &[], None)?;
+      out.push(self.lg.env.add_thm(name, &mut c2, q, false)?);
+    }
+    Ok(out)
   }
 
   /// The induction hypothesis at a recursive call `f cargs` in an induction
@@ -4167,9 +4405,16 @@ impl Prover<'_, '_> {
   /// hypotheses at its calls.
   fn ind_split(&mut self, cx: &mut Ctx, c: &Context, b: E, st: &IndState) -> KResult<Result<P, E>> {
     let f = st.f;
-    fn has_call(cx: &Ctx, e: E, f: u32) -> bool { matches!(cx.node(e), Node::App(t, xs) if *t == f || xs.iter().any(|&a| has_call(cx, a, f))) }
+    let fs: Vec<u32> = match &st.group {
+      Some(g) => g.defs.clone(),
+      None => vec![f],
+    };
+    let has_call = |cx: &Ctx, e: E| -> bool {
+      fn go(cx: &Ctx, e: E, fs: &[u32]) -> bool { matches!(cx.node(e), Node::App(t, xs) if fs.contains(t) || xs.iter().any(|&a| go(cx, a, fs))) }
+      go(cx, e, &fs)
+    };
     if let Node::App(t, xs) = cx.node(b).clone() {
-      if t == self.tid("IF") && !has_call(cx, xs[0], f) && (has_call(cx, xs[1], f) || has_call(cx, xs[2], f)) {
+      if t == self.tid("IF") && !has_call(cx, xs[0]) && (has_call(cx, xs[1]) || has_call(cx, xs[2])) {
         let ht = pf::holds(&self.lg.env, cx, xs[0])?;
         let nht = pf::not(&self.lg.env, cx, ht)?;
         // (the tests simplified again once the goal's hypotheses are assumed)
@@ -4206,17 +4451,17 @@ impl Prover<'_, '_> {
     // a case: the recursive calls here, each giving an induction hypothesis
     self.wf_case_begin();
     let mut calls = vec![];
-    fn collect(cx: &Ctx, e: E, f: u32, out: &mut Vec<E>) {
+    fn collect(cx: &Ctx, e: E, fs: &[u32], out: &mut Vec<E>) {
       if let Node::App(t, xs) = cx.node(e) {
-        if *t == f && !out.contains(&e) {
+        if fs.contains(t) && !out.contains(&e) {
           out.push(e);
         }
         for &a in xs.iter() {
-          collect(cx, a, f, out);
+          collect(cx, a, fs, out);
         }
       }
     }
-    collect(cx, b, f, &mut calls);
+    collect(cx, b, &fs, &mut calls);
     let mut ihs = vec![];
     if let Some(lx) = &st.lex {
       for call in calls.clone() {
@@ -4228,8 +4473,21 @@ impl Prover<'_, '_> {
       }
     }
     // each IH: the argument at v, and the values of the generalized binders
+    // (in a group induction, with the theorem it is of)
     let mut sources: Vec<(E, Vec<E>)> = vec![];
-    if st.lex.is_some() {
+    let mut conj: Vec<Option<usize>> = vec![];
+    if let Some(gi) = &st.group {
+      for call in calls {
+        let Node::App(g, cargs) = cx.node(call).clone() else { unreachable!() };
+        let Some(&kg) = self.lg.measured.get(&g) else { continue };
+        for (j, &fj) in gi.thms.iter().enumerate() {
+          if fj == g {
+            sources.push((cargs[kg], vec![]));
+            conj.push(Some(j));
+          }
+        }
+      }
+    } else if st.lex.is_some() {
     } else if st.cites.is_empty() {
       for call in calls {
         let Node::App(_, cargs) = cx.node(call).clone() else { unreachable!() };
@@ -4255,7 +4513,8 @@ impl Prover<'_, '_> {
         sources.push((a, vals));
       }
     }
-    for (a, vals) in sources {
+    conj.resize(sources.len(), None);
+    for ((a, vals), cj) in sources.into_iter().zip(conj) {
       let lt = match accessor_chain(&self.lg.env, cx, a, st.x) {
         Some(chain) => {
           let env = &self.lg.env;
@@ -4296,6 +4555,10 @@ impl Prover<'_, '_> {
       let hp = c.find(st.ih).ok_or_else(|| KernelError("internal: IH not in context".into()))?;
       let r = env.use_thm(cx, "rsyl", &[hp, e1], &[], None)?;
       let mut ihp = env.use_thm(cx, "mpd", &[lt, r], &[], None)?;
+      // (a group induction: the conjunct of the theorem about the call's def)
+      if let (Some(j), Some(gi)) = (cj, &st.group) {
+        ihp = gi.conjunct(env, cx, ihp, j)?;
+      }
       // the generalized binders at the call's arguments
       for g in &st.gens {
         let cur = consequent(cx, ihp);
@@ -4371,13 +4634,14 @@ impl Prover<'_, '_> {
   }
 }
 
-/// The defs a def calls (in its body and its measure), other than itself.
+/// The defs a def calls (in its body and its measure), other than itself
+/// and the defs of its mutual group.
 pub fn callees(d: &crate::elab::Def) -> Vec<crate::syntax::Sym> {
   let mut calls = vec![];
   for b in d.body.iter().chain(d.measure.iter()) {
     crate::elab::walk(b, &mut |x| {
       if let crate::elab::ExprK::Call { name: n, .. } = &x.k {
-        if *n != d.name && !calls.contains(n) {
+        if *n != d.name && !d.group.contains(n) && !calls.contains(n) {
           calls.push(n.clone());
         }
       }
@@ -4421,6 +4685,32 @@ struct IndState {
   px: E,
   /// An induction on the argument tuple `x` by a lexicographic measure.
   lex: Option<LexInd>,
+  /// A group induction (`Prover::induct_group`): `fy` is the conjunction of
+  /// the theorems at `y`, and the calls of every def of the group give
+  /// induction hypotheses.
+  group: Option<std::rc::Rc<GroupInd>>,
+}
+
+/// The theorems of a group induction, and the defs of the group.
+struct GroupInd {
+  /// Every def of the mutual group (MM0 terms).
+  defs: Vec<u32>,
+  /// Each theorem's def (whose calls give its hypotheses).
+  thms: Vec<u32>,
+}
+
+impl GroupInd {
+  /// `G -> holds p_j[x := a]` from `G -> Q(a)`: conjunct `j` of `n`.
+  fn conjunct(&self, env: &crate::kernel::Env, cx: &mut Ctx, mut q: P, j: usize) -> KResult<P> {
+    let n = self.thms.len();
+    for _ in 0..j {
+      q = env.use_thm(cx, "anrd", &[q], &[], None)?;
+    }
+    if j + 1 < n {
+      q = env.use_thm(cx, "anld", &[q], &[], None)?;
+    }
+    Ok(q)
+  }
 }
 
 struct LexInd {

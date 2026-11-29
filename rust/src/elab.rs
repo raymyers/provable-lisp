@@ -291,6 +291,10 @@ pub struct Def {
   /// The names of the function and interface parameters.
   pub templates: Vec<Sym>,
   pub impl_of: Option<Sym>,
+  /// The defs of its `(mutual ..)` group, itself among them, in source
+  /// order (empty for a def of its own). `self_calls` counts the calls of
+  /// any of them.
+  pub group: Vec<Sym>,
 }
 
 impl Def {
@@ -395,6 +399,8 @@ pub struct Program {
   pub theory: std::collections::BTreeSet<String>,
   /// The order defs were defined in.
   pub def_order: Vec<Sym>,
+  /// The `defthm`s of a `(mutual ..)` group: each member to the group's members, in order.
+  pub thm_group: HashMap<Sym, Vec<Sym>>,
   /// The order impls were defined in (testing tries them in this order).
   pub impl_order: Vec<Sym>,
   pub items: Vec<Item>,
@@ -457,6 +463,8 @@ struct Cx {
   io: bool,
   iface: Option<Sym>,
   in_prop: bool,
+  /// The defs of the `(mutual ..)` group being defined (their calls are recursive).
+  group: Vec<Sym>,
 }
 
 const SPECIAL: &[&str] = &[
@@ -540,6 +548,14 @@ impl Program {
         if let Some(n) = l.get(1).and_then(Sexp::as_sym) {
           self.all_names.insert(n.into());
         }
+        // (the members of a mutual group)
+        if f.head() == Some("mutual") {
+          for m in &l[1..] {
+            if let Some(n) = m.as_list().and_then(|ml| ml.get(1)).and_then(Sexp::as_sym) {
+              self.all_names.insert(n.into());
+            }
+          }
+        }
       }
     }
     let mut imports = vec![];
@@ -581,6 +597,7 @@ impl Program {
       }
       "deftype" => self.deftype(l, file),
       "defun" => self.defun(l, file),
+      "mutual" => self.mutual(l, file),
       // (M8: a file is a file; there is no signature without a definition)
       "declare" => {
         let n = l.get(1).and_then(Sexp::as_sym).unwrap_or(head);
@@ -793,6 +810,7 @@ impl Program {
       src_body: Some(f[i].clone()),
       templates: vec![],
       impl_of: None,
+      group: vec![],
     };
     let def = self.elab_def(def, &f[i], measure_s.as_ref())?;
     let n = def.self_calls;
@@ -807,6 +825,98 @@ impl Program {
     Ok(())
   }
 
+  /// `(mutual (defun f ..) (defun g ..) ..)`: defs that call each other
+  /// (ADR 0004). Every member is visible in every body; a call of any of them
+  /// is recursive, and the group is admitted at once in the logic, by
+  /// structural recursion (`Logic::admit_group`). `(mutual (defthm a ..)
+  /// (defthm b ..) ..)`: theorems about such a group, proved together by
+  /// the group's induction (`Session::prove_group`).
+  fn mutual(&mut self, f: &[Sexp], file: FileId) -> Result<()> {
+    let members = &f[1..];
+    let first = members.first().and_then(|m| m.as_list()).and_then(|l| l.get(1)).and_then(Sexp::as_sym).unwrap_or("mutual").to_string();
+    let usage = "(mutual (defun f (params) Ret body) (defun g (params) Ret body) ..), or (mutual (defthm a (params) body) (defthm b (params) body) ..)";
+    if members.is_empty() {
+      return Err(err("mutual", "E001", format!("mutual has no members: write {usage}")));
+    }
+    let heads: Vec<Option<&str>> = members.iter().map(|m| m.head()).collect();
+    if heads.iter().all(|h| *h == Some("defthm")) {
+      let mut names: Vec<Sym> = vec![];
+      for m in members {
+        let l = m.as_list().unwrap();
+        self.defthm(l, file)?;
+        names.push(l.get(1).and_then(Sexp::as_sym).unwrap_or("?").into());
+      }
+      for n in &names {
+        self.thm_group.insert(n.clone(), names.clone());
+      }
+      return Ok(());
+    }
+    if !heads.iter().all(|h| *h == Some("defun")) {
+      return Err(err(&first, "E001", format!("a mutual group is all defuns or all defthms: write {usage}")));
+    }
+    // the signatures first: every member is visible in every body
+    let mut defs: Vec<(Def, Sexp)> = vec![];
+    let mut names: Vec<Sym> = vec![];
+    for m in members {
+      let l = m.as_list().unwrap();
+      let name = self.check_fresh(l.get(1).unwrap_or(&Sexp::sym("?")), "mutual")?;
+      if names.contains(&name) {
+        return Err(err(&name, "E011", format!("{name} is already defined")));
+      }
+      let (params, ret, tvs) = self.signature(&name, l, 2)?;
+      if l.get(4).is_some_and(|x| x.is_sym(":measure")) {
+        return Err(err(&name, "E001", format!("mutual {name}: a :measure on a member of a mutual group is not supported; the group is admitted when every call passes a part of the argument it recurses on")));
+      }
+      if l.len() != 5 {
+        return Err(err(&name, "E001", format!("mutual {name}: expected (defun {name} (params) Ret body)")));
+      }
+      if params.iter().any(|p| p.ty.is_template()) {
+        return Err(err(&name, "E003", format!("mutual {name}: a def of a mutual group cannot take function or interface parameters")));
+      }
+      if is_io(&ret) {
+        return Err(err(&name, "E012", format!("mutual {name}: a def of a mutual group cannot return IO")));
+      }
+      names.push(name.clone());
+      let def = Def { name: name.clone(), params, ret, tvs, body: None, measure: None, file, io: false, self_calls: 0, src_body: Some(l[4].clone()), templates: vec![], impl_of: None, group: vec![] };
+      defs.push((def, l[4].clone()));
+    }
+    for (d, _) in &mut defs {
+      d.group = names.clone();
+      self.defs.insert(d.name.clone(), d.clone());
+    }
+    let mut done = vec![];
+    for (d, body) in defs {
+      match self.elab_def(d, &body, None) {
+        Ok(d) => {
+          self.defs.insert(d.name.clone(), d.clone());
+          done.push(d);
+        }
+        Err(e) => {
+          for n in &names {
+            self.defs.remove(n);
+          }
+          return Err(e);
+        }
+      }
+    }
+    if done.iter().all(|d| d.self_calls == 0) {
+      for n in &names {
+        self.defs.remove(n);
+      }
+      return Err(err(&first, "E001", format!("mutual {first}: no member calls a member of the group; define them with defun")));
+    }
+    for d in done {
+      let n = d.self_calls;
+      self.def_order.push(d.name.clone());
+      if n > 0 && !self.files[file].base {
+        for k in 0..n {
+          self.items.push(Item { kind: ItemKind::Measure { def: d.name.clone(), call: k }, name: format!("{}.measure.{}", d.name, k + 1).into(), file });
+        }
+      }
+    }
+    Ok(())
+  }
+
   fn elab_def(&mut self, mut def: Def, body_s: &Sexp, measure_s: Option<&Sexp>) -> Result<Def> {
     let mut scope = Scope::default();
     for p in &def.params {
@@ -816,7 +926,7 @@ impl Program {
       scope = scope.with(p.name.clone(), local_of(&p.ty));
     }
     def.templates = def.params.iter().filter(|p| p.ty.is_template()).map(|p| p.name.clone()).collect();
-    let cx = Cx { where_: def.name.clone(), self_: Some((def.name.clone(), def.templates.clone())), io: def.io, iface: None, in_prop: false };
+    let cx = Cx { where_: def.name.clone(), self_: Some((def.name.clone(), def.templates.clone())), io: def.io, iface: None, in_prop: false, group: def.group.clone() };
     // visible for recursion while its body is checked
     let prev = self.defs.insert(def.name.clone(), def.clone());
     let res = (|| -> Result<Def> {
@@ -837,7 +947,7 @@ impl Program {
       let mut n = 0;
       walk(&body, &mut |e| {
         if let ExprK::Call { name, .. } = &e.k {
-          if *name == d.name {
+          if *name == d.name || d.group.contains(name) {
             n += 1;
           }
         }
@@ -885,7 +995,7 @@ impl Program {
     for p in &params {
       scope = scope.with(p.name.clone(), local_of(&p.ty));
     }
-    let cx = Cx { where_: name.clone(), self_: None, io: false, iface: iface.map(|i| i.name.clone()), in_prop: true };
+    let cx = Cx { where_: name.clone(), self_: None, io: false, iface: iface.map(|i| i.name.clone()), in_prop: true, group: vec![] };
     // (an interface's own methods are visible inside its properties)
     let mut body = self.ex_in_iface(body_s, &scope, &cx, iface)?;
     self.metas.expect(&name, &body.ty, &bool_(), &format!("property {name}"))?;
@@ -1052,6 +1162,7 @@ impl Program {
         src_body: l.get(3).cloned(),
         templates: vec![],
         impl_of: Some(name.clone()),
+        group: vec![],
       };
       let body_s = l.get(3).cloned().unwrap_or(Sexp::sym("?"));
       let def = self.elab_def(def, &body_s, None)?;
@@ -1379,6 +1490,13 @@ impl Program {
         self.self_call(&node, sname, templates)?;
       }
     }
+    // a call of another def of the group: no argument calls the group (nested recursion)
+    if cx.group.iter().any(|g| &**g == name) {
+      let ExprK::Call { args, .. } = &node.k else { unreachable!() };
+      if let Some(g) = cx.group.iter().find(|g| args.iter().any(|y| mentions_call(y, g))) {
+        return Err(err(&where_, "E009", format!("nested recursion: an argument of a call of {name} calls {g}, of the same mutual group")));
+      }
+    }
     Ok(node)
   }
 
@@ -1644,7 +1762,7 @@ impl Program {
     for (n, t) in vars {
       scope = scope.with(n.clone(), local_of(t));
     }
-    let cx = Cx { where_: where_.into(), self_: None, io: false, iface: None, in_prop: true };
+    let cx = Cx { where_: where_.into(), self_: None, io: false, iface: None, in_prop: true, group: vec![] };
     let mut e = self.ex(x, &scope, &cx)?;
     self.finish(&mut e);
     self.check_matches(&e, where_)?;

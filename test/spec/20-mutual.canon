@@ -1,0 +1,118 @@
+; Mutual recursion (ADR 0004, plan M9.3): (mutual (defun ..) ..) groups of
+; defs that call each other, run, tested and admitted in the logic as one
+; flag function; type predicates and sizes of types nested through each other;
+; (mutual (defthm ..) ..) groups of theorems proved by the group's induction.
+
+;;;; case mutual-defs-run
+;; feature: mutual
+;; $ canon run main.canon
+;; output: 10
+(deftype Rose (node (val Nat) (kids (List Rose))))
+
+(mutual
+  (defun rsum ((t Rose)) Nat
+    (match t ((node v ks) (+ v (rsums ks)))))
+  (defun rsums ((ts (List Rose))) Nat
+    (match ts (nil 0) ((cons h r) (+ (rsum h) (rsums r))))))
+
+(defun main () (IO Unit)
+  (print (rsum (node 1 (list (node 2 nil) (node 3 (list (node 4 nil))))))))
+
+;;;; case mutual-defs-eval-and-test
+;; feature: mutual
+;; $ canon ask main.canon '(test (= (rsums (list t)) (rsum t)))'
+;; expect: (pass ...)
+(deftype Rose (node (val Nat) (kids (List Rose))))
+
+(mutual
+  (defun rsum ((t Rose)) Nat
+    (match t ((node v ks) (+ v (rsums ks)))))
+  (defun rsums ((ts (List Rose))) Nat
+    (match ts (nil 0) ((cons h r) (+ (rsum h) (rsums r))))))
+
+;;;; case mutual-defs-admitted
+;; feature: mutual
+;; The group is admitted (one flag function, each member defined from it, its
+;; equation proved), so a theorem can open the members; mm0-c checks it.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven rsum-leaf) (proven rsums-one) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(deftype Rose (node (val Nat) (kids (List Rose))))
+
+(mutual
+  (defun rsum ((t Rose)) Nat
+    (match t ((node v ks) (+ v (rsums ks)))))
+  (defun rsums ((ts (List Rose))) Nat
+    (match ts (nil 0) ((cons h r) (+ (rsum h) (rsums r))))))
+
+(defthm rsum-leaf ((v Nat)) (= (rsum (node v nil)) v))
+(defthm rsums-one ((t Rose)) (= (rsums (list t)) (rsum t)))
+
+;;;; case mutual-defs-not-shrinking
+;; feature: mutual
+;; g passes its argument unchanged to f, which passes it back: no measure.
+;; $ canon check main.canon
+;; expect: (open f.measure.1 :code E030)
+;; expect: (gate main.canon ... OPEN)
+(mutual
+  (defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (g xs))))
+  (defun g ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (f xs))))))
+
+;;;; case mutual-nested-recursion
+;; feature: mutual
+;; $ canon check main.canon
+;; expect: (error f :code E009 _)
+(mutual
+  (defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (g (list (f t))))))
+  (defun g ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (f t)))))
+
+;;;; case mutual-forward-reference-outside-a-group
+;; feature: mutual
+;; Outside a mutual group a def still comes before its use.
+;; $ canon check main.canon
+;; expect: (error f :code E006 _)
+(defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (g t))))
+(defun g ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (f t))))
+
+;;;; case mutual-group-mixes-forms
+;; feature: mutual
+;; $ canon check main.canon
+;; expect: (error f :code E001 _)
+(mutual
+  (defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (f t))))
+  (defthm f-nil () (= (f nil) 0)))
+
+;;;; case type-family-size-and-predicates
+;; feature: mutual
+;; Expr, (List Expr), (Bind Expr) and (List (Bind Expr)) are nested through
+;; each other: their sizes and type predicates are defined as one group (the
+;; size overflowed the stack before).
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven size-pos) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(deftype (Bind E) (bind (name Nat) (value E)))
+(deftype Expr
+  (var (name Nat))
+  (call (fn Expr) (args (List Expr)))
+  (letx (bindings (List (Bind Expr))) (last Expr)))
+
+(defthm size-pos ((e Expr)) (> (size e) 0))
+
+;;;; case mutual-type-lemmas
+;; feature: mutual
+;; The members' type lemmas are proved by one induction over the group, the
+;; typing walk closing its cases: (ro e) is an Expr, which relieves the
+;; hypothesis of size-pos's rule at (ro e), without an induction.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven size-pos) (proven ro-size :uses (size-pos)) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(deftype Expr (var (name Nat)) (call (fn Expr) (args (List Expr))))
+
+(mutual
+  (defun ro ((e Expr)) Expr
+    (match e ((var n) (var n)) ((call f xs) (call (ro f) (ros xs)))))
+  (defun ros ((es (List Expr))) (List Expr)
+    (match es (nil nil) ((cons h t) (cons (ro h) (ros t))))))
+
+(defthm size-pos ((e Expr)) (> (size e) 0))
+(defthm ro-size ((e Expr)) (> (size (ro e)) 0) :hints (("Goal" :do-not-induct t)))

@@ -218,13 +218,16 @@ struct Spec<'p> {
   /// With the parameters' type hypotheses (else the lemma has none: a
   /// number-valued recursive def, tried first).
   hyps: bool,
+  /// The defs of the mutual group whose lemmas are proved together, by one
+  /// induction (their calls have induction hypotheses); empty otherwise.
+  group: Vec<Sym>,
 }
 
 /// The type lemmas whose induction is running, innermost last: the def's term
 /// and the walk's state while the induction runs (taken by [`leaf_hook`]).
 struct Running {
-  f: u32,
-  name: Sym,
+  /// The def (each def of a group lemma's, by `group_lemmas`).
+  fs: Vec<(u32, Sym)>,
   m: Inst,
   hyps: bool,
   ty: Option<Typing>,
@@ -242,14 +245,13 @@ pub fn leaf_hook(p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, f: u32, goal
   let (name, m, hyps, mut ty) = RUNNING.with(|r| {
     let mut r = r.borrow_mut();
     let top = r.last_mut()?;
-    if top.f != f {
-      return None;
-    }
+    let name = top.fs.iter().find(|(g, _)| *g == f)?.1.clone();
     let ty = top.ty.take()?;
-    Some((top.name.clone(), top.m.clone(), top.hyps, ty))
+    Some((name, top.m.clone(), top.hyps, ty))
   })?;
   let prog = p.lg.prog;
-  let sp = Spec { def: &prog.defs[&name], f, m, hyps };
+  let group = RUNNING.with(|r| r.borrow().last().map(|t| if t.fs.len() > 1 { t.fs.iter().map(|(_, n)| n.clone()).collect() } else { vec![] }).unwrap_or_default());
+  let sp = Spec { def: &prog.defs[&name], f, m, hyps, group };
   let r = ty.close(p, cx, c, goal, &sp);
   RUNNING.with(|r| r.borrow_mut().last_mut().unwrap().ty = Some(ty));
   Some(r.map(Ok))
@@ -311,6 +313,16 @@ impl Typing {
     }
     let prog = p.lg.prog;
     let d: &Def = &prog.defs[name];
+    // (a def of a mutual group: the lemmas of the group, by one induction)
+    if !d.group.is_empty() {
+      if !m.is_empty() {
+        return kerr(format!("{name}: the type lemma of a generic def of a mutual group is not in the Rust logic yet"));
+      }
+      if !hyps {
+        return Ok(None);
+      }
+      return self.group_lemmas(p, &d.group, name);
+    }
     let nf = p.lg.nfun.get(&f).copied().unwrap_or(0);
     // the variables: a recursive def's those of its defining equation (the
     // search's statement), else the function variables and `v_` parameters
@@ -329,14 +341,14 @@ impl Typing {
     let mut cx = Ctx::new(&p.lg.env, vars);
     let all: Vec<E> = (0..nf + d.value_params().count()).map(|i| cx.var(i)).collect();
     let (_, _, goal) = statement(p, &mut cx, f, d, m, &all[..nf], &all[nf..], hyps)?;
-    let sp = Spec { def: d, f, m: m.clone(), hyps };
+    let sp = Spec { def: d, f, m: m.clone(), hyps, group: vec![] };
     let r = if !info.recursive {
       let tru = cx.app_n(&p.lg.env, "tru", &[])?;
       let c0 = Context::of(&p.lg.env, &mut cx, tru)?;
       self.close(p, &mut cx, &c0, goal, &sp).and_then(|pr| p.lg.env.use_thm(&mut cx, "trud", &[pr], &[], None))
     } else {
       // the induction following the def; its cases come back through leaf_hook
-      RUNNING.with(|r| r.borrow_mut().push(Running { f, name: name.into(), m: m.clone(), hyps, ty: Some(std::mem::take(self)) }));
+      RUNNING.with(|r| r.borrow_mut().push(Running { fs: vec![(f, name.into())], m: m.clone(), hyps, ty: Some(std::mem::take(self)) }));
       let r = p.induct_def(&mut cx, goal, f, &all);
       let top = RUNNING.with(|r| r.borrow_mut().pop().unwrap());
       *self = top.ty.ok_or_else(|| KernelError("internal: the walk's state was not given back".into()))?;
@@ -357,6 +369,81 @@ impl Typing {
     let id = p.lg.env.add_thm(&thm, &mut cx, pr, false)?;
     self.lemmas.insert(if hyps { key } else { format!("{key}/u") }, id);
     Ok(Some(id))
+  }
+
+  /// The type lemmas of the defs of a mutual group (those whose result type
+  /// has a predicate), with their parameters' type hypotheses, by one group
+  /// induction (`Prover::induct_group`) whose cases the walk closes; that of
+  /// `name`. A failure is the lemma's absence (no lemma for the callee).
+  fn group_lemmas(&mut self, p: &mut Prover<'_, '_>, group: &[Sym], name: &str) -> KResult<Option<u32>> {
+    let failed = format!("group/{}/failed", group[0]);
+    if self.fixed.contains_key(&failed) {
+      return kerr(format!("no lemma for the callee {name}: the mutual group's type lemmas could not be proved"));
+    }
+    let prog = p.lg.prog;
+    let snap = p.lg.env.snapshot();
+    let r = (|| -> KResult<Vec<(Sym, u32)>> {
+      // the members with a predicate of their result, their variables (by name, as their equations')
+      let mut ms: Vec<(Sym, u32, String, Vec<VarInfo>)> = vec![];
+      let mut all: Vec<VarInfo> = vec![];
+      for g in group {
+        let info = p.admit(g)?;
+        let tn = p.lg.env.terms[info.term as usize].name.clone();
+        let th = &p.lg.env.thms[p.lg.env.thm_id(&format!("{tn}_def")) as usize];
+        let vars: Vec<VarInfo> = th.var_names.iter().zip(&th.args).map(|(n, a)| VarInfo { name: n.clone(), sort: a.sort, bound: false }).collect();
+        {
+          let obj = p.lg.obj();
+          let mut cx = Ctx::new(&p.lg.env, vec![VarInfo { name: "x".into(), sort: obj, bound: false }]);
+          let x = cx.var(0);
+          if p.lg.type_hyp(&mut cx, &prog.defs[g].ret, x)?.is_none() {
+            continue;
+          }
+        }
+        for v in &vars {
+          if !all.iter().any(|w| w.name == v.name) {
+            all.push(v.clone());
+          }
+        }
+        ms.push((g.clone(), info.term, format!("{tn}_tyw"), vars));
+      }
+      let mut cx = Ctx::new(&p.lg.env, all);
+      let mut members = vec![];
+      for (g, f, _, vars) in &ms {
+        let args: Vec<E> = vars.iter().map(|v| cx.var_named(&v.name).unwrap()).collect();
+        let (_, _, goal) = statement(p, &mut cx, *f, &prog.defs[g], &Inst::new(), &[], &args, true)?;
+        members.push((goal, *f, args));
+      }
+      RUNNING.with(|r| r.borrow_mut().push(Running { fs: ms.iter().map(|(g, f, _, _)| (*f, g.clone())).collect(), m: Inst::new(), hyps: true, ty: Some(std::mem::take(self)) }));
+      let r = p.induct_group(&mut cx, &members);
+      let top = RUNNING.with(|r| r.borrow_mut().pop().unwrap());
+      *self = top.ty.ok_or_else(|| KernelError("internal: the walk's state was not given back".into()))?;
+      let pfs = match r? {
+        Ok(pfs) => pfs,
+        Err(st) => return kerr(format!("{}: the group induction is stuck at {}", group[0], p.lg.env.show(&cx, st))),
+      };
+      let named: Vec<(String, Vec<VarInfo>)> = ms.iter().map(|(_, _, t, v)| (t.clone(), v.clone())).collect();
+      let ids = p.split_theorems(&format!("m_{}_tyw", mangle(&group[0])), &mut cx, &pfs, &named)?;
+      Ok(ms.iter().map(|(g, ..)| g.clone()).zip(ids).collect())
+    })();
+    match r {
+      Ok(ids) => {
+        for (g, id) in &ids {
+          self.lemmas.insert(inst_key(g, &Inst::new()), *id);
+        }
+        match ids.iter().find(|(g, _)| &**g == name) {
+          Some((_, id)) => Ok(Some(*id)),
+          None => kerr(format!("no lemma for the callee {name}: its result type has no predicate")),
+        }
+      }
+      Err(e) => {
+        p.restore_env(snap);
+        self.fixed.insert(failed, 0);
+        if std::env::var("CANON_DEBUG").is_ok() {
+          eprintln!("[walk] group {}: {}", group[0], e.0);
+        }
+        kerr(format!("no lemma for the callee {name}: {}", e.0))
+      }
+    }
   }
 
   /// `G -> holds goal` for the lemma `goal` at some arguments (a def's own
@@ -919,6 +1006,8 @@ impl Walk<'_, '_> {
         }
         let (thm_or_ih, m2, gterm, with_hyps) = if *name == self.sp.def.name {
           (None, self.sp.m.clone(), self.sp.f, self.sp.hyps)
+        } else if self.sp.group.contains(name) {
+          (None, self.sp.m.clone(), p.lg.defs[name].term, self.sp.hyps)
         } else {
           let mut m2 = Inst::new();
           for (q, a) in g.value_params().zip(args) {

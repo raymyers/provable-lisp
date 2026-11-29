@@ -839,6 +839,26 @@ impl<'a, 'p> Prover<'a, 'p> {
     self.wf.frames.push(Frame { label, total: leaves(cx, body, f, if_t), next: 0, pushed: 0, restore: None });
   }
 
+  /// A group induction begins (`induct_group`): its cases are those of each
+  /// theorem's def in turn, numbered as one induction's.
+  pub(crate) fn wf_group_induction_begin(&mut self, cx: &Ctx, bodies: &[E], defs: &[u32]) {
+    let if_t = self.tid("IF");
+    fn has_call(cx: &Ctx, e: E, fs: &[u32]) -> bool { matches!(cx.node(e), Node::App(t, xs) if fs.contains(t) || xs.iter().any(|&a| has_call(cx, a, fs))) }
+    fn leaves(cx: &Ctx, b: E, fs: &[u32], if_t: u32) -> usize {
+      match cx.node(b) {
+        Node::App(t, xs) if *t == if_t && !has_call(cx, xs[0], fs) && (has_call(cx, xs[1], fs) || has_call(cx, xs[2], fs)) => leaves(cx, xs[1], fs, if_t) + leaves(cx, xs[2], fs, if_t),
+        _ => 1,
+      }
+    }
+    let label = self.wf.next_label.take();
+    if let Some(l) = &label {
+      let names: Vec<String> = defs.iter().map(|&f| self.lg.env.terms[f as usize].name.clone()).collect();
+      self.wf.log.push(format!("{l}: induction on the mutual group {}", names.join(" ")));
+    }
+    let total = bodies.iter().map(|&b| leaves(cx, b, defs, if_t)).sum();
+    self.wf.frames.push(Frame { label, total, next: 0, pushed: 0, restore: None });
+  }
+
   pub(crate) fn wf_induction_end(&mut self, proved: bool) {
     if let Some(r) = self.wf.frames.last_mut().and_then(|f| f.restore.take()) {
       self.restore_case(r);

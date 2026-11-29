@@ -16,7 +16,7 @@
 //! See `PORT.md` for what is ported so far.
 
 use crate::elab::{Def, Expr, ExprK, Param, Pat, Prim, Program};
-use crate::kernel::{Ctx, Env, KResult, KernelError, VarInfo, E};
+use crate::kernel::{Ctx, Env, KResult, KernelError, Node, VarInfo, E};
 use crate::syntax::Sym;
 use crate::types::Ty;
 use num_bigint::BigInt;
@@ -92,6 +92,35 @@ pub struct Logic<'p> {
   pub divs: HashMap<bool, u32>,
   /// While translating a recursive def's body: its name, and how a recursive call is written.
   self_call: Option<(Sym, SelfCall)>,
+  /// While translating the bodies of a mutual group into its flag function:
+  /// how a call of a member is written (`Logic::admit_group`).
+  group_call: Option<GroupCall>,
+  /// The members of each mutual group (by MM0 term): each member to all of them, in order.
+  pub groups: HashMap<u32, Vec<u32>>,
+}
+
+/// A call of a member of a mutual group, inside the group's flag function
+/// `m_<f>`: `m_<f> s1 .. s(n-1) m r1 .. rw`, where the selectors `s` are `T`
+/// for the member called and `NIL` for the others (all `NIL` for the last
+/// member), `m` is the argument the member recurses on, and the `r`s are its
+/// other arguments in order, padded with `NIL`.
+#[derive(Clone)]
+struct GroupCall {
+  names: Vec<Sym>,
+  /// Each member's measured argument.
+  ks: Vec<usize>,
+  width: usize,
+  /// Once the members are defined: their terms (a call is then the member's own).
+  terms: Option<Vec<u32>>,
+}
+
+/// A member of a group of definitions admitted together ([`Logic::admit_flag_group`]).
+#[derive(Clone)]
+pub struct Member<'a> {
+  /// Its MM0 name.
+  pub mname: String,
+  pub params: Vec<Sym>,
+  pub body: Body<'a>,
 }
 
 /// The body of a recursive definition: Canon source, or built directly (type predicates).
@@ -148,7 +177,7 @@ fn lookup(sc: &Scope, n: &str) -> Option<E> { sc.iter().rev().find(|(m, _)| &**m
 
 impl<'p> Logic<'p> {
   pub fn new(prog: &'p Program) -> KResult<Logic<'p>> {
-    Ok(Logic { prog, env: Env::base()?, tags: HashMap::new(), defs: HashMap::new(), measured: HashMap::new(), lex: HashMap::new(), explicit: HashMap::new(), lam_var: None, self_impl: None, rec_keys: vec![], nfun: HashMap::new(), pred_types: vec![], self_call: None, preds: HashMap::new(), building: vec![], sizes: HashMap::new(), divs: HashMap::new() })
+    Ok(Logic { prog, env: Env::base()?, tags: HashMap::new(), defs: HashMap::new(), measured: HashMap::new(), lex: HashMap::new(), explicit: HashMap::new(), lam_var: None, self_impl: None, rec_keys: vec![], nfun: HashMap::new(), pred_types: vec![], self_call: None, group_call: None, groups: HashMap::new(), preds: HashMap::new(), building: vec![], sizes: HashMap::new(), divs: HashMap::new() })
   }
 
   pub fn obj(&self) -> u8 { self.env.sort_id("obj") }
@@ -398,6 +427,11 @@ impl<'p> Logic<'p> {
         for a in args {
           xs.push(self.term(cx, a, sc, known)?);
         }
+        if let Some(gc) = self.group_call.clone() {
+          if let Some(j) = gc.names.iter().position(|n| n == name) {
+            return self.call_member(cx, j, &xs);
+          }
+        }
         if let Some((sname, mode)) = self.self_call.clone() {
           if &sname == name {
             // (the same template arguments: the def's own parameters)
@@ -575,13 +609,9 @@ impl<'p> Logic<'p> {
         _ => false,
       }
     }
-    // the group: t and the field types that mention t
-    let mut group = vec![t.clone()];
-    for f in field_types(self, t) {
-      if matches!(f, Ty::Con(..)) && Logic::type_key(&f) != key && mentions(&f, &key) && !group.iter().any(|g| Logic::type_key(g) == Logic::type_key(&f)) {
-        group.push(f);
-      }
-    }
+    // the group: the types nested through each other with t
+    let group = self.type_group(t);
+    let _ = mentions;
     let keys: Vec<String> = group.iter().map(Logic::type_key).collect();
     let multi = group.len() > 1;
     let name = if multi { format!("z_{}_g", mangle(&key)) } else { format!("z_{}", mangle(&key)) };
@@ -705,14 +735,50 @@ impl<'p> Logic<'p> {
     }
   }
 
-  /// The type predicate of a datatype instance, `p_<key>`, admitted on first use.
+  /// The datatypes nested through each other with `t` (its strongly
+  /// connected component under "is the type of a field of"), `t` first:
+  /// `Expr`, `(List Expr)`, `(Bind Expr)` and `(List (Bind Expr))` for an
+  /// `Expr` with fields of the two list types. Their sizes and predicates are
+  /// defined together.
+  pub fn type_group(&self, t: &Ty) -> Vec<Ty> {
+    let fields = |u: &Ty| -> Vec<Ty> {
+      let Ty::Con(un, ua) = u else { return vec![] };
+      let Some(du) = self.prog.types.get(un).filter(|d| !d.opaque) else { return vec![] };
+      let m: HashMap<Sym, Ty> = du.params.iter().cloned().zip(ua.iter().cloned()).collect();
+      du.ctors.iter().flat_map(|c| self.prog.ctors[c].fields.iter().map(|f| crate::types::subst(&f.ty, &m)).collect::<Vec<_>>()).filter(|f| matches!(f, Ty::Con(..))).collect()
+    };
+    let reach = |u: &Ty| -> Vec<Ty> {
+      let mut seen: Vec<Ty> = vec![];
+      let mut todo = fields(u);
+      while let Some(v) = todo.pop() {
+        if seen.len() > 64 || seen.iter().any(|s| Logic::type_key(s) == Logic::type_key(&v)) {
+          continue;
+        }
+        todo.extend(fields(&v));
+        seen.push(v);
+      }
+      seen
+    };
+    let key = Logic::type_key(t);
+    let mut group = vec![t.clone()];
+    for u in reach(t) {
+      let ku = Logic::type_key(&u);
+      if ku != key && !group.iter().any(|g| Logic::type_key(g) == ku) && reach(&u).iter().any(|w| Logic::type_key(w) == key) {
+        group.push(u);
+      }
+    }
+    group
+  }
+
+  /// The type predicate of a datatype instance, `p_<key>`, admitted on first
+  /// use; with the others of its type group (`type_group`) when it has some,
+  /// as a mutual group (`admit_flag_group`).
   pub fn recognizer(&mut self, t: &Ty) -> KResult<Option<u32>> {
     let key = Logic::type_key(t);
     if let Some(p) = self.preds.get(&key) {
       return Ok(*p);
     }
-    // a type nested in one whose predicate is being built (Sexp in (List Sexp)):
-    // no predicate, as predicates cannot be mutually recursive
+    // a type nested in one whose predicate is being built: no predicate
     if self.building.iter().any(|b| b != &key) && self.building.iter().any(|b| key.contains(b.as_str())) {
       return Ok(None);
     }
@@ -720,95 +786,19 @@ impl<'p> Logic<'p> {
       return Ok(None);
     }
     let Ty::Con(tname, targs) = t.clone() else { return Ok(None) };
+    let group = self.type_group(t);
+    if group.len() > 1 {
+      return self.recognizer_group(&key, &group);
+    }
     let d = self.prog.types[&tname].clone();
     let m: HashMap<Sym, Ty> = d.params.iter().cloned().zip(targs.iter().cloned()).collect();
     let ctors: Vec<crate::elab::Ctor> = d.ctors.iter().map(|c| self.prog.ctors[c].clone()).collect();
     let recursive = ctors.iter().any(|c| c.fields.iter().any(|f| Logic::type_key(&crate::types::subst(&f.ty, &m)) == key));
-    let shape = self.shape(&tname);
     let name = format!("p_{}", mangle(&key));
     self.building.push(key.clone());
-    let key2 = key.clone();
-    let build = move |lg: &mut Logic<'_>, cx: &mut Ctx, xs: &[E]| -> KResult<E> {
-      let x = xs[0];
-      let hyps_of = |lg: &mut Logic<'_>, cx: &mut Ctx, c: &crate::elab::Ctor| -> KResult<E> {
-        let n = c.fields.len();
-        let mut hs = vec![];
-        if shape == Shape::NilCons {
-          // the inner cells of a value with three or more fields are conses
-          let mut y = x;
-          for _ in 1..n.saturating_sub(1) {
-            y = cx.app_n(&lg.env, "CDR", &[y])?;
-            hs.push(cx.app_n(&lg.env, "CONSP", &[y])?);
-          }
-        }
-        for (k, f) in c.fields.iter().enumerate() {
-          let ft = crate::types::subst(&f.ty, &m);
-          let fx = lg.field(cx, &c.name, k, x)?;
-          if Logic::type_key(&ft) == key2 {
-            hs.push(lg.call_self(cx, &[fx])?);
-          } else if let Some(h) = lg.type_hyp(cx, &ft, fx)? {
-            hs.push(h);
-          }
-        }
-        // the exact shape: a one-field nilcons value and tagged values end in nil
-        let end = match shape {
-          Shape::NilCons if n == 1 => {
-            let c1 = cx.app_n(&lg.env, "CDR", &[x])?;
-            Some(c1)
-          }
-          Shape::Tagged if n > 0 => {
-            let mut y = x;
-            for _ in 0..=n {
-              y = cx.app_n(&lg.env, "CDR", &[y])?;
-            }
-            Some(y)
-          }
-          _ => None,
-        };
-        if let Some(y) = end {
-          let nil = lg.bool(cx, false)?;
-          hs.push(cx.app_n(&lg.env, "EQUAL", &[y, nil])?);
-        }
-        let t = lg.bool(cx, true)?;
-        let nil = lg.bool(cx, false)?;
-        let mut acc = match hs.pop() {
-          Some(h) => h,
-          None => return Ok(t),
-        };
-        while let Some(h) = hs.pop() {
-          acc = cx.app_n(&lg.env, "IF", &[h, acc, nil])?;
-        }
-        Ok(acc)
-      };
-      let consp = cx.app_n(&lg.env, "CONSP", &[x])?;
-      let nil = lg.bool(cx, false)?;
-      let t = lg.bool(cx, true)?;
-      match shape {
-        Shape::NilCons => {
-          let c1 = ctors.iter().find(|c| !c.fields.is_empty()).unwrap().clone();
-          let ok = hyps_of(lg, cx, &c1)?;
-          let is_nil = cx.app_n(&lg.env, "EQUAL", &[x, nil])?;
-          cx.app_n(&lg.env, "IF", &[consp, ok, is_nil])
-        }
-        Shape::Tagged => {
-          let mut pairs = nil;
-          let mut atoms = nil;
-          for c in ctors.iter().rev() {
-            let tag = lg.tag(cx, &c.name)?;
-            if c.fields.is_empty() {
-              let eq = cx.app_n(&lg.env, "EQUAL", &[x, tag])?;
-              atoms = cx.app_n(&lg.env, "IF", &[eq, t, atoms])?;
-            } else {
-              let car = cx.app_n(&lg.env, "CAR", &[x])?;
-              let eq = cx.app_n(&lg.env, "EQUAL", &[car, tag])?;
-              let ok = hyps_of(lg, cx, c)?;
-              pairs = cx.app_n(&lg.env, "IF", &[eq, ok, pairs])?;
-            }
-          }
-          cx.app_n(&lg.env, "IF", &[consp, pairs, atoms])
-        }
-      }
-    };
+    let saved_gc = self.group_call.take();
+    let t2 = t.clone();
+    let build = move |lg: &mut Logic<'_>, cx: &mut Ctx, xs: &[E]| -> KResult<E> { lg.pred_body(cx, &t2, xs[0], &[]) };
     let res = if recursive {
       let body = Body::Built(std::rc::Rc::new(build));
       self.admit_recursive(&format!("%{key}"), &name, &["x".into()], &body).map(|i| i.term)
@@ -822,11 +812,132 @@ impl<'p> Logic<'p> {
         Ok(id)
       })
     };
+    self.group_call = saved_gc;
     self.building.pop();
     let id = res?;
     self.preds.insert(key, Some(id));
     self.pred_types.push((t.clone(), id));
     Ok(Some(id))
+  }
+
+  /// The predicates of a type group, admitted together; that of `key`.
+  fn recognizer_group(&mut self, key: &str, group: &[Ty]) -> KResult<Option<u32>> {
+    let keys: Vec<String> = group.iter().map(Logic::type_key).collect();
+    let n0 = self.building.len();
+    self.building.extend(keys.iter().cloned());
+    let saved_gc = self.group_call.take();
+    let members: Vec<Member<'static>> = group
+      .iter()
+      .map(|u| {
+        let u2 = u.clone();
+        let ks = keys.clone();
+        let body: std::rc::Rc<dyn Fn(&mut Logic<'_>, &mut Ctx, &[E]) -> KResult<E>> = std::rc::Rc::new(move |lg: &mut Logic<'_>, cx: &mut Ctx, xs: &[E]| lg.pred_body(cx, &u2, xs[0], &ks));
+        Member { mname: format!("p_{}", mangle(&Logic::type_key(u))), params: vec!["x".into()], body: Body::Built(body) }
+      })
+      .collect();
+    let names: Vec<Sym> = keys.iter().map(|k| Sym::from(format!("%{k}"))).collect();
+    let r = self.admit_flag_group(&format!("pg_{}", mangle(&keys[0])), &names, &members);
+    self.group_call = saved_gc;
+    self.building.truncate(n0);
+    let terms = r?;
+    for (u, &id) in group.iter().zip(&terms) {
+      self.preds.insert(Logic::type_key(u), Some(id));
+      self.pred_types.push((u.clone(), id));
+    }
+    Ok(self.preds[key])
+  }
+
+  /// The body of the predicate of `t` at `x`: its shape, and its fields'
+  /// predicates; a field of `t` itself a recursive call, and one of a type of
+  /// `group` (the type group being admitted) a call of that member.
+  fn pred_body(&mut self, cx: &mut Ctx, t: &Ty, x: E, group: &[String]) -> KResult<E> {
+    let key = Logic::type_key(t);
+    let Ty::Con(tname, targs) = t.clone() else { return kerr("internal: a predicate of a type variable") };
+    let d = self.prog.types[&tname].clone();
+    let m: HashMap<Sym, Ty> = d.params.iter().cloned().zip(targs.iter().cloned()).collect();
+    let ctors: Vec<crate::elab::Ctor> = d.ctors.iter().map(|c| self.prog.ctors[c].clone()).collect();
+    let shape = self.shape(&tname);
+    let hyps_of = |lg: &mut Logic<'_>, cx: &mut Ctx, c: &crate::elab::Ctor| -> KResult<E> {
+      let n = c.fields.len();
+      let mut hs = vec![];
+      if shape == Shape::NilCons {
+        // the inner cells of a value with three or more fields are conses
+        let mut y = x;
+        for _ in 1..n.saturating_sub(1) {
+          y = cx.app_n(&lg.env, "CDR", &[y])?;
+          hs.push(cx.app_n(&lg.env, "CONSP", &[y])?);
+        }
+      }
+      for (k, f) in c.fields.iter().enumerate() {
+        let ft = crate::types::subst(&f.ty, &m);
+        let fx = lg.field(cx, &c.name, k, x)?;
+        let fk = Logic::type_key(&ft);
+        if let Some(j) = group.iter().position(|g| *g == fk) {
+          hs.push(lg.call_member(cx, j, &[fx])?);
+        } else if fk == key {
+          hs.push(lg.call_self(cx, &[fx])?);
+        } else if let Some(h) = lg.type_hyp(cx, &ft, fx)? {
+          hs.push(h);
+        }
+      }
+      // the exact shape: a one-field nilcons value and tagged values end in nil
+      let end = match shape {
+        Shape::NilCons if n == 1 => {
+          let c1 = cx.app_n(&lg.env, "CDR", &[x])?;
+          Some(c1)
+        }
+        Shape::Tagged if n > 0 => {
+          let mut y = x;
+          for _ in 0..=n {
+            y = cx.app_n(&lg.env, "CDR", &[y])?;
+          }
+          Some(y)
+        }
+        _ => None,
+      };
+      if let Some(y) = end {
+        let nil = lg.bool(cx, false)?;
+        hs.push(cx.app_n(&lg.env, "EQUAL", &[y, nil])?);
+      }
+      let t = lg.bool(cx, true)?;
+      let nil = lg.bool(cx, false)?;
+      let mut acc = match hs.pop() {
+        Some(h) => h,
+        None => return Ok(t),
+      };
+      while let Some(h) = hs.pop() {
+        acc = cx.app_n(&lg.env, "IF", &[h, acc, nil])?;
+      }
+      Ok(acc)
+    };
+    let consp = cx.app_n(&self.env, "CONSP", &[x])?;
+    let nil = self.bool(cx, false)?;
+    let tt = self.bool(cx, true)?;
+    match shape {
+      Shape::NilCons => {
+        let c1 = ctors.iter().find(|c| !c.fields.is_empty()).unwrap().clone();
+        let ok = hyps_of(self, cx, &c1)?;
+        let is_nil = cx.app_n(&self.env, "EQUAL", &[x, nil])?;
+        cx.app_n(&self.env, "IF", &[consp, ok, is_nil])
+      }
+      Shape::Tagged => {
+        let mut pairs = nil;
+        let mut atoms = nil;
+        for c in ctors.iter().rev() {
+          let tag = self.tag(cx, &c.name)?;
+          if c.fields.is_empty() {
+            let eq = cx.app_n(&self.env, "EQUAL", &[x, tag])?;
+            atoms = cx.app_n(&self.env, "IF", &[eq, tt, atoms])?;
+          } else {
+            let car = cx.app_n(&self.env, "CAR", &[x])?;
+            let eq = cx.app_n(&self.env, "EQUAL", &[car, tag])?;
+            let ok = hyps_of(self, cx, c)?;
+            pairs = cx.app_n(&self.env, "IF", &[eq, ok, pairs])?;
+          }
+        }
+        cx.app_n(&self.env, "IF", &[consp, pairs, atoms])
+      }
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -840,6 +951,11 @@ impl<'p> Logic<'p> {
     let d: &Def = self.prog.defs.get(name).ok_or_else(|| KernelError(format!("unknown def {name}")))?;
     let Some(body) = &d.body else { return kerr(format!("{name} has no definition")) };
     // what it calls first
+    if !d.group.is_empty() {
+      let group = d.group.clone();
+      self.admit_group(&group)?;
+      return Ok(self.defs[name].clone());
+    }
     let mut calls = vec![];
     crate::elab::walk(body, &mut |x| {
       if let ExprK::Call { name: n, .. } = &x.k {
@@ -1013,6 +1129,237 @@ impl<'p> Logic<'p> {
     let info = info?;
     self.defs.insert(name.into(), info.clone());
     Ok(info)
+  }
+
+  /// The arguments of the flag function at a call of member `j` with arguments `xs` (see [`GroupCall`]).
+  fn group_args(&self, cx: &mut Ctx, gc: &GroupCall, j: usize, xs: &[E]) -> KResult<Vec<E>> {
+    let nm = gc.names.len();
+    let mut out = vec![];
+    for s in 0..nm - 1 {
+      out.push(self.bool(cx, s == j)?);
+    }
+    out.push(xs[gc.ks[j]]);
+    for (i, &x) in xs.iter().enumerate() {
+      if i != gc.ks[j] {
+        out.push(x);
+      }
+    }
+    while out.len() < nm + gc.width {
+      out.push(self.bool(cx, false)?);
+    }
+    Ok(out)
+  }
+
+  /// A call of member `j` of the group being admitted (for a built body, as
+  /// [`Logic::call_self`] for one def): the flag function's recursive call
+  /// while it is built, the member's own term once the members are defined.
+  pub fn call_member(&mut self, cx: &mut Ctx, j: usize, args: &[E]) -> KResult<E> {
+    let Some(gc) = self.group_call.clone() else { return kerr("no mutual group is being built") };
+    match &gc.terms {
+      Some(ts) => cx.app(&self.env, ts[j], args),
+      None => {
+        let g = self.group_args(cx, &gc, j, args)?;
+        self.call_self(cx, &g)
+      }
+    }
+  }
+
+  /// A mutual group of defs (ADR 0004): admitted by [`Logic::admit_flag_group`],
+  /// each member then a def of the program.
+  pub fn admit_group(&mut self, names: &[Sym]) -> KResult<()> {
+    if names.iter().all(|n| self.defs.contains_key(n)) {
+      return Ok(());
+    }
+    let ds: Vec<&'p Def> = names.iter().map(|n| &self.prog.defs[n]).collect();
+    // what the members call outside the group, first
+    let mut calls: Vec<Sym> = vec![];
+    for d in &ds {
+      crate::elab::walk(d.body.as_ref().unwrap(), &mut |x| {
+        if let ExprK::Call { name: n, .. } = &x.k {
+          if !names.contains(n) && !calls.contains(n) {
+            calls.push(n.clone());
+          }
+        }
+      });
+    }
+    for c in calls {
+      self.admit(&c)?;
+    }
+    let members: Vec<Member<'p>> = ds.iter().map(|d| Member { mname: format!("c_{}", mangle(&d.name)), params: d.params.iter().map(|p| p.name.clone()).collect(), body: Body::Canon(d.body.as_ref().unwrap()) }).collect();
+    let terms = match self.admit_flag_group(&format!("m_{}", mangle(&names[0])), names, &members) {
+      Ok(t) => t,
+      Err(e) if e.0.contains("does not shrink") => {
+        return kerr(format!("{}: the mutual group {} does not shrink an argument in every call", names[0], names.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(", ")));
+      }
+      Err(e) => return Err(e),
+    };
+    for (d, &t) in ds.iter().zip(&terms) {
+      self.defs.insert(d.name.clone(), DefInfo { term: t, recursive: true });
+    }
+    Ok(())
+  }
+
+  /// A group of definitions that call each other, as ACL2 admits a clique:
+  /// one flag function `gname` over all the members' bodies, by well-founded
+  /// recursion with a structural measure (every call, of any member, passes
+  /// a CAR/CDR chain of the argument the caller recurses on, under a test
+  /// that it is a cons), and each member a definition from it:
+  ///
+  /// ```text
+  /// gname (s1 .. s(n-1) m r1 .. rw) = IF s1 body_1 (IF s2 body_2 .. body_n)   (as admit_recursive)
+  /// def g (x1 .. xk): obj = gname NIL .. T .. NIL xj x1 .. NIL;                (each member)
+  /// theorem g_def (x1 .. xk): g x1 .. xk = body_g;                            (calls of members as h ..)
+  /// ```
+  ///
+  /// `names` are the members' Canon names, whose calls in a Canon body are
+  /// calls of members; a built body calls member `j` with
+  /// [`Logic::call_member`]. Each member's measured argument is the first
+  /// choice (of every member's arguments, in order) under which every call
+  /// shrinks. The members' terms, recorded as recursive defs measured on
+  /// that argument, each with the group.
+  pub fn admit_flag_group(&mut self, gname: &str, names: &[Sym], members: &[Member<'_>]) -> KResult<Vec<u32>> {
+    let nm = members.len();
+    let ars: Vec<usize> = members.iter().map(|m| m.params.len()).collect();
+    if ars.contains(&0) {
+      return kerr(format!("{}: a def of a mutual group needs an argument to recurse on", names[0]));
+    }
+    let width = ars.iter().map(|a| a - 1).max().unwrap_or(0);
+    let mut params: Vec<Sym> = (1..nm).map(|i| format!("s{i}").into()).collect();
+    params.push("m".into());
+    params.extend((1..=width).map(|i| Sym::from(format!("r{i}"))));
+    // the choices of measured arguments, in order (at most 64)
+    let mut choices: Vec<Vec<usize>> = vec![vec![]];
+    for &a in &ars {
+      choices = choices
+        .into_iter()
+        .flat_map(|c| {
+          (0..a).map(move |k| {
+            let mut c2 = c.clone();
+            c2.push(k);
+            c2
+          })
+        })
+        .collect();
+    }
+    choices.truncate(64);
+    let mut last_err = None;
+    for ks in choices {
+      let snap = self.env.snapshot();
+      let tags = self.tags.clone();
+      let gc = GroupCall { names: names.to_vec(), ks: ks.clone(), width, terms: None };
+      match self.try_admit_flag_group(gname, &gc, &params, members) {
+        Ok(terms) => return Ok(terms),
+        Err(e) => {
+          self.restore(snap);
+          self.tags = tags;
+          if last_err.is_none() {
+            last_err = Some(e);
+          }
+        }
+      }
+    }
+    Err(last_err.unwrap_or_else(|| KernelError(format!("{}: no argument shrinks", names[0]))))
+  }
+
+  /// A member's body at its parameters' expressions `xs`, its calls of members as `gc` says.
+  fn member_body(&mut self, cx: &mut Ctx, m: &Member<'_>, xs: &[E], gc: &GroupCall) -> KResult<E> {
+    let saved = self.group_call.replace(gc.clone());
+    let r = match &m.body {
+      Body::Canon(e) => {
+        let sc: Scope = m.params.iter().cloned().zip(xs.iter().copied()).collect();
+        self.term(cx, e, &sc, &[])
+      }
+      Body::Built(f) => f(self, cx, xs),
+    };
+    self.group_call = saved;
+    r
+  }
+
+  fn try_admit_flag_group(&mut self, gname: &str, gc: &GroupCall, params: &[Sym], members: &[Member<'_>]) -> KResult<Vec<u32>> {
+    let nm = members.len();
+    let obj = self.obj();
+    let fun = self.env.sort_id("fun");
+    let n = params.len();
+    // the flag function, its body the members' at the parameters (the
+    // measured one m, the others the r's in order), dispatched on the selectors
+    let mems: Vec<Member<'_>> = members.to_vec();
+    let gc2 = gc.clone();
+    let build = move |lg: &mut Logic<'_>, cx: &mut Ctx, xs: &[E]| -> KResult<E> {
+      let mut bs = vec![];
+      for (i, m) in mems.iter().enumerate() {
+        let mut ys = vec![];
+        let mut r = 0;
+        for j in 0..m.params.len() {
+          if j == gc2.ks[i] {
+            ys.push(xs[nm - 1]);
+          } else {
+            ys.push(xs[nm + r]);
+            r += 1;
+          }
+        }
+        bs.push(lg.member_body(cx, m, &ys, &gc2)?);
+      }
+      let mut body = bs.pop().unwrap();
+      while let Some(b) = bs.pop() {
+        body = cx.app_n(&lg.env, "IF", &[xs[bs.len()], b, body])?;
+      }
+      Ok(body)
+    };
+    let body = Body::Built(std::rc::Rc::new(build));
+    let saved = std::mem::take(&mut self.rec_keys);
+    let g = self.try_admit_rec(&format!("%group {gname}"), gname, &format!("{gname}_fn"), params, &Measure::Count(nm - 1), &[], n, obj, fun, &body);
+    self.rec_keys = saved;
+    let g = g?;
+    // the members
+    let mut terms = vec![];
+    for (i, m) in members.iter().enumerate() {
+      let vars: Vec<VarInfo> = m.params.iter().map(|p| VarInfo { name: mangle(p), sort: obj, bound: false }).collect();
+      let mut cx = Ctx::new(&self.env, vars);
+      let xs: Vec<E> = (0..m.params.len()).map(|j| cx.var(j)).collect();
+      let gargs = self.group_args(&mut cx, gc, i, &xs)?;
+      let v = cx.app(&self.env, g.term, &gargs)?;
+      let id = self.env.add_def(&m.mname, &mut cx, v, false)?;
+      self.add_eqd_f(id, 0, m.params.len())?;
+      self.nfun.insert(id, 0);
+      self.measured.insert(id, gc.ks[i]);
+      terms.push(id);
+    }
+    // each member's defining equation, from the flag function's
+    let gdef = format!("{gname}_def");
+    let gc_terms = GroupCall { terms: Some(terms.clone()), ..gc.clone() };
+    let gnames: Vec<String> = params.iter().map(|p| mangle(p)).collect();
+    for (i, m) in members.iter().enumerate() {
+      let vars: Vec<VarInfo> = m.params.iter().map(|p| VarInfo { name: mangle(p), sort: obj, bound: false }).collect();
+      let mut cx = Ctx::new(&self.env, vars);
+      let xs: Vec<E> = (0..m.params.len()).map(|j| cx.var(j)).collect();
+      let gargs = self.group_args(&mut cx, gc, i, &xs)?;
+      let sub: Vec<(&str, E)> = gnames.iter().map(|s| s.as_str()).zip(gargs.iter().copied()).collect();
+      let eq0 = self.env.use_thm(&mut cx, &gdef, &[], &sub, None)?;
+      let tru = cx.app_n(&self.env, "tru", &[])?;
+      let mut pr = crate::proofs::a1i(&self.env, &mut cx, eq0, tru)?;
+      let mut cur = rhs_of_eq(&self.env, &cx, cx.concl(eq0))?;
+      for j in 0..nm - 1 {
+        let Node::App(_, ys) = cx.node(cur).clone() else { return kerr("internal: the flag function's body") };
+        let (lemma, to) = if j == i { ("IF_T", ys[1]) } else { ("IF_NIL", ys[2]) };
+        let q = self.env.use_thm(&mut cx, lemma, &[], &[("b", ys[1]), ("c", ys[2])], None)?;
+        let q = crate::proofs::a1i(&self.env, &mut cx, q, tru)?;
+        pr = crate::proofs::eqtrd(&self.env, &mut cx, Some(pr), Some(q))?.unwrap();
+        cur = to;
+        if j == i {
+          break;
+        }
+      }
+      let pr = self.env.use_thm(&mut cx, "trud", &[pr], &[], None)?;
+      let user = self.member_body(&mut cx, m, &xs, &gc_terms)?;
+      let fx = cx.app(&self.env, terms[i], &xs)?;
+      let target = crate::proofs::eq(&self.env, &mut cx, fx, user)?;
+      let fdef = self.env.conv(&mut cx, target, pr);
+      self.env.add_thm(&format!("{}_def", m.mname), &mut cx, fdef, false)?;
+    }
+    for &t in &terms {
+      self.groups.insert(t, terms.clone());
+    }
+    Ok(terms)
   }
 
   /// The function variables of the template keys being admitted, and a context's scope for them.
@@ -1886,7 +2233,7 @@ fn rhs_of_eq(env: &Env, cx: &Ctx, e: E) -> KResult<E> {
   }
 }
 
-use crate::kernel::{Node, P};
+use crate::kernel::P;
 
 #[cfg(test)]
 mod tests {
