@@ -45,6 +45,7 @@ bench lemmas-A file bench/isaplanner/lemmas/A.canon
 bench lemmas-B file bench/isaplanner/lemmas/B.canon
 bench store-types file bench/store/types.canon
 bench generalize file bench/generalize/rev.canon
+bench compiler-01 file bench/compiler/01-remove-one-armed-if.canon
 td=$(node test/to-defthm.test.mjs) || { echo "FAIL: test/to-defthm.test.mjs"; fail=1; }; echo "$td" | head -1
 rq=$(node test/require-store.test.mjs) || { echo "FAIL: test/require-store.test.mjs"; fail=1; }; echo "$rq" | tail -1
 # the store trial's proven file (M7.3) against its requirements (M8.2)

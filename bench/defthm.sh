@@ -18,8 +18,9 @@ NORULE=${NORULE:-p04,p52,p53}
 WORK=$(mktemp -d)
 run() { (cd "$(dirname "$1")" && perl -e "alarm $2; exec @ARGV" "$CANON" check "$(basename "$1")" --verdict 2>"$1.err"); }
 status() {  # $1 output, $2 name, $3 the kernel's verdict was PROVEN for the whole file
-  if printf '%s' "$1" | grep -q "(false $2[ )]"; then echo false
-  elif printf '%s' "$1" | grep -q "(proven $2[ )]"; then echo proven
+  # (a status line with a long :uses list wraps after the name)
+  if printf '%s' "$1" | grep -qE "\(false $2([ )]|\$)"; then echo false
+  elif printf '%s' "$1" | grep -qE "\(proven $2([ )]|\$)"; then echo proven
   else echo open; fi
 }
 how() { grep -o "\] $1 simplify\|\] $1 induct cand.*\|\] $1 pushed and proved" "$2" 2>/dev/null | sed "s/^\] $1 //" | sort -u | paste -sd';' - | cut -c1-80; }

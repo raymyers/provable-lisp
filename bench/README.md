@@ -56,6 +56,12 @@ Goals from the program-sized trial (`docs/trials/2026-11-27-store/`) that need n
 | Before (commit 4ce5b68d) | `cnt-bal` and `tl-bal` out of steps (also at 100 times the budget), `if-hyp` stuck | all proven |
 | Now | all five proven with the kernel, about 1.4 s | its three proven, about 12 s |
 
+## A compiler pass over a mutual family (`compiler/`)
+
+Pass 01 (`remove-one-armed-if`) of tiny-verified-compiler's FTY family (`compiler/fty-family/family.lisp` and `01-remove-one-armed-if.lisp`), ported to Canon (plan M9.4): the expression family (one `Expr` type for every language, nested through `(List Expr)` and `(List (Bind Expr))`), the language predicate as a mutual group (`expr-in`, `exprs-in`, `binds-in`; a language is a list of `Flag`s), the pass as a mutual group (`sroai-expr`, `-exprs`, `-bindings`), its theorem as a mutual group of three theorems (the output keeps the input's flags and adds `no-one-armed-if`, for a language without `primcalls`), and `l1-of-remove-one-armed-if-family`. Names, symbols and primitive operations are `Nat`s, the flags an enumeration, `member` a small def.
+
+All 25 theorems prove with mm0-c's verdict, in about 5 s. The one hint is ACL2's: `:expand ((expr-in lang e))` on the pass theorem about expressions (the language predicate's first test, the node's own flags, depends on `lang`, so Canon's unfolding rule keeps the hypothesis closed, as ACL2's does). ACL2's other hints are not needed: its `:expand` of the pass's own calls and the constructor lemmas' `:expand` and `:in-theory (enable src-node-in)` (a non-recursive def opens in Canon unless disabled). Unlike the benchmarks above, this one has hints.
+
 ## Generalization (`generalize/`)
 
 Theorems ACL2 proves with no helper lemma, by destructor elimination, cross-fertilization with the induction hypothesis and generalization in a nested induction (plan 0003, M5): `(rev (rev xs)) = xs`, and `len`, `sum`, `count`, `elem` of `(rev xs)` without the lemma about `append`. `rev.canon` states them in Canon, each `:rule-classes nil` so that none helps another; `acl2.lisp` in ACL2, and `acl2.out` is ACL2 8.7's transcript (all five proven). M5 is done when all five prove here; baseline `baseline/generalize.tsv`.

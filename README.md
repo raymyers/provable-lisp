@@ -84,7 +84,7 @@ test/waterfall-gate.sh --bless  # also rewrite the benchmark baselines when more
 - The benchmarks are a ratchet: a theorem listed `proven` in
   `bench/baseline/*.tsv` may not stop proving, and mm0-c must accept every
   proof.
-- No benchmark uses hints. Results at the time of writing:
+- No benchmark uses hints but the compiler pass (one, ACL2's). Results at the time of writing:
 
 | Benchmark (`bench/`) | Proven |
 | --- | --- |
@@ -93,6 +93,7 @@ test/waterfall-gate.sh --bless  # also rewrite the benchmark baselines when more
 | ACL2's generalization cases (`generalize/`: rev-rev and others) | 5 of 5 |
 | AVL store type lemmas (`store/types.canon`) | 13 of 13 |
 | Agents' IsaPlanner lemma files (`isaplanner/lemmas/A`, `B`) | 20 of 22, 8 of 10 |
+| A compiler pass over a mutual expression family (`compiler/01-remove-one-armed-if.canon`, one `:expand` hint) | 25 of 25 |
 
 `lessons/typed/` has the ACL2 tutorial lessons in typed Canon, checked by
 `node test/lessons.mjs --typed`.

@@ -1,0 +1,218 @@
+; Pass 01 of tiny-verified-compiler's FTY family (plan M9.4), ported from
+; compiler/fty-family/family.lisp and 01-remove-one-armed-if.lisp:
+;
+;   (if e0 e1)  =>  (if e0 e1 (call void))
+;
+; The type family is one Expr type for every language, and a language is a
+; list of flags, each naming something a pass has removed; (expr-in lang e)
+; says that e respects every flag in lang. The pass theorem: the output keeps
+; the input's flags and adds no-one-armed-if, for a language without primcalls
+; (the void call is a bare primitive, which primcalls rules out).
+;
+; Names, symbols and primitive operations are Nats; a quoted datum is a
+; constant or something else; the flags are an enumeration.
+
+;; ---------------------------------------------------------------------------
+;; family.lisp
+
+(deftype Flag
+  no-one-armed-if        ; no (if e e)                                    [pass 01]
+  no-and-or-not          ; no or, and, not                                [pass 02]
+  one-expression-bodies  ; lambda, let and letrec bodies are one expression [pass 03]
+  primcalls              ; a primitive only as (primcall pr e ...)        [pass 04]
+  quoted-constants       ; no bare constants: (quote c)                   [pass 05]
+  simple-quotes)         ; a quote holds only a constant                  [pass 06]
+
+(deftype Qdatum (qconst (c Nat)) (qpair (a Nat) (d Nat)))
+
+(deftype (Bind E) (bind (name Nat) (value E)))
+
+(deftype Expr
+  (e-prim (op Nat))
+  (e-var (name Nat))
+  (e-const (c Nat))
+  (e-quote (d Qdatum))
+  (e-if1 (test Expr) (then Expr))
+  (e-if (test Expr) (then Expr) (else Expr))
+  (e-or (args (List Expr)))
+  (e-and (args (List Expr)))
+  (e-not (arg Expr))
+  (e-begin (effects (List Expr)) (last Expr))
+  (e-lambda (formals (List Nat)) (body (List Expr)) (last Expr))
+  (e-let (bindings (List (Bind Expr))) (body (List Expr)) (last Expr))
+  (e-letrec (bindings (List (Bind Expr))) (body (List Expr)) (last Expr))
+  (e-set (name Nat) (value Expr))
+  (e-call (fn Expr) (args (List Expr)))
+  (e-primcall (op Nat) (args (List Expr))))
+
+(defun member ((f Flag) (lang (List Flag))) Bool
+  (match lang
+    (nil false)
+    ((cons g r) (if (= f g) true (member f r)))))
+
+(defun qconst? ((d Qdatum)) Bool (match d ((qconst _) true) (_ false)))
+
+(defun empty? ((es (List Expr))) Bool (match es (nil true) (_ false)))
+
+;; Does the node e itself (not its parts) respect the flags in lang?
+(defun node-in ((lang (List Flag)) (e Expr)) Bool
+  (match e
+    ((e-prim _) (not (member primcalls lang)))
+    ((e-const _) (not (member quoted-constants lang)))
+    ((e-quote d) (or (not (member simple-quotes lang)) (qconst? d)))
+    ((e-primcall _ _) (member primcalls lang))
+    ((e-if1 _ _) (not (member no-one-armed-if lang)))
+    ((e-or _) (not (member no-and-or-not lang)))
+    ((e-and _) (not (member no-and-or-not lang)))
+    ((e-not _) (not (member no-and-or-not lang)))
+    ((e-lambda _ es _) (or (not (member one-expression-bodies lang)) (empty? es)))
+    ((e-let _ es _) (or (not (member one-expression-bodies lang)) (empty? es)))
+    ((e-letrec _ es _) (or (not (member one-expression-bodies lang)) (empty? es)))
+    (_ true)))
+
+(mutual
+  (defun expr-in ((lang (List Flag)) (e Expr)) Bool
+    (and (node-in lang e)
+         (match e
+           ((e-if1 a b) (and (expr-in lang a) (expr-in lang b)))
+           ((e-if a b c) (and (expr-in lang a) (and (expr-in lang b) (expr-in lang c))))
+           ((e-or es) (exprs-in lang es))
+           ((e-and es) (exprs-in lang es))
+           ((e-not a) (expr-in lang a))
+           ((e-begin es a) (and (exprs-in lang es) (expr-in lang a)))
+           ((e-lambda _ es a) (and (exprs-in lang es) (expr-in lang a)))
+           ((e-let bs es a) (and (binds-in lang bs) (and (exprs-in lang es) (expr-in lang a))))
+           ((e-letrec bs es a) (and (binds-in lang bs) (and (exprs-in lang es) (expr-in lang a))))
+           ((e-set _ a) (expr-in lang a))
+           ((e-call f es) (and (expr-in lang f) (exprs-in lang es)))
+           ((e-primcall _ es) (exprs-in lang es))
+           (_ true))))
+  (defun exprs-in ((lang (List Flag)) (es (List Expr))) Bool
+    (match es
+      (nil true)
+      ((cons e r) (and (expr-in lang e) (exprs-in lang r)))))
+  (defun binds-in ((lang (List Flag)) (bs (List (Bind Expr)))) Bool
+    (match bs
+      (nil true)
+      ((cons (bind _ v) r) (and (expr-in lang v) (binds-in lang r))))))
+
+;;; expr-in of each constructor (family.lisp's def-src-in-of): proved once for
+;;; the family; every pass's language theorem uses them.
+
+(defthm expr-in-of-e-prim ((lang (List Flag)) (op Nat))
+  (= (expr-in lang (e-prim op)) (not (member primcalls lang))))
+
+(defthm expr-in-of-e-var ((lang (List Flag)) (x Nat))
+  (= (expr-in lang (e-var x)) true))
+
+(defthm expr-in-of-e-const ((lang (List Flag)) (c Nat))
+  (= (expr-in lang (e-const c)) (not (member quoted-constants lang))))
+
+(defthm expr-in-of-e-quote ((lang (List Flag)) (d Qdatum))
+  (= (expr-in lang (e-quote d)) (or (not (member simple-quotes lang)) (qconst? d))))
+
+(defthm expr-in-of-e-if1 ((lang (List Flag)) (a Expr) (b Expr))
+  (= (expr-in lang (e-if1 a b)) (and (not (member no-one-armed-if lang)) (and (expr-in lang a) (expr-in lang b)))))
+
+(defthm expr-in-of-e-if ((lang (List Flag)) (a Expr) (b Expr) (c Expr))
+  (= (expr-in lang (e-if a b c)) (and (expr-in lang a) (and (expr-in lang b) (expr-in lang c)))))
+
+(defthm expr-in-of-e-or ((lang (List Flag)) (es (List Expr)))
+  (= (expr-in lang (e-or es)) (and (not (member no-and-or-not lang)) (exprs-in lang es))))
+
+(defthm expr-in-of-e-and ((lang (List Flag)) (es (List Expr)))
+  (= (expr-in lang (e-and es)) (and (not (member no-and-or-not lang)) (exprs-in lang es))))
+
+(defthm expr-in-of-e-not ((lang (List Flag)) (a Expr))
+  (= (expr-in lang (e-not a)) (and (not (member no-and-or-not lang)) (expr-in lang a))))
+
+(defthm expr-in-of-e-begin ((lang (List Flag)) (es (List Expr)) (a Expr))
+  (= (expr-in lang (e-begin es a)) (and (exprs-in lang es) (expr-in lang a))))
+
+(defthm expr-in-of-e-lambda ((lang (List Flag)) (xs (List Nat)) (es (List Expr)) (a Expr))
+  (= (expr-in lang (e-lambda xs es a)) (and (or (not (member one-expression-bodies lang)) (empty? es)) (and (exprs-in lang es) (expr-in lang a)))))
+
+(defthm expr-in-of-e-let ((lang (List Flag)) (bs (List (Bind Expr))) (es (List Expr)) (a Expr))
+  (= (expr-in lang (e-let bs es a)) (and (or (not (member one-expression-bodies lang)) (empty? es)) (and (binds-in lang bs) (and (exprs-in lang es) (expr-in lang a))))))
+
+(defthm expr-in-of-e-letrec ((lang (List Flag)) (bs (List (Bind Expr))) (es (List Expr)) (a Expr))
+  (= (expr-in lang (e-letrec bs es a)) (and (or (not (member one-expression-bodies lang)) (empty? es)) (and (binds-in lang bs) (and (exprs-in lang es) (expr-in lang a))))))
+
+(defthm expr-in-of-e-set ((lang (List Flag)) (x Nat) (a Expr))
+  (= (expr-in lang (e-set x a)) (expr-in lang a)))
+
+(defthm expr-in-of-e-call ((lang (List Flag)) (f Expr) (es (List Expr)))
+  (= (expr-in lang (e-call f es)) (and (expr-in lang f) (exprs-in lang es))))
+
+(defthm expr-in-of-e-primcall ((lang (List Flag)) (op Nat) (es (List Expr)))
+  (= (expr-in lang (e-primcall op es)) (and (member primcalls lang) (exprs-in lang es))))
+
+;;; ... and of the list constructors.
+
+(defthm exprs-in-of-cons ((lang (List Flag)) (e Expr) (es (List Expr)))
+  (= (exprs-in lang (cons e es)) (and (expr-in lang e) (exprs-in lang es))))
+
+(defthm exprs-in-of-nil ((lang (List Flag))) (exprs-in lang nil))
+
+(defthm binds-in-of-cons ((lang (List Flag)) (x Nat) (v Expr) (bs (List (Bind Expr))))
+  (= (binds-in lang (cons (bind x v) bs)) (and (expr-in lang v) (binds-in lang bs))))
+
+(defthm binds-in-of-nil ((lang (List Flag))) (binds-in lang nil))
+
+;; The languages: each is the one before it plus the flag of the pass between them.
+(defun lsrc () (List Flag) nil)
+(defun l1 () (List Flag) (cons no-one-armed-if (lsrc)))
+
+;; ---------------------------------------------------------------------------
+;; 01-remove-one-armed-if.lisp
+
+;; The primitive void (its op number).
+(defun void-op () Nat 0)
+
+(defun sroai-void-call () Expr (e-call (e-prim (void-op)) nil))
+
+(defthm expr-in-of-sroai-void-call ((lang (List Flag)))
+  (implies (not (member primcalls lang)) (expr-in lang (sroai-void-call))))
+
+(mutual
+  (defun sroai-expr ((e Expr)) Expr
+    (match e
+      ((e-if1 a b) (e-if (sroai-expr a) (sroai-expr b) (sroai-void-call)))
+      ((e-if a b c) (e-if (sroai-expr a) (sroai-expr b) (sroai-expr c)))
+      ((e-or es) (e-or (sroai-exprs es)))
+      ((e-and es) (e-and (sroai-exprs es)))
+      ((e-not a) (e-not (sroai-expr a)))
+      ((e-begin es a) (e-begin (sroai-exprs es) (sroai-expr a)))
+      ((e-lambda xs es a) (e-lambda xs (sroai-exprs es) (sroai-expr a)))
+      ((e-let bs es a) (e-let (sroai-bindings bs) (sroai-exprs es) (sroai-expr a)))
+      ((e-letrec bs es a) (e-letrec (sroai-bindings bs) (sroai-exprs es) (sroai-expr a)))
+      ((e-set x a) (e-set x (sroai-expr a)))
+      ((e-call f es) (e-call (sroai-expr f) (sroai-exprs es)))
+      ((e-primcall op es) (e-primcall op (sroai-exprs es)))   ; not in L1
+      (_ e)))                                                 ; prim, var, const, quote
+  (defun sroai-exprs ((es (List Expr))) (List Expr)
+    (match es
+      (nil nil)
+      ((cons e r) (cons (sroai-expr e) (sroai-exprs r)))))
+  (defun sroai-bindings ((bs (List (Bind Expr)))) (List (Bind Expr))
+    (match bs
+      (nil nil)
+      ((cons (bind x v) r) (cons (bind x (sroai-expr v)) (sroai-bindings r))))))
+
+;; The pass theorem: the output keeps the input's flags and adds no-one-armed-if.
+(mutual
+(defthm expr-in-of-sroai-expr ((lang (List Flag)) (e Expr))
+  (implies (and (expr-in lang e) (not (member primcalls lang)))
+           (expr-in (cons no-one-armed-if lang) (sroai-expr e)))
+  :hints (("Goal" :expand ((expr-in lang e)))))
+(defthm exprs-in-of-sroai-exprs ((lang (List Flag)) (es (List Expr)))
+  (implies (and (exprs-in lang es) (not (member primcalls lang)))
+           (exprs-in (cons no-one-armed-if lang) (sroai-exprs es))))
+(defthm binds-in-of-sroai-bindings ((lang (List Flag)) (bs (List (Bind Expr))))
+  (implies (and (binds-in lang bs) (not (member primcalls lang)))
+           (binds-in (cons no-one-armed-if lang) (sroai-bindings bs)))))
+
+(defun remove-one-armed-if-family ((e Expr)) Expr (sroai-expr e))
+
+(defthm l1-of-remove-one-armed-if-family ((e Expr))
+  (implies (expr-in (lsrc) e) (expr-in (l1) (remove-one-armed-if-family e))))
