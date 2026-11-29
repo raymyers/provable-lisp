@@ -223,14 +223,16 @@
 (defthm f-max2 ((f (-> Nat Nat)) (a Nat) (b Nat) (c Nat))
   (= (f (max2 a (max2 c b))) (f (max2 (max2 a b) c))))
 
-;;;; case guide-theories-disabled-def-opens-under-a-call
+;;;; case guide-theories-disabled-def-stays-closed-under-a-call
 ;; feature: guide-theories
-;; A gap the guide states: a disabled non-recursive def stays closed as a
-;; term (dbl-app is stuck), but opens where a recursive def needs its value:
-;; len-dbl proves with dbl disabled, by opening it and len-app.
+;; A disabled non-recursive def stays closed under a recursive call too:
+;; len-dbl is stuck at (len (dbl xs)), as dbl-app is at (dbl xs); enabled by
+;; a hint it proves, and on constants it is still evaluated.
 ;; $ canon check main.canon
-;; expect: (proven len-dbl)
+;; expect: (checkpoint len-dbl :goal-name "Goal'" :goal (= (len (dbl xs)) (+ (len xs) (len xs))) ...)
 ;; expect: (checkpoint dbl-app ...)
+;; expect: (proven len-dbl-2)
+;; expect: (proven dbl-3)
 (defun app ((xs (List Nat)) (ys (List Nat))) (List Nat)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun dbl ((xs (List Nat))) (List Nat) (app xs xs))
@@ -240,6 +242,10 @@
 (defthm len-dbl ((xs (List Nat)))
   (= (len (dbl xs)) (* 2 (len xs))))
 (defthm dbl-app ((xs (List Nat))) (= (dbl xs) (app xs xs)))
+(defthm len-dbl-2 ((xs (List Nat)))
+  (= (len (dbl xs)) (* 2 (len xs)))
+  :hints (("Goal" :in-theory (enable dbl))))
+(defthm dbl-3 () (= (len (dbl (list 1 2))) 4))
 
 ;;;; case guide-theories-generic-callee
 ;; feature: guide-theories

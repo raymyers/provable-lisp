@@ -2236,7 +2236,8 @@ impl<'a, 'p> Prover<'a, 'p> {
       return Ok(None);
     }
     let Node::App(_, args) = cx.node(e).clone() else { return Ok(None) };
-    let Some(&a) = args.iter().find(|&&a| matches!(cx.node(a), Node::App(g, _) if self.type_held.contains(g))) else { return Ok(None) };
+    // (a disabled def stays closed here too, unless its call is on constants)
+    let Some(&a) = args.iter().find(|&&a| matches!(cx.node(a), Node::App(g, _) if self.type_held.contains(g) && (!self.disabled.contains(g) || closed_term(cx, a)))) else { return Ok(None) };
     let env = &self.lg.env;
     let u = env.unfold(cx, a, None)?;
     let eqe = pf::eq(env, cx, a, u)?;

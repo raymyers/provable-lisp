@@ -252,7 +252,7 @@ Every proved `defthm` is a `:rewrite` rule for the theorems after it, unless it 
 The event `(in-theory (disable name ...))` disables names for the theorems after it in the file. `(in-theory (enable name ...))` enables them again. A name is a theorem, meaning its rule, or a def, meaning its unfolding.
 
 - **A disabled theorem** is no rule.
-- **A disabled def** does not open, whether it is recursive or not, except on constant arguments, which are still evaluated. That evaluation is ACL2's executable counterpart, which `(disable f)` leaves enabled.
+- **A disabled def** does not open, whether it is recursive or not, except on constant arguments, which are still evaluated. It stays closed under a recursive call too: with `(defun dbl ((xs (List Nat))) (List Nat) (app xs xs))` disabled, `(= (len (dbl xs)) (* 2 (len xs)))` is stuck at `(len (dbl xs))` and wants a rule about `(len (dbl xs))` or `dbl` enabled. That evaluation is ACL2's executable counterpart, which `(disable f)` leaves enabled.
 - **The hint `:in-theory`** takes the same two forms and changes the theory for one proof only.
 - **Other theory expressions** (`(current-theory ..)`, `deftheory` and the rest) are E020 errors. So is a name that is not a theorem or def defined before that point.
 
@@ -277,7 +277,6 @@ The event `(in-theory (disable name ...))` disables names for the theorems after
 - The order matters, because rules are tried in the order they were proved. With `max2-comm` proved before `max2-assoc`, `f-max2` is stuck. ACL2, trying the newest first, wants them the other way round.
 
 **Not yet as in ACL2:**
-- A disabled non-recursive def stays closed as a term, but it still opens where a recursive def needs its value. Take `app`, which is `append` at `(List Nat)`, and `(defun dbl ((xs (List Nat))) (List Nat) (app xs xs))`, and disable `dbl`. Then `(= (dbl xs) (app xs xs))` is stuck, but `(= (len (dbl xs)) (* 2 (len xs)))` is proved by opening `dbl`.
 - A rule about a call of a disabled def can fail on the call's type condition, and the near-miss then shows the condition as `true`. This happens when the prover has no type lemma for the def. For example, with `dbl` written with Base's generic `append` instead of `app`, `len-dbl` does not rewrite `(len (dbl (dbl xs)))`.
 
 ### Hints
