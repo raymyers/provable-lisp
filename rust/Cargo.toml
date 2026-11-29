@@ -25,8 +25,12 @@ num-integer = "0.1"
 opt-level = 3
 debug = 1
 
-# The browser build (web/build.sh): release without debug info.
+# The browser build (web/build.sh): release without debug info, with LTO
+# (12% smaller, 5% gzipped, at the same speed; opt-level "s" or "z" would be
+# 19% or 31% smaller gzipped but 30% or 95% slower).
 [profile.web]
 inherits = "release"
 debug = 0
 strip = true
+lto = "fat"
+codegen-units = 1
