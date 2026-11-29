@@ -409,6 +409,12 @@ impl<'a, 'p> Session<'a, 'p> {
         let w = vec![Sexp::sym("warning"), Sexp::sym(name), Sexp::sym(":code"), Sexp::sym("W003"), Sexp::str(&msg), Sexp::sym(":vars"), Sexp::list(free.iter().map(|v| Sexp::sym(v)).collect())];
         self.reports.push(Sexp::list(w));
       }
+      if let (Some(_), Some(vs)) = (&spec, crate::rules::equated_vars(&self.pr.lg.env, id)) {
+        let vs: Vec<String> = vs.iter().map(|k| plan.prop.params.iter().find(|q| format!("v_{}", mangle(&q.name)) == *k).map_or(k.clone(), |q| q.name.to_string())).collect();
+        let msg = format!("the conclusion equates the variables {} and {}, so the rule would rewrite a variable and the theorem is no rule; give an instance with :use", vs[0], vs[1]);
+        let w = vec![Sexp::sym("warning"), Sexp::sym(name), Sexp::sym(":code"), Sexp::sym("W003"), Sexp::str(&msg), Sexp::sym(":vars"), Sexp::list(vs.iter().map(|v| Sexp::sym(v)).collect())];
+        self.reports.push(Sexp::list(w));
+      }
     }
     let me: Sym = name.into();
     let mut uses: Vec<Sym> = vec![];

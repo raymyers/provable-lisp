@@ -97,6 +97,36 @@
 (in-theory (enable mem-nil-2))
 (defthm again-2 ((x Nat)) (not (mem x nil)))
 
+;;;; case guide-rules-equation-between-variables
+;; feature: guide-rules
+;; H22: a conclusion (= a b) between two variables is no rule (it would
+;; rewrite a variable; ACL2 refuses it), with W003; it was a rule proving
+;; (= a b) true and showed as (rev-injective true) in unrelated near-misses.
+;; $ canon check main.canon
+;; expect: (warning rev-injective :code W003 _ :vars (a b))
+;; expect: (proven rev-injective :uses (rev-rev))
+;; expect: (checkpoint len-app :goal-name "Goal" :goal _ :blocked _ :near-misses () ...)
+(defun app ((x (List A)) (y (List A))) (List A)
+  (match x
+    (nil y)
+    ((cons h t) (cons h (app t y)))))
+(defun rev ((x (List A))) (List A)
+  (match x
+    (nil nil)
+    ((cons h t) (app (rev t) (list h)))))
+(defthm app-nil ((x (List A))) (= (app x nil) x))
+(defthm app-assoc ((x (List A)) (y (List A)) (z (List A)))
+  (= (app (app x y) z) (app x (app y z))))
+(defthm rev-app ((x (List A)) (y (List A)))
+  (= (rev (app x y)) (app (rev y) (rev x))))
+(defthm rev-rev ((x (List A))) (= (rev (rev x)) x))
+(defthm rev-injective ((a (List A)) (b (List A)))
+  (implies (= (rev a) (rev b)) (= a b))
+  :hints (("Goal" :use ((:instance rev-rev (x a)) (:instance rev-rev (x b))))))
+(in-theory (disable app))
+(defthm len-app ((h A) (t (List A)) (y (List A)))
+  (= (len (app (cons h t) y)) (+ 1 (len (app t y)))))
+
 ;;;; case guide-rules-free-variable
 ;; feature: guide-rules
 ;; b occurs only in the hypotheses of all-lt-not-mem, so it is no rule, and

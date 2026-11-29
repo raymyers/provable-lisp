@@ -80,8 +80,8 @@ pub fn unbound_vars(env: &Env, thm: u32) -> Vec<String> {
   rule_parts(env, thm, "").map_or(vec![], |(_, free)| free.into_iter().map(|i| th.var_names[i as usize].clone()).collect())
 }
 
-/// The rule of `thm` and the variables its pattern leaves unbound.
-fn rule_parts(env: &Env, thm: u32, name: &str) -> Option<(Rule, Vec<u32>)> {
+/// The hypotheses and conclusion of theorem `thm`, `holds (IMPLIES h1 .. c)`.
+fn hyps_concl(env: &Env, thm: u32) -> Option<(Vec<Tmpl>, Tmpl)> {
   let th = &env.thms[thm as usize];
   let Tmpl::App(h, xs) = &th.concl else { return None };
   if *h != env.term_id("holds") {
@@ -97,6 +97,33 @@ fn rule_parts(env: &Env, thm: u32, name: &str) -> Option<(Rule, Vec<u32>)> {
     hyps.push(ys[0].clone());
     let next = ys[1].clone();
     c = next;
+  }
+  Some((hyps, c))
+}
+
+/// The two variables (by name) a theorem `(= x y)` equates. Such a theorem
+/// is no rule: it would rewrite a variable (ACL2 refuses it), and proving
+/// `(= x y)` true would fire on every equation (W003).
+pub fn equated_vars(env: &Env, thm: u32) -> Option<[String; 2]> {
+  let (_, c) = hyps_concl(env, thm)?;
+  match &c {
+    Tmpl::App(t, ys) if *t == env.term_id("EQUAL") => match (&ys[0], &ys[1]) {
+      (Tmpl::Var(a), Tmpl::Var(b)) => {
+        let names = &env.thms[thm as usize].var_names;
+        Some([names[*a as usize].clone(), names[*b as usize].clone()])
+      }
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// The rule of `thm` and the variables its pattern leaves unbound.
+fn rule_parts(env: &Env, thm: u32, name: &str) -> Option<(Rule, Vec<u32>)> {
+  let th = &env.thms[thm as usize];
+  let (hyps, c) = hyps_concl(env, thm)?;
+  if equated_vars(env, thm).is_some() {
+    return None;
   }
   let (eq, flip, neg) = match &c {
     Tmpl::App(t, ys) if *t == env.term_id("EQUAL") && matches!(ys[0], Tmpl::App(..)) => (Some((ys[0].clone(), ys[1].clone())), false, false),
