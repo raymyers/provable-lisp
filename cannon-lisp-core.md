@@ -317,29 +317,37 @@ A rewriting loop is reported with `:looped`, as under Feedback. `CANON_WF_DEBUG=
 
 ### Advice: `canon advise`
 
-The waterfall commits to one route and never searches. When a theorem fails, `canon advise FILE NAME` searches for you, outside the checked semantics: it reruns the theorem, reads its key checkpoints and proposes edits to the file. A proof never depends on the advisor; an edit it proposes is ordinary source.
-
-The candidate lemmas come from each checkpoint, in this order:
-
-- **Generalized checkpoints.** The checkpoint's clause as a lemma. First it is cross-fertilized: an equality hypothesis, such as the induction hypothesis `(= (ln (rv t)) (ln t))`, has one side replaced by the other in the goal and is dropped. Then each subterm that occurs twice or more is replaced by a fresh variable, named after its type (`ys` for a list, `k` for a number). Hypotheses that no longer share a variable with the goal are dropped.
-- **Near-miss conditions:** the condition of a near-miss, as a lemma under the clause's hypotheses.
-- **The `:suggest` lemmas** of the checkpoint report.
-
-A lemma's variables get their types by inference; the theorem's own variables keep theirs, and a type left open is a type variable. An equation is written with its larger side on the left, the side a rule rewrites. `--candidates` prints the candidates without verifying them:
+The waterfall commits to one route and never searches. When a theorem fails, `canon advise FILE NAME` searches for you, outside the checked semantics: it reruns the theorem, reads its key checkpoints and proposes edits to the file. A proof never depends on the advisor. An edit it proposes is ordinary source, and once it is in the file the file proves without the advisor.
 
 ```lisp
-(candidates rv-ln
-  ...
+(advise rv-ln
   (lemma
     (defthm rv-ln-lemma
       ((ys (List A)) (h A))
-      (= (ln (app ys (cons h nil))) (+ 1 (ln ys))))
-    :from "Subgoal *1/1'"
-    :by generalize)
-  ...)
+      (= (ln (app ys (cons h nil))) (+ 1 (ln ys))))))
 ```
 
-for `rv-ln`, `(= (ln (rv xs)) (ln xs))`, without a lemma about `(ln (app xs ys))`: its step case is stuck at `(= (ln (app (rv t) (cons h nil))) (+ 1 (ln t)))` under the induction hypothesis. A theorem that proves prints `(advise NAME :proven)`, and one with a counterexample prints its `false` line and `(advise NAME :false)`.
+That is the advice for `rv-ln`, `(= (ln (rv xs)) (ln xs))`, when there is no lemma about `(ln (app xs ys))`. Its step case is stuck at `(= (ln (app (rv t) (cons h nil))) (+ 1 (ln t)))` under the induction hypothesis `(= (ln (rv t)) (ln t))`. To apply the edit, put the `defthm` before the theorem.
+
+The candidate lemmas come from each checkpoint, in this order:
+
+- **Generalized checkpoints.** The checkpoint's clause as a lemma. First it is cross-fertilized: an equality hypothesis, such as that induction hypothesis, has one side replaced by the other in the goal and is dropped. Then each subterm that occurs twice or more, here `(rv t)`, is replaced by a fresh variable, named after its type (`ys` for a list, `k` for a number). Hypotheses that bring in a variable the goal no longer has are dropped.
+- **Near-miss conditions:** the condition of a near-miss, as a lemma under the clause's hypotheses.
+- **The `:suggest` lemmas** of the checkpoint report.
+
+A lemma's variables get their types by inference. The theorem's own variables keep theirs, and a type left open becomes a type variable. An equation is oriented for a rule: a call of a def on the left, and of two calls the larger.
+
+Each candidate is then verified, and only verified edits are printed:
+
+1. It must pass 2,000 tests.
+2. A scratch copy of the file gets the lemma as a `defthm` before the theorem, and goes through the ordinary check. The lemma must prove there on its own.
+3. The edit counts only if the theorem then proves, and mm0-c accepts the file up to it.
+
+A lemma that proves but leaves the theorem open is kept. The checkpoints of that run give the candidates for a second lemma, and the edit is then `(lemmas (defthm ...) (defthm ...))`. In IsaPlanner's `(= (rev (filter p xs)) (filter p (rev xs)))`, the first lemma covers the step case where `(p h)` holds, and the second lemma the case where it does not.
+
+The search is bounded: at most 12 candidates are proved, in a fixed order (`--budget N` changes the number). A check of a scratch copy that crashes or runs longer than 60 seconds counts as a failure. Apart from that time limit, the same file always gets the same advice. The advisor stops at the first verified edit. If it finds none, it prints `(advise NAME :tried N)`, where N is how many candidates got as far as a proof attempt. A theorem that proves prints `(advise NAME :proven)`, and one with a counterexample prints its `false` line and `(advise NAME :false)`. `--candidates` prints every candidate without verifying it, with the checkpoint it came from: `(candidates NAME (lemma (defthm ...) :from "Subgoal *1/1'" :by generalize) ...)`.
+
+Hints are not proposed yet: other inductions, `:expand`, `:cases`, `:use` and disabling a rule.
 
 ## Feedback
 

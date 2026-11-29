@@ -33,3 +33,66 @@
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
 (defthm app-ln ((xs (List A)) (ys (List A)))
   (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
+
+;;;; case guide-advise-lemma
+;; feature: guide-advise
+;; The section's example: rv-ln without the lemma about the length of an
+;; append. The first candidate passes its tests, proves on its own and makes
+;; rv-ln prove (mm0-c accepts the edited file), so it is the edit printed.
+;; $ canon advise main.canon rv-ln
+;; expect: (advise rv-ln
+;;   (lemma
+;;     (defthm rv-ln-lemma
+;;       ((ys (List A)) (h A))
+;;       (= (ln (app ys (cons h nil))) (+ 1 (ln ys))))))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun rv ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rv t) (list h)))))
+(defthm rv-ln ((xs (List A)))
+  (= (ln (rv xs)) (ln xs)))
+
+;;;; case guide-advise-two-lemmas
+;; feature: guide-advise
+;; IsaPlanner p73. Its step case splits on (p h): the lemma for the case
+;; (p h) proves, but p73 is still stuck, now at the case (not (p h)); the
+;; checkpoint of that run gives the second lemma, and with both p73 proves.
+;; $ canon advise main.canon p73
+;; expect: (advise p73
+;;   (lemmas
+;;     (defthm p73-lemma ((h A) (p (-> A Bool)) (ys (List A)))
+;;       (implies (p h) (= (append (filter p ys) (cons h nil)) (filter p (append ys (cons h nil))))))
+;;     (defthm p73-lemma-2 ((h A) (p (-> A Bool)) (ys (List A)))
+;;       (implies (not (p h)) (= (filter p (append ys (cons h nil))) (filter p ys))))))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defun filter ((p (-> A Bool)) (xs (List A))) (List A)
+  (match xs
+    (nil nil)
+    ((cons h t) (if (p h) (cons h (filter p t)) (filter p t)))))
+(defthm p73 ((p (-> A Bool)) (xs (List A)))
+  (= (rev (filter p xs)) (filter p (rev xs))))
+
+;;;; case guide-advise-nothing-found
+;; feature: guide-advise
+;; No candidate proves the theorem: :tried says how many were proved (here
+;; none passed its tests: the near-misses' conditions are false).
+;; $ canon advise main.canon f-zero
+;; output: (advise f-zero :tried 0)
+(defun f ((n Nat)) Nat (if (< n 5) 0 (if (= n 7) 0 0)))
+(defthm f-1 ((n Nat)) (implies (< n 5) (= (f n) 0)))
+(defthm f-2 ((n Nat)) (implies (= n 7) (= (f n) 0)))
+(in-theory (disable f))
+(defthm f-zero ((n Nat)) (= (f n) 0))
+
+;;;; case guide-advise-false
+;; feature: guide-advise
+;; A theorem with a counterexample is not advised on.
+;; $ canon advise main.canon rev-id
+;; expect: (false rev-id :counterexample ...)
+;; expect: (advise rev-id :false)
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defthm rev-id ((xs (List Nat))) (= (rev xs) xs))

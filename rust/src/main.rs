@@ -1,5 +1,5 @@
 //! The `canon` command:
-//!   canon run FILE | check FILE [--verdict] [-o CERT] [--only NAME,...] | ask FILE 'QUERY' | advise FILE NAME [--candidates]
+//!   canon run FILE | check FILE [--verdict] [-o CERT] [--only NAME,...] | ask FILE 'QUERY' | advise FILE NAME [--candidates] [--budget N]
 //!   | audit SPEC | explain CODE | guide TOPIC
 
 use canon::ask::{ask, Answer};
@@ -67,12 +67,13 @@ fn ask_cmd(args: &[String]) -> Result<u8, CanonError> {
 }
 
 fn advise_cmd(args: &[String]) -> Result<u8, CanonError> {
-  let pos: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
+  let pos: Vec<&String> = args.iter().enumerate().filter(|(i, a)| !a.starts_with("--") && (*i == 0 || args[i - 1] != "--budget")).map(|(_, a)| a).collect();
+  let budget = args.iter().position(|a| a == "--budget").and_then(|i| args.get(i + 1)).and_then(|n| n.parse().ok());
   let [file, name] = pos[..] else {
-    eprintln!("usage: canon advise FILE NAME [--candidates]");
+    eprintln!("usage: canon advise FILE NAME [--candidates] [--budget N]");
     return Ok(2);
   };
-  let opts = canon::advise::AdviseOptions { candidates: args.iter().any(|a| a == "--candidates") };
+  let opts = canon::advise::AdviseOptions { candidates: args.iter().any(|a| a == "--candidates"), budget: budget.unwrap_or(canon::advise::BUDGET) };
   let found = canon::advise::advise(file, name, &opts, &mut |x| print(x))?;
   Ok(if found { 0 } else { 1 })
 }
@@ -83,6 +84,8 @@ fn main_inner(args: Vec<String>) -> u8 {
     Some("run") => run(&args[1..]),
     Some("ask") => ask_cmd(&args[1..]),
     Some("advise") => advise_cmd(&args[1..]),
+    // (the advisor's child process: a check of a scratch copy, read from stdin)
+    Some("advise-check") => Ok(canon::advise::check_child(&args[1..])),
     Some("audit") => load(args.get(1).map(String::as_str).unwrap_or("")).and_then(|(mut prog, id)| {
       print(&canon::audit::audit(&mut prog, id)?);
       Ok(0)

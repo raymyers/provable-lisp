@@ -14,6 +14,16 @@
 //! - **near-miss conditions:** the condition of a rule that matched a term
 //!   of the clause and did not fire, as a lemma under the clause's hypotheses;
 //! - **`:suggest` lemmas** of the checkpoint report.
+//!
+//! Each candidate is verified (M6.2): 2,000 tests, then the committed check
+//! of a scratch copy of the file with the lemma inserted as a `defthm` before
+//! the theorem (`--only LEMMA,NAME`, in a child process, so a candidate that
+//! crashes the prover or runs away costs only its run). The lemma must prove
+//! there, on its own, and the edit counts only if the theorem then proves and
+//! mm0-c accepts the file up to it. A lemma that proves but leaves the
+//! theorem open is kept, and the checkpoints of that run give the candidates
+//! for a second lemma. At most [`BUDGET`] candidates are proved, in a fixed
+//! order, so a run is bounded and deterministic.
 
 use crate::elab::{absolute, FileId, FsSource, Program, Source};
 use crate::gate::{gate_with, GateOptions};
@@ -40,13 +50,82 @@ fn load(path: &Path, text: &str) -> Result<(Program, FileId)> {
   Ok((prog, id))
 }
 
-/// `canon check FILE --only NAMES` on a text for FILE: everything it prints.
-fn check_only(path: &Path, text: &str, names: &[String]) -> Result<Vec<Sexp>> {
-  let (prog, id) = load(path, text)?;
-  let mut out = vec![];
-  let opts = GateOptions { only: Some(names.to_vec()), ..GateOptions::default() };
-  gate_with(&prog, id, &opts, &mut |x| out.push(x.clone()));
-  Ok(out)
+/// How long one check of a scratch copy may run.
+const CHECK_SECONDS: u64 = 60;
+
+/// `canon check` on a text for FILE (with `--only NAMES`, with `--verdict`):
+/// everything it prints. It runs as a child process (`canon advise-check`,
+/// the text on its standard input), so a candidate that crashes the prover
+/// or runs away costs only its run; None when the run fails or times out.
+fn check(path: &Path, text: &str, only: Option<&[String]>, verdict: bool) -> Option<Vec<Sexp>> {
+  use std::io::{Read, Write};
+  use std::process::{Command, Stdio};
+  let exe = std::env::current_exe().ok()?;
+  let mut cmd = Command::new(exe);
+  cmd.arg("advise-check").arg(path);
+  if let Some(o) = only {
+    cmd.arg("--only").arg(o.join(","));
+  }
+  if verdict {
+    cmd.arg("--verdict");
+  }
+  let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+  let mut stdin = child.stdin.take()?;
+  let text = text.to_string();
+  let writer = std::thread::spawn(move || {
+    let _ = stdin.write_all(text.as_bytes());
+  });
+  let mut stdout = child.stdout.take()?;
+  let reader = std::thread::spawn(move || {
+    let mut s = String::new();
+    let _ = stdout.read_to_string(&mut s);
+    s
+  });
+  let start = std::time::Instant::now();
+  let done = loop {
+    match child.try_wait() {
+      Ok(Some(st)) => break st.code().is_some(),
+      Ok(None) if start.elapsed().as_secs() < CHECK_SECONDS => std::thread::sleep(std::time::Duration::from_millis(20)),
+      _ => {
+        let _ = child.kill();
+        let _ = child.wait();
+        break false;
+      }
+    }
+  };
+  let _ = writer.join();
+  let out = reader.join().ok()?;
+  if !done {
+    if debug() {
+      eprintln!("[advise]   (the check crashed or ran out of time)");
+    }
+    return None;
+  }
+  crate::syntax::read(&out, "advise").ok()
+}
+
+/// `canon advise-check FILE [--only NAMES] [--verdict]`, FILE's text on
+/// standard input: the advisor's child process (see [`check`]).
+pub fn check_child(args: &[String]) -> u8 {
+  use std::io::Read;
+  let Some(file) = args.first() else { return 2 };
+  let mut text = String::new();
+  if std::io::stdin().read_to_string(&mut text).is_err() {
+    return 2;
+  }
+  let only = args.iter().position(|a| a == "--only").and_then(|i| args.get(i + 1)).map(|s| s.split(',').map(str::to_string).collect());
+  let print = |x: &Sexp| println!("{}", crate::syntax::pretty(x));
+  match load(Path::new(file), &text) {
+    Ok((prog, id)) => {
+      let opts = GateOptions { only, verdict: args.iter().any(|a| a == "--verdict"), ..GateOptions::default() };
+      gate_with(&prog, id, &opts, &mut |x| print(x));
+      0
+    }
+    Err(e) => {
+      print(&e.to_sexp());
+      1
+    }
+  }
 }
 
 /// The status of `name` in the gate line of a check's output: `proven`,
@@ -128,11 +207,13 @@ fn atoms(x: &Sexp, acc: &mut BTreeSet<String>) {
   }
 }
 
-/// The statement `(implies (and hyps) goal)`, its equation oriented with the
-/// larger side on the left (the side a rule rewrites).
-fn statement(hyps: &[Sexp], goal: &Sexp) -> Sexp {
+/// The statement `(implies (and hyps) goal)`, its equation oriented for a
+/// rule (the left side is what it rewrites): a call of a def on the left,
+/// and of two such calls the larger.
+fn statement(prog: &Program, hyps: &[Sexp], goal: &Sexp) -> Sexp {
+  let call = |x: &Sexp| x.head().is_some_and(|h| prog.defs.contains_key(h));
   let goal = match goal.as_list() {
-    Some([h, a, b]) if h.is_sym("=") && size(b) > size(a) => app("=", vec![b.clone(), a.clone()]),
+    Some([h, a, b]) if h.is_sym("=") && (call(b), size(b)) > (call(a), size(a)) => app("=", vec![b.clone(), a.clone()]),
     _ => goal.clone(),
   };
   match hyps {
@@ -140,6 +221,15 @@ fn statement(hyps: &[Sexp], goal: &Sexp) -> Sexp {
     [h] => app("implies", vec![h.clone(), goal]),
     _ => app("implies", vec![app("and", hyps.to_vec()), goal]),
   }
+}
+
+/// The conclusion of a statement, under its hypotheses.
+fn conclusion(x: &Sexp) -> &Sexp {
+  let mut c = x;
+  while c.head() == Some("implies") {
+    c = &c.as_list().unwrap()[2];
+  }
+  c
 }
 
 /// A statement that says nothing: `true`, or `(= a a)` under any hypotheses.
@@ -162,7 +252,13 @@ struct Gen<'a> {
 
 impl Gen<'_> {
   fn is_var(&self, x: &Sexp) -> bool {
-    x.as_sym().is_some_and(|s| !matches!(s, "true" | "false" | "nil") && !self.prog.ctors.contains_key(s) && !self.prog.defs.contains_key(s))
+    // (as `Program::free_vars`: operators and the forms of the language are no variables)
+    x.as_sym().is_some_and(|s| {
+      !matches!(s, "true" | "false" | "nil" | "not" | "and" | "or" | "implies" | "if" | "let" | "match" | "_")
+        && !s.starts_with(|c: char| "-+*/%<>=?".contains(c))
+        && !self.prog.ctors.contains_key(s)
+        && !self.prog.defs.contains_key(s)
+    })
   }
 
   fn has_var(&self, x: &Sexp) -> bool {
@@ -219,7 +315,9 @@ impl Gen<'_> {
   }
 }
 
-/// The hypotheses that share a variable with the goal.
+/// The hypotheses about the goal's variables only (a hypothesis that brings
+/// in another variable, such as an induction hypothesis about a term that was
+/// generalized away, is dropped).
 fn relevant(g: &Gen<'_>, hyps: &[Sexp], goal: &Sexp) -> Vec<Sexp> {
   let mut gv = BTreeSet::new();
   atoms(goal, &mut gv);
@@ -229,7 +327,7 @@ fn relevant(g: &Gen<'_>, hyps: &[Sexp], goal: &Sexp) -> Vec<Sexp> {
     .filter(|h| {
       let mut hv = BTreeSet::new();
       atoms(h, &mut hv);
-      hv.iter().any(|a| gv.contains(a))
+      hv.iter().filter(|a| g.is_var(&Sexp::sym(a))).all(|a| gv.contains(a))
     })
     .cloned()
     .collect()
@@ -281,19 +379,19 @@ fn candidates_of(prog: &Program, thm_vars: &[Sym], cp: &Checkpoint) -> Vec<Candi
       let saved = gn.taken.clone();
       let (hs, g) = gn.generalize(hyps, goal, set);
       gn.taken = saved;
-      tiers[0].push(statement(&[], &g));
-      tiers[1].push(statement(&relevant(&gn, &hs, &g), &g));
+      tiers[0].push(statement(prog, &[], &g));
+      tiers[1].push(statement(prog, &relevant(&gn, &hs, &g), &g));
     }
     // a fertilized clause is a new clause even ungeneralized
     if k > 0 {
-      tiers[2].push(statement(&[], goal));
-      tiers[2].push(statement(&relevant(&gn, hyps, goal), goal));
+      tiers[2].push(statement(prog, &[], goal));
+      tiers[2].push(statement(prog, &relevant(&gn, hyps, goal), goal));
     }
   }
   let mut out: Vec<Candidate> = tiers.into_iter().flatten().map(|body| Candidate { body, from: cp.goal_name.clone(), by: "generalize" }).collect();
   for c in &cp.near {
     if !c.is_sym("true") {
-      out.push(Candidate { body: statement(&relevant(&gn, &cp.hyps, c), c), from: cp.goal_name.clone(), by: "near-miss" });
+      out.push(Candidate { body: statement(prog, &relevant(&gn, &cp.hyps, c), c), from: cp.goal_name.clone(), by: "near-miss" });
     }
   }
   for s in &cp.suggested {
@@ -365,9 +463,87 @@ fn lemma_name(prog: &Program, thm: &str, k: usize) -> String {
   n
 }
 
+/// How many candidates the advisor may prove (each is a run of the
+/// committed check on a scratch copy): its bound in time.
+pub const BUDGET: usize = 12;
+/// How many candidates it may test (2,000 cases each).
+const MAX_TESTED: usize = 100;
+/// How many verified edits it prints (it stops at the first).
+const MAX_EDITS: usize = 1;
+/// How many lemmas an edit may add: a lemma that proves but leaves the
+/// theorem open is kept, and the checkpoints of that run give the next.
+const MAX_LEMMAS: usize = 2;
+
 pub struct AdviseOptions {
   /// Print the candidates, unverified (M6.1).
   pub candidates: bool,
+  /// How many candidates may be proved ([`BUDGET`]).
+  pub budget: usize,
+}
+
+impl Default for AdviseOptions {
+  fn default() -> Self { AdviseOptions { candidates: false, budget: BUDGET } }
+}
+
+/// Where the top-level form `(defthm NAME …)` starts and ends in a text.
+fn find_form(text: &str, name: &str) -> Option<(usize, usize)> {
+  let b = text.as_bytes();
+  let (mut depth, mut i, mut start) = (0usize, 0usize, None);
+  while i < b.len() {
+    match b[i] {
+      b';' => {
+        while i < b.len() && b[i] != b'\n' {
+          i += 1;
+        }
+        continue;
+      }
+      b'"' => {
+        i += 1;
+        while i < b.len() && b[i] != b'"' {
+          i += if b[i] == b'\\' { 2 } else { 1 };
+        }
+      }
+      b'(' => {
+        if depth == 0 {
+          let mut w = text[i + 1..].split(|c: char| c.is_whitespace() || c == '(' || c == ')').filter(|x| !x.is_empty());
+          if w.next() == Some("defthm") && w.next() == Some(name) {
+            start = Some(i);
+          }
+        }
+        depth += 1;
+      }
+      b')' => {
+        depth = depth.saturating_sub(1);
+        if depth == 0 {
+          if let Some(s) = start {
+            return Some((s, i + 1));
+          }
+        }
+      }
+      _ => {}
+    }
+    i += 1;
+  }
+  None
+}
+
+/// The text with the lemmas inserted before the theorem's form.
+fn with_lemmas(text: &str, at: usize, lemmas: &[Sexp]) -> String {
+  let mut s = text[..at].to_string();
+  for l in lemmas {
+    s.push_str(&crate::syntax::pretty(l));
+    s.push('\n');
+  }
+  s.push_str(&text[at..]);
+  s
+}
+
+/// A candidate tested: it elaborates and 2,000 tests pass (none untestable).
+fn passes(prog: &mut Program, thm: &str, lname: &str, body: &Sexp) -> Option<Sexp> {
+  let (d, params, e) = defthm(prog, thm, lname, body)?;
+  let prog: &Program = prog;
+  let r = crate::testing::Tester::new(prog).test(&params, &e, crate::testing::Options::default()).ok()?;
+  (r.ok && r.untestable.is_none()).then_some(d)
 }
 
 /// `canon advise FILE NAME`: what it prints, and whether it found an edit
@@ -376,10 +552,12 @@ pub fn advise(file: &str, name: &str, opts: &AdviseOptions, print: &mut dyn FnMu
   let path = Path::new(file);
   let text = std::fs::read_to_string(path).map_err(|e| CanonError::new(file, "E002", format!("no file {file}: {e}")))?;
   let (mut prog, _) = load(path, &text)?;
-  if !prog.thms.contains_key(name) {
+  let (Some((at, end)), true) = (find_form(&text, name), prog.thms.contains_key(name)) else {
     return Err(CanonError::new(name, "E002", format!("{name} is not a defthm of {file}")));
-  }
-  let out = check_only(path, &text, &[name.to_string()])?;
+  };
+  let Some(out) = check(path, &text, Some(&[name.to_string()]), false) else {
+    return Err(CanonError::new(name, "E021", format!("checking {name} crashed or ran out of time")));
+  };
   let head = |rest: Vec<Sexp>| {
     let mut v = vec![Sexp::sym(if opts.candidates { "candidates" } else { "advise" }), Sexp::sym(name)];
     v.extend(rest);
@@ -398,21 +576,147 @@ pub fn advise(file: &str, name: &str, opts: &AdviseOptions, print: &mut dyn FnMu
     _ => {}
   }
   let thm_vars: Vec<Sym> = prog.props.get(name).map(|p| p.params.iter().map(|q| q.name.clone()).collect()).unwrap_or_default();
-  let mut cands: Vec<Candidate> = vec![];
-  for cp in checkpoints(&out, name) {
-    for c in candidates_of(&prog, &thm_vars, &cp) {
-      if !trivial(&c.body) && !cands.iter().any(|d| d.body == c.body) {
-        cands.push(c);
+  let gather = |prog: &Program, out: &[Sexp], seen: &mut Vec<Sexp>| -> Vec<Candidate> {
+    let mut cands = vec![];
+    for cp in checkpoints(out, name) {
+      for c in candidates_of(prog, &thm_vars, &cp) {
+        if !trivial(&c.body) && !seen.contains(&c.body) {
+          seen.push(c.body.clone());
+          cands.push(c);
+        }
       }
     }
-  }
-  let lname = lemma_name(&prog, name, 1);
-  let mut lines = vec![];
-  for c in &cands {
-    if let Some((d, _, _)) = defthm(&mut prog, name, &lname, &c.body) {
-      lines.push(Sexp::list(vec![Sexp::sym("lemma"), d, Sexp::sym(":from"), Sexp::str(&c.from), Sexp::sym(":by"), Sexp::sym(c.by)]));
+    cands
+  };
+  let mut seen = vec![];
+  let cands = gather(&prog, &out, &mut seen);
+  if opts.candidates {
+    let lname = lemma_name(&prog, name, 1);
+    let mut lines = vec![];
+    for c in &cands {
+      if let Some((d, _, _)) = defthm(&mut prog, name, &lname, &c.body) {
+        lines.push(Sexp::list(vec![Sexp::sym("lemma"), d, Sexp::sym(":from"), Sexp::str(&c.from), Sexp::sym(":by"), Sexp::sym(c.by)]));
+      }
     }
+    print(&head(lines));
+    return Ok(false);
   }
-  print(&head(lines));
-  Ok(false)
+  // breadth first: each level tries every candidate after the lemmas kept
+  // so far, which proved but left the theorem open
+  let (mut proved, mut tested) = (0usize, 0usize);
+  let mut edits: Vec<Vec<Sexp>> = vec![];
+  let mut tried: Vec<Sexp> = vec![];
+  let mut level: Vec<(Vec<Sexp>, Vec<Candidate>)> = vec![(vec![], cands)];
+  'levels: for depth in 1..=MAX_LEMMAS {
+    let mut next = vec![];
+    for (stack, cands) in std::mem::take(&mut level) {
+      let lname = lemma_name(&prog, name, depth);
+      for c in cands {
+        if proved >= opts.budget || tested >= MAX_TESTED || edits.len() >= MAX_EDITS {
+          break 'levels;
+        }
+        // (the same conclusion under more hypotheses is weaker: skipped once
+        // the stronger statement has passed its tests)
+        if tried.contains(conclusion(&c.body)) {
+          continue;
+        }
+        tested += 1;
+        let Some(d) = passes(&mut prog, name, &lname, &c.body) else { continue };
+        tried.push(conclusion(&c.body).clone());
+        proved += 1;
+        let mut lemmas = stack.clone();
+        lemmas.push(d);
+        let mut names: Vec<String> = lemmas.iter().map(|l| l.as_list().unwrap()[1].to_string()).collect();
+        names.push(name.to_string());
+        let scratch = with_lemmas(&text, at, &lemmas);
+        if debug() {
+          eprintln!("[advise] {name} level {depth}: {}", lemmas.iter().map(crate::syntax::show).collect::<Vec<_>>().join(" "));
+        }
+        let Some(run) = check(path, &scratch, Some(&names), false) else { continue };
+        if debug() {
+          eprintln!("[advise]   {}", run.iter().rev().find(|x| x.head() == Some("gate")).map(crate::syntax::show).unwrap_or_default());
+        }
+        if !names[..names.len() - 1].iter().all(|n| matches!(status(&run, n), Some(("proven", _)))) {
+          continue;
+        }
+        if matches!(status(&run, name), Some(("proven", _))) {
+          // the committed check of the file up to the theorem, with mm0-c's verdict
+          let upto = &scratch[..end + scratch.len() - text.len()];
+          if verdict_ok(path, upto) {
+            edits.push(lemmas);
+          }
+        } else if depth < MAX_LEMMAS {
+          let more = gather(&prog, &run, &mut seen);
+          next.push((lemmas, more));
+        }
+      }
+    }
+    if !edits.is_empty() {
+      break;
+    }
+    level = next;
+  }
+  if edits.is_empty() {
+    print(&head(vec![Sexp::sym(":tried"), Sexp::num(proved as u64)]));
+    return Ok(false);
+  }
+  let lines = edits.into_iter().map(|ls| {
+    let mut v = vec![Sexp::sym(if ls.len() == 1 { "lemma" } else { "lemmas" })];
+    v.extend(ls);
+    Sexp::list(v)
+  });
+  print(&head(lines.collect()));
+  Ok(true)
+}
+
+/// `CANON_ADVISE_DEBUG=1`: each candidate proved, on stderr.
+fn debug() -> bool { std::env::var_os("CANON_ADVISE_DEBUG").is_some() }
+
+/// `canon check --verdict` on a text for the file: mm0-c accepts what it proves.
+fn verdict_ok(path: &Path, text: &str) -> bool {
+  let Some(out) = check(path, text, None, true) else { return false };
+  let v = out.iter().find(|x| x.head() == Some("verdict"));
+  let ok = v.is_some_and(|x| !x.as_list().unwrap().iter().any(|y| y.head() == Some("rejected")));
+  if !ok {
+    eprintln!("canon advise: mm0-c did not accept the edited file: {}", v.map(crate::syntax::pretty).unwrap_or_default());
+  }
+  ok
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn r(s: &str) -> Sexp { crate::syntax::read(s, "t").unwrap()[0].clone() }
+
+  #[test]
+  fn finds_the_theorem_form() {
+    let text = "; (defthm t1 ...) in a comment\n(defun f ((n Nat)) Nat \"(defthm t1\" n)\n(defthm t10 ((n Nat)) (= n n))\n(defthm t1 ((n Nat))\n  (= (f n) n))\n";
+    let (a, b) = find_form(text, "t1").unwrap();
+    assert_eq!(&text[a..b], "(defthm t1 ((n Nat))\n  (= (f n) n))");
+    assert!(find_form(text, "t2").is_none());
+    let s = with_lemmas(text, a, &[r("(defthm l ((n Nat)) (= n n))")]);
+    assert!(s.contains("(defthm l ((n Nat)) (= n n))\n(defthm t1 "), "{s}");
+  }
+
+  #[test]
+  fn generalizes_after_fertilizing() {
+    let mut prog = Program::new();
+    prog.load_base().unwrap();
+    let cp = Checkpoint {
+      goal_name: "Subgoal *1/1'".into(),
+      hyps: vec![r("(= (len (append t nil)) (len t))")],
+      goal: r("(= (len (append (append t nil) (cons h nil))) (+ 1 (len t)))"),
+      near: vec![],
+      suggested: vec![],
+    };
+    let cs: Vec<String> = candidates_of(&prog, &[], &cp).iter().map(|c| c.body.to_string()).collect();
+    // fertilized with the hypothesis, then (append t nil), now twice, generalized
+    assert!(cs.contains(&"(= (len (append ys (cons h nil))) (+ 1 (len ys)))".to_string()), "{cs:?}");
+    // the clause itself, which the waterfall failed to prove, is no candidate
+    assert!(!cs.contains(&cp.goal.to_string()), "{cs:?}");
+    // unfertilized: generalized, alone and under the hypothesis
+    assert!(cs.contains(&"(= (len (append ys (cons h nil))) (+ 1 (len t)))".to_string()), "{cs:?}");
+    assert!(cs.contains(&"(implies (= (len ys) (len t)) (= (len (append ys (cons h nil))) (+ 1 (len t))))".to_string()), "{cs:?}");
+  }
 }
