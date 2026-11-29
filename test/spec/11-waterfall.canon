@@ -44,7 +44,9 @@
 
 ;;;; case defthm-without-the-lemma-is-stuck
 ;; feature: global-rules
-;; The same theorem with no app-ln before it: checkpoints, not a proof.
+;; The same theorem with no app-ln before it, and with fertilization and
+;; generalization ruled out (with them it proves without app-ln, as in ACL2:
+;; 14-lossy.canon): checkpoints, not a proof.
 ;; $ canon check main.canon
 ;; expect: (checkpoint rv-ln ...)
 ;; expect: (open rv-ln :code E021)
@@ -56,7 +58,8 @@
   (match xs (nil nil) ((cons h t) (app (rv t) (list h)))))
 
 (defthm rv-ln ((xs (List A)))
-  (= (ln (rv xs)) (ln xs)))
+  (= (ln (rv xs)) (ln xs))
+  :hints (("Goal" :do-not '(fertilize generalize))))
 
 ;;;; case defthm-rule-classes-nil-is-no-rule
 ;; feature: rule-classes
@@ -571,7 +574,8 @@
 ;;;; case defthm-checkpoints-as-acl2
 ;; feature: checkpoints
 ;; A failed defthm reports its key checkpoints (M4.2), as ACL2 8.7 does for
-;; the untyped rv-ln without app-ln: "Key checkpoint at the top level: Goal"
+;; the untyped rv-ln without app-ln, with :do-not '(fertilize generalize)
+;; (without that hint both prove it): "Key checkpoint at the top level: Goal"
 ;; and, under the induction, the step case after simplification, with the
 ;; induction hypothesis among the hypotheses (ACL2: Subgoal *1/2'', its
 ;; (CONSP X) here the :where pattern). Canon numbers that case *1/1 (M3.2).
@@ -589,7 +593,8 @@
 (defun rv ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (app (rv t) (list h)))))
 (defthm rv-ln ((xs (List A)))
-  (= (ln (rv xs)) (ln xs)))
+  (= (ln (rv xs)) (ln xs))
+  :hints (("Goal" :do-not '(fertilize generalize))))
 
 ;;;; case defthm-checkpoint-near-misses-every-rule
 ;; feature: checkpoints
@@ -727,7 +732,8 @@
 
 ;;;; case subgoal-hint-on-the-other-case
 ;; feature: subgoal-hints
-;; The same hint on the base case Subgoal *1/2 does not help.
+;; The same hint on the base case Subgoal *1/2 does not help (fertilization
+;; and generalization ruled out, which prove rv-ln without app-ln).
 ;; $ canon check main.canon
 ;; expect: (open rv-ln :code E021)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -740,7 +746,8 @@
   (= (ln (app xs ys)) (+ (ln xs) (ln ys))))
 (in-theory (disable app-ln))
 (defthm rv-ln ((xs (List A))) (= (ln (rv xs)) (ln xs))
-  :hints (("Subgoal *1/2" :in-theory (enable app-ln))))
+  :hints (("Goal" :do-not '(fertilize generalize))
+          ("Subgoal *1/2" :in-theory (enable app-ln))))
 
 ;;;; case subgoal-hint-use
 ;; feature: subgoal-hints

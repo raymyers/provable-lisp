@@ -24,15 +24,20 @@
 
 ;;;; case guide-defthm-rules-come-from-earlier-theorems
 ;; feature: guide-theorems
-;; rev-rev moved before rev-append: it does not see that rule, and is stuck.
+;; rev-rev moved before rev-append still proves: without that rule the
+;; waterfall generalizes, as ACL2 does (M5.3). rev-append-nil above
+;; append-nil does not see that rule, and is stuck.
 ;; $ canon check main.canon
-;; expect: (checkpoint rev-rev :goal-name "Subgoal *1/1'" :where ((xs (cons h t))) :hyps _ :goal (= (rev (append (rev t) (cons h nil))) (cons h t)) ...)
-;; expect: (open rev-rev :code E021)
-;; expect: (proven rev-append :uses (append-nil append-assoc))
+;; expect: (proven rev-rev)
+;; expect: (checkpoint rev-append-nil :goal-name "Goal" :goal (= (append (rev xs) (append ys nil)) (append (rev xs) ys)) ...)
+;; expect: (open rev-append-nil :code E021)
+;; expect: (proven rev-append ...)
 (defun rev ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
 
 (defthm rev-rev ((xs (List A))) (= (rev (rev xs)) xs))
+(defthm rev-append-nil ((xs (List A)) (ys (List A)))
+  (= (append (rev xs) (append ys nil)) (append (rev xs) ys)))
 (defthm append-nil ((xs (List A))) (= (append xs nil) xs))
 (defthm append-assoc ((xs (List A)) (ys (List A)) (zs (List A)))
   (= (append (append xs ys) zs) (append xs (append ys zs))))

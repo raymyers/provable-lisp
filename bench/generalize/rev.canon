@@ -7,7 +7,7 @@
 ;
 ;   bench/defthm.sh file bench/generalize/rev.canon
 ;
-; baseline `bench/baseline/generalize.tsv`. M5's "done when": all of them prove.
+; baseline `bench/baseline/generalize.tsv`. M5.s "done when": all of them prove (5 of 5 since M5.3).
 
 (defun rev ((xs (List A))) (List A)
   (match xs

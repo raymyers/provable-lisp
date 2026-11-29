@@ -4,8 +4,9 @@
 
 ;;;; case guide-advise-candidates
 ;; feature: guide-advise
-;; rv-ln without the lemma about the length of an append is stuck at its step
-;; case (Subgoal *1/1'). With --candidates the advisor lists the lemmas it
+;; rv-ln without the lemma about the length of an append, and with
+;; fertilization and generalization ruled out (with them the waterfall finds
+;; the lemma itself), is stuck at its step case (Subgoal *1/1'). With --candidates the advisor lists the lemmas it
 ;; would try, not verified: the checkpoint's clause, cross-fertilized with the induction
 ;; hypothesis, with (rv t), which then occurs twice, generalized to ys.
 ;; $ canon advise main.canon rv-ln --candidates
@@ -20,7 +21,8 @@
 (defun rv ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (app (rv t) (list h)))))
 (defthm rv-ln ((xs (List A)))
-  (= (ln (rv xs)) (ln xs)))
+  (= (ln (rv xs)) (ln xs))
+  :hints (("Goal" :do-not '(fertilize generalize))))
 
 ;;;; case guide-advise-proven
 ;; feature: guide-advise
@@ -37,7 +39,7 @@
 ;;;; case guide-advise-lemma
 ;; feature: guide-advise
 ;; The section's example: rv-ln without the lemma about the length of an
-;; append. The first candidate passes its tests, proves on its own and makes
+;; append, fertilization and generalization ruled out. The first candidate passes its tests, proves on its own and makes
 ;; rv-ln prove (mm0-c accepts the edited file), so it is the edit printed.
 ;; $ canon advise main.canon rv-ln
 ;; expect: (advise rv-ln
@@ -52,7 +54,8 @@
 (defun rv ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (app (rv t) (list h)))))
 (defthm rv-ln ((xs (List A)))
-  (= (ln (rv xs)) (ln xs)))
+  (= (ln (rv xs)) (ln xs))
+  :hints (("Goal" :do-not '(fertilize generalize))))
 
 ;;;; case guide-advise-two-lemmas
 ;; feature: guide-advise

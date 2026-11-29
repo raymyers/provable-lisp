@@ -1,5 +1,5 @@
-rev-rev	open
-len-rev	open
-sum-rev	open
-count-rev	open
-elem-rev	open
+rev-rev	proven
+len-rev	proven
+sum-rev	proven
+count-rev	proven
+elem-rev	proven

@@ -84,6 +84,9 @@ pub struct Pool {
   pub top_pushed: usize,
   /// The tester gate of the lossy processes, with the steps it turned down (`lossy.rs`).
   pub gate: crate::lossy::Gate,
+  /// The lossy processes `:do-not` on "Goal" rules out for the theorem
+  /// (`fertilize`, `generalize`, `eliminate-irrelevance`).
+  pub do_not: Vec<String>,
   /// Hints on "Subgoal *1/k" (M3.5), applied while that case is proved.
   pub subs: Vec<SubHints>,
   /// The key checkpoints of the theorem (M4.1): the clause simplification
@@ -217,6 +220,7 @@ impl<'a, 'p> Session<'a, 'p> {
     let budget = self.pr.wf.limit.unwrap_or(BUDGET);
     self.pr.budget = budget;
     self.pr.wf.pushed_steps = 0;
+    self.pr.wf.do_not.clear();
     let r = self.waterfall1(cx, plan, goal, spec);
     self.pr.wf.steps = budget - self.pr.budget;
     if debug() {
@@ -261,7 +265,7 @@ impl<'a, 'p> Session<'a, 'p> {
             for x in xs {
               match x.as_sym() {
                 Some("induct") => do_not_induct = true,
-                Some(p) if PROCESSES.contains(&p) => {}
+                Some(p) if PROCESSES.contains(&p) => self.pr.wf.do_not.push(p.into()),
                 _ => return Err(bad_do_not(x)),
               }
             }
@@ -1229,14 +1233,18 @@ mod tests {
   #[test]
   fn checkpoints_of_failing_theorems() {
     let r = checkpoints(
-      "(defthm rv-ln ((xs (List A))) (= (ln (rv xs)) (ln xs)))
-       (defthm ln-app-sym ((xs (List A)) (ys (List A))) (= (ln (app xs ys)) (ln (app ys xs))))",
+      "(defthm rv-ln ((xs (List A))) (= (ln (rv xs)) (ln xs))
+         :hints ((\"Goal\" :do-not '(fertilize generalize))))
+       (defthm ln-app-sym ((xs (List A)) (ys (List A))) (= (ln (app xs ys)) (ln (app ys xs)))
+         :hints ((\"Goal\" :do-not '(fertilize generalize))))",
       &["rv-ln", "ln-app-sym"],
     );
     let names = |f: &[Checkpoint]| f.iter().map(|c| (c.name.clone(), c.depth)).collect::<Vec<_>>();
     let s = |x: &str| x.to_string();
-    // rv-ln: simplification leaves the goal as it is; the step case is
-    // pushed as *1.1, whose step case is pushed as *1.1.1 and fails there
+    // (fertilization and generalization ruled out: they prove both)
+    // rv-ln:
+    // simplification leaves the goal as it is; the step case is pushed as
+    // *1.1, whose step case is pushed as *1.1.1 and fails there
     let (top, failed) = &r[0];
     let top = top.as_ref().unwrap();
     assert_eq!(top.name, "Goal");
@@ -1245,12 +1253,11 @@ mod tests {
     // (the induction hypothesis is a literal of the clause)
     assert!(failed[0].hyps.iter().any(|h| h.to_string() == "(EQUAL (c_ln (c_rv (CDR v_xs))) (c_ln (CDR v_xs)))"), "{:?}", failed[0].hyps);
     assert_eq!(failed[0].goal.to_string(), "(EQUAL (c_ln (c_app (c_rv (CDR v_xs)) (CONS (CAR v_xs) NIL))) (BINARY_PLUS 1 (c_ln (CDR v_xs))))");
-    // ln-app-sym: the step case of the induction on xs, then of the pushed
-    // clause's, fertilized by the induction hypothesis (M5.2), again on xs
+    // ln-app-sym: the step case of the induction on xs, then of the pushed clause's on ys
     let (top, failed) = &r[1];
     assert_eq!(top.as_ref().unwrap().name, "Goal");
     assert_eq!(names(&failed[..2]), vec![(s("Subgoal *1/2'"), 0), (s("Subgoal *1.1/2'"), 1)]);
-    assert!(failed[1].hyps.contains(&Sexp::list(vec![Sexp::sym("CONSP"), Sexp::list(vec![Sexp::sym("CDR"), Sexp::sym("v_xs")])])), "{:?}", failed[1].hyps);
+    assert!(failed[1].hyps.contains(&Sexp::list(vec![Sexp::sym("CONSP"), Sexp::sym("v_ys")])), "{:?}", failed[1].hyps);
     // the clauses from inside pushes are over the theorem's own variables
     for (_, f) in &r {
       for c in f {
@@ -1270,7 +1277,8 @@ mod tests {
     (defun tk ((n Nat) (xs (List A))) (List A)
       (if (= n 0) nil (match xs (nil nil) ((cons h t) (cons h (tk (- n 1) t))))))
     (defthm tk-all ((n Nat) (xs (List A))) (implies (>= n (ln xs)) (= (tk n xs) xs)))
-    (defthm rv-app ((a (List A)) (b (List A))) (= (rv (app a b)) (app (rv b) (rv a))))";
+    (defthm rv-app ((a (List A)) (b (List A))) (= (rv (app a b)) (app (rv b) (rv a)))
+      :hints ((\"Goal\" :do-not '(fertilize generalize))))";
 
   /// Proved?, and the steps of `name` in a fresh session (fresh hash seeds),
   /// with the budget `limit` (default [`super::BUDGET`]).
@@ -1286,7 +1294,8 @@ mod tests {
   }
 
   /// M3.3: one deterministic step counter per theorem, shared by its pushes.
-  /// rv-app (no lemmas) fails after pushing `*1.1` and `*1.1.1`, in the same
+  /// rv-app (no lemmas, no fertilization or generalization, which prove it)
+  /// fails after pushing `*1.1` and `*1.1.1`, in the same
   /// number of steps every time. tk-all proves in n steps, k of them in the
   /// clause it pushes (`*1.1`): with a budget of n it proves, with n - 1 it
   /// does not, nor with n - k (which suffices if a pushed clause gets a budget

@@ -14,7 +14,7 @@ MODE=$1; ARG=$2
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 CANON=${CANON:-$ROOT/rust/target/release/canon}
 TIMEOUT=${TIMEOUT:-60}
-NORULE=${NORULE:-p04}
+NORULE=${NORULE:-p04,p52,p53}
 WORK=$(mktemp -d)
 run() { (cd "$(dirname "$1")" && perl -e "alarm $2; exec @ARGV" "$CANON" check "$(basename "$1")" --verdict 2>"$1.err"); }
 status() {  # $1 output, $2 name, $3 the kernel's verdict was SPEC-PROVEN for the whole file

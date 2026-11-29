@@ -557,10 +557,9 @@ pub struct Lossy {
   concl: E,
   /// The child's hypotheses in the parent's terms, each proved under all of the parent's.
   kept: Vec<(E, P)>,
-  /// The child's conclusion in the parent's terms, and the rewrite that gives
-  /// back the parent's: `y` to `x` by `q: G -> y = x` (fertilize).
-  concl_f: E,
-  fert: Option<(E, E, P)>,
+  /// `G -> c = concl`, `c` the child's conclusion in the parent's terms (by the
+  /// substituted and the fertilizing hypotheses); None when they are one.
+  back: Option<P>,
   /// The generalized terms: the child's variables from `nvars` on.
   gens: Vec<E>,
   nvars: usize,
@@ -606,54 +605,175 @@ impl<'a, 'p> Prover<'a, 'p> {
     }
     let types = self.lit_types(cx, &hyps);
     let mut steps = vec![];
-    let (mut concl_f, mut fert) = (g, None);
+    // (`:do-not` on "Goal" rules a process out)
+    let off = |p: &str| self.wf.do_not.iter().any(|x| x == p);
+    let (no_fert, no_gen) = (off("fertilize"), off("generalize"));
+    // the child's conclusion, and `G -> concl_f = g` (None while it is `g`)
+    let (mut concl_f, mut back): (E, Option<P>) = (g, None);
+    let eq_t = self.tid("EQUAL");
+    let is_var = |cx: &Ctx, e: E| matches!(cx.node(e), Node::Var(_));
+    // two variables equal (ACL2 substitutes in simplification; count-rev's
+    // `(= n h)`): `v` becomes `t` throughout and the hypothesis `(EQUAL v t)`
+    // goes. The clause is equivalent to the parent (its instance at `v := t`),
+    // and is not gated. (A variable equal to a constant is left alone: it
+    // costs zip-append-eq its induction.)
+    loop {
+      let mut found = None;
+      for (i, &(h, hp)) in kept.iter().enumerate() {
+        let Node::App(t, xs) = cx.node(h).clone() else { continue };
+        if t != eq_t {
+          continue;
+        }
+        if is_var(cx, xs[0]) && is_var(cx, xs[1]) && xs[0] != xs[1] {
+          found = Some((i, xs[0], xs[1], hp, false));
+        }
+        if found.is_some() {
+          break;
+        }
+      }
+      let Some((i, v, t, hp, flip)) = found else { break };
+      let env = &self.lg.env;
+      let mut q = env.use_thm(cx, "holds_EQUAL", &[hp], &[], None)?;
+      if flip {
+        q = env.use_thm(cx, "eqcomd", &[q], &[], None)?;
+      }
+      let rw: HashMap<E, (E, P)> = [(v, (t, q))].into();
+      let mut next: Vec<(E, P)> = vec![];
+      for (j, &(h, p)) in kept.iter().enumerate() {
+        if j == i {
+          continue;
+        }
+        let (h2, p2) = match pf::congr(env, cx, cn.g, h, &rw)? {
+          Some((h2, e)) => {
+            let iff = env.use_thm(cx, "holdseqd", &[e], &[], None)?;
+            (h2, env.use_thm(cx, "mpbid", &[iff, p], &[], None)?)
+          }
+          None => (h, p),
+        };
+        if !next.iter().any(|x| x.0 == h2) {
+          next.push((h2, p2));
+        }
+      }
+      if let Some((g2, e)) = pf::congr(env, cx, cn.g, concl_f, &rw)? {
+        let e = env.use_thm(cx, "eqcomd", &[e], &[], None)?;
+        back = pf::eqtrd(env, cx, Some(e), back)?;
+        concl_f = g2;
+      }
+      steps.push(format!("substitute: {} by {}", env.show(cx, v), env.show(cx, t)));
+      kept = next;
+    }
     // M5.2 fertilize: an equality hypothesis (EQUAL a b) whose side `x` occurs
     // in the conclusion and whose other side `y` does not: `x` is replaced by
     // `y` (in the right side only, when the conclusion is an equality with `x`
     // on both sides: ACL2's cross-fertilization), and the hypothesis is
     // dropped, with every hypothesis that contains it
-    let eq_t = self.tid("EQUAL");
-    'fert: for i in 0..hyps.len() {
-      let Node::App(t, xs) = cx.node(hyps[i]).clone() else { continue };
+    let g1 = concl_f;
+    'fert: for i in 0..if no_fert { 0 } else { kept.len() } {
+      let (h, hp) = kept[i];
+      let Node::App(t, xs) = cx.node(h).clone() else { continue };
       if t != eq_t {
         continue;
       }
       for (x, y) in [(xs[1], xs[0]), (xs[0], xs[1])] {
-        if !pf::contains(cx, g, x) || pf::contains(cx, g, y) || closed(cx, x) {
+        if !pf::contains(cx, g1, x) || pf::contains(cx, g1, y) || closed(cx, x) {
           continue;
         }
         let env = &self.lg.env;
-        let gf = match cx.node(g).clone() {
+        let gf = match cx.node(g1).clone() {
           Node::App(t, ys) if t == eq_t && pf::contains(cx, ys[0], x) && pf::contains(cx, ys[1], x) => {
             let b = pf::replace(env, cx, ys[1], x, y, &mut HashMap::new())?;
             cx.app(env, t, &[ys[0], b])?
           }
-          _ => pf::replace(env, cx, g, x, y, &mut HashMap::new())?,
+          _ => pf::replace(env, cx, g1, x, y, &mut HashMap::new())?,
         };
         // (the rewrite back must give the conclusion)
-        if pf::replace(env, cx, gf, y, x, &mut HashMap::new())? != g {
+        if pf::replace(env, cx, gf, y, x, &mut HashMap::new())? != g1 {
           continue;
         }
-        let keep: Vec<(E, P)> = kept.iter().copied().filter(|&(h, _)| !pf::contains(cx, h, hyps[i])).collect();
-        let child = Child { cx: &*cx, hyps: keep.iter().map(|k| k.0).collect(), goal: gf, types: types.clone() };
-        if !self.gate("fertilize", &child).passed() {
-          continue;
+        let keep: Vec<(E, P)> = kept.iter().copied().filter(|&(k, _)| !pf::contains(cx, k, h)).collect();
+        // Canon's simplifier rewrites with the hypothesis, as ACL2's
+        // fertilization does in the other direction: `x` in the conclusion
+        // may be the result of that (rev-append: `(append (rev ys) (rev t))`),
+        // and putting `y` back undoes it. The step is taken when `y` shares
+        // a call with the other side then (a generalization: rev-rev's
+        // `(rev d)`); otherwise the hypothesis is only dropped (ACL2's clause
+        // after its fertilization), and the replacement is tried last.
+        let keep_e: Vec<E> = keep.iter().map(|k| k.0).collect();
+        let useful = self.gen_candidates(cx, &keep_e, gf).iter().any(|&t| pf::contains(cx, y, t));
+        for replace in if useful { [true, false] } else { [false, true] } {
+          let goal = if replace { gf } else { g1 };
+          let child = Child { cx: &*cx, hyps: keep_e.clone(), goal, types: types.clone() };
+          if !self.gate("fertilize", &child).passed() {
+            continue;
+          }
+          let env = &self.lg.env;
+          if !replace {
+            steps.push(format!("fertilize: drop {} (used by simplification)", env.show(cx, h)));
+            kept = keep;
+            break 'fert;
+          }
+          let mut q = env.use_thm(cx, "holds_EQUAL", &[hp], &[], None)?;
+          if x == xs[0] {
+            q = env.use_thm(cx, "eqcomd", &[q], &[], None)?;
+          }
+          // G -> gf = g1, by y = x
+          let rw: HashMap<E, (E, P)> = [(y, (x, q))].into();
+          let Some((g2, e)) = pf::congr(env, cx, cn.g, gf, &rw)? else { continue };
+          if g2 != g1 {
+            continue;
+          }
+          back = pf::eqtrd(env, cx, Some(e), back)?;
+          steps.push(format!("fertilize: {} by {} (from {})", env.show(cx, x), env.show(cx, y), env.show(cx, h)));
+          (concl_f, kept) = (gf, keep);
+          break 'fert;
         }
-        let env = &self.lg.env;
-        let hp = cn.find(pf::holds(env, cx, hyps[i])?).unwrap();
-        let mut q = env.use_thm(cx, "holds_EQUAL", &[hp], &[], None)?;
-        if x == xs[0] {
-          q = env.use_thm(cx, "eqcomd", &[q], &[], None)?;
+      }
+    }
+    // M5.3 generalize: the maximal calls of defs common to the two sides of
+    // the conclusion, or to a hypothesis and the conclusion, become fresh
+    // variables, each with the type hypothesis of the call's type (proved
+    // from the clause's own hypotheses by simplification with the type lemmas)
+    let mut gens: Vec<E> = vec![];
+    let cands = self.gen_candidates(cx, &kept.iter().map(|k| k.0).collect::<Vec<_>>(), concl_f);
+    if !cands.is_empty() && !no_gen {
+      let mut lits: Vec<(E, P)> = vec![];
+      let mut tys: Vec<Ty> = vec![];
+      let mut ok_gens = vec![];
+      for t in cands {
+        let Some(ty) = self.term_ty(cx, t, &types) else { continue };
+        let Some(lit) = self.lg.type_hyp(cx, &ty, t)? else { continue };
+        let on = std::mem::replace(&mut self.wf.on, false);
+        let r = self.prove_leaf(cx, &cn, lit);
+        self.wf.on = on;
+        let Ok(p) = r? else { continue };
+        ok_gens.push(t);
+        lits.push((lit, p));
+        tys.push(ty);
+      }
+      if !ok_gens.is_empty() {
+        let mut hs: Vec<(E, P)> = kept.clone();
+        hs.extend(lits.iter().copied());
+        let hs_e: Vec<E> = hs.iter().map(|k| k.0).collect();
+        let (cx3, hs3, g3) = self.lossy_child(cx, &hs_e, concl_f, &ok_gens)?;
+        let n = cx.vars.len();
+        let mut types3: Vec<(E, Ty)> = types.iter().filter_map(|(e, ty)| match cx.node(*e) {
+          Node::Var(i) => Some((cx3.var(*i as usize), ty.clone())),
+          _ => None,
+        }).collect();
+        types3.extend(tys.iter().enumerate().map(|(j, ty)| (cx3.var(n + j), ty.clone())));
+        let child = Child { cx: &cx3, hyps: hs3, goal: g3, types: types3 };
+        if self.gate("generalize", &child).passed() {
+          let env = &self.lg.env;
+          for (j, &t) in ok_gens.iter().enumerate() {
+            steps.push(format!("generalize: {} to {}", env.show(cx, t), cx3.vars[n + j].name));
+          }
+          (gens, kept) = (ok_gens, hs);
         }
-        steps.push(format!("fertilize: {} by {} (from {})", env.show(cx, x), env.show(cx, y), env.show(cx, hyps[i])));
-        (concl_f, fert, kept) = (gf, Some((y, x, q)), keep);
-        break 'fert;
       }
     }
     if steps.is_empty() {
       return Ok(None);
     }
-    let gens: Vec<E> = vec![];
     let nvars = cx.vars.len();
     let (cx3, hs3, g3) = self.lossy_child(cx, &kept.iter().map(|k| k.0).collect::<Vec<_>>(), concl_f, &gens)?;
     let mut cx3 = cx3;
@@ -662,7 +782,82 @@ impl<'a, 'p> Prover<'a, 'p> {
     for &h in hs3.iter().rev() {
       goal3 = cx3.app_n(env, "IMPLIES", &[h, goal3])?;
     }
-    Ok(Some(Lossy { cx: cx3, goal: goal3, steps, ctxs, hyps, concl: g, kept, concl_f, fert, gens, nvars }))
+    Ok(Some(Lossy { cx: cx3, goal: goal3, steps, ctxs, hyps, concl: g, kept, back, gens, nvars }))
+  }
+
+  /// The terms generalization replaces (M5.3): the calls of defs, with a
+  /// variable in them, that occur in both sides of the conclusion `(EQUAL a
+  /// b)`, or in a hypothesis and the conclusion; the maximal ones.
+  fn gen_candidates(&self, cx: &Ctx, hyps: &[E], g: E) -> Vec<E> {
+    let defs: HashSet<u32> = self.lg.defs.values().map(|d| d.term).collect();
+    fn calls(cx: &Ctx, e: E, defs: &HashSet<u32>, out: &mut Vec<E>) {
+      if let Node::App(t, xs) = cx.node(e) {
+        if defs.contains(t) && !closed(cx, e) && !out.contains(&e) {
+          out.push(e);
+        }
+        for &a in xs.iter() {
+          calls(cx, a, defs, out);
+        }
+      }
+    }
+    let mut cg = vec![];
+    calls(cx, g, &defs, &mut cg);
+    let mut common: Vec<E> = vec![];
+    let add = |xs: &[E], ys: &[E], common: &mut Vec<E>| {
+      for &x in xs {
+        if ys.contains(&x) && !common.contains(&x) {
+          common.push(x);
+        }
+      }
+    };
+    if let Node::App(t, xs) = cx.node(g) {
+      if *t == self.tid("EQUAL") {
+        let (mut ca, mut cb) = (vec![], vec![]);
+        calls(cx, xs[0], &defs, &mut ca);
+        calls(cx, xs[1], &defs, &mut cb);
+        add(&ca, &cb, &mut common);
+      }
+    }
+    for &h in hyps {
+      let mut ch = vec![];
+      calls(cx, h, &defs, &mut ch);
+      add(&ch, &cg, &mut common);
+    }
+    let all = common.clone();
+    common.retain(|&t| !all.iter().any(|&u| u != t && pf::contains(cx, u, t)));
+    common
+  }
+
+  /// The Canon type of a term: a variable's from `types`, a def call's from
+  /// the def's result type, its type variables bound by the arguments' types.
+  fn term_ty(&self, cx: &Ctx, e: E, types: &[(E, Ty)]) -> Option<Ty> {
+    fn bind(p: &Ty, a: &Ty, m: &mut HashMap<Sym, Ty>) {
+      match (p, a) {
+        (Ty::Tv(n), _) => {
+          m.entry(n.clone()).or_insert_with(|| a.clone());
+        }
+        (Ty::Con(n, ps), Ty::Con(k, as_)) if n == k && ps.len() == as_.len() => ps.iter().zip(as_.iter()).for_each(|(p, a)| bind(p, a, m)),
+        _ => {}
+      }
+    }
+    match cx.node(e) {
+      Node::Var(_) => types.iter().find(|x| x.0 == e).map(|x| x.1.clone()),
+      Node::App(t, xs) => {
+        let name = self.lg.defs.iter().find(|(_, d)| d.term == *t)?.0.clone();
+        let d = self.lg.prog.defs.get(&name)?;
+        if d.params.len() != xs.len() {
+          return None;
+        }
+        let mut m = HashMap::new();
+        for (p, &a) in d.params.iter().zip(xs.iter()) {
+          if let Some(at) = self.term_ty(cx, a, types) {
+            bind(&p.ty, &at, &mut m);
+          }
+        }
+        Some(crate::types::subst(&d.ret, &m))
+      }
+      Node::Dummy(..) => None,
+    }
   }
 
   /// The child's context (the variables of `cx`, then one per term of `gens`,
@@ -726,12 +921,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     for &(_, hp) in &l.kept {
       p = env.use_thm(cx, "IMPLIES_mp", &[p, hp], &[], None)?;
     }
-    if let Some((y, x, q)) = l.fert {
-      let rw: HashMap<E, (E, P)> = [(y, (x, q))].into();
-      let Some((g2, e)) = pf::congr(env, cx, cn.g, l.concl_f, &rw)? else { return Err(crate::kernel::KernelError("internal: fertilize".into())) };
-      if g2 != l.concl {
-        return Err(crate::kernel::KernelError("internal: fertilize does not give the conclusion back".into()));
-      }
+    if let Some(e) = l.back {
       let iff = env.use_thm(cx, "holdseqd", &[e], &[], None)?;
       p = env.use_thm(cx, "mpbid", &[iff, p], &[], None)?;
     }

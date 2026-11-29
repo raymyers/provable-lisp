@@ -70,7 +70,7 @@ What the committed waterfall proves with no hints, each proof checked by mm0-c. 
 
 ```sh
 bench/defthm.sh iso  bench/isaplanner                 # each property alone in its file: no other theorem is a rule
-bench/defthm.sh cum  bench/isaplanner                 # all in one file, in order: earlier theorems are rules (NORULE=p04 gets :rule-classes nil)
+bench/defthm.sh cum  bench/isaplanner                 # all in one file, in order: earlier theorems are rules (NORULE=p04,p52,p53 get :rule-classes nil: as rules they loop, their right side holding an instance of the left)
 bench/defthm.sh file bench/isaplanner/lemmas/A.canon  # one file of defthms (also lemmas/B.canon, store/types.canon, generalize/rev.canon)
 CANON_WF_DEBUG=1 bench/defthm.sh iso bench/isaplanner # the third column says how each was proved
 ```
