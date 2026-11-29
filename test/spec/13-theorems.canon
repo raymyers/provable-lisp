@@ -252,12 +252,14 @@
 
 ;;;; case guide-theories-generic-callee
 ;; feature: guide-theories
-;; A gap the guide states (until M2): dbl written with Base's generic append.
-;; len-dbl's condition that (dbl ..) is a list is not relieved while dbl is
-;; disabled; the near-miss shows the condition as true.
+;; dbl written with Base's generic append, and disabled: len-dbl rewrites
+;; (len (dbl (dbl xs))), its condition that (dbl xs) is a (List Nat)
+;; relieved by dbl's type lemma, which the typing walk proves through
+;; append at A=Nat. (Until M2.4 the search did not, and the near-miss showed
+;; the condition as true: H7.)
 ;; $ canon check main.canon
 ;; expect: (proven len-dbl :uses (len-append))
-;; expect: (checkpoint len-dbl-dbl ... ... :near-misses ((len-dbl true)) ...)
+;; expect: (proven len-dbl-dbl :uses (len-dbl))
 (defun dbl ((xs (List Nat))) (List Nat) (append xs xs))
 (defthm len-append ((xs (List A)) (ys (List A)))
   (= (len (append xs ys)) (+ (len xs) (len ys))))

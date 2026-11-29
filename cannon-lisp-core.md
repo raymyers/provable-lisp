@@ -148,7 +148,7 @@ Inside an induction, `ih` is the property itself, citable at smaller arguments. 
 
 **What `auto` does**, completely. Nothing outside this list runs:
 
-1. **Unfold definitions** by Canon's rule. A recursive def unfolds only when its `match` picks a single branch without testing a variable. So `(len (cons h t))` opens, but `(len t)` does not, and neither does `(sorted O (cons h (insert O x t)))`, whose pattern would have to test the unknown tail. A test of the def's own recursive result is no obstacle: `(encode (cons h t))` opens to `(push h (encode t))` though `push` matches on `(encode t)`. An `if` in the body is no obstacle: `(insert O x (cons h t))` opens, and step 3 splits on `(O.le x h)`. Non-recursive defs always open; one with a known result type (every def returning a datatype has one) opens where a call needs its value, so a helper's internals never enter a goal that doesn't use them.
+1. **Unfold definitions** by Canon's rule. A recursive def unfolds only when its `match` picks a single branch without testing a variable. So `(len (cons h t))` opens, but `(len t)` does not, and neither does `(sorted O (cons h (insert O x t)))`, whose pattern would have to test the unknown tail. A test of the def's own recursive result is no obstacle: `(encode (cons h t))` opens to `(push h (encode t))` though `push` matches on `(encode t)`. An `if` in the body is no obstacle: `(insert O x (cons h t))` opens, and step 3 splits on `(O.le x h)`. Non-recursive defs always open.
 2. **Rewrite with the cited rules only**, left to right, each condition closed as Rules describes. Built-in facts apply too: Bool and `if` simplification, constructors injective and distinct, equalities among the hypotheses, and arithmetic normalized. A rule that only permutes its arguments, such as commutativity, fires only when the result is smaller in a fixed term order. When rewriting with properties does not end, `auto` stops and reports `:looped` with the rules that cycled.
 3. **Split** on each remaining `if` and `match`, including an `if` inside an arithmetic hypothesis. An `if` that blocks a call, as in `(len (if c xs ys))`, is first lifted out of it: `(if c (len xs) (len ys))`.
 4. **Decide** each case by propositional logic, equality and linear arithmetic over `Nat` and `Int`, using every hypothesis, whatever the goal. Contradictory hypotheses such as `(= (+ 1 (len t)) 0)` close the case, and an integer `(not (= a b))` is split into `(< a b)` and `(> a b)`. Two calls of one function are equal when their arguments differ only in numbers the arithmetic shows equal: with `(< n 1)`, `(take (- m n) l)` is `(take m l)`. `Nat` subtraction becomes `(if (>= a b) (- a b) 0)` over `Int` first, so obligations like `:measure (- hi lo)` go through.
@@ -254,6 +254,7 @@ The event `(in-theory (disable name ...))` disables names for the theorems after
 
 - **A disabled theorem** is no rule.
 - **A disabled def** does not open, whether it is recursive or not, except on constant arguments, which are still evaluated. It stays closed under a recursive call too: with `(defun dbl ((xs (List Nat))) (List Nat) (app xs xs))` disabled, `(= (len (dbl xs)) (* 2 (len xs)))` is stuck at `(len (dbl xs))` and wants a rule about `(len (dbl xs))` or `dbl` enabled. That evaluation is ACL2's executable counterpart, which `(disable f)` leaves enabled.
+- **A disabled def keeps its type lemma.** Every def returning a datatype or a number has one, proved from its definition (ACL2's `:type-prescription` rule), and it relieves a rule's type conditions about the def's calls. With `(defun dbl ((xs (List Nat))) (List Nat) (append xs xs))` disabled, a rule about `(len (dbl xs))` rewrites `(len (dbl (dbl xs)))`: its condition that `(dbl xs)` is a `(List Nat)` holds by `dbl`'s type lemma.
 - **The hint `:in-theory`** takes the same two forms and changes the theory for one proof only.
 - **Other theory expressions** (`(current-theory ..)`, `deftheory` and the rest) are E020 errors. So is a name that is not a theorem or def defined before that point.
 
@@ -276,9 +277,6 @@ The event `(in-theory (disable name ...))` disables names for the theorems after
 - `max2-ge-2` and `max2-3` are proved.
 - `f-max2` is proved by `max2-assoc` and `max2-comm`, without opening `max2`.
 - The order matters, because the newest rule is tried first, as in ACL2. With `max2-comm` proved after `max2-assoc`, it rewrites `(max2 (max2 a b) c)` to `(max2 c (max2 a b))` before `max2-assoc` is tried, and `f-max2` is stuck. (ACL2 warns there that `max2-comm` subsumes `max2-assoc`, and proves `f-max2` in either order.)
-
-**Not yet as in ACL2:**
-- A rule about a call of a disabled def can fail on the call's type condition, and the near-miss then shows the condition as `true`. This happens when the prover has no type lemma for the def. For example, with `dbl` written with Base's generic `append` instead of `app`, `len-dbl` does not rewrite `(len (dbl (dbl xs)))`.
 
 ### Hints
 
@@ -531,7 +529,7 @@ Nothing mentions a concrete ordering, so `(isort NatOrder xs)` gets both propert
 6. Finish when the gate prints SPEC-PROVEN, then run `--verdict`.
 
 **Larger programs.** A program of a few hundred lines needs lemmas in layers, as in any prover:
-- Write helpers (node builders, rotations, rebalancing) as ordinary non-recursive defs. `auto` keeps one closed until a goal needs its value, so it costs nothing where it doesn't matter. Don't restructure code to suit the prover.
+- Write helpers (node builders, rotations, rebalancing) as ordinary non-recursive defs. Don't restructure code to suit the prover.
 - Prove each fact about a helper once, at the helper, such as `(= (to-list (bal l k v r)) (append (to-list l) (cons (entry k v) (to-list r))))`, then cite it where the recursive operations call the helper.
 - Prove an invariant through a simpler view of the data where one exists: a search tree is one whose `to-list` is sorted, so facts about lists carry over.
 - An inequality lemma, such as a height bound, is an arithmetic fact wherever it is cited, its conditions closed by `auto`.

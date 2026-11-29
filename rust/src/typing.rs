@@ -5,8 +5,8 @@
 //! `holds (IMPLIES (p1 x1) .. (IMPLIES (pn xn) (p (f x1 .. xn))))`, the `pi`
 //! and `p` the predicates of the declared types (`Logic::type_hyp`; a
 //! parameter whose type has none is left out). It is proved by a walk over
-//! the def's typed body (`elab::ExprK`), one step per form, instead of by the
-//! prover's search (`Prover::infer_type`, `infer_nonrec_types`,
+//! the def's typed body (`elab::ExprK`), one step per form (M2.4 deleted the
+//! prover's search for it, `Prover::infer_type`, `infer_nonrec_types` and
 //! `type_instance`):
 //!
 //! - a variable: a fact of the context (a hypothesis, a pattern's field, a `let`);
@@ -22,17 +22,18 @@
 //! A recursive def's case structure comes from `Prover::induct_def`: its
 //! leaves are handed to the walk by [`leaf_hook`].
 //!
-//! M2.1 (spike): driven by hand, from [`Typing::type_lemma`]. M2.2: behind
-//! `CANON_WF_WALK` ([`walk_mode`]) the prover's `infer_nonrec_types` takes a
-//! non-recursive def's lemma from the walk instead of its search
-//! ([`nonrec_rule`]), or does both and logs the comparison ([`compare`]);
-//! M2.3: so do `infer_type` (recursive defs) and `type_instance` (a generic
-//! def at an instance), by [`walk_rule`].
+//! The prover asks for the lemmas, per def as it is admitted
+//! ([`nonrec_rules`], [`rec_rule`]) and per generic def at an instance on
+//! demand ([`instance_rule`]), and keeps them as type rules (`Prover::type_rules`, the
+//! `:type-prescription` class of `rules.rs`). A walk that fails on a
+//! well-typed def is an internal error (a panic naming the def and the form),
+//! except where the lemma does not exist or the walk cannot conclude it
+//! ([`absent`]).
 //! A field's lemma is derived from the predicate's definition; the
 //! constructor, literal and primitive lemmas are proved once each by the
 //! prover's closing step (Nat division and remainder by the induction
 //! following them), small goals about variables, not per def. The findings
-//! are in the plan under M2.1 and M2.2.
+//! are in the plan under M2.1 to M2.4.
 
 use crate::elab::{Clause, Def, Expr, ExprK, Pat, Prim};
 use crate::kernel::{Ctx, KResult, KernelError, Node, VarInfo, E, P};
@@ -43,33 +44,6 @@ use crate::syntax::Sym;
 use crate::types::{subst, Ty};
 use std::cell::RefCell;
 use std::collections::HashMap;
-
-/// The switch `CANON_WF_WALK` (plan 2.4): `1` proves the type lemmas of
-/// non-recursive defs by the walk instead of the search; `cmp` does both and
-/// logs, per def, whether each proved it and whether the statements agree
-/// (`cmp:PATH` appends the lines to PATH, else stderr).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum WalkMode {
-  Off,
-  On,
-  Cmp,
-}
-
-thread_local! {
-  /// The switch's value for this thread, in place of the variable (tests).
-  static MODE: std::cell::Cell<Option<WalkMode>> = const { std::cell::Cell::new(None) };
-}
-
-pub fn walk_mode() -> WalkMode {
-  if let Some(m) = MODE.with(|m| m.get()) {
-    return m;
-  }
-  match std::env::var("CANON_WF_WALK").as_deref() {
-    Ok("1") => WalkMode::On,
-    Ok(v) if v == "cmp" || v.starts_with("cmp:") => WalkMode::Cmp,
-    _ => WalkMode::Off,
-  }
-}
 
 /// The walk's type lemma of a def, in the prover's own `Typing`, on its own
 /// (the proof in progress isolated); the theorems of a failed walk undone.
@@ -86,8 +60,68 @@ pub fn by_walk(p: &mut Prover<'_, '_>, name: &str, m: &Inst) -> KResult<u32> {
   r
 }
 
-/// The walk's type lemma of a def as a type rule (`CANON_WF_WALK=1`).
-pub fn nonrec_rule(p: &mut Prover<'_, '_>, name: &str) -> Option<crate::rules::Rule> { walk_rule(p, name, &Inst::new()).map(|x| x.1) }
+/// Whether a def's type has a predicate worth a lemma: a datatype or a number.
+fn typed_ret(p: &Prover<'_, '_>, t: &Ty) -> bool { matches!(t, Ty::Con(n, _) if p.lg.prog.types.contains_key(n) && !["Bool", "String", "Unit"].contains(&&**n)) }
+
+/// For each non-recursive def returning a datatype or a number (not
+/// generic, no function parameters), its type lemma as a type rule; each def
+/// once (`Prover::refresh_defs`).
+pub fn nonrec_rules(p: &mut Prover<'_, '_>) {
+  let mut todo: Vec<(Sym, u32)> = p.lg.defs.iter().filter(|(_, d)| !d.recursive).map(|(n, d)| (n.clone(), d.term)).collect();
+  todo.sort_by_key(|(_, t)| *t);
+  for (name, f) in todo {
+    if !p.nonrec_tried.insert(f) || p.lg.nfun.get(&f).copied().unwrap_or(0) > 0 {
+      continue;
+    }
+    let Some(d) = p.lg.prog.defs.get(&name) else { continue };
+    let has_tv = |t: &Ty| format!("{t:?}").contains("Tv(");
+    if !typed_ret(p, &d.ret) || has_tv(&d.ret) || d.params.iter().any(|q| q.ty.is_template() || has_tv(&q.ty)) {
+      continue;
+    }
+    let term = &p.lg.env.terms[f as usize];
+    if term.args.len() != d.params.len() || term.def.is_none() {
+      continue;
+    }
+    if let Some((_, rule)) = walk_rule(p, &name, &Inst::new()) {
+      p.type_rules.push(rule);
+    }
+  }
+}
+
+/// For a recursive def (just admitted) returning a datatype or a number, its
+/// type lemma as a type rule.
+pub fn rec_rule(p: &mut Prover<'_, '_>, f: u32) {
+  if !p.lg.measured.contains_key(&f) && !p.lg.lex.contains_key(&f) && !p.lg.explicit.contains_key(&f) {
+    return;
+  }
+  let Some(name) = p.lg.defs.iter().find(|(_, d)| d.term == f).map(|(n, _)| n.clone()) else { return };
+  if !typed_ret(p, &p.lg.prog.defs[&name].ret) {
+    return;
+  }
+  if let Some((_, rule)) = walk_rule(p, &name, &Inst::new()) {
+    p.type_rules.push(rule);
+  }
+}
+
+/// The type lemma of a generic def at the instance a predicate names,
+/// `(p_List_Instr (append x y))` from `(p_List_Instr x)` and `(p_List_Instr
+/// y)` (the generic lemma only says a list of anything), as a type rule; on
+/// demand (`Prover::by_rule`).
+pub fn instance_rule(p: &mut Prover<'_, '_>, f: u32, pred: u32) -> Option<u32> {
+  let name = p.lg.defs.iter().find(|(_, d)| d.term == f).map(|(n, _)| n.clone())?;
+  let d = &p.lg.prog.defs[&name];
+  if p.lg.nfun.get(&f).copied().unwrap_or(0) > 0 || d.tvs.is_empty() {
+    return None;
+  }
+  let target = p.lg.pred_types.iter().find(|(_, q)| *q == pred).map(|(t, _)| t.clone())?;
+  let mut m = Inst::new();
+  if !match_ty(&d.ret, &target, &mut m) || matches!(&target, Ty::Con(_, a) if a.iter().any(|x| matches!(x, Ty::Tv(_)))) {
+    return None;
+  }
+  let (id, rule) = walk_rule(p, &name, &m)?;
+  p.type_rules.push(rule);
+  Some(id)
+}
 
 /// The walk's type lemma of a def at an instance, and its type rule.
 pub fn walk_rule(p: &mut Prover<'_, '_>, name: &str, m: &Inst) -> Option<(u32, crate::rules::Rule)> {
@@ -102,67 +136,21 @@ pub fn walk_rule(p: &mut Prover<'_, '_>, name: &str, m: &Inst) -> Option<(u32, c
       if std::env::var("CANON_DEBUG").is_ok() {
         eprintln!("[walk] {}: {}", inst_key(name, m), e.0);
       }
+      if !absent(p, name, &e.0) {
+        panic!("internal error: the typing walk fails on the well-typed def {}: {}", inst_key(name, m), e.0);
+      }
+      if !absent(p, name, &e.0) {
+        panic!("internal error: the typing walk fails on the well-typed def {}: {}", inst_key(name, m), e.0);
+      }
+      if let Ok(path) = std::env::var("TMP_WALK_LOG") {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+          let src = std::fs::read_to_string("main.canon").unwrap_or_default().replace('\n', " ");
+          let _ = writeln!(f, "{}\t{}\t{}", inst_key(name, m), e.0, src);
+        }
+      }
       None
     }
-  }
-}
-
-/// A theorem's statement without its name (its variables, hypotheses, conclusion).
-pub fn statement_of(p: &Prover<'_, '_>, id: u32) -> String {
-  let env = &p.lg.env;
-  let d = env.describe_thm(&env.thms[id as usize].name.clone());
-  d.split_once(' ').map(|x| x.1.to_string()).unwrap_or(d)
-}
-
-/// The comparison of one def (`CANON_WF_WALK=cmp`): the searched lemma
-/// (`searched`, by the theorem's name) against the walk's. One line:
-/// `def <TAB> search <TAB> walk <TAB> agree` (`-` where either is missing).
-pub fn compare_line(p: &mut Prover<'_, '_>, name: &str, m: &Inst, searched: Option<u32>) -> String {
-  let walked = by_walk(p, name, m);
-  let s = searched.map(|id| statement_of(p, id));
-  let (w, why) = match &walked {
-    Ok(id) => (Some(statement_of(p, *id)), String::new()),
-    Err(e) => (None, e.0.clone()),
-  };
-  let agree = match (&s, &w) {
-    (Some(a), Some(b)) => if a == b { "same" } else { "DIFFERENT" },
-    (None, None) => "neither",
-    (Some(_), None) => "SEARCH-ONLY",
-    (None, Some(_)) => "WALK-ONLY",
-  };
-  let why = match (&s, &w) {
-    (Some(a), Some(b)) if a != b => format!("\tsearch: {a}\twalk: {b}"),
-    _ if why.is_empty() => String::new(),
-    _ => format!("\t{why}"),
-  };
-  format!("{}\t{}\t{}\t{agree}{why}", inst_key(name, m), if s.is_some() { "proved" } else { "-" }, if w.is_some() { "proved" } else { "-" })
-}
-
-/// `CANON_WF_WALK=cmp` for a def, after the search has run (its lemma, if
-/// any, is the theorem `<c_f>_type`).
-pub fn compare(p: &mut Prover<'_, '_>, name: &str) {
-  let Some(info) = p.lg.defs.get(name) else { return };
-  let tn = p.lg.env.terms[info.term as usize].name.clone();
-  let thm = format!("{tn}_type");
-  let searched = p.lg.env.has_thm(&thm).then(|| p.lg.env.thm_id(&thm));
-  compare_at(p, name, &Inst::new(), searched);
-}
-
-/// `CANON_WF_WALK=cmp` for a def at an instance, the search's lemma given.
-pub fn compare_at(p: &mut Prover<'_, '_>, name: &str, m: &Inst, searched: Option<u32>) {
-  let line = compare_line(p, name, m, searched);
-  log_line(&line);
-}
-
-fn log_line(line: &str) {
-  match std::env::var("CANON_WF_WALK").ok().as_deref().and_then(|v| v.strip_prefix("cmp:")) {
-    Some(path) => {
-      use std::io::Write;
-      if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(f, "{line}");
-      }
-    }
-    None => eprintln!("[walk-cmp] {line}"),
   }
 }
 
@@ -189,13 +177,56 @@ pub fn inst_key(name: &str, m: &Inst) -> String {
   if v.is_empty() { name.to_string() } else { format!("{name}@{}", v.join(",")) }
 }
 
+/// The binder of the first function term `(lam w ..)` in `e`.
+fn lam_binder(p: &Prover<'_, '_>, cx: &Ctx, e: E) -> Option<E> {
+  let lam = p.lg.env.term_id("lam");
+  match cx.node(e) {
+    Node::App(t, xs) if *t == lam => Some(xs[0]),
+    Node::App(_, xs) => xs.iter().find_map(|&x| lam_binder(p, cx, x)),
+    _ => None,
+  }
+}
+
+/// The marker of the form a walk failed at.
+const AT: &str = " [at ";
+
+/// A form, short: its head (`(cons ..)`, `(match ..)`, the variable `x`).
+fn form(e: &Expr) -> String {
+  match &e.k {
+    ExprK::Var(n) => format!("the variable {n}"),
+    ExprK::Num(_) | ExprK::Bool(_) | ExprK::Str(_) => "a literal".into(),
+    ExprK::Ctor { name, .. } | ExprK::Call { name, .. } => format!("({name} ..)"),
+    ExprK::If(..) => "(if ..)".into(),
+    ExprK::Let { .. } => "(let ..)".into(),
+    ExprK::Match { .. } => "(match ..)".into(),
+    ExprK::Prim { op, .. } => format!("({} ..)", op.name()),
+    ExprK::TCall { param, .. } => format!("({param} ..)"),
+    ExprK::ICall { param, method, .. } => format!("({param}.{method} ..)"),
+  }
+}
+
+/// Whether a walk's failure means that the lemma does not exist, or is
+/// beyond what the walk can conclude (else it is the walk's bug, an internal
+/// error: a well-typed def's derivation always gives one):
+/// - a value with no type fact in a def with function or interface
+///   parameters: a function's result, of which the statement assumes nothing
+///   (`map` at `B=Nat`: `(f h)` is a `Nat` only if `f` returns one);
+/// - a primitive's fixed lemma the closing step cannot prove: `(* x y)` of
+///   Nats is a Nat, but the closing step's arithmetic is linear;
+/// - strings and the like, which are not in the logic;
+/// - a callee's lemma absent for one of these reasons.
+fn absent(p: &Prover<'_, '_>, name: &str, why: &str) -> bool {
+  let has_funs = p.lg.prog.defs.get(name).is_some_and(|d| d.params.iter().any(|q| q.ty.is_template()) || !d.templates.is_empty());
+  (has_funs && why.contains("no type fact for")) || why.starts_with("the fixed lemma prim/") || why.starts_with("strings are not in the logic") || why.contains("not in the Rust logic yet") || why.contains("no lemma for the callee")
+}
+
 /// A walk in progress: the def whose lemma is proved, at an instance.
 struct Spec<'p> {
   def: &'p Def,
   f: u32,
   m: Inst,
   /// With the parameters' type hypotheses (else the lemma has none: a
-  /// number-valued recursive def, as `Prover::infer_type` tries first).
+  /// number-valued recursive def, tried first).
   hyps: bool,
 }
 
@@ -243,8 +274,8 @@ impl Typing {
 
   /// The type lemma of a def at an instance, and whether it has the
   /// parameters' type hypotheses. A recursive def returning a number is
-  /// first tried without them (`(NATP (len xs))` for any `xs`), as
-  /// `Prover::infer_type` does; the statement is the search's.
+  /// first tried without them (`(NATP (len xs))` for any `xs`), as the
+  /// search did that M2.4 deleted; the statements are the search's.
   pub fn lemma(&mut self, p: &mut Prover<'_, '_>, name: &str, m: &Inst) -> KResult<(u32, bool)> {
     let info = p.admit(name)?;
     let prog = p.lg.prog;
@@ -386,7 +417,6 @@ impl Typing {
   /// `G -> holds (p (f args))`: the body walked, the def opened.
   fn body(&mut self, p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, sp: &Spec<'_>, call: E, args: &[E]) -> KResult<P> {
     let d = sp.def;
-    let body = d.body.as_ref().ok_or_else(|| KernelError(format!("{} has no body", d.name)))?;
     let recursive = p.lg.defs[&d.name].recursive;
     let (opened, eq) = if recursive {
       let thm = format!("{}_def", p.lg.env.terms[sp.f as usize].name);
@@ -398,6 +428,25 @@ impl Typing {
       (rhs, Some(pf::a1i(&p.lg.env, cx, eqn, c.g)?))
     } else {
       (p.lg.env.unfold(cx, call, None)?, None)
+    };
+    // (a function term `(fn (x) ..)` in the body: its binder is the
+    // definition's, so that the walk's terms are the body's)
+    let saved = match lam_binder(p, cx, opened) {
+      Some(w) => p.lg.lam_var.replace((cx.id, w)),
+      None => p.lg.lam_var,
+    };
+    let r = self.body_at(p, cx, c, sp, call, opened, eq);
+    p.lg.lam_var = saved;
+    r
+  }
+
+  #[allow(clippy::too_many_arguments)]
+  fn body_at(&mut self, p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, sp: &Spec<'_>, call: E, opened: E, eq: Option<P>) -> KResult<P> {
+    let d = sp.def;
+    let body = d.body.as_ref().ok_or_else(|| KernelError(format!("{} has no body", d.name)))?;
+    let args: Vec<E> = match cx.node(call) {
+      Node::App(_, xs) => xs.to_vec(),
+      _ => unreachable!(),
     };
     // the scope: the parameters, or (a def admitted by a measure) the
     // parameters fixed by their types, as the defining equation has them
@@ -421,7 +470,14 @@ impl Typing {
         break;
       }
     }
-    let Some(sc) = chosen else { return kerr(format!("{}: the walk's term is not the def's body", d.name)) };
+    let Some(sc) = chosen else {
+      if std::env::var("CANON_DEBUG").is_ok() {
+        let sc: Scope = keys.iter().cloned().zip(args[..nf].iter().copied()).chain(params.iter().zip(&args[nf..]).map(|(q, &a)| (q.name.clone(), a))).collect();
+        let t = p.lg.term(cx, body, &sc, &[])?;
+        eprintln!("[walk] {}: term {} body {}", d.name, p.lg.env.show(cx, t), p.lg.env.show(cx, opened));
+      }
+      return kerr(format!("{}: the walk's term is not the def's body", d.name));
+    };
     let mut w = Walk { ty: self, sp, term_only: false };
     let (t, pt) = w.expr(p, cx, c, body, &sc, &[])?;
     debug_assert_eq!(t, opened);
@@ -703,7 +759,17 @@ impl Walk<'_, '_> {
   }
 
   /// The term of `e` and, if its type has a predicate, `G -> holds (p term)`.
+  /// A failure names the innermost form it happened at (`[at (cons ..)]`).
   fn expr(&mut self, p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, e: &Expr, sc: &Scope, known: &[(E, Sym)]) -> KResult<(E, Option<P>)> {
+    self.expr_at(p, cx, c, e, sc, known).map_err(|mut err| {
+      if !err.0.contains(AT) {
+        err.0 = format!("{}{AT}{}]", err.0, form(e));
+      }
+      err
+    })
+  }
+
+  fn expr_at(&mut self, p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, e: &Expr, sc: &Scope, known: &[(E, Sym)]) -> KResult<(E, Option<P>)> {
     if self.term_only {
       return Ok((p.lg.term(cx, e, sc, known)?, None));
     }
@@ -871,7 +937,8 @@ impl Walk<'_, '_> {
             }
           }
           let _ = match_ty(&g.ret, &subst(&e.ty, &self.sp.m), &mut m2);
-          let (id, h) = self.ty.lemma(p, name, &m2)?;
+          // (a callee whose lemma does not exist: neither does this one, as far as the walk goes)
+          let (id, h) = self.ty.lemma(p, name, &m2).map_err(|e| if absent(p, name, &e.0) { KernelError(format!("no lemma for the callee {}: {}", inst_key(name, &m2), e.0)) } else { e })?;
           (Some(id), m2, p.lg.defs[name].term, h)
         };
         let (hyps, _, goal) = statement(p, cx, gterm, g, &m2, &funs, &xs, with_hyps)?;
@@ -894,10 +961,33 @@ impl Walk<'_, '_> {
         };
         Ok((t, Some(q)))
       }
-      ExprK::Prim { op: Prim::Size | Prim::Print, .. } => kerr(format!("{}: {} (not in the walk yet)", self.sp.def.name, match &e.k {
-        ExprK::Prim { op, .. } => op.name(),
-        _ => unreachable!(),
-      })),
+      ExprK::Prim { op: Prim::Size, .. } => {
+        // `(z_<key> x)`, a Nat by the size function's lemma (`Prover::infer_size`),
+        // or ZERO for a type without a size
+        let t = p.lg.term(cx, e, sc, known)?;
+        let Node::App(z, xs) = cx.node(t).clone() else { unreachable!() };
+        let zn = p.lg.env.terms[z as usize].name.clone();
+        if xs.is_empty() {
+          let id = self.ty.fixed(p, "lit/Nat/ZERO", 0, None, &|lg, cx, _| {
+            let t = cx.app_n(&lg.env, "ZERO", &[])?;
+            Ok(lg.type_hyp(cx, &crate::types::nat(), t)?.unwrap())
+          })?;
+          return Ok((t, Some(apply(p, cx, c, id, &[], &[])?)));
+        }
+        // (proved here if not yet: a non-recursive def's walk can come
+        // before the size lemmas in `Prover::refresh_defs`)
+        let thm = format!("{zn}_type");
+        if !p.lg.env.has_thm(&thm) {
+          p.refresh_defs();
+          p.infer_size(z);
+        }
+        if !p.lg.env.has_thm(&thm) {
+          return kerr(format!("{}: the size function {zn} has no lemma", self.sp.def.name));
+        }
+        let id = p.lg.env.thm_id(&thm);
+        Ok((t, Some(apply(p, cx, c, id, &xs, &[])?)))
+      }
+      ExprK::Prim { op: Prim::Print, .. } => kerr("print is not in the Rust logic yet"),
       ExprK::Prim { op, args, nty } => {
         let mut xs = vec![];
         let mut pfs = vec![];
@@ -955,8 +1045,9 @@ impl Walk<'_, '_> {
         }
         Ok((t, Some(apply(p, cx, c, id, &vars, &hps)?)))
       }
-      ExprK::TCall { param, .. } => kerr(format!("{}: a call of the function parameter {param} (not in the walk yet)", self.sp.def.name)),
-      ExprK::ICall { param, method, .. } => kerr(format!("{}: a call of the method {param}.{method} (not in the walk yet)", self.sp.def.name)),
+      // a function parameter's or a method's result: no fact (the lemma has
+      // no hypothesis about the function), an error only where one is needed
+      ExprK::TCall { .. } | ExprK::ICall { .. } => Ok((p.lg.term(cx, e, sc, known)?, None)),
     }
   }
 
@@ -1098,7 +1189,38 @@ impl Walk<'_, '_> {
         let mut hps = vec![px];
         if !single {
           let test = p.lg.ctor_test(cx, cn, x)?;
-          let Some(pt) = c.holds_fact(&p.lg.env, cx, test)? else {
+          // (a last clause's constructor is not tested in the def's term,
+          // `(cons (cget k) rest)` after the other commands: the test then
+          // follows from the value's type, opened, and the earlier clauses'
+          // tests failing)
+          let pt = match c.holds_fact(&p.lg.env, cx, test)? {
+            Some(pt) => Some(pt),
+            None => {
+              let saved = p.isolate();
+              p.budget = 20_000;
+              let r = (|| {
+                // the type fact opened (the value is a cons), the earlier
+                // clauses' failed tests simplified with that (to the other
+                // constructors' tags failing), then the type fact again (its
+                // other cases fall away)
+                let mut c2 = c.clone();
+                let (holds_t, not_t) = (p.lg.env.term_id("holds"), p.lg.env.term_id("NOT"));
+                p.add_simplified(cx, &mut c2, h, px)?;
+                for &(f, q) in &c.facts {
+                  if let Node::App(hd, xs) = cx.node(f).clone() {
+                    if hd == holds_t && matches!(cx.node(xs[0]), Node::App(n, _) if *n == not_t) {
+                      p.add_simplified(cx, &mut c2, xs[0], q)?;
+                    }
+                  }
+                }
+                p.add_simplified(cx, &mut c2, h, px)?;
+                p.prove(cx, &c2, test)
+              })();
+              p.unisolate(saved);
+              r.ok().and_then(|r| r.ok())
+            }
+          };
+          let Some(pt) = pt else {
             self.bind_into(p, cx, c, q, fx)?;
             continue;
           };
@@ -1173,9 +1295,9 @@ mod tests {
     out
   }
 
-  /// The defs of a file whose type lemma the search tries (as
-  /// `Prover::infer_nonrec_types` chooses them, `rec` false; as `infer_type`, `rec` true).
-  fn searched_defs(prog: &Program, lg: &Logic<'_>, rec: bool) -> Vec<String> {
+  /// The defs of a file whose type lemma the prover asks the walk for (as
+  /// [`nonrec_rules`] chooses them, `rec` false; as [`rec_rule`], `rec` true).
+  fn typed_defs(prog: &Program, lg: &Logic<'_>, rec: bool) -> Vec<String> {
     let has_tv = |t: &Ty| format!("{t:?}").contains("Tv(");
     let simple = |t: &Ty| matches!(t, Ty::Con(n, _) if prog.types.contains_key(n) && !["Bool", "String", "Unit"].contains(&&**n));
     let mut v: Vec<String> = prog
@@ -1189,20 +1311,20 @@ mod tests {
     v
   }
 
-  /// The comparison of M2.2 (`CANON_WF_WALK=cmp`) on one file: every def
-  /// admitted as `canon check` does, the search's lemmas made, then per def
-  /// tried by the search the line of [`compare_line`]; mm0-c checks all of it.
-  fn compare_file(path: &str, rec: bool) -> Vec<String> {
+  /// The walk on one file: every def admitted as `canon check` does (the
+  /// type lemmas made), then per def the prover asks for one (and, `rec`,
+  /// each generic def at each instance whose predicate exists, as
+  /// `Prover::by_rule` asks [`instance_rule`]) the line `key proved` or
+  /// `key - why`; mm0-c checks all of it.
+  fn walk_file(path: &str, rec: bool) -> Vec<String> {
     let path = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).join(path);
     let mut prog = Program::new();
     prog.load_base().unwrap();
     prog.load_file(&path, &crate::elab::FsSource).unwrap();
-    compare_prog(&prog, &path.file_stem().unwrap().to_string_lossy(), rec)
+    walk_prog(&prog, &path.file_stem().unwrap().to_string_lossy(), rec)
   }
 
-  fn compare_prog(prog: &Program, tag: &str, rec: bool) -> Vec<String> {
-    // (the search as it is without the switch, whatever the environment says)
-    MODE.with(|m| m.set(Some(WalkMode::Off)));
+  fn walk_prog(prog: &Program, tag: &str, rec: bool) -> Vec<String> {
     let prog = prog.clone();
     let mut lg = Logic::new(&prog).unwrap();
     let mut out = vec![];
@@ -1212,93 +1334,89 @@ mod tests {
         let _ = p.admit(n);
       }
       p.refresh_defs();
-      for n in searched_defs(&prog, p.lg, rec) {
-        let tn = p.lg.env.terms[p.lg.defs[n.as_str()].term as usize].name.clone();
-        let thm = format!("{tn}_type");
-        let searched = p.lg.env.has_thm(&thm).then(|| p.lg.env.thm_id(&thm));
-        let line = compare_line(&mut p, &n, &Inst::new(), searched);
-        if std::env::var("CANON_DEBUG").is_ok() {
-          eprintln!("[cmp] {line}");
-        }
-        // (the walk's reason, when it fails, is not part of the expected table)
-        out.push(line.split('\t').take(4).collect::<Vec<_>>().join(" "));
+      let line = |p: &mut Prover<'_, '_>, n: &str, m: &Inst| match by_walk(p, n, m) {
+        Ok(_) => format!("{} proved", inst_key(n, m)),
+        Err(e) => format!("{} - {}", inst_key(n, m), e.0),
+      };
+      for n in typed_defs(&prog, p.lg, rec) {
+        out.push(line(&mut p, &n, &Inst::new()));
       }
       if rec {
-        // a generic def at each instance whose predicate exists (as
-        // `Prover::by_rule` asks `type_instance` for one)
         let preds = p.lg.pred_types.clone();
-        for n in searched_defs(&prog, p.lg, true) {
+        for n in typed_defs(&prog, p.lg, true) {
           let g = &prog.defs[n.as_str()];
           if g.tvs.is_empty() {
             continue;
           }
-          for (t, pred) in &preds {
+          for (t, _) in &preds {
             let mut m = Inst::new();
             if !match_ty(&g.ret, t, &mut m) || m.is_empty() || m.values().any(|x| format!("{x:?}").contains("Tv(")) {
               continue;
             }
-            let f = p.lg.defs[n.as_str()].term;
-            let searched = p.type_instance(f, *pred);
-            let line = compare_line(&mut p, &n, &m, searched);
-            if std::env::var("CANON_DEBUG").is_ok() {
-              eprintln!("[cmp] {line}");
-            }
-            out.push(line.split('\t').take(4).collect::<Vec<_>>().join(" "));
+            out.push(line(&mut p, &n, &m));
           }
         }
       }
+      if std::env::var("CANON_DEBUG").is_ok() {
+        for l in &out {
+          eprintln!("[walk-file] {l}");
+        }
+      }
     }
-    let dir = std::env::temp_dir().join(format!("canon-typing-cmp-{}-{tag}-{rec}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("canon-typing-walk-{}-{tag}-{rec}", std::process::id()));
     let v = crate::verify::check(&lg.env.mmb_bytes(), &lg.env.mm0_text(), &dir).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(v.ok, "mm0-c rejected: {}", v.output);
     out
   }
 
-  /// M2.2: the walk against the search, non-recursive defs. Where both prove
-  /// the lemma the statements are the same; the walk proves every one the
-  /// search does, and the store's helpers the search fails on.
+  /// The lines that are not `proved`, after checking how many are.
+  fn not_proved(out: &[String], proved: usize) -> Vec<&str> {
+    let n = out.iter().filter(|l| l.ends_with(" proved")).count();
+    assert_eq!(n, proved, "{out:#?}");
+    out.iter().filter(|l| !l.ends_with(" proved")).map(|l| l.as_str()).collect()
+  }
+
+  /// M2.2 compared the walk with the search (which M2.4 deleted): every lemma
+  /// the search proved the walk proves, with the same statement. Now the
+  /// walk alone, non-recursive defs, the store's helpers the search failed
+  /// on among them.
   #[test]
-  fn walk_vs_search_nonrec_isaplanner() {
-    assert_eq!(compare_file("bench/isaplanner/defs.canon", false), ["last-of-two proved proved same", "max2 proved proved same", "min2 proved proved same"]);
+  fn walk_nonrec_isaplanner() {
+    assert_eq!(walk_file("bench/isaplanner/defs.canon", false), ["last-of-two proved", "max2 proved", "min2 proved"]);
   }
 
   #[test]
-  fn walk_vs_search_nonrec_store_types() {
-    let out = compare_file("bench/store/types.canon", false);
-    assert_eq!(out, ["hgt - proved WALK-ONLY", "mx proved proved same", "mk - proved WALK-ONLY", "rotr - proved WALK-ONLY", "rotl - proved WALK-ONLY", "bal - proved WALK-ONLY"]);
+  fn walk_nonrec_store_types() {
+    let out = walk_file("bench/store/types.canon", false);
+    assert_eq!(out, ["hgt", "mx", "mk", "rotr", "rotl", "bal"].map(|n| format!("{n} proved")));
   }
 
   #[test]
-  fn walk_vs_search_nonrec_trial_store() {
-    let out = compare_file("docs/trials/2026-11-27-store/rerun/store.canon", false);
+  fn walk_nonrec_trial_store() {
+    let out = walk_file("docs/trials/2026-11-27-store/rerun/store.canon", false);
     let names = ["mx", "mk", "rotr", "rotl", "bal0", "join", "ekey", "eval"];
-    assert_eq!(out, names.map(|n| format!("{n} proved proved same")));
+    assert_eq!(out, names.map(|n| format!("{n} proved")));
   }
 
-  /// The lines that are not `same`, after checking how many are.
-  fn not_same(out: &[String], same: usize) -> Vec<&str> {
-    let n = out.iter().filter(|l| l.ends_with(" same")).count();
-    assert_eq!(n, same, "{out:#?}");
-    out.iter().filter(|l| !l.ends_with(" same")).map(|l| l.as_str()).collect()
-  }
-
-  /// M2.3: the walk against the search, recursive defs (structural,
-  /// measured, with function parameters, generic at the instances whose
-  /// predicates exist). No def where the search proves the lemma and the
-  /// walk does not; where both do, the same statement.
+  /// M2.3: recursive defs (structural, measured, with function parameters,
+  /// generic at the instances whose predicates exist). The one lemma the
+  /// walk does not prove does not exist: `map` at `B=Nat` says nothing of
+  /// `f`, so `(f h)` is of type `Nat` only by a hypothesis about `f` that
+  /// the statement does not have.
   #[test]
-  fn walk_vs_search_rec_isaplanner() {
-    let out = compare_file("bench/isaplanner/defs.canon", true);
-    let other = ["take@A=Nat - proved WALK-ONLY", "drop@A=Nat - proved WALK-ONLY", "map@B=Nat - - neither", "filter@A=Nat - proved WALK-ONLY", "take-while@A=Nat - proved WALK-ONLY", "drop-while@A=Nat - proved WALK-ONLY"];
-    assert_eq!(not_same(&out, 24), other);
+  fn walk_rec_isaplanner() {
+    let out = walk_file("bench/isaplanner/defs.canon", true);
+    let other = not_proved(&out, 29);
+    assert_eq!(other.len(), 1, "{other:#?}");
+    assert!(other[0].starts_with("map@B=Nat - "), "{other:#?}");
   }
 
   /// Measured defs, and numbers without hypotheses: `mx` (by a measure, its
   /// parameters fixed by type, so a number whatever its arguments), `cd`,
   /// `range`; `ins` with an interface method in its test.
   #[test]
-  fn walk_vs_search_rec_measured() {
+  fn walk_rec_measured() {
     let prog = program(
       "(defun mx ((a Nat) (b Nat)) Nat :measure a (if (= a 0) b (if (= b 0) a (+ 1 (mx (- a 1) (- b 1))))))
        (defun range ((lo Nat) (hi Nat)) (List Nat) :measure (- hi lo) (if (>= lo hi) nil (cons lo (range (+ lo 1) hi))))
@@ -1306,24 +1424,24 @@ mod tests {
        (defun ins ((O (Order T)) (x T) (xs (List T))) (List T)
          (match xs (nil (list x)) ((cons h t) (if (O.le x h) (cons x xs) (cons h (ins O x t))))))",
     );
-    let out = compare_prog(&prog, "measured", true);
-    assert_eq!(not_same(&out, 8), ["ins@T=Nat - proved WALK-ONLY"]);
+    let out = walk_prog(&prog, "measured", true);
+    assert_eq!(not_proved(&out, 9), Vec::<&str>::new());
   }
 
   #[test]
-  fn walk_vs_search_rec_store_types() {
-    let out = compare_file("bench/store/types.canon", true);
-    let other = ["put - proved WALK-ONLY", "rm-min - proved WALK-ONLY", "ins-min - proved WALK-ONLY", "from-list - proved WALK-ONLY", "append@A=Nat - proved WALK-ONLY"];
-    assert_eq!(not_same(&out, 6), other);
+  fn walk_rec_store_types() {
+    let out = walk_file("bench/store/types.canon", true);
+    assert_eq!(not_proved(&out, 11), Vec::<&str>::new());
   }
 
+  /// `run`, `mrun`: the last clause's nested pattern `(cons (cget k) rest)`
+  /// is not tested in the def's term; its constructor test follows from the
+  /// entry's type and the other clauses' tests failing (M2.4; the walk and
+  /// the search both failed on them in M2.3).
   #[test]
-  fn walk_vs_search_rec_trial_store() {
-    let out = compare_file("docs/trials/2026-11-27-store/rerun/store.canon", true);
-    // (run, mrun: the nested last pattern `(cons (cget k) rest)` is untested
-    // in the def's term; the walk has no fact that the entry is a cget)
-    let other = ["run - - neither", "mrun - - neither", "append@A=Entry - proved WALK-ONLY", "nth@A=Nat - proved WALK-ONLY"];
-    assert_eq!(not_same(&out, 24), other);
+  fn walk_rec_trial_store() {
+    let out = walk_file("docs/trials/2026-11-27-store/rerun/store.canon", true);
+    assert_eq!(not_proved(&out, 28), Vec::<&str>::new());
   }
 
   /// M2.1: the type lemmas of the rebalancing helper `bal` and of `put`, a
@@ -1359,11 +1477,39 @@ mod tests {
        (defun rv-keys ((m (List Entry))) (List Entry) (rv m))
        (defun range ((lo Nat) (hi Nat)) (List Nat) :measure (- hi lo) (if (>= lo hi) nil (cons lo (range (+ lo 1) hi))))
        (defun ins ((O (Order T)) (x T) (xs (List T))) (List T)
-         (match xs (nil (list x)) ((cons h t) (if (O.le x h) (cons x xs) (cons h (ins O x t))))))",
+         (match xs (nil (list x)) ((cons h t) (if (O.le x h) (cons x xs) (cons h (ins O x t))))))
+       (defun sz ((e Ex)) Nat (+ 1 (size e)))",
     );
-    let names = ["dec", "halve", "rem3", "dbl", "simp", "cdown", "keys", "rv", "rv-keys", "range", "ins"];
+    let names = ["dec", "halve", "rem3", "dbl", "simp", "cdown", "keys", "rv", "rv-keys", "range", "ins", "sz"];
     let out = walk_and_check(&prog, &names);
     let ok: Vec<&str> = out.iter().filter(|(_, r)| r.is_ok()).map(|(n, _)| n.as_str()).collect();
-    assert_eq!(ok, ["dec", "halve", "rem3", "dbl", "simp", "cdown", "keys", "rv", "rv-keys", "range", "ins"], "{out:#?}");
+    assert_eq!(ok, names, "{out:#?}");
+  }
+
+  /// M2.4: where the walk fails without a bug, there is no lemma and no
+  /// error (`absent`): a function's result (`map` at `B=Nat`, and `inc-all`,
+  /// which calls it), a product of Nats (beyond the closing step's linear
+  /// arithmetic). `canon check` admits them without an internal error.
+  #[test]
+  fn walk_absent() {
+    let prog = program(
+      "(defun mp ((f (-> A B)) (xs (List A))) (List B) (match xs (nil nil) ((cons h t) (cons (f h) (mp f t)))))
+       (defun inc-all ((xs (List Nat))) (List Nat) (mp (fn (x) (+ x 1)) xs))
+       (defun sq ((x Nat)) Nat (* x x))",
+    );
+    let mut lg = Logic::new(&prog).unwrap();
+    let mut p = Prover::new(&mut lg);
+    for n in &prog.def_order {
+      let _ = p.admit(n);
+    }
+    p.refresh_defs();
+    let nat: Inst = [(Sym::from("B"), crate::types::nat())].into();
+    for (n, m) in [("mp", nat), ("inc-all", Inst::new()), ("sq", Inst::new())] {
+      let e = by_walk(&mut p, n, &m).expect_err(n);
+      assert!(absent(&p, n, &e.0), "{n}: {}", e.0);
+      assert!(e.0.contains(AT), "{n}: {}", e.0);
+    }
+    // (mp at A=B, a list of anything: its lemma exists)
+    assert!(by_walk(&mut p, "mp", &Inst::new()).is_ok());
   }
 }

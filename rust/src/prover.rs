@@ -142,8 +142,8 @@ pub(crate) struct Isolated {
   recent_rules: Vec<String>,
   budget: usize,
   held: std::collections::HashSet<u32>,
-  type_held: std::collections::HashSet<u32>,
   disabled: std::collections::HashSet<u32>,
+  quiet: bool,
 }
 
 pub struct Prover<'a, 'p> {
@@ -184,7 +184,9 @@ pub struct Prover<'a, 'p> {
   /// The rules cited by the proof (step 2 of the closing step), or the
   /// enabled global rules of a waterfall proof; indexed by head.
   pub rules: RuleSet,
-  /// Generated type lemmas: always on, also when relieving conditions.
+  /// Generated type lemmas, the `:type-prescription` rules (`rules.rs`; by
+  /// the typing walk, `typing.rs`, and the size, subtype lemmas): always on,
+  /// also when relieving conditions.
   pub type_rules: Vec<Rule>,
   /// Relieving a rule's condition: cited rules are off.
   pub(crate) relieving: usize,
@@ -238,15 +240,8 @@ pub struct Prover<'a, 'p> {
   /// `:expand` terms (goal-level, taken into a case by `here`): calls opened
   /// whatever the unfolding rule or the theory says (ACL2's :expand).
   pub expand: Vec<E>,
-  /// Non-recursive defs kept closed even while relieving conditions (in type
-  /// lemma proofs: their calls are of their type by their own type lemmas).
-  type_held: std::collections::HashSet<u32>,
-  /// Reopen type facts on (CONSP x) facts (in a helper's type lemma, whose
-  /// rules' conditions are its arguments' parts; elsewhere the facts grow too fast).
-  reopen: bool,
-  /// Non-recursive defs tried for a type lemma, and those that have one.
-  nonrec_tried: std::collections::HashSet<u32>,
-  nonrec_typed: std::collections::HashSet<u32>,
+  /// Non-recursive defs tried for a type lemma.
+  pub(crate) nonrec_tried: std::collections::HashSet<u32>,
   /// Arithmetic questions that failed: (context id, facts, goal, kind).
   arith_failed: std::collections::HashSet<(u64, Vec<E>, E, u8)>,
   /// Conditions that failed in a context (by its facts): not tried again there.
@@ -259,7 +254,7 @@ pub struct Prover<'a, 'p> {
   pub(crate) simp_gen: u64,
   /// The waterfall driver's state (`waterfall.rs`): pushed clauses.
   pub wf: crate::waterfall::Pool,
-  /// The type lemmas proved by the typing walk (`typing.rs`, M2; behind `CANON_WF_WALK`).
+  /// The type lemmas proved by the typing walk (`typing.rs`, M2).
   pub walk: crate::typing::Typing,
 }
 
@@ -565,7 +560,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         None => panic!("internal: built-in rule {n} is not of a table rule's shape"),
       }
     }
-    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), disabled: Default::default(), expand: vec![], nonrec_tried: Default::default(), nonrec_typed: Default::default(), type_held: Default::default(), reopen: false, walk: Default::default() };
+    let mut p = Prover { lg, measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), disabled: Default::default(), expand: vec![], nonrec_tried: Default::default(), walk: Default::default() };
     p.refresh_defs();
     // (division and remainder, when the program uses them: admitted by the prover, as their measure needs proofs)
     let prog = p.lg.prog;
@@ -581,7 +576,7 @@ impl<'a, 'p> Prover<'a, 'p> {
   pub fn refresh_defs(&mut self) {
     let new = self.learn_defs();
     self.subtype_lemmas();
-    self.infer_nonrec_types();
+    crate::typing::nonrec_rules(self);
     if new.is_empty() {
       return;
     }
@@ -589,7 +584,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     for t in new {
       self.infer_num(t);
       self.infer_bool(t);
-      self.infer_type(t);
+      crate::typing::rec_rule(self, t);
       self.infer_size(t);
     }
     (self.rules, self.insts, self.splits, self.subst_var, self.pending, self.ih_cites) = saved;
@@ -872,164 +867,6 @@ impl<'a, 'p> Prover<'a, 'p> {
     new
   }
 
-  /// For each non-recursive def returning a datatype or a number, its type
-  /// lemma `(IMPLIES (p1 x1) .. (p (f x1 ..)))`, by opening it. Type lemmas of
-  /// other defs then take such a def's call as of its type without opening it
-  /// (a rebalancing helper's case tree), as `held`.
-  fn infer_nonrec_types(&mut self) {
-    let mut todo: Vec<(crate::syntax::Sym, u32)> = self.lg.defs.iter().filter(|(_, d)| !d.recursive).map(|(n, d)| (n.clone(), d.term)).collect();
-    todo.sort_by_key(|(_, t)| *t);
-    for (name, f) in todo {
-      if !self.nonrec_tried.insert(f) || self.lg.nfun.get(&f).copied().unwrap_or(0) > 0 {
-        continue;
-      }
-      let Some(d) = self.lg.prog.defs.get(&name) else { continue };
-      let has_tv = |t: &crate::types::Ty| format!("{t:?}").contains("Tv(");
-      let simple = |t: &crate::types::Ty| matches!(t, crate::types::Ty::Con(n, _) if self.lg.prog.types.contains_key(n) && !["Bool", "String", "Unit"].contains(&&**n));
-      if !simple(&d.ret) || has_tv(&d.ret) || d.params.iter().any(|q| q.ty.is_template() || has_tv(&q.ty)) {
-        continue;
-      }
-      let ret = d.ret.clone();
-      let ptys: Vec<crate::types::Ty> = d.params.iter().map(|q| q.ty.clone()).collect();
-      // (MM0 identifiers: the parameters' names mangled, as the defs' own theorems have them)
-      let pnames: Vec<String> = d.params.iter().map(|q| format!("v_{}", crate::logic::mangle(&q.name))).collect();
-      let term = &self.lg.env.terms[f as usize];
-      if term.args.len() != ptys.len() || term.def.is_none() {
-        continue;
-      }
-      // (M2.2: by the typing walk instead, behind CANON_WF_WALK)
-      let walk = crate::typing::walk_mode();
-      if walk == crate::typing::WalkMode::On {
-        if let Some(rule) = crate::typing::nonrec_rule(self, &name) {
-          self.type_rules.push(rule);
-          self.nonrec_typed.insert(f);
-        }
-        continue;
-      }
-      let vars: Vec<crate::kernel::VarInfo> = pnames.iter().zip(term.args.iter()).map(|(n, a)| crate::kernel::VarInfo { name: n.clone(), sort: a.sort, bound: false }).collect();
-      let mut cx = Ctx::new(&self.lg.env, vars);
-      let snap = self.lg.env.snapshot();
-      let saved = self.isolate();
-      self.budget = 50_000;
-      self.type_held = self.nonrec_typed.clone();
-      self.reopen = true;
-      let r = (|| -> KResult<Option<u32>> {
-        let args: Vec<E> = (0..ptys.len()).map(|i| cx.var(i)).collect();
-        let call = cx.app(&self.lg.env, f, &args)?;
-        let Some(concl) = self.lg.type_hyp(&mut cx, &ret, call)? else { return Ok(None) };
-        let mut g = concl;
-        for (i, t) in ptys.iter().enumerate().rev() {
-          if let Some(h) = self.lg.type_hyp(&mut cx, t, args[i])? {
-            g = cx.app_n(&self.lg.env, "IMPLIES", &[h, g])?;
-          }
-        }
-        let env = &self.lg.env;
-        let tru = cx.app_n(env, "tru", &[])?;
-        let tru_p = env.use_thm(&mut cx, "id", &[], &[("a", tru)], None)?;
-        let c = Context { g: tru, facts: vec![(tru, tru_p)], absurd: false };
-        match self.prove_case(&mut cx, &c, g)? {
-          Ok(p) => {
-            let p = self.lg.env.use_thm(&mut cx, "trud", &[p], &[], None)?;
-            let tn = self.lg.env.terms[f as usize].name.clone();
-            Ok(Some(self.lg.env.add_thm(&format!("{tn}_type"), &mut cx, p, false)?))
-          }
-          Err(st) => {
-            if std::env::var("CANON_DEBUG").is_ok() {
-              eprintln!("[infer_type] {name} (not recursive) stuck at {}", self.lg.env.show(&cx, st));
-            }
-            Ok(None)
-          }
-        }
-      })();
-      self.unisolate(saved);
-      self.reopen = false;
-      match r {
-        Ok(Some(id)) => match rule_of(&self.lg.env, id, &format!("{name}-type")) {
-          Some(rule) => {
-            if std::env::var("CANON_DEBUG").is_ok() {
-              eprintln!("[infer_type] {name} (not recursive): proved");
-            }
-            self.type_rules.push(rule);
-            self.nonrec_typed.insert(f);
-          }
-          None => self.restore_env(snap),
-        },
-        Err(e) => {
-          if std::env::var("CANON_DEBUG").is_ok() {
-            eprintln!("[infer_type] {name} (not recursive): {}", e.0);
-          }
-          self.restore_env(snap)
-        }
-        _ => self.restore_env(snap),
-      }
-      if walk == crate::typing::WalkMode::Cmp {
-        crate::typing::compare(self, &name);
-      }
-    }
-  }
-
-  /// For a recursive def returning a datatype, the type lemma
-  /// `(IMPLIES (p1 x1) .. (p (f x1 ..)))`, proved by induction following `f`.
-  fn infer_type(&mut self, f: u32) {
-    if !self.lg.measured.contains_key(&f) && !self.lg.lex.contains_key(&f) && !self.lg.explicit.contains_key(&f) {
-      return;
-    }
-    let Some(cname) = self.lg.defs.iter().find(|(_, d)| d.term == f).map(|(n, _)| n.clone()) else { return };
-    let d = &self.lg.prog.defs[&cname];
-    let ret = d.ret.clone();
-    let nf = self.lg.nfun.get(&f).copied().unwrap_or(0);
-    let ptys: Vec<_> = std::iter::repeat_n(crate::types::Ty::Tv("_".into()), nf).chain(d.params.iter().filter(|q| !q.ty.is_template()).map(|q| q.ty.clone())).collect();
-    if !matches!(&ret, crate::types::Ty::Con(n, _) if self.lg.prog.types.contains_key(n) && !["Bool", "String", "Unit"].contains(&&**n)) {
-      return;
-    }
-    // (M2.3: by the typing walk instead, behind CANON_WF_WALK)
-    let walk = crate::typing::walk_mode();
-    if walk == crate::typing::WalkMode::On {
-      if let Some((_, rule)) = crate::typing::walk_rule(self, &cname, &HashMap::new()) {
-        self.type_rules.push(rule);
-      }
-      return;
-    }
-    let def_thm = self.rec_defs[&f];
-    let obj = self.lg.obj();
-    let names = self.lg.env.thms[def_thm as usize].var_names.clone();
-    let vars: Vec<crate::kernel::VarInfo> = names.iter().enumerate().map(|(i, n)| crate::kernel::VarInfo { name: n.clone(), sort: self.lg.env.thms[def_thm as usize].args[i].sort, bound: false }).collect();
-    let _ = obj;
-    let mut cx = Ctx::new(&self.lg.env, vars);
-    let args: Vec<E> = (0..names.len()).map(|i| cx.var(i)).collect();
-    // (the predicates first: they are defs of their own)
-    let goals = (|| -> KResult<Option<Vec<E>>> {
-      let call = cx.app(&self.lg.env, f, &args)?;
-      let Some(concl) = self.lg.type_hyp(&mut cx, &ret, call)? else { return Ok(None) };
-      let mut hyps = vec![];
-      for (i, t) in ptys.iter().enumerate() {
-        if let Some(h) = self.lg.type_hyp(&mut cx, t, args[i])? {
-          hyps.push(h);
-        }
-      }
-      let mut g = concl;
-      for &h in hyps.iter().rev() {
-        g = cx.app_n(&self.lg.env, "IMPLIES", &[h, g])?;
-      }
-      // a number: first with no conditions (as the JS's natType), which also
-      // serves arguments of other types (a generic def's at a list of Nat)
-      let num = matches!(&ret, crate::types::Ty::Con(n, a) if a.is_empty() && (&**n == "Nat" || &**n == "Int"));
-      Ok(Some(if num && g != concl { vec![concl, g] } else { vec![g] }))
-    })();
-    let Ok(Some(goals)) = goals else { return };
-    for t in self.learn_defs() {
-      self.infer_num(t);
-    }
-    for goal in goals {
-      if self.infer_type_goal(f, &cname, &mut cx, &args, goal) {
-        break;
-      }
-    }
-    if walk == crate::typing::WalkMode::Cmp {
-      crate::typing::compare(self, &cname);
-    }
-  }
-
   /// For a recursive def returning Bool: `holds (BOOLEANP (f x ..))` by
   /// induction following `f`, as `f x .. = T \/ f x .. = NIL` (so that a call
   /// known to hold is `T`).
@@ -1074,12 +911,15 @@ impl<'a, 'p> Prover<'a, 'p> {
   }
 
   /// For a size function (`z_<key>`): that its values are Nats, by induction.
-  fn infer_size(&mut self, f: u32) {
+  pub(crate) fn infer_size(&mut self, f: u32) {
     let fname = self.lg.env.terms[f as usize].name.clone();
     if !fname.starts_with("z_") && fname != "c_nat_div" && fname != "c_nat_mod" {
       return;
     }
     let Some(&def_thm) = self.rec_defs.get(&f) else { return };
+    if self.lg.env.has_thm(&format!("{fname}_type")) {
+      return;
+    }
     let names = self.lg.env.thms[def_thm as usize].var_names.clone();
     let vars: Vec<crate::kernel::VarInfo> = names.iter().enumerate().map(|(i, n)| crate::kernel::VarInfo { name: n.clone(), sort: self.lg.env.thms[def_thm as usize].args[i].sort, bound: false }).collect();
     let mut cx = Ctx::new(&self.lg.env, vars);
@@ -1089,112 +929,11 @@ impl<'a, 'p> Prover<'a, 'p> {
       self.lg.type_hyp(&mut cx, &crate::types::nat(), call)
     })();
     let Ok(Some(goal)) = goal else { return };
-    let saved = (std::mem::take(&mut self.rules), std::mem::take(&mut self.insts), std::mem::take(&mut self.splits), std::mem::take(&mut self.pending), std::mem::take(&mut self.ih_cites));
-    self.infer_type_goal(f, &fname, &mut cx, &args, goal);
-    (self.rules, self.insts, self.splits, self.pending, self.ih_cites) = saved;
-  }
-
-  /// Prove one candidate type lemma by induction; whether it was.
-  /// The type lemma of a generic def at an instance, `(p_List_Instr (append
-  /// x y))` from `(p_List_Instr x)` and `(p_List_Instr y)`, by induction
-  /// following the def (the generic lemma only says a list of anything).
-  pub(crate) fn type_instance(&mut self, f: u32, pred: u32) -> Option<u32> {
-    let Some(cname) = self.lg.defs.iter().find(|(_, d)| d.term == f).map(|(n, _)| n.clone()) else { return None };
-    let d = &self.lg.prog.defs[&cname];
-    if self.lg.nfun.get(&f).copied().unwrap_or(0) > 0 || d.tvs.is_empty() {
-      return None;
-    }
-    let Some(target) = self.lg.pred_types.iter().find(|(_, p)| *p == pred).map(|(t, _)| t.clone()) else { return None };
-    fn mat(p: &crate::types::Ty, t: &crate::types::Ty, m: &mut HashMap<crate::syntax::Sym, crate::types::Ty>) -> bool {
-      use crate::types::Ty;
-      match (p, t) {
-        (Ty::Tv(v), _) => match m.get(v) {
-          Some(u) => u == t,
-          None => {
-            m.insert(v.clone(), t.clone());
-            true
-          }
-        },
-        (Ty::Con(a, xs), Ty::Con(b, ys)) => a == b && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| mat(x, y, m)),
-        _ => false,
-      }
-    }
-    let mut m = HashMap::new();
-    if !mat(&d.ret, &target, &mut m) || matches!(target, crate::types::Ty::Con(_, ref a) if a.iter().any(|x| matches!(x, crate::types::Ty::Tv(_)))) {
-      return None;
-    }
-    // (M2.3: by the typing walk instead, behind CANON_WF_WALK)
-    let walk = crate::typing::walk_mode();
-    if walk == crate::typing::WalkMode::On {
-      let (id, rule) = crate::typing::walk_rule(self, &cname, &m)?;
-      self.type_rules.push(rule);
-      return Some(id);
-    }
-    let ptys: Vec<crate::types::Ty> = d.value_params().map(|q| crate::types::subst(&q.ty, &m)).collect();
-    let Some(&def_thm) = self.rec_defs.get(&f) else { return None };
-    let names = self.lg.env.thms[def_thm as usize].var_names.clone();
-    if names.len() != ptys.len() {
-      return None;
-    }
-    let vars: Vec<crate::kernel::VarInfo> = names.iter().enumerate().map(|(i, n)| crate::kernel::VarInfo { name: n.clone(), sort: self.lg.env.thms[def_thm as usize].args[i].sort, bound: false }).collect();
-    let mut cx = Ctx::new(&self.lg.env, vars);
-    // (proved in the middle of another proof: its state is saved)
-    let saved = self.isolate();
     let snap = self.lg.env.snapshot();
+    let saved = self.isolate();
     self.budget = 50_000;
-    let r = (|| -> KResult<Option<u32>> {
-      let args: Vec<E> = (0..names.len()).map(|i| cx.var(i)).collect();
-      let call = cx.app(&self.lg.env, f, &args)?;
-      let concl = cx.app(&self.lg.env, pred, &[call])?;
-      let mut hyps = vec![];
-      for (i, t) in ptys.iter().enumerate() {
-        if let Some(h) = self.lg.type_hyp(&mut cx, t, args[i])? {
-          hyps.push(h);
-        }
-      }
-      let mut g = concl;
-      for &h in hyps.iter().rev() {
-        g = cx.app_n(&self.lg.env, "IMPLIES", &[h, g])?;
-      }
-      match self.induct_def(&mut cx, g, f, &args)? {
-        Ok(p) => {
-          let name = format!("{}_type_{}", self.lg.env.terms[f as usize].name, self.lg.env.terms[pred as usize].name);
-          Ok(Some(self.lg.env.add_thm(&name, &mut cx, p, false)?))
-        }
-        Err(s) => {
-          if std::env::var("CANON_DEBUG").is_ok() {
-            eprintln!("[type_instance] {cname} at {} stuck at {}", self.lg.env.terms[pred as usize].name, self.lg.env.show(&cx, s));
-          }
-          Ok(None)
-        }
-      }
-    })();
+    self.infer_size_attempt(f, &fname, &mut cx, &args, goal, snap);
     self.unisolate(saved);
-    if walk == crate::typing::WalkMode::Cmp {
-      // (when the search failed, the walk's theorems are undone with its own, below)
-      let searched = r.as_ref().ok().copied().flatten();
-      crate::typing::compare_at(self, &cname, &m, searched);
-    }
-    match r {
-      Ok(Some(id)) => {
-        if std::env::var("CANON_DEBUG").is_ok() {
-          eprintln!("[type_instance] {cname} at {}: proved", self.lg.env.terms[pred as usize].name);
-        }
-        if let Some(rule) = rule_of(&self.lg.env, id, &format!("{cname}-type")) {
-          self.type_rules.push(rule);
-        }
-        Some(id)
-      }
-      r => {
-        if let Err(e) = r {
-          if std::env::var("CANON_DEBUG").is_ok() {
-            eprintln!("[type_instance] {cname}: {}", e.0);
-          }
-        }
-        self.restore_env(snap);
-        None
-      }
-    }
   }
 
   /// The state of the proof in progress, taken away so that a lemma (a type
@@ -1220,8 +959,8 @@ impl<'a, 'p> Prover<'a, 'p> {
       recent_rules: std::mem::take(&mut self.recent_rules),
       budget: self.budget,
       held: std::mem::take(&mut self.held),
-      type_held: std::mem::take(&mut self.type_held),
       disabled: std::mem::take(&mut self.disabled),
+      quiet: std::mem::replace(&mut self.quiet, false),
     }
   }
 
@@ -1245,8 +984,8 @@ impl<'a, 'p> Prover<'a, 'p> {
     self.recent_rules = s.recent_rules;
     self.budget = s.budget;
     self.held = s.held;
-    self.type_held = s.type_held;
     self.disabled = s.disabled;
+    self.quiet = s.quiet;
   }
 
   /// Undo the theorems added since `snap`, and forget the lemmas among them
@@ -1262,29 +1001,8 @@ impl<'a, 'p> Prover<'a, 'p> {
     self.instanced.retain(|_, t| t.is_none_or(|t| t < n));
   }
 
-  fn infer_type_goal(&mut self, f: u32, cname: &str, cx: &mut Ctx, args: &[E], goal: E) -> bool {
-    let snap = self.lg.env.snapshot();
-    // (a type lemma is proved on its own, without the citing proof's rules or
-    // held defs; the non-recursive defs with type lemmas are held, so their
-    // calls are of their type unopened, and if that fails, opened)
-    if !self.nonrec_typed.is_empty() {
-      let saved = self.isolate();
-      self.type_held = self.nonrec_typed.clone();
-      self.budget = 50_000;
-      let ok = self.infer_type_attempt(f, cname, cx, args, goal, snap);
-      self.unisolate(saved);
-      if ok {
-        return true;
-      }
-    }
-    let saved = self.isolate();
-    self.budget = 50_000;
-    let ok = self.infer_type_attempt(f, cname, cx, args, goal, snap);
-    self.unisolate(saved);
-    ok
-  }
-
-  fn infer_type_attempt(&mut self, f: u32, cname: &str, cx: &mut Ctx, args: &[E], goal: E, snap: (usize, usize, usize)) -> bool {
+  /// Prove a size function's lemma by induction; whether it was.
+  fn infer_size_attempt(&mut self, f: u32, cname: &str, cx: &mut Ctx, args: &[E], goal: E, snap: (usize, usize, usize)) -> bool {
     let r = (|| -> KResult<Option<u32>> {
       match self.induct_def(cx, goal, f, args)? {
         Ok(p) => {
@@ -1293,7 +1011,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
         Err(s) => {
           if std::env::var("CANON_DEBUG").is_ok() {
-            eprintln!("[infer_type] {} stuck at {}", self.lg.env.terms[f as usize].name, self.lg.env.show(cx, s));
+            eprintln!("[infer_size] {} stuck at {}", self.lg.env.terms[f as usize].name, self.lg.env.show(cx, s));
           }
           Ok(None)
         }
@@ -1303,7 +1021,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       Ok(Some(id)) => {
         let rule = rule_of(&self.lg.env, id, &format!("{cname}-type"));
         if std::env::var("CANON_DEBUG").is_ok() {
-          eprintln!("[infer_type] {cname}: proved (rule {})", rule.is_some());
+          eprintln!("[infer_size] {cname}: proved (rule {})", rule.is_some());
         }
         if let Some(rule) = rule {
           self.type_rules.push(rule);
@@ -1313,7 +1031,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       r => {
         if let Err(e) = r {
           if std::env::var("CANON_DEBUG").is_ok() {
-            eprintln!("[infer_type] {}: {}", self.lg.env.terms[f as usize].name, e.0);
+            eprintln!("[infer_size] {}: {}", self.lg.env.terms[f as usize].name, e.0);
           }
         }
         self.restore_env(snap);
@@ -1417,7 +1135,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       if let Node::App(f, _) = cx.node(args[0]).clone() {
         if self.rec_defs.contains_key(&f) && self.lg.pred_types.iter().any(|(_, p)| *p == h) && !self.instanced.contains_key(&(f, h)) {
           self.instanced.insert((f, h), None);
-          let id = self.type_instance(f, h);
+          let id = crate::typing::instance_rule(self, f, h);
           self.instanced.insert((f, h), id);
         }
       }
@@ -1563,10 +1281,6 @@ impl<'a, 'p> Prover<'a, 'p> {
     let mut c2 = c.extend(&self.lg.env, cx, f)?;
     let p = c2.find(f).unwrap();
     self.saturate(cx, &mut c2, f, p, 0)?;
-    if self.reopen {
-      self.consp_from_car(cx, &mut c2, f, p, 0)?;
-      self.reopen_types(cx, &mut c2, f, 0)?;
-    }
     Ok(c2)
   }
 
@@ -1862,51 +1576,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       }
     }
     self.saturate(cx, c, f, p, depth + 1)?;
-    self.consp_from_car(cx, c, f, p, depth)?;
-    self.reopen_types(cx, c, f, depth)
-  }
-
-  /// A new fact `(CONSP x)` or its negation: the type facts about `x`,
-  /// `(p_T x)`, open now (into facts about x's fields, or x's constant), as a
-  /// case split's would.
-  fn reopen_types(&mut self, cx: &mut Ctx, c: &mut Context, f: E, depth: usize) -> KResult<()> {
-    if depth > 32 || c.absurd || !self.reopen {
-      return Ok(());
-    }
-    let env = &self.lg.env;
-    let Node::App(h, xs) = cx.node(f).clone() else { return Ok(()) };
-    // (CONSP x), or ~ (CONSP x)
-    let inner = if h == env.term_id("holds") {
-      xs[0]
-    } else if h == env.term_id("not") {
-      match cx.node(xs[0]) {
-        Node::App(h2, ys) if *h2 == env.term_id("holds") => ys[0],
-        _ => return Ok(()),
-      }
-    } else {
-      return Ok(());
-    };
-    let Node::App(cp, ys) = cx.node(inner).clone() else { return Ok(()) };
-    if cp != env.term_id("CONSP") {
-      return Ok(());
-    }
-    let x = ys[0];
-    let holds_t = env.term_id("holds");
-    let todo: Vec<(E, P)> = c
-      .facts
-      .iter()
-      .filter_map(|&(g, q)| match cx.node(g) {
-        Node::App(hh, gs) if *hh == holds_t => match cx.node(gs[0]) {
-          Node::App(pt, zs) if zs.len() == 1 && zs[0] == x && env.terms[*pt as usize].name.starts_with("p_") => Some((gs[0], q)),
-          _ => None,
-        },
-        _ => None,
-      })
-      .collect();
-    for (a, q) in todo {
-      self.add_simplified(cx, c, a, q)?;
-    }
-    Ok(())
+    self.consp_from_car(cx, c, f, p, depth)
   }
 
   /// A fact `holds (P .. (CAR x) ..)` that fails when `(CAR x)` is NIL makes
@@ -2229,26 +1899,6 @@ impl<'a, 'p> Prover<'a, 'p> {
     Ok(Some((to, q)))
   }
 
-  /// `G -> (f .. (g ..) ..) = (f .. body ..)`: the first argument that is a
-  /// call of a held helper (type_held), opened; or None.
-  fn open_held_arg(&mut self, cx: &mut Ctx, c: &Context, e: E) -> KResult<Option<(E, P)>> {
-    if self.type_held.is_empty() {
-      return Ok(None);
-    }
-    let Node::App(_, args) = cx.node(e).clone() else { return Ok(None) };
-    // (a disabled def stays closed here too, unless its call is on constants)
-    let Some(&a) = args.iter().find(|&&a| matches!(cx.node(a), Node::App(g, _) if self.type_held.contains(g) && (!self.disabled.contains(g) || closed_term(cx, a)))) else { return Ok(None) };
-    let env = &self.lg.env;
-    let u = env.unfold(cx, a, None)?;
-    let eqe = pf::eq(env, cx, a, u)?;
-    let target = pf::im(env, cx, c.g, eqe)?;
-    let r = pf::refl(env, cx, c.g, u)?;
-    let pa = env.conv(cx, target, r);
-    let rw: HashMap<E, (E, P)> = [(a, (u, pa))].into();
-    let Some((e2, q)) = pf::congr(env, cx, c.g, e, &rw)? else { return Ok(None) };
-    self.then(cx, c, e2, q)
-  }
-
   /// `G -> (f .. (IF a x y) ..) = (IF a (f .. x ..) (f .. y ..))`, for the
   /// first argument that is an IF; or None.
   fn lift_if(&mut self, cx: &mut Ctx, c: &Context, e: E) -> KResult<Option<(E, P)>> {
@@ -2297,13 +1947,10 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
       }
     }
-    // (CAR, CDR, CONSP of a held helper's call: the call opened; of an IF: the IF lifted)
+    // (CAR, CDR, CONSP of an IF: the IF lifted)
     {
       let n = self.lg.env.terms[t as usize].name.as_str();
       if n == "CAR" || n == "CDR" || n == "CONSP" {
-        if let Some(r) = self.open_held_arg(cx, c, e)? {
-          return Ok(Some(r));
-        }
         if let Some(r) = self.lift_if(cx, c, e)? {
           return Ok(Some(r));
         }
@@ -2413,21 +2060,12 @@ impl<'a, 'p> Prover<'a, 'p> {
       if let Some(r) = self.open_rec(cx, c, e, t, def_thm)? {
         return Ok(Some(r));
       }
-      // a held helper's call as an argument: opened now, as the call needs it
-      // (but not for a type predicate: the helper's type lemma answers that)
-      if !self.lg.env.terms[t as usize].name.starts_with("p_") {
-        if let Some(r) = self.open_held_arg(cx, c, e)? {
-          return Ok(Some(r));
-        }
-      }
       // a call that cannot open because an argument is an IF: the IF lifted
       // out, (f (IF a x y)) = (IF a (f x) (f y)), so that each branch may open
       // and drop what it does not use, as (cnt (bal l k r)) the heights
       return self.lift_if(cx, c, e);
     }
-    // (the waterfall's lazy pass kept a call closed that the eager one opens)
-    self.wf.kept_closed |= self.type_held.contains(&t) && !closed_term(cx, e);
-    if is_def && (OPENABLE.contains(&name.as_str()) || name.starts_with("c_") || name.starts_with("p_")) && !name.ends_with("_fn") && !(self.relieving == 0 && self.held.contains(&t)) && (!self.type_held.contains(&t) || closed_term(cx, e)) {
+    if is_def && (OPENABLE.contains(&name.as_str()) || name.starts_with("c_") || name.starts_with("p_")) && !name.ends_with("_fn") && !(self.relieving == 0 && self.held.contains(&t)) {
       let u = env.unfold(cx, e, None)?;
       let eqe = pf::eq(env, cx, e, u)?;
       let target = pf::im(env, cx, c.g, eqe)?;
@@ -3533,15 +3171,6 @@ impl Prover<'_, '_> {
   /// `G -> holds goal` for a goal of the proof: its hypotheses (an
   /// `IMPLIES` chain) assumed, then the cited instances as facts, the `cases`
   /// splits, and the closing step.
-  /// Keep the non-recursive defs with type lemmas closed until a call needs
-  /// one opened (true), or open every def as met (false).
-  pub fn has_lazy(&self) -> bool { !self.nonrec_typed.is_empty() }
-
-  pub fn set_lazy(&mut self, on: bool) {
-    self.simp_gen += 1;
-    self.type_held = if on { self.nonrec_typed.clone() } else { Default::default() };
-  }
-
   pub fn prove_leaf(&mut self, cx: &mut Ctx, c: &Context, goal: E) -> KResult<Result<P, E>> {
     let mut splits = vec![];
     for t in self.splits.clone() {
@@ -3740,7 +3369,7 @@ impl Prover<'_, '_> {
   }
 
   /// With `p: G -> holds a`, also the fact `holds a'` for a' the simplified a.
-  fn add_simplified(&mut self, cx: &mut Ctx, c: &mut Context, a: E, p: P) -> KResult<()> {
+  pub(crate) fn add_simplified(&mut self, cx: &mut Ctx, c: &mut Context, a: E, p: P) -> KResult<()> {
     let saved = std::mem::replace(&mut self.goal_simp, false);
     let r = self.simp(cx, c, a);
     self.goal_simp = saved;

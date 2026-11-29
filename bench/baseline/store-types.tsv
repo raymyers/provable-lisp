@@ -6,8 +6,8 @@ keys-bal	proven
 hgt-mk-put	proven
 cnt-bal-put	proven
 cnt-bal-rm-min	proven
-keys-bal-put	open
-keys-bal-rm-min	open
-cnt-ins-min	open
-cnt-from-list	open
+keys-bal-put	proven
+keys-bal-rm-min	proven
+cnt-ins-min	proven
+cnt-from-list	proven
 cnt-rm-min	open

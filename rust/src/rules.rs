@@ -3,7 +3,13 @@
 //! - A [`Rule`] is made from a proved theorem by [`rule_of`]: an equation
 //!   rewrites its left side to its right side, except that `(= x term)`, `x` a
 //!   variable, rewrites the term to `x`; `(not P)` rewrites `P` to `NIL`; any
-//!   other conclusion proves that term (`:rewrite` is the only class so far).
+//!   other conclusion proves that term. Two classes: `:rewrite`, the global
+//!   rules below, and `:type-prescription`, the type lemmas of defs
+//!   (`(IMPLIES (p1 x1) .. (p (f x1 ..)))`, proved by the typing walk,
+//!   `typing.rs`, M2). The latter are the same `Rule`s, kept apart in
+//!   `Prover::type_rules`: always tried, while relieving a condition too, and
+//!   not disabled with their def (ACL2's `(disable f)` leaves
+//!   `(:type-prescription f)` enabled).
 //! - The [`RuleBase`] holds the global rules (every proved `defthm` that is not
 //!   `:rule-classes nil`). The enabled set is per theorem: the names disabled
 //!   by the `in-theory` events before it (`ThmSpec::disabled`), changed by its

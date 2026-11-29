@@ -92,9 +92,6 @@ pub struct Pool {
   /// .. and the clauses that failed under induction, in the order they arose
   /// (a pushed clause before the clauses of its own induction).
   pub failed: Vec<Checkpoint>,
-  /// Set when a call of a def with type lemmas was kept closed (the lazy pass
-  /// of `wf_attempt`); if it never was, the eager pass would repeat the lazy one.
-  pub kept_closed: bool,
   /// The goal name where the step budget ran out (M4.3), innermost first.
   pub out_at: Option<String>,
   /// The steps the last theorem took, those of them its pushed clauses took,
@@ -623,63 +620,36 @@ impl<'a, 'p> Session<'a, 'p> {
     Sexp::list(out)
   }
 
-  /// One attempt: simplify (`ind` None) or induct by `ind`; first with the
-  /// helpers that have type lemmas kept closed, then opening every def. Both
-  /// passes take their steps from the theorem's one budget, and the second
-  /// runs only if the first kept a call closed (otherwise it is the same pass).
+  /// One attempt: simplify (`ind` None) or induct by `ind` (its steps from
+  /// the theorem's one budget).
   fn wf_attempt(&mut self, cx: &mut Ctx, goal: E, ind: Option<&Cand>) -> R<Result<P, E>> {
-    let mut r = Err(goal);
-    let mut lazy_err = None;
-    for lazy in [true, false] {
-      if lazy && !self.pr.has_lazy() {
-        continue;
-      }
-      if !lazy && self.pr.has_lazy() && !self.pr.wf.kept_closed {
-        return match lazy_err {
-          Some(e) => Err(e),
-          None => Ok(r),
-        };
-      }
-      self.pr.wf.kept_closed = false;
-      self.pr.set_lazy(lazy);
-      self.pr.stuck_at = None;
-      self.pr.recent_rules.clear();
-      self.pr.recent_rewrites.clear();
-      self.pr.open_counts.clear();
-      self.pr.split_count = 0;
-      self.pr.near.clear();
-      self.pr.wf.dead = false;
-      self.pr.wf.frames.clear();
-      self.pr.wf.out_at = None;
-      self.pr.wf.top_pushed = 0;
-      self.pr.wf.case = "Goal".into();
-      self.pr.wf.failed.clear();
-      self.pr.wf.next_label = ind.map(|_| "*1".to_string());
-      if ind.is_some() {
-        self.pr.wf.log.push("*1 (the initial Goal) is pushed for proof by induction".into());
-      }
-      let attempt = (|| -> R<Result<P, E>> {
-        Ok(match ind {
-          Some(c) => self.pr.induct_cand(cx, goal, c)?,
-          None => {
-            let tru = cx.app_n(&self.pr.lg.env, "tru", &[])?;
-            let c0 = Context::of(&self.pr.lg.env, cx, tru)?;
-            match self.pr.prove_leaf(cx, &c0, goal)? {
-              Ok(p) => Ok(self.pr.lg.env.use_thm(cx, "trud", &[p], &[], None)?),
-              Err(stuck) => Err(stuck),
-            }
-          }
-        })
-      })();
-      self.pr.set_lazy(false);
-      match attempt {
-        Ok(Ok(p)) => return Ok(Ok(p)),
-        Ok(Err(s)) => r = Err(s),
-        Err(e) if lazy => lazy_err = Some(e),
-        Err(e) => return Err(e),
-      }
+    self.pr.stuck_at = None;
+    self.pr.recent_rules.clear();
+    self.pr.recent_rewrites.clear();
+    self.pr.open_counts.clear();
+    self.pr.split_count = 0;
+    self.pr.near.clear();
+    self.pr.wf.dead = false;
+    self.pr.wf.frames.clear();
+    self.pr.wf.out_at = None;
+    self.pr.wf.top_pushed = 0;
+    self.pr.wf.case = "Goal".into();
+    self.pr.wf.failed.clear();
+    self.pr.wf.next_label = ind.map(|_| "*1".to_string());
+    if ind.is_some() {
+      self.pr.wf.log.push("*1 (the initial Goal) is pushed for proof by induction".into());
     }
-    Ok(r)
+    Ok(match ind {
+      Some(c) => self.pr.induct_cand(cx, goal, c)?,
+      None => {
+        let tru = cx.app_n(&self.pr.lg.env, "tru", &[])?;
+        let c0 = Context::of(&self.pr.lg.env, cx, tru)?;
+        match self.pr.prove_leaf(cx, &c0, goal)? {
+          Ok(p) => Ok(self.pr.lg.env.use_thm(cx, "trud", &[p], &[], None)?),
+          Err(stuck) => Err(stuck),
+        }
+      }
+    })
   }
 }
 

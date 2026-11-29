@@ -15,7 +15,8 @@
 ; Each `*-put`, `*-rm-min`, `*-ins-min` theorem needs a rule about a helper at a
 ; recursive def's result, so it needs that result's type lemma: `put` returns a
 ; Tree. `bench/defthm.sh file bench/store/types.canon`; baseline
-; `bench/baseline/store-types.tsv`. M2.3 makes them prove.
+; `bench/baseline/store-types.tsv`. M2.3 makes them prove (M2.4: all but
+; cnt-rm-min, which the M2.3 switch no longer proved either by M4.2).
 
 (deftype Entry (entry (key Nat) (val Nat)))
 (deftype Tree tip (bin (h Nat) (l Tree) (k Nat) (v Nat) (r Tree)))
@@ -89,6 +90,11 @@
 
 (defthm keys-bal ((l Tree) (k Nat) (v Nat) (r Tree))
   (= (keys (bal l k v r)) (append (keys l) (cons k (keys r)))))
+
+; (bal closed from here, as ACL2 would have it: W002 says that cnt-bal and
+; keys-bal cannot fire while bal opens first. Until M2.4 the lazy-helper pass
+; kept it closed without this; plan 0003, M2.4.)
+(in-theory (disable bal))
 
 ; ---------------------------------------------------------------------------
 ; the same rules at a recursive def's result (difficulties item 5: the rule's

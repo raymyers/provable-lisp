@@ -554,58 +554,39 @@ impl<'a, 'p> Session<'a, 'p> {
     self.pr.ih_cites = h.ih_cites.clone();
     self.pr.ih_vars = plan.vars.iter().map(|(_, v, _)| *v).collect();
     let mut ind = None;
-    // first with the helpers that have type lemmas kept closed until a call
-    // needs one opened; failing that, opening every def as met (and the
-    // report is that run's)
-    let mut r = Err(goal);
-    for lazy in [true, false] {
-      if lazy && !self.pr.has_lazy() {
-        continue;
-      }
-      if std::env::var("CANON_DEBUG_SPLIT").is_ok() {
-        eprintln!("[proof] {} lazy={lazy}", plan.prop.name);
-      }
-      self.pr.set_lazy(lazy);
-      self.pr.budget = 200_000;
-      self.pr.stuck_at = None;
-      self.pr.recent_rules.clear();
-      self.pr.recent_rewrites.clear();
-      self.pr.open_counts.clear();
-      self.pr.split_count = 0;
-      self.pr.near.clear();
-      let attempt = (|| -> R<Result<P, E>> {
-        Ok(match &h.induct {
-          Some(arg) => {
-            let (_, f, args, _) = self.induction(cx, plan, arg.as_ref(), goal)?;
-            ind = Some((f, args.clone()));
-            self.pr.induct_def(cx, goal, f, &args)?
-          }
-          None => {
-            let tru = cx.app_n(&self.pr.lg.env, "tru", &[])?;
-            let c0 = Context::of(&self.pr.lg.env, cx, tru)?;
-            match self.pr.prove_leaf(cx, &c0, goal)? {
-              Ok(p) => Ok(self.pr.lg.env.use_thm(cx, "trud", &[p], &[], None)?),
-              Err(stuck) => Err(stuck),
-            }
-          }
-        })
-      })();
-      self.pr.set_lazy(false);
-      match attempt {
-        Ok(Ok(p)) => {
-          r = Ok(p);
-          break;
+    self.pr.budget = 200_000;
+    self.pr.stuck_at = None;
+    self.pr.recent_rules.clear();
+    self.pr.recent_rewrites.clear();
+    self.pr.open_counts.clear();
+    self.pr.split_count = 0;
+    self.pr.near.clear();
+    let attempt = (|| -> R<Result<P, E>> {
+      Ok(match &h.induct {
+        Some(arg) => {
+          let (_, f, args, _) = self.induction(cx, plan, arg.as_ref(), goal)?;
+          ind = Some((f, args.clone()));
+          self.pr.induct_def(cx, goal, f, &args)?
         }
-        Ok(Err(s)) => r = Err(s),
-        Err(_) if lazy => {}
-        Err(Fail::Kernel(e)) if e.0.contains("too many steps") || e.0.contains("recursed too deeply") => {
-          let rep = self.steps_report(cx, plan, &e.0);
-          self.reports.push(rep);
-          return Err(Fail::Open("E021"));
+        None => {
+          let tru = cx.app_n(&self.pr.lg.env, "tru", &[])?;
+          let c0 = Context::of(&self.pr.lg.env, cx, tru)?;
+          match self.pr.prove_leaf(cx, &c0, goal)? {
+            Ok(p) => Ok(self.pr.lg.env.use_thm(cx, "trud", &[p], &[], None)?),
+            Err(stuck) => Err(stuck),
+          }
         }
-        Err(e) => return Err(e),
+      })
+    })();
+    let r = match attempt {
+      Ok(r) => r,
+      Err(Fail::Kernel(e)) if e.0.contains("too many steps") || e.0.contains("recursed too deeply") => {
+        let rep = self.steps_report(cx, plan, &e.0);
+        self.reports.push(rep);
+        return Err(Fail::Open("E021"));
       }
-    }
+      Err(e) => return Err(e),
+    };
     match r {
       Ok(p) => {
         used_thms(cx, p, &mut plan.used);
