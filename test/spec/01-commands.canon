@@ -16,8 +16,10 @@
 ;;;; case check-ends-open
 ;; feature: check/gate
 ;; $ canon check main.canon
+;; A theorem the waterfall does not prove (kept from inducting) is open.
 ;; expect: (gate main.canon ... SPEC-OPEN)
-(defprop no-proof ((x Nat)) (= x x))
+(defthm no-proof ((xs (List Nat))) (= (append xs nil) xs)
+  :hints (("Goal" :do-not-induct t)))
 
 ;;;; case explain-code
 ;; feature: explain

@@ -14,7 +14,7 @@
     ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
     (_ true)))
 
-(defprop isort-sorted ((O (Order T)) (xs (List T)))
+(defthm isort-sorted ((O (Order T)) (xs (List T)))
   (sorted O (isort O xs)))
 ;;; file sort.canon
 (import "SPEC.canon")
@@ -48,10 +48,10 @@
     (nil 0)
     ((cons h t) (+ (if (= h x) 1 0) (count x t)))))
 
-(defprop isort-sorted ((O (Order T)) (xs (List T)))
+(defthm isort-sorted ((O (Order T)) (xs (List T)))
   (sorted O (isort O xs)))
 
-(defprop isort-count ((O (Order T)) (x T) (xs (List T)))
+(defthm isort-count ((O (Order T)) (x T) (xs (List T)))
   (= (count x (isort O xs)) (count x xs)))
 ;;; file sort.canon
 (import "SPEC.canon")
@@ -73,7 +73,7 @@
 ;;; file SPEC.canon
 (declare double ((x Nat)) Nat)
 
-(defprop never ((x Nat))
+(defthm never ((x Nat))
   (implies (and (< x 3) (> x 5)) (= (double x) 0)))
 ;;; file code.canon
 (import "SPEC.canon")
@@ -88,7 +88,7 @@
   (le ((a T) (b T)) Bool)
   (defprop refl ((a T)) (le a a)))
 
-(defprop le-self ((O (Pre T)) (a T)) (O.le a a))
+(defthm le-self ((O (Pre T)) (a T)) (O.le a a))
 
 ;;;; case audit-independence
 ;; feature: audit/independence
@@ -98,8 +98,10 @@
 ;;; file SPEC.canon
 (declare double ((x Nat)) Nat)
 
-(defprop double-eq ((x Nat)) (= (double x) (double x)))
-(defprop double-def ((x Nat)) (= (double x) (+ x x)))
+(defthm double-eq ((x Nat)) (= (double x) (double x))
+  ; (no rule: its right side contains its left side)
+  :rule-classes nil)
+(defthm double-def ((x Nat)) (= (double x) (+ x x)))
 ;;; file code.canon
 (import "SPEC.canon")
 (defun double ((x Nat)) Nat (+ x x))
@@ -112,7 +114,7 @@
 ;; expect-not: (uncovered double ...)
 ;;; file SPEC.canon
 (declare double ((x Nat)) Nat)
-(defprop double-def ((x Nat)) (= (double x) (+ x x)))
+(defthm double-def ((x Nat)) (= (double x) (+ x x)))
 ;;; file code.canon
 (import "SPEC.canon")
 (defun double ((x Nat)) Nat (+ x x))
@@ -126,7 +128,7 @@
 ;; expect: (unverified-io main ...)
 ;;; file SPEC.canon
 (declare double ((x Nat)) Nat)
-(defprop double-def ((x Nat)) (= (double x) (+ x x)))
+(defthm double-def ((x Nat)) (= (double x) (+ x x)))
 ;;; file code.canon
 (import "SPEC.canon")
 (defun double ((x Nat)) Nat (+ x x))
@@ -142,21 +144,21 @@
 ;; expect: (audit SPEC.canon)
 ;;; file SPEC.canon
 (declare f ((x Nat)) Nat)
-(defprop f-above ((x Nat)) (implies (> x 2) (= (f x) x)))
+(defthm f-above ((x Nat)) (implies (> x 2) (= (f x) x)))
 ;;; file f.canon
 (import "SPEC.canon")
 (defun f ((x Nat)) Nat (if (> x 2) x 0))
 
 ;;;; case audit-skips-proof-files
 ;; feature: audit/mutation
-;; The code is the files that import the spec and hold no defproof: a helper
-;; in PROOF.canon is not code, and is not mutated.
+;; The code is the files that import the spec and hold no defthm: a helper
+;; in PROOF.canon, a file of theorems, is not code, and is not mutated.
 ;; $ canon audit SPEC.canon
 ;; expect: (audit SPEC.canon)
 ;; expect-not: (survivor twice ...)
 ;;; file SPEC.canon
 (declare f ((x Nat)) Nat)
-(defprop f-double ((x Nat)) (= (f x) (+ x x)))
+(defthm f-double ((x Nat)) (= (f x) (+ x x)))
 ;;; file f.canon
 (import "SPEC.canon")
 (defun f ((x Nat)) Nat (+ x x))
@@ -164,4 +166,4 @@
 (import "SPEC.canon")
 (import "f.canon")
 (defun twice ((x Nat)) Nat (if (> x 100) (* 2 x) (+ x x)))
-(defproof f-double)
+(defthm twice-f ((x Nat)) (= (twice x) (f x)))

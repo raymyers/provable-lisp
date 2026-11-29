@@ -2,13 +2,9 @@
 
 ## IsaPlanner (`isaplanner/`)
 
-The 86 properties of the IsaPlanner set, as TIP (Tons of Inductive Problems) states them, written in Canon: `defs.canon` holds the definitions and `props.canon` the properties, one `defprop` each. The transcription is ours. `Nat` is Canon's built-in `Nat`, so the 21 properties about `+`, `-`, `max` and `min` alone are decided by linear arithmetic, where TIP's unary numbers need induction. `take` and `drop` test `n` first, as TIP's do.
+The 86 properties of the IsaPlanner set, as TIP (Tons of Inductive Problems) states them, written in Canon: `defs.canon` holds the definitions and `props.canon` the properties, one `defthm` each, with no hints (`defthm.sh` runs them, below). The transcription is ours. `Nat` is Canon's built-in `Nat`, so the 21 properties about `+`, `-`, `max` and `min` alone are decided by linear arithmetic, where TIP's unary numbers need induction. `take` and `drop` test `n` first, as TIP's do.
 
-```sh
-bench/run.sh bench/isaplanner > results.tsv
-```
-
-`run.sh` proves each property on its own, with the release binary and mm0-c's verdict:
+**Before ADR 0003** the properties were `defprop`s, proved by `defproof` steps that `bench/run.sh` searched (deleted in M7.2 with those forms; its last results are `isaplanner/results.tsv`). It proved each property on its own, with the release binary and mm0-c's verdict:
 - **Tier 1, push-button:** bare `auto`, `(induct)`, `(induct v)` for each parameter, and `(induct (f ..))` for each call on parameters, taking the first the gate proves.
 - **Tier 2, following the report:** for each `(cases v)` a stuck report suggests, the same induction with `(case PATTERN (cases v))` at the case the report shows.
 
@@ -22,9 +18,9 @@ Nothing is cited, so no lemma is used in either tier. "Proven" means the gate pr
 | Tier 2 | 6: p49, p51, p60, p61, p63, p64, each by the split its report suggests |
 | Open | 13: p20, p52, p53, p57, p58, p72, p73, p74, p78, p82, p83, p84, p85 |
 
-The 13 open ones need a lemma or an induction hypothesis at other arguments, which `auto` never invents (guide, Proofs). They are the problems that the literature's provers also solve only by lemma discovery.
+The 13 open ones need a lemma or an induction hypothesis at other arguments, which the old closing step never invented. They are the problems that the literature's provers also solve only by lemma discovery.
 
-**Tier 3, cold-start agents** (`isaplanner/agents/`): the 13 went to two fresh agents, each with only the guide, its `SPEC.canon` (the definitions and its share of the properties) and the binary. Both reached SPEC-PROVEN with the kernel's verdict; the proofs were rechecked outside their runs.
+**Tier 3, cold-start agents** (`isaplanner/agents/`, in the old forms; `lemmas/A.canon` and `lemmas/B.canon` are their lemmas as `defthm`s): the 13 went to two fresh agents, each with only the guide, its `SPEC.canon` (the definitions and its share of the properties) and the binary. Both reached SPEC-PROVEN with the kernel's verdict; the proofs were rechecked outside their runs.
 
 | Agent | Properties | Checks | Lemmas it wrote |
 | --- | --- | --- | --- |
@@ -33,7 +29,7 @@ The 13 open ones need a lemma or an induction hypothesis at other arguments, whi
 
 So all 86 prove: 73 with no thought, 13 with an agent's lemmas in at most 5 checks.
 
-**Friction the agents reported:**
+**Friction the agents reported** (about the old proof steps):
 - [x] `have` did not see the property's `implies` hypothesis (B, p85). *Fixed: a have is proved under the case's tests and the property's hypotheses.*
 - [x] `ask (plan ..)` for a def that tests a number before its match (`take`, `drop`) showed one case, `_`, with no `:where`, and named `t` that no pattern binds (A and B). *Fixed: each case shows the test as `:if` and the match as `:where`, and the guide says how to write it.*
 - [x] `auto` did not rewrite `(- m n)` to `m` inside a call when the hypotheses force `n` to 0 (B, p57). *Fixed: two calls of one function are equal when their arguments differ only in numbers the arithmetic shows equal; B's p57 now proves without its `have`.*
@@ -44,7 +40,7 @@ So all 86 prove: 73 with no thought, 13 with an agent's lemmas in at most 5 chec
 
 ## Converting to `defthm` (`to-defthm.mjs`)
 
-`defprop` + `defproof` to `defthm` (ADR 0003, plan task P1). The file and the `.canon` files it imports by relative path are converted together; a theorem goes where its proof was. Steps that map become ACL2 hints on `"Goal"` (`(induct (f x))` to `:induct (f x)`, `(cases e)` to `:cases (e)`, an instance in `use` to `:use ((:instance thm (v term)))`, a bare name to nothing, since proved theorems are rules); the rest is listed on stderr as needing a person, with the reason, and the old proof is kept above the theorem as a comment. `--bare` drops the hints. A proof that needs a person gets no hints (a partial `:induct` there did worse than the waterfall's own choice).
+`defprop` + `defproof` to `defthm` (ADR 0003, plan task P1), for files in the old forms, which `canon` now rejects (agents A and B, the trials in `docs/trials/`). The file and the `.canon` files it imports by relative path are converted together; a theorem goes where its proof was. Steps that map become ACL2 hints on `"Goal"` (`(induct (f x))` to `:induct (f x)`, `(cases e)` to `:cases (e)`, an instance in `use` to `:use ((:instance thm (v term)))`, a bare name to nothing, since proved theorems are rules); the rest is listed on stderr as needing a person, with the reason, and the old proof is kept above the theorem as a comment. `--bare` drops the hints. A proof that needs a person gets no hints (a partial `:induct` there did worse than the waterfall's own choice).
 
 ```sh
 node bench/to-defthm.mjs [--bare] -o OUT bench/isaplanner/agents/A/PROOF.canon
@@ -53,7 +49,7 @@ node test/to-defthm.test.mjs   # converts agent A's proof and checks it (in the 
 
 ## Store goals (`store/`)
 
-Goals from the program-sized trial (`docs/trials/2026-11-27-store/`) that need no lemma of their own: the node count and in-order list after AVL rebalancing (the latter citing `append` associativity), an `if` inside a hypothesis, and record eta. `goals.canon` states them in Canon and `acl2.lisp` the tree and `if` goals in ACL2.
+Goals from the program-sized trial (`docs/trials/2026-11-27-store/`) that need no lemma of their own: the node count and in-order list after AVL rebalancing (the latter citing `append` associativity), an `if` inside a hypothesis, and record eta. `goals.canon` states them in Canon, as `defthm`s, and `acl2.lisp` the tree and `if` goals in ACL2.
 
 | | Canon | ACL2 8.6 |
 | --- | --- | --- |

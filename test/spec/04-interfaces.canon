@@ -57,9 +57,9 @@
 (defun le-both ((O (Pre T)) (a T) (b T)) Bool
   (and (O.le a b) (O.le b a)))
 
-(defprop le-self ((O (Pre T)) (a T))
-  (le-both O a a))
-(defproof le-self (use (O.refl a)))
+(defthm le-self ((O (Pre T)) (a T))
+  (le-both O a a)
+  :hints (("Goal" :use ((:instance O.refl (a a))))))
 
 ;;;; case generic-proof-needs-its-hypotheses
 ;; feature: generic proofs
@@ -73,9 +73,8 @@
 (defimpl NatRel (Rel Nat)
   (le ((a Nat) (b Nat)) Bool (<= a b)))
 
-(defprop le-self ((O (Rel T)) (a T))
+(defthm le-self ((O (Rel T)) (a T))
   (O.le a a))
-(defproof le-self)
 
 ;;;; case concrete-use-replayed
 ;; feature: generic proofs
@@ -88,11 +87,11 @@
 (defimpl NatPre (Pre Nat)
   (le ((a Nat) (b Nat)) Bool (<= a b)))
 
-(defprop le-self ((O (Pre T)) (a T)) (O.le a a))
-(defproof le-self (use (O.refl a)))
+(defthm le-self ((O (Pre T)) (a T)) (O.le a a)
+  :hints (("Goal" :use ((:instance O.refl (a a))))))
 
-(defprop nat-le-self ((a Nat)) (NatPre.le a a))
-(defproof nat-le-self (use (le-self NatPre a)))
+(defthm nat-le-self ((a Nat)) (NatPre.le a a)
+  :hints (("Goal" :use ((:instance le-self (O NatPre) (a a))))))
 
 ;;;; case no-witness-is-vacuous-risk
 ;; feature: witnesses
@@ -103,8 +102,8 @@
   (le ((a T) (b T)) Bool)
   (defprop refl ((a T)) (le a a)))
 
-(defprop le-self ((O (Pre T)) (a T)) (O.le a a))
-(defproof le-self (use (O.refl a)))
+(defthm le-self ((O (Pre T)) (a T)) (O.le a a)
+  :hints (("Goal" :use ((:instance O.refl (a a))))))
 
 ;;;; case contradictory-interface-has-no-witness
 ;; feature: witnesses
@@ -121,13 +120,14 @@
 (defimpl NatOdd (Odd Nat)
   (p ((a Nat)) Bool true))
 
-(defprop anything ((O (Odd T)) (a T) (n Nat)) (= n 0))
-(defproof anything (use (O.yes a) (O.no a)))
+(defthm anything ((O (Odd T)) (a T) (n Nat)) (= n 0)
+  :hints (("Goal" :use ((:instance O.yes (a a)) (:instance O.no (a a))))))
 
 ;;;; case interface-law-inside-induction
 ;; feature: interfaces
 ;; Laws cited in induction cases hold at those cases' terms: interface laws
-;; are hypotheses of the generic theorem for all arguments.
+;; are hypotheses of the generic theorem for all arguments. A hint names the
+;; theorem's variables only, so the case's parts are written with tl and hd.
 ;; $ canon check main.canon
 ;; expect: (proven mx-ge-d ...)
 (defun mx ((O (Order T)) (d T) (xs (List T))) T
@@ -135,9 +135,11 @@
     (nil d)
     ((cons h t) (if (O.le h (mx O d t)) (mx O d t) h))))
 
-(defprop mx-ge-d ((O (Order T)) (d T) (xs (List T)))
-  (O.le d (mx O d xs)))
-(defproof mx-ge-d
-  (induct xs
-    (case nil (use (O.total d d)))
-    (case (cons h t) (use (O.total h (mx O d t)) (O.trans d (mx O d t) h)))))
+(defun tl ((xs (List T))) (List T) (match xs (nil nil) ((cons _ t) t)))
+(defun hd ((d T) (xs (List T))) T (match xs (nil d) ((cons h _) h)))
+
+(defthm mx-ge-d ((O (Order T)) (d T) (xs (List T)))
+  (O.le d (mx O d xs))
+  :hints (("Subgoal *1/2" :use ((:instance O.total (a (hd d xs)) (b (mx O d (tl xs))))
+                                (:instance O.trans (a d) (b (mx O d (tl xs))) (c (hd d xs)))))
+          ("Subgoal *1/1" :use ((:instance O.total (a d) (b d))))))

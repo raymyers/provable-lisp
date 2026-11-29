@@ -125,11 +125,25 @@
 (defthm app-comm ((xs (List Nat)) (ys (List Nat)))
   (= (app xs ys) (app ys xs)))
 
-;;;; case defthm-and-defprop-share-names
+;;;; case defprop-is-gone
+;; feature: defthm
+;; M7.2: a property is a defthm; defprop states a law inside definterface only.
+;; $ canon check main.canon
+;; expect: (error p :code E001 ...)
+(defprop p ((n Nat)) (= n n))
+
+;;;; case defproof-is-gone
 ;; feature: defthm
 ;; $ canon check main.canon
-;; expect: (error ... :code E011 ...)
-(defprop p ((n Nat)) (= n n))
+;; expect: (error q :code E001 ...)
+(defthm q ((n Nat)) (= n n))
+(defproof q)
+
+;;;; case defthm-names-are-unique
+;; feature: defthm
+;; $ canon check main.canon
+;; expect: (error p :code E011 ...)
+(defthm p ((n Nat)) (= n n))
 (defthm p ((n Nat)) (= n n))
 
 ;;;; case defthm-options-full-form

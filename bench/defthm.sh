@@ -26,7 +26,7 @@ how() { grep -o "\] $1 simplify\|\] $1 induct cand.*\|\] $1 pushed and proved" "
 case $MODE in
 iso)
   SET=$(cd "$ARG" && pwd); cp "$SET/defs.canon" "$WORK/"
-  perl -0ne 'while (/(\(defprop (\S+) \(.*?)(?=\n\(defprop |\n*\z)/sg) { my ($t,$n)=($1,$2); $t =~ s/^\(defprop/(defthm/; open F, ">", "'"$WORK"'/$n.canon"; print F "(import \"defs.canon\")\n$t\n"; close F }' "$SET/props.canon"
+  perl -0ne 'while (/(\(defthm (\S+) \(.*?)(?=\n\(defthm |\n*\z)/sg) { my ($t,$n)=($1,$2); open F, ">", "'"$WORK"'/$n.canon"; print F "(import \"defs.canon\")\n$t\n"; close F }' "$SET/props.canon"
   for f in "$WORK"/p*.canon; do
     n=$(basename "$f" .canon); out=$(run "$f" "$TIMEOUT")
     r=$(status "$out" "$n")
@@ -37,7 +37,7 @@ iso)
 cum|file)
   if [ "$MODE" = cum ]; then
     SET=$(cd "$ARG" && pwd); cp "$SET/defs.canon" "$WORK/"; f="$WORK/all.canon"
-    { echo '(import "defs.canon")'; sed 's/^(defprop/(defthm/' "$SET/props.canon"; } |
+    { echo '(import "defs.canon")'; cat "$SET/props.canon"; } |
       NORULE="$NORULE" perl -0pe 'for my $n (split /,/, $ENV{NORULE}) { s/(\(defthm \Q$n\E .*?)\)(\s*)(?=\n\(defthm |\z)/$1\n  :rule-classes nil)$2/s }' > "$f"
   else
     d=$(cd "$(dirname "$ARG")" && pwd); mkdir -p "$WORK/x"; cp "$d/$(basename "$ARG")" "$WORK/x/"; cp "$d"/../defs.canon "$WORK/" 2>/dev/null; f="$WORK/x/$(basename "$ARG")"

@@ -17,23 +17,18 @@
 (defun tl ((t Tree)) (List Nat) (match t (tip nil) ((bin _ l k _ r) (append (tl l) (cons k (tl r))))))
 
 ; the node count after rebalancing
-(defprop cnt-bal ((l Tree) (k Nat) (r Tree)) (= (cnt (bal l k r)) (+ 1 (cnt l) (cnt r))))
-(defproof cnt-bal)
+(defthm cnt-bal ((l Tree) (k Nat) (r Tree)) (= (cnt (bal l k r)) (+ 1 (cnt l) (cnt r))))
 
 ; the in-order list after rebalancing
-(defprop app-assoc ((a (List Nat)) (b (List Nat)) (c (List Nat)))
+(defthm app-assoc ((a (List Nat)) (b (List Nat)) (c (List Nat)))
   (= (append (append a b) c) (append a (append b c))))
-(defproof app-assoc (induct))
-(defprop tl-bal ((l Tree) (k Nat) (r Tree)) (= (tl (bal l k r)) (append (tl l) (cons k (tl r)))))
-(defproof tl-bal (use app-assoc))
+(defthm tl-bal ((l Tree) (k Nat) (r Tree)) (= (tl (bal l k r)) (append (tl l) (cons k (tl r)))))
 
 ; an if inside a hypothesis
-(defprop if-hyp ((a Nat) (b Nat)) (implies (= (+ 1 (if (< a b) b a)) 5) (<= a 4)))
-(defproof if-hyp)
+(defthm if-hyp ((a Nat) (b Nat)) (implies (= (+ 1 (if (< a b) b a)) 5) (<= a 4)))
 
 ; a record is the constructor of its fields
 (deftype Entry (entry (key Nat) (val Nat)))
 (defun ekey ((e Entry)) Nat (match e ((entry k _) k)))
 (defun evl ((e Entry)) Nat (match e ((entry _ v) v)))
-(defprop entry-eta ((e Entry)) (= (entry (ekey e) (evl e)) e))
-(defproof entry-eta)
+(defthm entry-eta ((e Entry)) (= (entry (ekey e) (evl e)) e))

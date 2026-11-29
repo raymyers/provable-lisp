@@ -366,3 +366,23 @@
 (defthm len-append ((xs (List A)) (ys (List A)))
   (= (len (append xs ys)) (+ (len xs) (len ys))))
 (defthm len-rev ((xs (List A))) (= (len (rev xs)) (len xs)))
+
+;;;; case guide-feedback-checkpoint
+;; feature: checkpoints
+;; The checkpoint the guide shows under Feedback, Checkpoints.
+;; $ canon check main.canon
+;; expect: (checkpoint rv-ln :goal-name "Subgoal *1/1'"
+;;   :where ((xs (cons h t)))
+;;   :hyps ((= (ln (rv t)) (ln t)))
+;;   :goal (= (ln (app (rv t) (cons h nil))) (+ 1 (ln t)))
+;;   :blocked _ :near-misses () :counterexample (none :tested 2000)
+;;   :suggest ((cases t) (lemma (implies (= (ln ys) (ln t)) (= (ln (app ys (cons h nil))) (+ 1 (ln t)))) :tested 2000)))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun rv ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rv t) (cons h nil)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defthm rv-ln ((xs (List A))) (= (ln (rv xs)) (ln xs))
+  :hints (("Goal" :do-not '(fertilize generalize))))

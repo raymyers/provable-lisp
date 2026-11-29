@@ -102,9 +102,8 @@
   leaf
   (node (left (Tree A)) (val A) (right (Tree A))))
 
-(defprop size-left ((l (Tree Nat)) (v Nat) (r (Tree Nat)))
+(defthm size-left ((l (Tree Nat)) (v Nat) (r (Tree Nat)))
   (< (size l) (size (node l v r))))
-(defproof size-left)
 
 ;;;; case size-through-list-field
 ;; feature: size
@@ -117,9 +116,9 @@
     (nil false)
     ((cons h t) (or (= x h) (mem x t)))))
 
-(defprop member-smaller ((x Sexp) (items (List Sexp)))
-  (implies (mem x items) (< (size x) (size (seq items)))))
-(defproof member-smaller (induct items))
+(defthm member-smaller ((x Sexp) (items (List Sexp)))
+  (implies (mem x items) (< (size x) (size (seq items))))
+  :hints (("Goal" :induct items)))
 
 ;;;; case structural-equality
 ;; feature: equality
@@ -148,9 +147,8 @@
 ;; feature: arithmetic
 ;; $ canon check main.canon
 ;; expect: (gate main.canon ... (proven conventions ...) ... SPEC-PROVEN)
-(defprop conventions ((x Nat))
+(defthm conventions ((x Nat))
   (and (= (- 2 5) 0) (= (/ x 0) 0) (= (% x 0) x)))
-(defproof conventions)
 
 ;;;; case definitions-before-use
 ;; feature: defun
@@ -174,11 +172,9 @@
 ;; expect: (proven size-seq ...)
 (deftype Sexp (atom (n Nat)) (seq (items (List Sexp))))
 
-(defprop size-atom ((n Nat)) (= (size (atom n)) 1))
-(defproof size-atom)
+(defthm size-atom ((n Nat)) (= (size (atom n)) 1))
 
-(defprop size-seq ((n Nat)) (= (size (seq (list (atom n)))) 4))
-(defproof size-seq)
+(defthm size-seq ((n Nat)) (= (size (seq (list (atom n)))) 4))
 
 ;;;; case size-nested-eval-matches-logic
 ;; feature: size
@@ -193,18 +189,17 @@
 ;; expect: (proven first-smaller ...)
 (deftype Sexp (atom (n Nat)) (seq (items (List Sexp))))
 
-(defprop first-smaller ((items (List Sexp)) (x Sexp))
+(defthm first-smaller ((items (List Sexp)) (x Sexp))
   (< (size x) (size (seq (cons x items)))))
-(defproof first-smaller)
 
 ;;;; case size-of-unknown-list-needs-cases
 ;; feature: size
-;; (size items) unfolds only once the match on items is decided, so auto
-;; leaves it alone and (cases items) proves it.
+;; (size items) unfolds only once the match on items is decided, so the
+;; simplifier leaves it alone and a :cases hint proves it.
 ;; $ canon check main.canon
 ;; expect: (proven seq-size-ge-2 ...)
 (deftype Sexp (atom (n Nat)) (seq (items (List Sexp))))
 
-(defprop seq-size-ge-2 ((items (List Sexp)))
-  (implies (not (= items nil)) (>= (size (seq items)) 2)))
-(defproof seq-size-ge-2 (cases items))
+(defthm seq-size-ge-2 ((items (List Sexp)))
+  (implies (not (= items nil)) (>= (size (seq items)) 2))
+  :hints (("Goal" :cases (items))))
