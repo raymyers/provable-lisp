@@ -139,16 +139,6 @@ pub fn walk_rule(p: &mut Prover<'_, '_>, name: &str, m: &Inst) -> Option<(u32, c
       if !absent(p, name, &e.0) {
         panic!("internal error: the typing walk fails on the well-typed def {}: {}", inst_key(name, m), e.0);
       }
-      if !absent(p, name, &e.0) {
-        panic!("internal error: the typing walk fails on the well-typed def {}: {}", inst_key(name, m), e.0);
-      }
-      if let Ok(path) = std::env::var("TMP_WALK_LOG") {
-        use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-          let src = std::fs::read_to_string("main.canon").unwrap_or_default().replace('\n', " ");
-          let _ = writeln!(f, "{}\t{}\t{}", inst_key(name, m), e.0, src);
-        }
-      }
       None
     }
   }

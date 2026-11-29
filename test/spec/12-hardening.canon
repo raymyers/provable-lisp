@@ -372,3 +372,27 @@
 (defthm del-min-to-list ((t Tree))
   (implies (not (= t tip))
            (= (cons (entry (min-key t) (min-val t)) (to-list (del-min t))) (to-list t))))
+
+;;;; case nested-predicate-build-keeps-the-outer-recursive-call
+;; feature: types
+;; M9.1: (List Expr)'s predicate needs Expr's, built inside it; that nested
+;; build cleared the recursive call of the outer one, and the typing walk
+;; panicked ("no recursive def is being built").
+;; $ canon check main.canon --verdict
+;; expect: (proven t1)
+;; expect: (verdict main.canon PROVEN)
+(deftype Expr (var (name Nat)) (if1 (test Expr) (then Expr)))
+(defun hd ((xs (List Expr))) Expr (match xs (nil (var 0)) ((cons h _) h)))
+(defthm t1 ((e Expr)) (= (hd (list e)) e))
+
+;;;; case def-passing-itself-to-a-higher-order-def
+;; feature: termination
+;; M9.2: (map ro xs) inside ro overflowed the stack while ro was admitted.
+;; $ canon check main.canon
+;; expect: (error ro :code E008 _)
+;; contains: passes itself to a higher-order def
+(deftype Expr (var (name Nat)) (call (fn Expr) (args (List Expr))))
+(defun map ((f (-> A B)) (xs (List A))) (List B)
+  (match xs (nil nil) ((cons h t) (cons (f h) (map f t)))))
+(defun ro ((e Expr)) Expr
+  (match e ((var n) (var n)) ((call g xs) (call (ro g) (map ro xs)))))

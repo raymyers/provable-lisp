@@ -1433,6 +1433,10 @@ impl Program {
         if d.io {
           return Err(err(&where_, "E012", format!("{what}: {s} returns IO")));
         }
+        // (a def passing itself: its compiled function would need itself first, M9.2)
+        if *s == *where_ {
+          return Err(err(&where_, "E008", format!("{what}: {s} passes itself to a higher-order def; recursion through a function argument is not supported: write the list case as a def of its own in a mutual-recursion group")));
+        }
         return Ok(Targ::Def(s.into()));
       }
       if x.head() == Some("fn") {
@@ -1458,6 +1462,9 @@ impl Program {
         }
         let b = self.ex(&l[2], &sc, cx)?;
         self.metas.expect(&where_, &b.ty, pret, &format!("the body of a lambda for {what}"))?;
+        if mentions_call(&b, &where_) {
+          return Err(err(&where_, "E008", format!("{what}: the lambda calls {where_} itself; recursion through a function argument is not supported: write the list case as a def of its own in a mutual-recursion group")));
+        }
         return Ok(Targ::Lam { params: names, body: Box::new(b), ty: pt.clone() });
       }
       return Err(err(&where_, "E003", format!("{what} must be a def name or a (fn ...) lambda")));

@@ -1112,9 +1112,10 @@ impl<'p> Logic<'p> {
       let e = self.fix_param(&mut c0, meas, nats, i, e)?;
       sc.push((p.clone(), e));
     }
-    self.self_call = Some((name.into(), SelfCall::App(g)));
+    // (a nested admission, a predicate another needs, restores ours: M9.1)
+    let outer_call = self.self_call.replace((name.into(), SelfCall::App(g)));
     let body_g = self.build_body(&mut c0, body, &sc);
-    self.self_call = None;
+    self.self_call = outer_call;
     let body_g = body_g?;
     let mv = self.meas_body(&mut c0, meas, v, n)?;
     let m0 = c0.app_n(&self.env, "lam", &[v, mv])?;
@@ -1186,9 +1187,10 @@ impl<'p> Logic<'p> {
       let e = self.fix_param(&mut c3, meas, nats, i, e)?;
       sc.push((p.clone(), e));
     }
-    self.self_call = Some((name.into(), SelfCall::Term(f_id, fs3.clone())));
+    // (a nested admission, a predicate another needs, restores ours: M9.1)
+    let outer_call = self.self_call.replace((name.into(), SelfCall::Term(f_id, fs3.clone())));
     let user = self.build_body(&mut c3, body, &sc);
-    self.self_call = None;
+    self.self_call = outer_call;
     let user = user?;
     let all3: Vec<E> = fs3.iter().copied().chain(vs.iter().copied()).collect();
     let fx = c3.app(&self.env, f_id, &all3)?;
@@ -1246,9 +1248,10 @@ impl<'p> Logic<'p> {
     }
     let m_body = self.meas_body(&mut c2, meas, vd, n)?;
     let m = c2.app_n(&self.env, "lam", &[vd, m_body])?;
-    self.self_call = Some((name.into(), SelfCall::App(gd)));
+    // (a nested admission, a predicate another needs, restores ours: M9.1)
+    let outer_call = self.self_call.replace((name.into(), SelfCall::App(gd)));
     let b = self.build_body(&mut c2, body, &pv);
-    self.self_call = None;
+    self.self_call = outer_call;
     let b = b?;
     let mut memo = HashMap::new();
     let c_r = crate::proofs::replace(&self.env, &mut c2, b, gd, r, &mut memo)?;
@@ -1580,9 +1583,10 @@ impl<'p> Logic<'p> {
       let e = self.fix_param(&mut cx, meas, nats, i, e)?;
       sc.push((p.clone(), e));
     }
-    self.self_call = Some((name.into(), SelfCall::App(g)));
+    // (a nested admission, a predicate another needs, restores ours: M9.1)
+    let outer_call = self.self_call.replace((name.into(), SelfCall::App(g)));
     let b = self.build_body(&mut cx, body, &sc);
-    self.self_call = None;
+    self.self_call = outer_call;
     let b = b?;
     let mut calls = vec![];
     collect_calls(&self.env, &cx, b, g, &mut vec![], &mut calls);
