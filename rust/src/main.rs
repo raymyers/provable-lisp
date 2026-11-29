@@ -1,5 +1,5 @@
 //! The `canon` command:
-//!   canon run FILE | check FILE [--verdict] [-o CERT] [--only NAME,...] | ask FILE 'QUERY' | advise FILE NAME [--candidates] [--budget N]
+//!   canon run FILE | check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED] | ask FILE 'QUERY' | advise FILE NAME [--candidates] [--budget N]
 //!   | audit FILE | explain CODE | guide TOPIC
 
 use canon::ask::{ask, Answer};
@@ -20,25 +20,38 @@ fn load(file: &str) -> canon::syntax::Result<(Program, FileId)> {
 }
 
 fn check(args: &[String]) -> u8 {
-  let file = args.iter().enumerate().find(|(i, a)| !a.starts_with('-') && (*i == 0 || (args[i - 1] != "-o" && args[i - 1] != "--only"))).map(|(_, a)| a.clone());
+  let file = args.iter().enumerate().find(|(i, a)| !a.starts_with('-') && (*i == 0 || !["-o", "--only", "--require"].contains(&args[i - 1].as_str()))).map(|(_, a)| a.clone());
   let Some(file) = file else {
-    eprintln!("usage: canon check FILE [--verdict] [-o CERT] [--only NAME,...]");
+    eprintln!("usage: canon check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED.canon]");
     return 2;
   };
+  // (--require: the trial checker, which needs the kernel's verdict)
+  let require = args.iter().position(|a| a == "--require").and_then(|i| args.get(i + 1)).cloned();
   let (prog, id) = match load(&file) {
     Ok(x) => x,
     Err(e) => {
       print(&e.to_sexp());
       print(&Sexp::list(vec![Sexp::sym("gate"), Sexp::sym(&file), Sexp::sym("OPEN")]));
+      if let Some(req) = &require {
+        let base = |p: &str| Path::new(p).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        print(&Sexp::list(vec![Sexp::sym("require"), Sexp::sym(&base(req)), Sexp::sym(&base(&file)), Sexp::sym("OPEN")]));
+      }
       return 1;
     }
   };
   let opts = canon::gate::GateOptions {
-    verdict: args.iter().any(|a| a == "--verdict"),
+    verdict: require.is_some() || args.iter().any(|a| a == "--verdict"),
     cert: args.iter().position(|a| a == "-o").and_then(|i| args.get(i + 1)).cloned(),
     only: args.iter().position(|a| a == "--only").and_then(|i| args.get(i + 1)).map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()),
   };
+  if require.is_some() && opts.only.is_some() {
+    eprintln!("canon check: --require checks the whole file, not --only items");
+    return 2;
+  }
   let r = canon::gate::gate_with(&prog, id, &opts, &mut |x| print(x));
+  if let Some(req) = require {
+    return if canon::require::check(&file, &req, r.proven, &mut |x| print(x)) { 0 } else { 1 };
+  }
   if r.proven { 0 } else { 1 }
 }
 

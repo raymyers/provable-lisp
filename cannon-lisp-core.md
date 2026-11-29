@@ -18,6 +18,7 @@ Everything the tool prints is an s-expression in the same language you write: go
 | `canon run FILE` | Runs `main`. |
 | `canon check FILE` | The gate: checks the file after what it imports, and ends with PROVEN or OPEN. |
 | `canon check FILE --only a,b` | Checks only those items, and what they cite (for a `defthm`, every property before it: Theorems): a quick run while working on a proof. Ends ITEMS-PROVEN or ITEMS-OPEN, never the file's verdict. |
+| `canon check FILE --require REQUIRED.canon` | The trial checker: passes when FILE is PROVEN with the kernel's verdict and proves each `defthm` of REQUIRED.canon with exactly its statement (Project and Gate). |
 | `canon ask FILE 'QUERY'` | Asks the checker a question (see Feedback). |
 | `canon advise FILE NAME` | Proposes edits that make a failed `defthm` prove (see Theorems, Advice). |
 | `canon audit FILE` | Checks how much the theorems say about the defs (see Checking the Theorems). |
@@ -438,7 +439,16 @@ A file is a file: there are no spec, code or proof files. Each file is checked t
 
 The items are the theorems, termination obligations and impl obligations. The statuses are `proven`, `open`, `false`, `blocked` (it waits on a def that is not yet admitted, or a theorem its `:use` names that is not yet proven, named in `:waits-on`) and `vacuous-risk` (its interface has no proven witness). PROVEN requires every item to be `proven`. Theorems that name each other with `:use` in a cycle are rejected and the cycle is printed (E013). There are no axioms outside Base, and `IO` defs and foreign code cannot appear in properties.
 
-What a task requires (statements an agent must prove and may not weaken) is not a kind of file but the task's own check, as ACL2's books are checked by a harness.
+What a task requires (statements an agent must prove and may not weaken) is not a kind of file but the task's own check, as a trial's `check.sh` does in ACL2 with `:by`. `canon check FILE --require REQUIRED.canon` is that check. REQUIRED.canon lists `defthm` statements and the definitions they mention (or imports them); it is not checked on its own, since its statements may mention functions FILE is to define. The check runs the gate with `--verdict` and then prints
+
+```lisp
+(require REQUIRED.canon main.canon
+  (differs rev-rev :required (((xs (List Nat))) (= (rev (rev xs)) xs))
+                   :found (((xs (List Nat))) (implies (= (rev xs) xs) (= (rev (rev xs)) xs))))
+  OPEN)
+```
+
+It ends PROVEN when FILE's verdict is PROVEN, each required theorem is proved in FILE (or what it imports) under its name with the same statement, compared as elaborated in FILE's scope (the parameters with their types, in any order, and the body; layout, comments and hints do not count), and each `deftype`, `defun`, `definterface` and `defimpl` of REQUIRED.canon is in FILE as the same form. The problems it names are `differs`, `missing` (no theorem of that name), `not-stated` (the statement does not elaborate in FILE's scope, with the error), `definition-differs` and `definition-missing`.
 
 `--verdict` checks everything again with a separate small kernel. The elaborator does all the work that needs types or templates, so the kernel sees only concrete first-order terms:
 

@@ -79,7 +79,11 @@ differently:
   `ITEMS-PROVEN|ITEMS-OPEN` instead, never the file's verdict. There are no
   spec, code or proof files (M8): a file is checked after what it imports.
 - `--verdict` prints a second `(verdict FILE ... PROVEN|OPEN)`
-  from the kernel, which is mm0-c here. The format of `-o PROOF.cert` is
+  from the kernel, which is mm0-c here.
+- `--require REQUIRED.canon` prints, after the verdict, `(require REQUIRED
+  FILE PROBLEM... PROVEN|OPEN)`, each problem `(differs NAME :required
+  STMT :found STMT)`, `(missing NAME)`, `(not-stated NAME :error E)`,
+  `(definition-differs NAME)` or `(definition-missing NAME)`. The format of `-o PROOF.cert` is
   not tested, only that the file is written.
 - A Base with `len`, `all`, `Maybe`, `Order` (with `le`, `total`, `trans`)
   and `NatOrder`. Other list functions are defined in each case, so the

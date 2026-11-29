@@ -6,6 +6,8 @@
 #   3. the defthm benchmarks against bench/baseline/*.tsv: nothing proven there may
 #      stop proving (a ratchet), and mm0-c must accept what is proven.
 #   4. test/to-defthm.test.mjs: agent A's proof converted to defthm still checks.
+#   5. test/require-store.test.mjs: the trial checker (canon check --require) on
+#      the store trial's REQUIRED.canon.
 #
 #   test/waterfall-gate.sh            all of it (about 3 minutes)
 #   test/waterfall-gate.sh --quick    1 and 2 only
@@ -44,5 +46,6 @@ bench lemmas-B file bench/isaplanner/lemmas/B.canon
 bench store-types file bench/store/types.canon
 bench generalize file bench/generalize/rev.canon
 td=$(node test/to-defthm.test.mjs) || { echo "FAIL: test/to-defthm.test.mjs"; fail=1; }; echo "$td" | head -1
+rq=$(node test/require-store.test.mjs) || { echo "FAIL: test/require-store.test.mjs"; fail=1; }; echo "$rq" | tail -1
 [ $fail = 0 ] && echo "GATE OK" || echo "GATE FAILED"
 exit $fail

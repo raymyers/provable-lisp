@@ -1,0 +1,9 @@
+# The store trial's requirements as `defthm`s, 2026-11-28
+
+The input for the store trial's rerun in `defthm` form (plan 0003, M7.3), written by M8.2. Since M8 there is no `SPEC.canon`: what a trial requires is the trial checker's job, as `acl2/check.sh` does in ACL2 with `:by`.
+
+- `REQUIRED.canon`: the 12 properties of `../2026-11-27-store/SPEC.canon` (the same as `../2026-11-27-store/acl2/PROPS.lisp`) as `defthm`s, with the types, the model functions and the command runner `run` they mention. It is not checked on its own: the statements mention the five functions the agent writes (`get`, `put`, `del`, `to-list`, `from-list`, listed with their signatures in its header), and `run` calls three of them.
+- The check: `canon check store.canon --require REQUIRED.canon`. It passes when `store.canon`, with what it imports, is PROVEN with mm0-c's verdict, proves each of the 12 under its name with exactly its statement (compared elaborated, in `store.canon`'s scope), and has each `deftype` and `defun` of `REQUIRED.canon` as written there. It ends `(require REQUIRED.canon store.canon ... PROVEN)`.
+- The agent copies the definitions of `REQUIRED.canon` into its file (or into a file it imports), defines the five functions before `run`, and states the 12 theorems after the lemmas they need. Hints and `:rule-classes` are free.
+
+`test/require-store.test.mjs` (in the full gate) builds a file from `REQUIRED.canon` and the rerun agent's implementation (`../2026-11-27-store/rerun/store.canon`): every statement and definition matches; a file with 12 trivial theorems of the same names is PROVEN and rejected (`differs`, each); one with `from-list-avl` given a hypothesis is rejected for that one; one with `mget` changed is `definition-differs mget`. No proven `defthm` file of the store exists yet (that is M7.3); a passing check is shown on a small project in `test/spec/19-require.canon`.

@@ -18,6 +18,7 @@ pub mod lossy;
 pub mod proofs;
 pub mod proof;
 pub mod report;
+pub mod require;
 pub mod rules;
 pub mod prover;
 pub mod syntax;
