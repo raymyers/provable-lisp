@@ -14,6 +14,9 @@
 //!   `:rule-classes nil`). The enabled set is per theorem: the names disabled
 //!   by the `in-theory` events before it (`ThmSpec::disabled`), changed by its
 //!   `:in-theory` hint (`hints::apply_theory`).
+//! - A `:linear` rule ([`linear_rule_of`]) is an inequality the arithmetic
+//!   uses as a fact at the goal's terms that match its triggers (ACL2's
+//!   `:rule-classes :linear`); it rewrites nothing.
 //! - A [`RuleSet`] is the rules one proof uses, indexed by the head symbol of
 //!   the left side (or of the conclusion, for a rule that is no equation).
 //! - A *permutative* rule (its sides are the same term up to a renaming of the
@@ -53,6 +56,11 @@ pub struct Rule {
   /// Per hypothesis: it is the type of a variable ([`is_type_hyp`]), which
   /// the type lemmas relieve, without the cited rules (no backchaining, R2).
   pub type_hyps: Vec<bool>,
+  /// A `:linear` rule ([`linear_rule_of`]): no rewrite (it is not indexed),
+  /// but a fact of the arithmetic at each atom matching one of `triggers`.
+  pub linear: bool,
+  /// The terms of a `:linear` rule's inequality that mention every variable.
+  pub triggers: Vec<Tmpl>,
 }
 
 impl Rule {
@@ -151,7 +159,7 @@ fn rule_parts(env: &Env, thm: u32, name: &str) -> Option<(Rule, Vec<u32>)> {
   // (the bound variables of interface laws, hypotheses of a generic theorem, are bound by matching them)
   let free: Vec<u32> = (0..th.args.len() as u32).filter(|&i| !vs.contains(&i) && !hvs.contains(&i) && !th.args[i as usize].bound).collect();
   let perm = eq.as_ref().is_some_and(|(l, r)| variant(l, r));
-  Some((Rule { thm, hyps, concl: c, eq, name: name.into(), perm, flip, neg, type_hyps }, free))
+  Some((Rule { thm, hyps, concl: c, eq, name: name.into(), perm, flip, neg, type_hyps, linear: false, triggers: vec![] }, free))
 }
 
 /// A hypothesis that is a variable's declared type (`Logic::type_hyp`):
@@ -172,6 +180,54 @@ pub fn is_type_hyp(env: &Env, h: &Tmpl) -> bool {
     },
     _ => false,
   }
+}
+
+/// The `:linear` rule of theorem `thm` (ACL2's `:rule-classes :linear`): its
+/// conclusion an inequality `(< a b)` or `(not (< a b))` (`<=`, `>`, `>=`),
+/// or an equation `(= a b)` (two inequalities, as in ACL2), its triggers the atoms of `a` and `b` as the arithmetic sees them (the
+/// parts of sums and negations, numerals left out) that mention every
+/// variable. Err with the reason it is none.
+pub fn linear_rule_of(env: &Env, thm: u32, name: &str) -> Result<Rule, String> {
+  let th = &env.thms[thm as usize];
+  let Some((hyps, c)) = hyps_concl(env, thm) else { return Err("the conclusion is no inequality".into()) };
+  let (lt, not, equal) = (env.term_id("LT"), env.term_id("NOT"), env.term_id("EQUAL"));
+  let sides = match &c {
+    Tmpl::App(h, xs) if *h == lt || *h == equal => [xs[0].clone(), xs[1].clone()],
+    Tmpl::App(h, xs) if *h == not => match &xs[0] {
+      Tmpl::App(h2, ys) if *h2 == lt => [ys[0].clone(), ys[1].clone()],
+      _ => return Err("the conclusion is no inequality".into()),
+    },
+    _ => return Err("the conclusion is no inequality".into()),
+  };
+  fn atoms(env: &Env, t: &Tmpl, out: &mut Vec<Tmpl>) {
+    if let Tmpl::App(h, xs) = t {
+      match env.terms[*h as usize].name.as_str() {
+        "BINARY_PLUS" => xs.iter().for_each(|x| atoms(env, x, out)),
+        "UNARY_MINUS" | "FIX" => atoms(env, &xs[0], out),
+        "ZERO" | "ONE" => {}
+        _ => out.push(t.clone()),
+      }
+    } else {
+      out.push(t.clone());
+    }
+  }
+  let mut all = vec![];
+  sides.iter().for_each(|s| atoms(env, s, &mut all));
+  let wanted: Vec<u32> = (0..th.args.len() as u32).filter(|&i| !th.args[i as usize].bound).collect();
+  let triggers: Vec<Tmpl> = all
+    .into_iter()
+    .filter(|t| matches!(t, Tmpl::App(..)))
+    .filter(|t| {
+      let mut vs = vec![];
+      tmpl_vars(t, &mut vs);
+      wanted.iter().all(|i| vs.contains(i))
+    })
+    .collect();
+  let type_hyps: Vec<bool> = hyps.iter().map(|h| is_type_hyp(env, h)).collect();
+  if triggers.is_empty() {
+    return Err("no term of the inequality mentions every variable".into());
+  }
+  Ok(Rule { thm, hyps, concl: c, eq: None, name: name.into(), perm: false, flip: false, neg: false, type_hyps, linear: true, triggers })
 }
 
 /// `a` and `b` are the same template up to a one-to-one renaming of variables.
@@ -281,6 +337,10 @@ impl From<Vec<Rule>> for RuleSet {
   fn from(all: Vec<Rule>) -> RuleSet {
     let mut by_head: HashMap<u32, Vec<usize>> = HashMap::new();
     for (i, r) in all.iter().enumerate() {
+      // (a :linear rule rewrites nothing: the arithmetic reads it, `Rule::triggers`)
+      if r.linear {
+        continue;
+      }
       if let Tmpl::App(h, _) = r.key() {
         by_head.entry(*h).or_default().push(i);
       }

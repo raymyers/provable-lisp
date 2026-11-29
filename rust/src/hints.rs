@@ -4,7 +4,7 @@
 //! (defthm name (params) body
 //!   :hints (("Goal" :induct (f x) :use ((:instance thm (v term))))
 //!           ("Subgoal *1/2" :expand ((f (cons a b)))))
-//!   :rule-classes :rewrite          ; or nil, or (:rewrite)
+//!   :rule-classes :rewrite          ; or :linear, nil, (:rewrite :linear)
 //!   :otf-flg t)
 //! ```
 //!
@@ -52,6 +52,8 @@ impl ThmSpec {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuleClass {
   Rewrite,
+  /// The conclusion, an inequality, is a fact of the arithmetic (`rules::linear_rule_of`).
+  Linear,
 }
 
 /// The hints for one goal name.
@@ -173,7 +175,8 @@ pub fn parse(name: &str, opts: &[Sexp]) -> Result<ThmSpec, CanonError> {
 fn rule_classes(name: &str, v: &Sexp) -> Result<Vec<RuleClass>, CanonError> {
   let one = |c: &Sexp| match c.as_sym() {
     Some(":rewrite") => Ok(RuleClass::Rewrite),
-    _ => Err(bad(name, format!("unknown rule class {} (supported: :rewrite, or nil for none)", show(c)))),
+    Some(":linear") => Ok(RuleClass::Linear),
+    _ => Err(bad(name, format!("unknown rule class {} (supported: :rewrite, :linear, or nil for none)", show(c)))),
   };
   if v.is_sym("nil") {
     return Ok(vec![]);
@@ -288,6 +291,7 @@ mod tests {
     let s = parse("p", &[]).unwrap();
     assert_eq!(s.rule_classes, vec![RuleClass::Rewrite]);
     assert!(parse("p", &opts(":rule-classes nil")).unwrap().rule_classes.is_empty());
+    assert_eq!(parse("p", &opts(":rule-classes (:rewrite :linear)")).unwrap().rule_classes, vec![RuleClass::Rewrite, RuleClass::Linear]);
     assert!(parse("p", &opts(":hints nil")).unwrap().hints.is_empty());
   }
 
@@ -298,7 +302,7 @@ mod tests {
       (r#":hints (("Goal" :indcut x))"#, "unknown hint :indcut"),
       (":hints ((Goal :induct x))", "goal name in quotes"),
       (":hints 3", ":hints takes a list"),
-      (":rule-classes :linear", "unknown rule class"),
+      (":rule-classes :forward-chaining", "unknown rule class"),
       (":otf-flg yes", "t or nil"),
       (":otf-flg t :otf-flg nil", "given twice"),
       (r#":hints (("Goal" :induct x :induct y))"#, "given twice"),

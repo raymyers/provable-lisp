@@ -400,7 +400,17 @@ impl<'a, 'p> Session<'a, 'p> {
     plan.uses.extend(self.global_rules.enabled_rules(&Default::default()).iter().rev().filter(|r| used.contains(&r.thm)).map(|r| Sym::from(r.name.as_str())));
     let id = self.pr.lg.env.add_thm(&format!("t_{}", mangle(name)), cx, p, false)?;
     self.thm_of.insert(name.into(), id);
-    if spec.as_ref().map_or(true, |s| !s.rule_classes.is_empty()) {
+    // (a :linear rule, T5: a fact of the arithmetic, no rewrite)
+    if spec.as_ref().is_some_and(|s| s.rule_classes.contains(&crate::hints::RuleClass::Linear)) {
+      match crate::rules::linear_rule_of(&self.pr.lg.env, id, name) {
+        Ok(r) => self.global_rules.add(r),
+        Err(why) => {
+          let msg = format!("{why}, so the theorem is no :linear rule");
+          self.reports.push(Sexp::list(vec![Sexp::sym("warning"), Sexp::sym(name), Sexp::sym(":code"), Sexp::sym("W003"), Sexp::str(&msg)]));
+        }
+      }
+    }
+    if spec.as_ref().map_or(true, |s| s.rule_classes.contains(&crate::hints::RuleClass::Rewrite)) {
       self.add_rule(id, name);
       // (a defthm that is no rule because a variable is bound neither by the
       // left side nor by a hypothesis, R3, says so)

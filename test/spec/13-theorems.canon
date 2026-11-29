@@ -70,14 +70,62 @@
 ;; file is checked.
 ;; $ canon check main.canon
 ;; expect: (error ln-rev :code E020 ...)
-;; contains: unknown rule class :linear
+;; contains: unknown rule class :forward-chaining
 ;; expect: (gate main.canon (proven append-nil) (open ln-rev :code E020) (proven append-nil-2 :uses (append-nil)) OPEN)
 (defun rev ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
 (defthm append-nil ((xs (List A))) (= (append xs nil) xs))
 (defthm ln-rev ((xs (List A))) (= (len (rev xs)) (len xs))
-  :rule-classes :linear)
+  :rule-classes :forward-chaining)
 (defthm append-nil-2 ((xs (List A))) (= (append xs nil) xs))
+
+;;;; case guide-rules-linear
+;; feature: guide-rules
+;; T5: :rule-classes :linear makes an inequality a fact of the arithmetic
+;; wherever a term of the goal matches a term of it that mentions every
+;; variable, its hypotheses relieved by the facts and by arithmetic: here
+;; (< 0 (len ys)) follows from (< 2 (len ys)). It is no rewrite rule.
+;; $ canon check main.canon --verdict
+;; expect: (proven len-app-lt)
+;; expect: (proven shorter :uses (len-app-lt))
+;; expect: (verdict main.canon PROVEN)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defthm len-app-lt ((xs (List A)) (ys (List A)))
+  (implies (< 0 (len ys)) (< (len xs) (len (app xs ys))))
+  :rule-classes :linear)
+(in-theory (disable app))
+(defthm shorter ((xs (List A)) (ys (List A)) (n Nat))
+  (implies (and (< 2 (len ys)) (<= (len (app xs ys)) n)) (< (len xs) n))
+  :hints (("Goal" :do-not-induct t)))
+
+;;;; case guide-rules-linear-height-bounds
+;; feature: guide-rules
+;; T5, the store trial's height bounds: the bounds of a rotation as :linear
+;; rules (the trial gave them by :use, or through an if over a disabled
+;; Bool), used for a bound of a tree built with it; the hypothesis
+;; (< (+ 1 (ht l)) (ht r)) is relieved by arithmetic from the facts. The
+;; term (ht (rotl l r)) inside the sum (+ 1 ..) is the trigger: as :rewrite
+;; rules (the default) the bounds are not used here, and the theorem is stuck.
+;; $ canon check main.canon --verdict
+;; expect: (proven ht-node-rotl :uses (ht-rotl-lo ht-rotl-hi))
+;; expect: (verdict main.canon PROVEN)
+(deftype Tree tip (bin (l Tree) (r Tree)))
+(defun ht ((t Tree)) Nat
+  (match t (tip 0) ((bin l r) (+ 1 (if (< (ht l) (ht r)) (ht r) (ht l))))))
+(defun rotl ((l Tree) (r Tree)) Tree
+  (match r (tip (bin l r)) ((bin rl rr) (bin (bin l rl) rr))))
+(defthm ht-rotl-lo ((l Tree) (r Tree))
+  (implies (< (+ 1 (ht l)) (ht r)) (<= (ht r) (+ 1 (ht (rotl l r)))))
+  :rule-classes :linear)
+(defthm ht-rotl-hi ((l Tree) (r Tree))
+  (implies (< (+ 1 (ht l)) (ht r)) (<= (ht (rotl l r)) (+ 1 (ht r))))
+  :rule-classes :linear)
+(in-theory (disable rotl))
+(defthm ht-node-rotl ((l Tree) (r Tree) (x Tree))
+  (implies (and (< (+ 2 (ht l)) (ht r)) (= x (rotl l r)))
+           (and (< (ht r) (+ 2 (ht x))) (< (ht x) (+ 2 (ht r)))))
+  :hints (("Goal" :do-not-induct t)))
 
 ;;;; case guide-rules-not-conclusion
 ;; feature: guide-rules

@@ -163,20 +163,43 @@ A theorem is stated and proved in one form. It has no proof steps:
 | --- | --- |
 | `:hints (("Goal" hint ...))` | Advice for the proof (Hints below). |
 | `:rule-classes :rewrite` | The default. `(:rewrite)` is the same. |
+| `:rule-classes :linear` | A fact for the arithmetic instead of a rewrite rule (Rules). `(:rewrite :linear)` gives both. |
 | `:rule-classes nil` | Proved, but no rule. |
 | `:otf-flg t` | Push the clauses the first simplification leaves (`*1`, `*2` ..) and prove each by its own induction, instead of abandoning them to induct on the original goal (What the waterfall does, step 3). |
 
-A misspelt option, hint or rule class, such as `:rule-classes :linear`, is an E020 error naming it. That theorem is then `(open name :code E020)` and is no rule, and the rest of the file is checked. A theorem that uses it with `:use` is `(blocked name :waits-on (it))`.
+A misspelt option, hint or rule class, such as `:rule-classes :forward-chaining`, is an E020 error naming it. That theorem is then `(open name :code E020)` and is no rule, and the rest of the file is checked. A theorem that uses it with `:use` is `(blocked name :waits-on (it))`.
 
 ### Rules
 
-Every proved `defthm` is a `:rewrite` rule for the theorems after it, unless it has `:rule-classes nil`.
+Every proved `defthm` is a `:rewrite` rule for the theorems after it, unless it has `:rule-classes nil` (no rule) or `:rule-classes :linear` (a fact for the arithmetic, below).
 
 - **The conclusion's form decides the rule.** `(= l r)` rewrites `l` to `r`. `(= x r)`, with `x` a variable, rewrites `r` to `x`. `(not P)` rewrites `P` to `false`, as `(= P false)` does. Any other conclusion `P` rewrites `P` to `true` in the goal, including in an `if` test.
 - **Hypotheses are conditions,** relieved by proving them: a condition is simplified by definitions, the built-in facts and the other enabled rules, then checked against the goal's hypotheses with propositional logic, equality and linear arithmetic. Using rules there is *backchaining*, as in ACL2: with `(defthm big-ok ((n Nat)) (implies (big n) (ok n)))` and `(defthm ok-pos ((n Nat)) (implies (ok n) (pos n)))`, `ok-pos` proves `(pos n)` from a hypothesis `(big n)`, `big-ok` relieving its condition. Two guards keep it finite: rules relieve conditions only two deep (a rule's condition, and a condition of the rule that relieves it), and a condition with the head of one being relieved and not smaller than it fails at once (ACL2's ancestors check), so `(implies (allz (cons 0 x)) (allz x))` does not try `(allz (cons 0 (cons 0 y)))` for `(allz (cons 0 y))`. The condition that a variable has its declared type (`xs` is a `(List Nat)`) is relieved by the type lemmas alone. A condition not relieved is listed with its rule in `:near-misses`.
 - **A variable only a hypothesis mentions is bound from the goal's hypotheses** (ACL2's free-variable matching). In `(defthm all-lt-not-mem ((xs (List Nat)) (b Nat) (x Nat)) (implies (and (all-lt xs b) (>= x b)) (= (mem x xs) false)))`, the left side `(mem x xs)` does not bind `b`. Where the rule matches, the first hypothesis that mentions `b`, `(all-lt xs b)`, is matched against the goal's hypotheses (and the facts the simplifier has added to them), and each one that matches gives a value: with `(all-lt xs 5)` among them, `b` is `5`, and the other hypotheses, here `(>= x 5)`, are relieved as usual. The first value whose hypotheses are all relieved wins; if none is, the rule does not fire. So `(implies (all-lt xs 5) (= (mem (+ x 5) xs) false))` is proved by the rule. A transitivity rule such as `(implies (and (keys-gt m k) (<= b k)) (keys-gt m b))` works the same way: `k` is found from a hypothesis `(keys-gt m 7)`. The type of such a variable does not bind it: only a hypothesis of the theorem's own does.
 - **Every other variable must occur in the left side,** or in the conclusion if the rule is not an equation. A variable that neither the left side nor a hypothesis mentions, such as one only in the right side (`(= (len (cons y xs)) (len (cons z xs)))`, `z`), has no value: the theorem is proved but is no rule, and warning W003 names it, `:vars (z)`; give the instance with `:use` (Hints). A conclusion `(= x y)` between two variables, as in `(implies (= (rev a) (rev b)) (= a b))`, is no rule either, since it would rewrite a variable (ACL2 refuses it too), and W003 names both: `:vars (a b)`.
 - **Order.** At each term the rules are tried before the term's def opens, newest first: the theorem proved last is tried first, as in ACL2. The same order lists `:near-misses`.
+- **An inequality is also a fact for the arithmetic.** A rule whose conclusion is an inequality, `(<= (len xs) (len (app xs ys)))`, proves that term true where it occurs, and the linear arithmetic also uses its instance at a term of the goal that matches one of its sides, when that side mentions every variable and the conditions are facts (or, when the case is otherwise stuck, proved without rules).
+- **`:rule-classes :linear`** (ACL2's) makes a theorem whose conclusion is an inequality, or an equation (two inequalities), a fact for the arithmetic only: it rewrites nothing. Wherever a term the arithmetic sees matches a term of the conclusion that mentions every variable (its trigger, also inside a sum), the instance is a fact, its conditions relieved by the facts and, for an inequality, by the arithmetic over the facts (without rules: no chaining). So bounds can be stated as they are, as the store's heights of a rotation:
+
+  ```lisp
+  (deftype Tree tip (bin (l Tree) (r Tree)))
+  (defun ht ((t Tree)) Nat
+    (match t (tip 0) ((bin l r) (+ 1 (if (< (ht l) (ht r)) (ht r) (ht l))))))
+  (defun rotl ((l Tree) (r Tree)) Tree
+    (match r (tip (bin l r)) ((bin rl rr) (bin (bin l rl) rr))))
+  (defthm ht-rotl-lo ((l Tree) (r Tree))
+    (implies (< (+ 1 (ht l)) (ht r)) (<= (ht r) (+ 1 (ht (rotl l r)))))
+    :rule-classes :linear)
+  (defthm ht-rotl-hi ((l Tree) (r Tree))
+    (implies (< (+ 1 (ht l)) (ht r)) (<= (ht (rotl l r)) (+ 1 (ht r))))
+    :rule-classes :linear)
+  (in-theory (disable rotl))
+  (defthm ht-node-rotl ((l Tree) (r Tree) (x Tree))
+    (implies (and (< (+ 2 (ht l)) (ht r)) (= x (rotl l r)))
+             (and (< (ht r) (+ 2 (ht x))) (< (ht x) (+ 2 (ht r))))))
+  ```
+
+  `ht-node-rotl` is `(proven ht-node-rotl :uses (ht-rotl-lo ht-rotl-hi))`: the trigger `(ht (rotl l r))` is inside the sum `(+ 1 ..)`, and the condition `(< (+ 1 (ht l)) (ht r))` follows from the hypothesis. As `:rewrite` rules they are not used there, and it is stuck. A theorem whose conclusion is no inequality or equation, or none of whose terms mentions every variable, is no `:linear` rule, with warning W003. (ACL2 triggers on the maximal terms only, relieves conditions by rewriting, and makes no arithmetic fact of a `:rewrite` rule.)
 - **Permutative rules** are rules whose two sides are the same up to renaming variables, such as commutativity. One applies only when its result is smaller in a fixed total order on terms (ACL2's loop-stopper), so it rewrites one way and never back:
 
   ```lisp

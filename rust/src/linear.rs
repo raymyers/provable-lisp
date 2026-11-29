@@ -468,8 +468,8 @@ pub trait Oracle {
   fn int_proof(&mut self, cx: &mut Ctx, c: &Context, t: E) -> KResult<Option<P>>;
   /// `G -> holds (NOT (LT t ZERO))` for an atom known to be a Nat, or None.
   fn nonneg(&mut self, cx: &mut Ctx, c: &Context, t: E) -> KResult<Option<P>>;
-  /// Facts `(x, y, Lt | Le, G -> holds (LT x y) | holds (NOT (LT x y)))` that cited
-  /// inequality rules give about the atom t.
+  /// Facts `(x, y, Lt | Le | Eq, G -> holds (LT x y) | holds (NOT (LT x y)) | x = y)`
+  /// that cited inequality rules (and `:linear` rules) give about the atom t.
   fn linear_facts(&mut self, cx: &mut Ctx, c: &Context, t: E) -> KResult<Vec<(E, E, Kind, P)>>;
 }
 
@@ -498,8 +498,11 @@ impl<'e> Lin<'e> {
   fn add_nonneg(&self, cx: &mut Ctx, c2: &Context, facts: &mut Vec<Fact>, o: &mut dyn Oracle) -> KResult<()> {
     let zero = self.zero(cx)?;
     let mut seen = std::collections::BTreeSet::new();
-    let atoms: Vec<E> = facts.iter().flat_map(|q| q.m.keys().copied()).collect();
-    for x in atoms {
+    // (the atoms of the facts, then those the rules' facts bring, which get
+    // their nonnegativity but no rules' facts of their own: one round)
+    let mut atoms: Vec<(E, bool)> = facts.iter().flat_map(|q| q.m.keys().copied()).map(|x| (x, true)).collect();
+    atoms.reverse();
+    while let Some((x, rules)) = atoms.pop() {
       if !seen.insert(x) || self.n(cx, x) == "ONE" {
         continue;
       }
@@ -515,12 +518,20 @@ impl<'e> Lin<'e> {
         self.poly(cx, x, 1, &mut m);
         facts.push(Fact { x, y: zero, kind: Kind::Le, how: Some(How::Direct(p)), m });
       }
+      if !rules {
+        continue;
+      }
       for (a, b, kind, p) in o.linear_facts(cx, c2, x)? {
-        let mut m = Poly::new();
-        self.poly(cx, a, 1, &mut m);
-        self.poly(cx, b, -1, &mut m);
-        m.retain(|_, n| *n != 0);
-        facts.push(Fact { x: a, y: b, kind, how: Some(How::Direct(p)), m });
+        // (an equation is a fact both ways round, as in facts_of)
+        let both = if kind == Kind::Eq { vec![(a, b, How::Direct(p)), (b, a, How::Com(p))] } else { vec![(a, b, How::Direct(p))] };
+        for (a, b, how) in both {
+          let mut m = Poly::new();
+          self.poly(cx, a, 1, &mut m);
+          self.poly(cx, b, -1, &mut m);
+          m.retain(|_, n| *n != 0);
+          atoms.extend(m.keys().filter(|k| !seen.contains(*k)).map(|&k| (k, false)));
+          facts.push(Fact { x: a, y: b, kind, how: Some(how), m });
+        }
       }
     }
     Ok(())

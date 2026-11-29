@@ -425,6 +425,48 @@ impl Known<'_> {
   }
 }
 
+impl Known<'_> {
+  /// `G -> holds c` for a `:linear` rule r at sub: each condition a fact, or
+  /// an inequality the context's arithmetic proves (with no rules, so no
+  /// chaining); or None.
+  fn by_arith(&self, cx: &mut Ctx, c: &Context, r: &Rule, sub: &[E]) -> KResult<Option<P>> {
+    let env = self.env;
+    let mut hps = vec![];
+    for h in &r.hyps {
+      let hi = cx.inst(env, h, sub, &[])?;
+      if let Some(p) = c.holds_fact(env, cx, hi)? {
+        hps.push(p);
+        continue;
+      }
+      let (lt, not) = (env.term_id("LT"), env.term_id("NOT"));
+      let (e, want) = match cx.node(hi).clone() {
+        Node::App(t, _) if t == lt => (hi, true),
+        Node::App(t, xs) if t == not && matches!(cx.node(xs[0]), Node::App(t2, _) if *t2 == lt) => (xs[0], false),
+        _ => (hi, true),
+      };
+      let lin = Lin { env };
+      let mut inner = Known { env, type_rules: self.type_rules, rules: &[], missed: Default::default(), laws: self.laws };
+      let proved = if matches!(cx.node(e), Node::App(t, _) if *t == lt) { lin.prove_lt(cx, c, e, want, &mut inner, true)? } else { None };
+      match proved {
+        Some(p) => hps.push(env.use_thm(cx, if want { "holds_eqT" } else { "NOT_holds" }, &[p], &[], None)?),
+        None => {
+          let mut m = self.missed.borrow_mut();
+          if !m.contains(&hi) {
+            m.push(hi);
+          }
+          return Ok(None);
+        }
+      }
+    }
+    let mut p = use_rule_thm(env, cx, r.thm, sub, self.laws)?;
+    p = pf::a1i(env, cx, p, c.g)?;
+    for hp in hps {
+      p = env.use_thm(cx, "IMPLIES_mp", &[p, hp], &[], None)?;
+    }
+    Ok(Some(p))
+  }
+}
+
 impl Oracle for Known<'_> {
   fn linear_facts(&mut self, cx: &mut Ctx, c: &Context, t: E) -> KResult<Vec<(E, E, Kind, P)>> {
     let env = self.env;
@@ -433,15 +475,26 @@ impl Oracle for Known<'_> {
     for r in self.rules {
       let (kind, a, b) = match &r.concl {
         Tmpl::App(h, xs) if *h == lt => (Kind::Lt, xs[0].clone(), xs[1].clone()),
+        // (an equation, of a :linear rule only: an equation :rewrite rule rewrites)
+        Tmpl::App(h, xs) if r.linear && *h == env.term_id("EQUAL") => (Kind::Eq, xs[0].clone(), xs[1].clone()),
         Tmpl::App(h, xs) if *h == not => match &xs[0] {
           Tmpl::App(h2, ys) if *h2 == lt => (Kind::Le, ys[0].clone(), ys[1].clone()),
           _ => continue,
         },
         _ => continue,
       };
-      for side in [&a, &b] {
+      // (a :linear rule at its triggers, its conditions relieved by arithmetic
+      // too; an inequality :rewrite rule at either side, by the facts)
+      let pats: Vec<&Tmpl> = if r.linear { r.triggers.iter().collect() } else { vec![&a, &b] };
+      for side in pats {
         let Some(sub) = match_rule(env, cx, r.thm, side, t, self.laws)? else { continue };
-        if let Some(p) = self.by_facts(cx, c, r, &sub)? {
+        let p = if r.linear { self.by_arith(cx, c, r, &sub)? } else { self.by_facts(cx, c, r, &sub)? };
+        // (an equation's fact is x = y)
+        let p = match p {
+          Some(p) if kind == Kind::Eq => Some(env.use_thm(cx, "holds_EQUAL", &[p], &[], None)?),
+          p => p,
+        };
+        if let Some(p) = p {
           let x = cx.inst(env, &a, &sub, &[])?;
           let y = cx.inst(env, &b, &sub, &[])?;
           out.push((x, y, kind, p));
