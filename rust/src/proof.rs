@@ -293,7 +293,11 @@ impl<'a, 'p> Session<'a, 'p> {
     let sc: Vec<(Sym, E)> = vars.iter().map(|(n, v, _)| (n.clone(), *v)).collect();
     let e = self.pr.lg.term(cx, body, &sc, &[])?;
     self.pr.refresh_defs();
-    self.pr.set_rules(vec![]);
+    // (the global rules and disabled defs of the theory at the end of the file)
+    let theory = &self.prog.theory;
+    self.pr.set_global_rules(self.global_rules.enabled_rules(theory));
+    let env = &self.pr.lg.env;
+    self.pr.disabled = theory.iter().filter(|n| self.prog.defs.contains_key(n.as_str())).map(|n| format!("c_{}", mangle(n))).filter(|t| env.has_term(t)).map(|t| env.term_id(&t)).collect();
     self.pr.insts = vec![];
     self.pr.law_insts = vec![];
     self.pr.splits = vec![];
@@ -319,7 +323,9 @@ impl<'a, 'p> Session<'a, 'p> {
     let env = &self.pr.lg.env;
     let opened: HashSet<String> = used.iter().filter_map(|&t| env.thms[t as usize].name.strip_suffix("_def").map(str::to_string)).collect();
     let prog0: &Program = self.pr.lg.prog;
-    let rules: Vec<Sexp> = prog0.def_order.iter().filter(|n| self.pr.lg.defs.get(*n).is_some_and(|d| opened.contains(&env.terms[d.term as usize].name))).map(|n| Sexp::Sym(n.clone())).collect();
+    let mut rules: Vec<Sexp> = prog0.def_order.iter().filter(|n| self.pr.lg.defs.get(*n).is_some_and(|d| opened.contains(&env.terms[d.term as usize].name))).map(|n| Sexp::Sym(n.clone())).collect();
+    // (and the theorems whose rules it used, oldest first)
+    rules.extend(self.global_rules.enabled_rules(&self.prog.theory).iter().rev().filter(|r| used.contains(&r.thm)).map(|r| Sexp::sym(&r.name)));
     let mut names = crate::report::Names::new(prog0, &self.pr.lg);
     for (n, v, t) in &vars {
       if let Some(s) = crate::report::tree(env, cx, *v, &HashMap::new()).as_sym() {
@@ -501,6 +507,12 @@ impl<'a, 'p> Session<'a, 'p> {
       Some(spec) => self.waterfall(cx, &mut plan, goal, spec)?,
       None => self.prove_goal(cx, &mut plan, goal, &steps, &At::default(), &Hints::default())?,
     };
+    // (a defthm's uses are also the theorems whose rules its proof used, oldest first)
+    if spec.is_some() {
+      let mut used = HashSet::new();
+      used_thms(cx, p, &mut used);
+      plan.uses.extend(self.global_rules.enabled_rules(&Default::default()).iter().rev().filter(|r| used.contains(&r.thm)).map(|r| Sym::from(r.name.as_str())));
+    }
     let id = self.pr.lg.env.add_thm(&format!("t_{}", mangle(name)), cx, p, false)?;
     self.thm_of.insert(name.into(), id);
     if spec.as_ref().map_or(true, |s| !s.rule_classes.is_empty()) {
@@ -660,7 +672,8 @@ impl<'a, 'p> Session<'a, 'p> {
         r.extend([Sexp::sym(":where"), Sexp::list(w)]);
       }
       r.extend([Sexp::sym(":looped"), Sexp::list(looped.iter().map(|n| Sexp::sym(n)).collect())]);
-      let rw: Vec<Sexp> = trees.iter().map(|(n, a, b)| Sexp::list(vec![Sexp::sym(n), show(a), Sexp::sym(":to"), show(b)])).collect();
+      // (each term capped: below depth 6, a subterm is `...`)
+      let rw: Vec<Sexp> = trees.iter().map(|(n, a, b)| Sexp::list(vec![Sexp::sym(n), cap_depth(&show(a), 6), Sexp::sym(":to"), cap_depth(&show(b), 6)])).collect();
       if !rw.is_empty() {
         r.extend([Sexp::sym(":rewrites"), Sexp::list(rw)]);
       }
@@ -1415,6 +1428,15 @@ impl<'a, 'p> Session<'a, 'p> {
 }
 
 /// The theorems a proof applies (its whole DAG).
+/// `s` with every list nested deeper than `d` replaced by `...`.
+fn cap_depth(s: &Sexp, d: usize) -> Sexp {
+  match s.as_list() {
+    Some(_) if d == 0 => Sexp::sym("..."),
+    Some(l) => Sexp::list(l.iter().map(|x| cap_depth(x, d - 1)).collect()),
+    None => s.clone(),
+  }
+}
+
 pub(crate) fn used_thms(cx: &Ctx, p: P, out: &mut HashSet<u32>) {
   let mut seen = HashSet::new();
   let mut todo = vec![p];

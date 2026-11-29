@@ -62,6 +62,15 @@ pub fn ask(prog: &mut Program, _file: FileId, q: &Sexp) -> Result<Vec<Answer>> {
       let prog: &Program = prog;
       let mut lg = Logic::new(prog).map_err(|e| CanonError::new("query", "E021", e.0))?;
       let mut sess = Session::new(&mut lg);
+      // (the file's theorems, tested and proved first in file order, silently,
+      // as `check --only` does: their rules are the query's)
+      for it in prog.items.iter().filter(|it| matches!(it.kind, ItemKind::Prop) && prog.thms.contains_key(&it.name)) {
+        let p = &prog.props[&it.name];
+        if matches!(Tester::new(prog).test(&p.params, &p.body, Options::default()), Ok(t) if t.ok) {
+          let _ = sess.prove_prop(&it.name);
+        }
+        let _ = sess.take_reports();
+      }
       Ok(vec![Answer::Sexp(sess.simp_query(&params, &body)?)])
     }
     "plan" => {
@@ -83,7 +92,7 @@ pub fn ask(prog: &mut Program, _file: FileId, q: &Sexp) -> Result<Vec<Answer>> {
         }
         let lhs = if c.head() == Some("=") { c.as_list().unwrap().get(1).cloned().unwrap_or(c.clone()) } else { c };
         if lhs.head() == Some(f) {
-          let mut d = vec![Sexp::sym("defprop"), Sexp::Sym(p.name.clone())];
+          let mut d = vec![Sexp::sym(if prog.thms.contains_key(&p.name) { "defthm" } else { "defprop" }), Sexp::Sym(p.name.clone())];
           if p.simp {
             d.push(Sexp::sym(":simp"));
           }

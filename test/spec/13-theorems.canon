@@ -10,7 +10,7 @@
 ;; The section's first example: four theorems, no proof steps; each is a rule
 ;; for the ones after it.
 ;; $ canon check main.canon --verdict
-;; expect: (gate main.canon (proven append-nil) (proven append-assoc) (proven rev-append) (proven rev-rev) SPEC-PROVEN)
+;; expect: (gate main.canon (proven append-nil) (proven append-assoc) (proven rev-append :uses (append-nil append-assoc)) (proven rev-rev :uses (rev-append)) SPEC-PROVEN)
 ;; expect: (verdict main.canon SPEC-PROVEN)
 (defun rev ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
@@ -28,7 +28,7 @@
 ;; $ canon check main.canon
 ;; expect: (checkpoint rev-rev :goal-name "Subgoal *1/1'" :where ((xs (cons h t))) :hyps _ :goal (= (rev (append (rev t) (cons h nil))) (cons h t)) ...)
 ;; expect: (open rev-rev :code E021)
-;; expect: (proven rev-append)
+;; expect: (proven rev-append :uses (append-nil append-assoc))
 (defun rev ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
 
@@ -45,7 +45,7 @@
 ;; rules are there as in the full check: rev-rev proves alone. A theorem
 ;; after it is not checked, and nothing but rev-rev is printed.
 ;; $ canon check main.canon --only rev-rev
-;; expect: (gate main.canon (proven rev-rev) ITEMS-PROVEN)
+;; expect: (gate main.canon (proven rev-rev :uses (rev-append)) ITEMS-PROVEN)
 ;; expect-not: (proven append-nil)
 ;; expect-not: (false bad ...)
 (defun rev ((xs (List A))) (List A)
@@ -66,7 +66,7 @@
 ;; $ canon check main.canon
 ;; expect: (error ln-rev :code E020 ...)
 ;; contains: unknown rule class :linear
-;; expect: (gate main.canon (proven append-nil) (open ln-rev :code E020) (proven append-nil-2) SPEC-OPEN)
+;; expect: (gate main.canon (proven append-nil) (open ln-rev :code E020) (proven append-nil-2 :uses (append-nil)) SPEC-OPEN)
 (defun rev ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
 (defthm append-nil ((xs (List A))) (= (append xs nil) xs))
@@ -79,8 +79,8 @@
 ;; A conclusion (not P) rewrites P to false, as in ACL2: with mem disabled,
 ;; mem-nil proves its own statement again, and so does the form (= P false).
 ;; $ canon check main.canon --verdict
-;; expect: (proven again)
-;; expect: (proven again-2)
+;; expect: (proven again :uses (mem-nil))
+;; expect: (proven again-2 :uses (mem-nil-2))
 ;; expect: (verdict main.canon SPEC-PROVEN)
 (defun mem ((x Nat) (xs (List Nat))) Bool
   (match xs (nil false) ((cons h t) (or (= x h) (mem x t)))))
@@ -133,7 +133,7 @@
 ;; mx-comm is permutative: it rewrites one side of mx-swap and not back.
 ;; $ canon check main.canon --verdict
 ;; expect: (proven mx-comm)
-;; expect: (proven mx-swap)
+;; expect: (proven mx-swap :uses (mx-comm))
 ;; expect: (verdict main.canon SPEC-PROVEN)
 (defun mx ((a Nat) (b Nat)) Nat
   :measure a
@@ -145,10 +145,11 @@
 ;;;; case guide-rules-misoriented-loops
 ;; feature: guide-rules
 ;; len-rev rewrites (len xs) to a term containing (len _): the next theorem
-;; that meets len loops.
+;; that meets len loops. The :rewrites terms are cut off below depth 6.
 ;; $ canon check main.canon
-;; expect: (proven len-rev)
+;; expect: (proven len-rev :uses (len-append))
 ;; expect: (checkpoint len-rev-rev :goal-name "Subgoal *1/2" :steps _ :looped (len-rev) ...)
+;; contains: (len-rev (len (rev (rev (rev (rev (rev ...)))))) :to (len (rev (rev (rev (rev (rev ...)))))))
 (defun rev ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
 (defthm len-append ((xs (List A)) (ys (List A)))
@@ -160,7 +161,7 @@
 ;; feature: guide-rules
 ;; The same theorem as no rule, with instances where it is needed.
 ;; $ canon check main.canon --verdict
-;; expect: (proven len-rev)
+;; expect: (proven len-rev :uses (len-append))
 ;; expect: (proven len-rev-rev :uses (len-rev))
 ;; expect: (verdict main.canon SPEC-PROVEN)
 (defun rev ((xs (List A))) (List A)
@@ -196,7 +197,7 @@
 ;; expect: (checkpoint max2-ge ... :goal (not (< (max2 a b) a)) ...)
 ;; expect: (proven max2-ge-2)
 ;; expect: (proven max2-3)
-;; expect: (proven f-max2)
+;; expect: (proven f-max2 :uses (max2-comm max2-assoc))
 (defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
 (defthm max2-comm ((a Nat) (b Nat)) (= (max2 a b) (max2 b a)))
 (defthm max2-assoc ((a Nat) (b Nat) (c Nat))
@@ -233,8 +234,8 @@
 ;; $ canon check main.canon
 ;; expect: (checkpoint len-dbl :goal-name "Goal'" :goal (= (len (dbl xs)) (+ (len xs) (len xs))) ...)
 ;; expect: (checkpoint dbl-app ...)
-;; expect: (proven len-dbl-2)
-;; expect: (proven dbl-3)
+;; expect: (proven len-dbl-2 :uses (len-app))
+;; expect: (proven dbl-3 :uses (len-dbl-2))
 (defun app ((xs (List Nat)) (ys (List Nat))) (List Nat)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun dbl ((xs (List Nat))) (List Nat) (app xs xs))
@@ -255,7 +256,7 @@
 ;; len-dbl's condition that (dbl ..) is a list is not relieved while dbl is
 ;; disabled; the near-miss shows the condition as true.
 ;; $ canon check main.canon
-;; expect: (proven len-dbl)
+;; expect: (proven len-dbl :uses (len-append))
 ;; expect: (checkpoint len-dbl-dbl ... ... :near-misses ((len-dbl true)) ...)
 (defun dbl ((xs (List Nat))) (List Nat) (append xs xs))
 (defthm len-append ((xs (List A)) (ys (List A)))
@@ -275,7 +276,7 @@
 ;; expect: (error a2 :code E016 "defthm a2: the hint :induct on \"Subgoal *1/2\" is not implemented yet")
 ;; expect: (proven a1)
 ;; expect: (open a2 :code E016)
-;; expect: (proven a3)
+;; expect: (proven a3 ...)
 (defthm a1 ((xs (List A))) (= (append xs nil) xs)
   :hints (("Goal" :expand ((append xs nil)))))
 (defthm a2 ((xs (List A))) (= (append xs nil) xs)
@@ -333,3 +334,28 @@
       (match xs (nil nil) ((cons h t) (cons h (take (- n 1) t))))))
 (defthm take-all ((n Nat) (xs (List A)))
   (implies (>= n (len xs)) (= (take n xs) xs)))
+
+;;;; case guide-ask-simp-uses-theorems
+;; feature: guide-theorems
+;; (simp ..) proves the file's theorems first and uses their rules, in the
+;; theory at the end of the file: len-rev rewrites (len (rev xs)), with rev
+;; disabled, and is listed among the rules.
+;; $ canon ask main.canon '(simp (len (rev (rev xs))))'
+;; expect: (simp (len xs) :rules (len-rev))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defthm len-append ((xs (List A)) (ys (List A)))
+  (= (len (append xs ys)) (+ (len xs) (len ys))))
+(defthm len-rev ((xs (List A))) (= (len (rev xs)) (len xs)))
+(in-theory (disable rev))
+
+;;;; case guide-ask-rules-lists-defthms
+;; feature: guide-theorems
+;; (rules f) names a theorem as (defthm name).
+;; $ canon ask main.canon '(rules len)'
+;; expect: (rules len (defun len) (defthm len-append) (defthm len-rev))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defthm len-append ((xs (List A)) (ys (List A)))
+  (= (len (append xs ys)) (+ (len xs) (len ys))))
+(defthm len-rev ((xs (List A))) (= (len (rev xs)) (len xs)))

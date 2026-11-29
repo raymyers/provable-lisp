@@ -42,7 +42,7 @@
 ;; the two went round until "the simplifier recursed too deeply". Records in
 ;; the list also need the parts written out below the car.
 ;; $ canon check main.canon --verdict
-;; expect: (gate main.canon ... (proven to-list-from-list) ... SPEC-PROVEN)
+;; expect: (gate main.canon ... (proven to-list-from-list :uses (to-list-ins-min)) ... SPEC-PROVEN)
 ;; expect: (verdict main.canon SPEC-PROVEN)
 (deftype Entry (entry (key Nat) (val Nat)))
 (deftype T2 tip (bin (l T2) (k Nat) (v Nat) (r T2)))
@@ -86,7 +86,7 @@
 ;; H3: a global rule (= xs (app xs nil)) rewrites (app xs nil) to xs; it
 ;; was no rule at all (its left side is a variable).
 ;; $ canon check main.canon --verdict
-;; expect: (gate main.canon (proven app-nil) (proven use-it) SPEC-PROVEN)
+;; expect: (gate main.canon (proven app-nil) (proven use-it :uses (app-nil)) SPEC-PROVEN)
 ;; expect: (verdict main.canon SPEC-PROVEN)
 (defun app ((xs (List Nat)) (ys (List Nat))) (List Nat)
   (match xs (nil ys) ((cons x t) (cons x (app t ys)))))

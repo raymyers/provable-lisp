@@ -178,17 +178,17 @@ A theorem is stated and proved in one form. It has no proof steps:
 (gate main.canon
   (proven append-nil)
   (proven append-assoc)
-  (proven rev-append)
-  (proven rev-rev)
+  (proven rev-append :uses (append-nil append-assoc))
+  (proven rev-rev :uses (rev-append))
   SPEC-PROVEN)
 ```
 
 - **The form** is `(defthm name ((param Type) ...) body option ...)`. The parameters and body are a property's, with `implies` for hypotheses, so a theorem is tested before it is proved: a false one is `(false name :counterexample ...)`.
 - **Nothing is cited.** `rev-rev` used `rev-append` as a rule, and `rev-append` used `append-assoc`. Theorems are proved in file order, and each sees the rules of the theorems before it. Move `rev-rev` to the top and it is stuck.
-- **The gate** prints `(proven name)` and the other statuses as for properties. `:uses` lists only the theorems given by a `:use` hint, not the rules the proof used.
+- **The gate** prints `(proven name)` and the other statuses as for properties. `:uses` lists the theorems given by a `:use` hint, then those whose rules the proof used, oldest first.
 - **A failure** prints the theorem's key checkpoints, as ACL2 does: `(checkpoint name :goal-name "Goal" ...)` for the goal the first simplification left, then one for each clause that failed under the induction (`:goal-name "Subgoal *1/1'"`), with the fields of a stuck report (Feedback): `:where`, `:hyps` (now with the induction hypothesis), `:goal`, `:blocked`, `:near-misses` (every enabled rule whose condition failed there, up to 8), `:counterexample`, `:suggest`. A theorem that runs out of steps (a rewriting loop, or a search too long for the budget of 110,000 steps, shared by the whole proof) prints one checkpoint at the goal where the steps ran out, `(checkpoint name :goal-name "Subgoal *1/3" :steps 110000 ...)`, with `:looped` and `:rewrites` for a loop, as under Feedback, or else `:opened` (the defs that opened most) and `:splits`. The item is then `(open name :code E021)`.
 - **`--only` proves the theorems before a `defthm` too.** A `defthm` cites nothing, so `--only rev-rev` first tests and proves every property before `rev-rev` in the file, as the full check does, without printing them, and `rev-rev` has their rules. The items after it are not checked. It takes as long as checking the file up to that item.
-- **`canon ask` does not see rules yet.** `(simp term)` uses no theorems, and `(plan name)` shows the induction `(induct)` would choose, which need not be the waterfall's.
+- **`canon ask` proves the file's theorems first**, silently, as `--only` does. `(simp term)` then uses their rules and the theory at the end of the file, and its `:rules` lists the theorems it used after the defs it opened. `(rules f)` lists a theorem as `(defthm name)`. `(plan name)` still shows the induction `(induct)` would choose, which need not be the waterfall's.
 
 | Option | Meaning |
 | --- | --- |
@@ -219,7 +219,7 @@ Every proved `defthm` is a `:rewrite` rule for the theorems after it, unless it 
   ```
 
   `mx-swap` is proved by simplification: `mx-comm` rewrites one side into the other.
-- **A rule whose right side contains an instance of its left side loops.** `(defthm len-rev ((xs (List A))) (= (len xs) (len (rev xs))))` is proved, but as a rule it rewrites `(len xs)` into a bigger `len` term. The next theorem that mentions `len` is stuck with `:looped (len-rev)`, and its `:rewrites` show the growing term. (ACL2 loops on it too.) Turn the equation round. If the theorem must keep this form, give it `:rule-classes nil` and use instances where they are needed:
+- **A rule whose right side contains an instance of its left side loops.** `(defthm len-rev ((xs (List A))) (= (len xs) (len (rev xs))))` is proved, but as a rule it rewrites `(len xs)` into a bigger `len` term. The next theorem that mentions `len` is stuck with `:looped (len-rev)`, and its `:rewrites` show the growing term, cut off below depth 6 with `...`. (ACL2 loops on it too.) Turn the equation round. If the theorem must keep this form, give it `:rule-classes nil` and use instances where they are needed:
 
   ```lisp
   (defthm len-rev ((xs (List A)))
@@ -349,7 +349,7 @@ When `auto` cannot close a goal, it prints one case that fails, after simplifica
 | Query | Answer |
 | --- | --- |
 | `(eval term)` | The value. |
-| `(simp term)` | The normal form, plus the rules used (without hints: definitions and built-in facts only). |
+| `(simp term)` | The normal form, plus the rules used (without hints: definitions, built-in facts and the rules of the file's `defthm`s, Theorems). |
 | `(test prop-or-term)` | Pass, or a shrunk counterexample. |
 | `(plan prop)` | The induction `(induct)` would choose, and each case: its pattern (with `:where` for nested matches), the induction hypotheses at the def's actual recursive calls, and the goal. |
 | `(rules f)` | Every definition and property that rewrites calls of `f`. |

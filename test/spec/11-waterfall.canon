@@ -28,7 +28,7 @@
 ;; feature: global-rules
 ;; rv-ln needs app-ln; nothing cites it.
 ;; $ canon check main.canon --verdict
-;; expect: (proven rv-ln)
+;; expect: (proven rv-ln :uses (app-ln))
 ;; expect: (verdict main.canon SPEC-PROVEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -194,8 +194,8 @@
 ;; loops.
 ;; $ canon check main.canon --verdict
 ;; expect: (proven max2-comm)
-;; expect: (proven max2-assoc)
-;; expect: (proven f-max2)
+;; expect: (proven max2-assoc :uses (max2-comm))
+;; expect: (proven f-max2 :uses (max2-comm max2-assoc))
 ;; expect: (verdict main.canon SPEC-PROVEN)
 (defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
 (defthm max2-comm ((a Nat) (b Nat)) (= (max2 a b) (max2 b a)))
@@ -210,7 +210,7 @@
 ;; the direction that orders the arguments.
 ;; $ canon check main.canon --verdict
 ;; expect: (proven mx-comm)
-;; expect: (proven rp-mx)
+;; expect: (proven rp-mx :uses (mx-comm))
 ;; expect: (verdict main.canon SPEC-PROVEN)
 (defun mx ((a Nat) (b Nat)) Nat
   :measure a
@@ -228,7 +228,7 @@
 ;; warning. A def at the head of the left side is no problem (twice-2).
 ;; $ canon check main.canon
 ;; expect: (warning ln-dbl :code W002 _ :defs (dbl))
-;; expect: (proven ln-dbl)
+;; expect: (proven ln-dbl :uses (app-ln))
 ;; expect-not: (warning app-ln ...)
 ;; expect-not: (warning twice-2 ...)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -378,7 +378,7 @@
 ;; $ canon check main.canon --verdict
 ;; expect: (proven app-ln)
 ;; expect: (checkpoint ln-dbl ...)
-;; expect: (proven ln-dbl-2)
+;; expect: (proven ln-dbl-2 :uses (app-ln))
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun ln ((xs (List A))) Nat
@@ -397,7 +397,7 @@
 ;; app-ln is disabled; the hint :in-theory (enable app-ln) enables it for
 ;; ln-dbl's proof only (ln-dbl is no rule, else it would prove ln-dbl-2).
 ;; $ canon check main.canon --verdict
-;; expect: (proven ln-dbl)
+;; expect: (proven ln-dbl :uses (app-ln))
 ;; expect: (checkpoint ln-dbl-2 ...)
 ;; expect: (verdict main.canon _)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -425,7 +425,7 @@
 ;; ln-dbl-dbl proves with dbl enabled too; the next cases show the def closed.)
 ;; $ canon check main.canon --verdict
 ;; expect: (proven ln-dbl ...)
-;; expect: (proven ln-dbl-dbl)
+;; expect: (proven ln-dbl-dbl :uses (ln-dbl))
 ;; expect-not: (warning ln-dbl ...)
 ;; expect: (verdict main.canon SPEC-PROVEN)
 (defun app ((xs (List Nat)) (ys (List Nat))) (List Nat)
@@ -496,7 +496,7 @@
 ;; first, as in ACL2, so assoc, proved last, comes first: comm first would
 ;; turn (max2 (max2 a b) c) into (max2 c (max2 a b)).)
 ;; $ canon check main.canon --verdict
-;; expect: (proven f-max2)
+;; expect: (proven f-max2 :uses (max2-comm max2-assoc))
 ;; expect: (checkpoint f-max2-again ...)
 (defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
 (defthm max2-comm ((a Nat) (b Nat)) (= (max2 a b) (max2 b a)))
@@ -711,7 +711,7 @@
 ;; app-ln is disabled; enabling it in the induction step Subgoal *1/1 alone
 ;; proves rv-ln. (The cases are numbered as under CANON_WF_DEBUG.)
 ;; $ canon check main.canon --verdict
-;; expect: (proven rv-ln)
+;; expect: (proven rv-ln :uses (app-ln))
 ;; expect: (verdict main.canon SPEC-PROVEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
