@@ -1,0 +1,8 @@
+; bench/suggest/textbook/mynat.canon up to add-comm, without add-succ-right (bench/suggest/make.mjs)
+(deftype MyNat zero (succ (n MyNat)))
+(defun add ((a MyNat) (b MyNat)) MyNat
+  (match a (zero b) ((succ a-prev) (succ (add a-prev b)))))
+(defun mul ((a MyNat) (b MyNat)) MyNat
+  (match a (zero zero) ((succ a-prev) (add b (mul a-prev b)))))
+(defthm add-zero-right ((a MyNat)) (= (add a zero) a))
+(defthm add-comm ((a MyNat) (b MyNat)) (= (add a b) (add b a)))

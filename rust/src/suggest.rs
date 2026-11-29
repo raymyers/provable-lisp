@@ -72,7 +72,7 @@ pub struct Budget {
 
 impl Budget {
   /// `canon check --suggest full` and the editor: a few seconds a theorem.
-  pub fn check() -> Budget { Budget { lemma_steps: 30_000, thm_steps: crate::waterfall::BUDGET, total: 400_000, lemmas: FULL_SHOWN, hints: 4 } }
+  pub fn check() -> Budget { Budget { lemma_steps: 20_000, thm_steps: 50_000, total: 150_000, lemmas: FULL_SHOWN, hints: 4 } }
   /// `canon advise`: the same pipeline, with more of everything.
   pub fn advise() -> Budget { Budget { lemma_steps: crate::waterfall::BUDGET, thm_steps: crate::waterfall::BUDGET, total: 3_000_000, lemmas: 12, hints: 12 } }
 }

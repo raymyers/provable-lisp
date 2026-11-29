@@ -7,6 +7,8 @@
 #      stop proving (a ratchet), and mm0-c must accept what is proven. A
 #      baseline that is the one word "all" requires every theorem of the
 #      benchmark to prove, including theorems added later.
+#      bench/suggest/run.mjs --gate: the suggestion benchmark's subset, in
+#      full mode, against bench/baseline/suggest.tsv (a ratchet).
 #   4. test/to-defthm.test.mjs: agent A's proof converted to defthm still checks.
 #   5. test/require-store.test.mjs: the trial checker (canon check --require) on
 #      the store trial's REQUIRED.canon.
@@ -65,6 +67,9 @@ bench lemmas-B file bench/isaplanner/lemmas/B.canon
 bench store-types file bench/store/types.canon
 bench generalize file bench/generalize/rev.canon
 bench compiler-01 file bench/compiler/01-remove-one-armed-if.canon
+# the suggestion benchmark's subset (bench/suggest/README.md): a ratchet on the
+# cases whose top suggestion, or three rounds of them, made the file prove
+sb=$(node bench/suggest/run.mjs --gate $([ "$MODE" = --bless ] && echo --bless) 2>/dev/null) || { echo "FAIL: bench/suggest (run: node bench/suggest/run.mjs --gate)"; fail=1; }; echo "$sb" | tail -1
 td=$(node test/to-defthm.test.mjs) || { echo "FAIL: test/to-defthm.test.mjs"; fail=1; }; echo "$td" | head -1
 sg=$(node web/suggest-test.mjs) || { echo "FAIL: web/suggest-test.mjs"; fail=1; }; echo "suggest: $(echo "$sg" | tail -1)"
 rq=$(node test/require-store.test.mjs) || { echo "FAIL: test/require-store.test.mjs"; fail=1; }; echo "$rq" | tail -1

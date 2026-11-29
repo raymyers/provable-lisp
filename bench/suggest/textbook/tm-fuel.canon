@@ -1,0 +1,22 @@
+; The term language with real fuel: enough fuel is one step per plus node.
+; It needs big-step-small-step and the step count pluses-small-step, which
+; is true but which the waterfall does not prove alone (E021): this file is
+; the corpus's known open case.
+(deftype Tm (const (n Nat)) (plus (a Tm) (b Tm)))
+(defun tm-big-step ((s Tm)) Nat
+  (match s ((const n) n) ((plus a b) (+ (tm-big-step a) (tm-big-step b)))))
+(defun tm-small-step ((s Tm)) Tm
+  (match s
+    ((const n) (const n))
+    ((plus (const a) (const b)) (const (+ a b)))
+    ((plus (const a) bexpr) (plus (const a) (tm-small-step bexpr)))
+    ((plus aexpr bexpr) (plus (tm-small-step aexpr) bexpr))))
+(defun is-const ((s Tm)) Bool (match s ((const n) true) (_ false)))
+(defun pluses ((s Tm)) Nat (match s ((const n) 0) ((plus a b) (+ 1 (+ (pluses a) (pluses b))))))
+(defun tm-small-eval ((s Tm) (fuel Nat)) Nat
+  (match s ((const n) n) (_ (if (= fuel 0) 0 (tm-small-eval (tm-small-step s) (- fuel 1))))))
+(defthm big-step-small-step ((s Tm)) (= (tm-big-step (tm-small-step s)) (tm-big-step s)))
+(defthm pluses-small-step ((s Tm))
+  (implies (not (is-const s)) (= (+ 1 (pluses (tm-small-step s))) (pluses s))))
+(defthm tm-small-big-eq ((s Tm) (fuel Nat))
+  (implies (>= fuel (pluses s)) (= (tm-small-eval s fuel) (tm-big-step s))))

@@ -468,7 +468,7 @@ Each candidate must pass 2,000 tests and say something. Candidates with fewer de
 **The full steps** run only when asked: `canon check FILE --suggest full`, `canon advise`, and the editor's panel. Each candidate gets a trial on the checker as it is just after the failed theorem. The checker is put back after each trial, so nothing it does is seen by the forms after it, or by mm0-c.
 
 4. **Does it help?** The theorem is proved again with the lemma as a rule. A lemma that does not prove is assumed for the trial.
-5. **Does the lemma prove?** It is proved first, within 30,000 steps.
+5. **Does the lemma prove?** It is proved first, within 20,000 steps.
 6. **Hints last.** Hints are tried too: a split on a variable a call is blocked on, a split on a Bool near-miss condition, a `:use` of an interface law, and the advisor's hints (Advice). A hint is printed only when its trial proves the theorem. A normal check prints no hint.
 
 The full steps add what was checked to each suggestion, and rank them: first those that make the theorem prove, then those that clear their checkpoint, then the rest. At each rank, a lemma that proves comes first.
@@ -483,7 +483,7 @@ The full steps add what was checked to each suggestion, and rank them: first tho
 - `makes-theorem-prove`: with it, the theorem proves. `clears-checkpoint`: the checkpoint it came from is gone, but the theorem is still open. `does-not-help`: neither.
 - A suggestion without `:checked` was not tried: the budget ran out.
 
-The budget is in simplifier steps, so the same file always gets the same result: the theorem's proof in each trial gets its usual 110,000 steps, and all the trials of one theorem 400,000 steps (a few seconds). `--suggest-budget STEPS` changes the total. `--suggest fast` is the default.
+The budget is in simplifier steps, so the same file always gets the same result: the theorem's proof in each trial gets 50,000 steps, and all the trials of one theorem 150,000 steps (a few seconds). `--suggest-budget STEPS` changes the total. `--suggest fast` is the default.
 
 ### Proof steps
 

@@ -1,0 +1,21 @@
+; web/examples/sort.canon up to sorted-insert, without le-flip (bench/suggest/make.mjs)
+(defun sorted ((O (Order T)) (xs (List T))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
+    (_ true)))
+(defun count ((x T) (xs (List T))) Nat
+  (match xs
+    (nil 0)
+    ((cons h t) (+ (if (= h x) 1 0) (count x t)))))
+(defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
+  (match xs
+    (nil (list x))
+    ((cons h t) (if (O.le x h) (cons x xs) (cons h (insert O x t))))))
+(defun isort ((O (Order T)) (xs (List T))) (List T)
+  (match xs
+    (nil nil)
+    ((cons h t) (insert O h (isort O t)))))
+(defthm count-insert ((O (Order T)) (x T) (y T) (xs (List T)))
+  (= (count x (insert O y xs)) (count x (cons y xs))))
+(defthm sorted-insert ((O (Order T)) (x T) (xs (List T)))
+  (implies (sorted O xs) (sorted O (insert O x xs))))

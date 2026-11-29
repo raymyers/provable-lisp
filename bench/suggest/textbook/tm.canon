@@ -1,0 +1,18 @@
+; A user's term language: small steps agree with big steps. The key lemma
+; is big-step-small-step, the stuck call with its argument generalized.
+(deftype Tm (const (n Nat)) (plus (a Tm) (b Tm)))
+(defun tm-big-step ((s Tm)) Nat
+  (match s ((const n) n) ((plus a b) (+ (tm-big-step a) (tm-big-step b)))))
+(defun tm-small-step ((s Tm)) Tm
+  (match s
+    ((const n) (const n))
+    ((plus (const a) (const b)) (const (+ a b)))
+    ((plus (const a) bexpr) (plus (const a) (tm-small-step bexpr)))
+    ((plus aexpr bexpr) (plus (tm-small-step aexpr) bexpr))))
+(defun tm-size ((s Tm)) Nat (match s ((const n) 1) ((plus a b) (+ 1 (+ (tm-size a) (tm-size b))))))
+(defun is-const ((s Tm)) Bool (match s ((const n) true) (_ false)))
+(defthm step-shrinks ((s Tm)) (implies (not (is-const s)) (< (tm-size (tm-small-step s)) (tm-size s))))
+(defthm big-step-small-step ((s Tm)) (= (tm-big-step (tm-small-step s)) (tm-big-step s)))
+(defun tm-small-eval ((s Tm)) Nat :measure (tm-size s)
+  (match s ((const n) n) (_ (tm-small-eval (tm-small-step s)))))
+(defthm tm-small-big-eq ((s Tm)) (= (tm-small-eval s) (tm-big-step s)))

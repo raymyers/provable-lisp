@@ -1,0 +1,14 @@
+; Addition on Nat by recursion, as a textbook defines it, rather than the
+; built-in +: commutativity and associativity need its lemmas.
+(defun plus ((a Nat) (b Nat)) Nat
+  (if (= a 0) b (+ 1 (plus (- a 1) b))))
+(defun times ((a Nat) (b Nat)) Nat
+  (if (= a 0) 0 (plus b (times (- a 1) b))))
+(defthm plus-zero-right ((a Nat)) (= (plus a 0) a))
+(defthm plus-succ-right ((a Nat) (b Nat)) (= (plus a (+ 1 b)) (+ 1 (plus a b))))
+(defthm plus-comm ((a Nat) (b Nat)) (= (plus a b) (plus b a)))
+(defthm plus-assoc ((a Nat) (b Nat) (c Nat)) (= (plus (plus a b) c) (plus a (plus b c))))
+(defthm times-zero-right ((a Nat)) (= (times a 0) 0))
+(defthm times-succ-right ((a Nat) (b Nat)) (= (times a (+ 1 b)) (plus a (times a b))))
+(defthm plus-left-comm ((a Nat) (b Nat) (c Nat)) (= (plus a (plus b c)) (plus b (plus a c))))
+(defthm times-comm ((a Nat) (b Nat)) (= (times a b) (times b a)))

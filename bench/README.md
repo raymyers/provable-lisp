@@ -78,3 +78,7 @@ CANON_WF_DEBUG=1 bench/defthm.sh iso bench/isaplanner # the third column says ho
 ```
 
 Output: one tab-separated line per theorem (name, `proven`/`open`/`false`/`rejected`, how), then a count on stderr. `TIMEOUT` (seconds per file, default 60) bounds each run.
+
+## Suggestions (`suggest/`)
+
+Failing theorems with a known missing lemma (40 cases, made by deleting a helper lemma from files that prove), to measure `:suggest` and `canon advise`: whether a suggestion is the deleted lemma, whether accepting the first one proves the theorem, and whether three rounds of that prove the file. See `suggest/README.md`. The gate runs a subset, against `baseline/suggest.tsv`.
