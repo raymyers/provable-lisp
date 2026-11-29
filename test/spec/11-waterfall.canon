@@ -492,16 +492,16 @@
 ;; feature: theories
 ;; With max2 disabled it does not open, so f-max2 needs max2-comm and
 ;; max2-assoc as rules (M1.3's case, where opening max2 decides it). With
-;; max2-comm disabled too, f-max2-again is stuck (f-max2 is no rule). (Rules are tried in the order
-;; they were proved, so assoc comes first: comm first would turn
-;; (max2 (max2 a b) c) into (max2 c (max2 a b)).)
+;; max2-comm disabled too, f-max2-again is stuck (f-max2 is no rule). (Rules are tried newest
+;; first, as in ACL2, so assoc, proved last, comes first: comm first would
+;; turn (max2 (max2 a b) c) into (max2 c (max2 a b)).)
 ;; $ canon check main.canon --verdict
 ;; expect: (proven f-max2)
 ;; expect: (checkpoint f-max2-again ...)
 (defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
+(defthm max2-comm ((a Nat) (b Nat)) (= (max2 a b) (max2 b a)))
 (defthm max2-assoc ((a Nat) (b Nat) (c Nat))
   (= (max2 (max2 a b) c) (max2 a (max2 b c))))
-(defthm max2-comm ((a Nat) (b Nat)) (= (max2 a b) (max2 b a)))
 (in-theory (disable max2))
 (defthm f-max2 ((f (-> Nat Nat)) (a Nat) (b Nat) (c Nat))
   (= (f (max2 a (max2 c b))) (f (max2 (max2 a b) c)))
@@ -594,10 +594,11 @@
 ;;;; case defthm-checkpoint-near-misses-every-rule
 ;; feature: checkpoints
 ;; Every enabled rule whose condition failed at the checkpoint is a
-;; near-miss (up to 8; a stuck report lists 4).
+;; near-miss (up to 8; a stuck report lists 4), newest first, the order
+;; in which they are tried.
 ;; $ canon check main.canon
 ;; expect: (checkpoint f-zero :goal-name "Goal" :goal (= (f n) 0) :blocked ()
-;;   :near-misses ((f-1 (< n 5)) (f-2 (= n 7)) (f-3 (< 9 n)) (f-4 (= n 6)) (f-5 (= n 8))) ...)
+;;   :near-misses ((f-5 (= n 8)) (f-4 (= n 6)) (f-3 (< 9 n)) (f-2 (= n 7)) (f-1 (< n 5))) ...)
 (defun f ((n Nat)) Nat (if (< n 5) 0 (if (= n 7) 0 0)))
 (defthm f-1 ((n Nat)) (implies (< n 5) (= (f n) 0)))
 (defthm f-2 ((n Nat)) (implies (= n 7) (= (f n) 0)))

@@ -198,9 +198,9 @@
 ;; expect: (proven max2-3)
 ;; expect: (proven f-max2)
 (defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
+(defthm max2-comm ((a Nat) (b Nat)) (= (max2 a b) (max2 b a)))
 (defthm max2-assoc ((a Nat) (b Nat) (c Nat))
   (= (max2 (max2 a b) c) (max2 a (max2 b c))))
-(defthm max2-comm ((a Nat) (b Nat)) (= (max2 a b) (max2 b a)))
 (in-theory (disable max2))
 (defthm max2-ge ((a Nat) (b Nat)) (<= a (max2 a b)))
 (defthm max2-ge-2 ((a Nat) (b Nat)) (<= a (max2 a b))
@@ -211,14 +211,16 @@
 
 ;;;; case guide-theories-rule-order
 ;; feature: guide-theories
-;; Rules are tried in the order they were proved: with max2-comm first,
-;; f-max2 is stuck (ACL2, newest first, proves it in this order).
+;; Rules are tried newest first, as in ACL2: with max2-comm proved after
+;; max2-assoc, comm rewrites (max2 (max2 a b) c) to (max2 c (max2 a b))
+;; before assoc is tried, and f-max2 is stuck. (ACL2 warns that comm
+;; subsumes assoc here, and still proves f-max2.)
 ;; $ canon check main.canon
 ;; expect: (checkpoint f-max2 ... :goal (= (f (max2 a (max2 b c))) (f (max2 c (max2 a b)))) ...)
 (defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
-(defthm max2-comm ((a Nat) (b Nat)) (= (max2 a b) (max2 b a)))
 (defthm max2-assoc ((a Nat) (b Nat) (c Nat))
   (= (max2 (max2 a b) c) (max2 a (max2 b c))))
+(defthm max2-comm ((a Nat) (b Nat)) (= (max2 a b) (max2 b a)))
 (in-theory (disable max2))
 (defthm f-max2 ((f (-> Nat Nat)) (a Nat) (b Nat) (c Nat))
   (= (f (max2 a (max2 c b))) (f (max2 (max2 a b) c))))

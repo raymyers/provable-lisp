@@ -196,8 +196,9 @@ pub struct RuleBase {
 impl RuleBase {
   pub fn add(&mut self, r: Rule) { self.rules.push(r); }
 
-  /// The rules not `disabled` (by name), in the order they were added.
-  pub fn enabled_rules(&self, disabled: &BTreeSet<String>) -> Vec<Rule> { self.rules.iter().filter(|r| !disabled.contains(&r.name)).cloned().collect() }
+  /// The rules not `disabled` (by name), newest first: the order they are
+  /// tried in at a term, as ACL2 tries the most recent rule first.
+  pub fn enabled_rules(&self, disabled: &BTreeSet<String>) -> Vec<Rule> { self.rules.iter().rev().filter(|r| !disabled.contains(&r.name)).cloned().collect() }
 }
 
 /// The rules of one proof, indexed by the head symbol of [`Rule::key`].

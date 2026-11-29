@@ -206,7 +206,7 @@ Every proved `defthm` is a `:rewrite` rule for the theorems after it, unless it 
 - **The conclusion's form decides the rule.** `(= l r)` rewrites `l` to `r`. `(= x r)`, with `x` a variable, rewrites `r` to `x`. `(not P)` rewrites `P` to `false`, as `(= P false)` does. Any other conclusion `P` rewrites `P` to `true` in the goal, including in an `if` test.
 - **Hypotheses are conditions,** relieved as for cited rules (Properties), without other rules. A condition that needs another rule fails, and the rule is listed in `:near-misses`. ACL2 backchains: it relieves a condition by rewriting it with the other rules.
 - **Every variable must occur in the left side,** or in the conclusion if the rule is not an equation. Otherwise the theorem is proved but is no rule, and warning W003 names the variables. In `(implies (and (all-lt xs b) (>= x b)) (= (mem x xs) false))`, `b` is such a variable, so the theorem gets `(warning all-lt-not-mem :code W003 "..." :vars (b))`: give the instance with `:use` (Hints). ACL2 makes the rule and binds `b` by searching the hypotheses.
-- **Order.** At each term the rules are tried before the term's def opens, in the order the theorems were proved. ACL2 tries the newest first.
+- **Order.** At each term the rules are tried before the term's def opens, newest first: the theorem proved last is tried first, as in ACL2. The same order lists `:near-misses`.
 - **Permutative rules** are rules whose two sides are the same up to renaming variables, such as commutativity. One applies only when its result is smaller in a fixed total order on terms (ACL2's loop-stopper), so it rewrites one way and never back:
 
   ```lisp
@@ -258,9 +258,9 @@ The event `(in-theory (disable name ...))` disables names for the theorems after
 
 ```lisp
 (defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
+(defthm max2-comm ((a Nat) (b Nat)) (= (max2 a b) (max2 b a)))
 (defthm max2-assoc ((a Nat) (b Nat) (c Nat))
   (= (max2 (max2 a b) c) (max2 a (max2 b c))))
-(defthm max2-comm ((a Nat) (b Nat)) (= (max2 a b) (max2 b a)))
 (in-theory (disable max2))
 
 (defthm max2-ge ((a Nat) (b Nat)) (<= a (max2 a b)))
@@ -274,7 +274,7 @@ The event `(in-theory (disable name ...))` disables names for the theorems after
 - `max2-ge` is stuck at `(not (< (max2 a b) a))`, because `max2` stays closed.
 - `max2-ge-2` and `max2-3` are proved.
 - `f-max2` is proved by `max2-assoc` and `max2-comm`, without opening `max2`.
-- The order matters, because rules are tried in the order they were proved. With `max2-comm` proved before `max2-assoc`, `f-max2` is stuck. ACL2, trying the newest first, wants them the other way round.
+- The order matters, because the newest rule is tried first, as in ACL2. With `max2-comm` proved after `max2-assoc`, it rewrites `(max2 (max2 a b) c)` to `(max2 c (max2 a b))` before `max2-assoc` is tried, and `f-max2` is stuck. (ACL2 warns there that `max2-comm` subsumes `max2-assoc`, and proves `f-max2` in either order.)
 
 **Not yet as in ACL2:**
 - A rule about a call of a disabled def can fail on the call's type condition, and the near-miss then shows the condition as `true`. This happens when the prover has no type lemma for the def. For example, with `dbl` written with Base's generic `append` instead of `app`, `len-dbl` does not rewrite `(len (dbl (dbl xs)))`.
