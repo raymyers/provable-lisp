@@ -1,13 +1,1 @@
-cnt-mk	proven
-hgt-mk	proven
-cnt-bal	proven
-app-assoc	proven
-keys-bal	proven
-hgt-mk-put	proven
-cnt-bal-put	proven
-cnt-bal-rm-min	proven
-keys-bal-put	proven
-keys-bal-rm-min	proven
-cnt-ins-min	proven
-cnt-from-list	proven
-cnt-rm-min	proven
+all

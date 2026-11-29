@@ -68,7 +68,7 @@ Theorems ACL2 proves with no helper lemma, by destructor elimination, cross-fert
 
 ## The `defthm` benchmarks (`defthm.sh`, ADR 0003)
 
-What the committed waterfall proves with no hints, each proof checked by mm0-c. `test/waterfall-gate.sh` runs them against `baseline/*.tsv` (a ratchet: a theorem listed `proven` may not stop proving; `--bless` rewrites the baselines when more proves).
+What the committed waterfall proves with no hints, each proof checked by mm0-c. `test/waterfall-gate.sh` runs them against `baseline/*.tsv` (a ratchet: a theorem listed `proven` may not stop proving, and a baseline that is just `all` requires every theorem to prove; `--bless` rewrites the baselines when more proves).
 
 ```sh
 bench/defthm.sh iso  bench/isaplanner                 # each property alone in its file: no other theorem is a rule

@@ -123,7 +123,9 @@ test/waterfall-gate.sh --bless  # also rewrite the benchmark baselines when more
   `CANON=rust/target/release/canon node test/spec.mjs`.
 - The benchmarks are a ratchet: a theorem listed `proven` in
   `bench/baseline/*.tsv` may not stop proving, and mm0-c must accept every
-  proof.
+  proof. A baseline that is just `all` means every theorem in that benchmark
+  must prove, including ones added later; `--bless` writes `all` once a
+  benchmark proves everything.
 - No benchmark uses hints but the compiler pass (one, ACL2's). Results at the time of writing:
 
 | Benchmark (`bench/`) | Proven |

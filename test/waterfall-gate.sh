@@ -4,7 +4,9 @@
 #   2. the spec suite (test/spec/, all in defthm form since M7.2),
 #      and the typed-Canon lessons (lessons/typed/, node test/lessons.mjs --typed)
 #   3. the defthm benchmarks against bench/baseline/*.tsv: nothing proven there may
-#      stop proving (a ratchet), and mm0-c must accept what is proven.
+#      stop proving (a ratchet), and mm0-c must accept what is proven. A
+#      baseline that is the one word "all" requires every theorem of the
+#      benchmark to prove, including theorems added later.
 #   4. test/to-defthm.test.mjs: agent A's proof converted to defthm still checks.
 #   5. test/require-store.test.mjs: the trial checker (canon check --require) on
 #      the store trial's REQUIRED.canon.
@@ -35,12 +37,25 @@ bench() {  # name, then the arguments of bench/defthm.sh
   local base=bench/baseline/$name.tsv new; new=$(mktemp)
   bench/defthm.sh "$@" 2>"$new.err" | cut -f1,2 > "$new"
   local rej=; grep -q REJECTED "$new.err" && { echo "FAIL: $name: mm0-c rejected a proof"; fail=1; rej=1; }
+  local total proven; total=$(wc -l < "$new" | tr -d ' '); proven=$(grep -c '	proven$' "$new")
+  # (a baseline that is the one word "all": every theorem of the benchmark,
+  # including any added later, must prove)
+  if [ "$(cat "$base")" = all ]; then
+    local open; open=$(awk -F'\t' '$2!="proven"{print $1}' "$new" | tr '\n' ' ')
+    echo "$name: $proven of $total proven (baseline all)${open:+; NOT PROVEN: $open}"
+    [ -n "$open" ] && fail=1
+    [ "$total" = 0 ] && { echo "FAIL: $name: no theorems"; fail=1; }
+    rm -f "$new" "$new.err"; return
+  fi
   local lost; lost=$(join -t$'\t' <(sort "$base") <(sort "$new") | awk -F'\t' '$2=="proven" && $3!="proven"{print $1}' | tr '\n' ' ')
   local won; won=$(join -t$'\t' <(sort "$base") <(sort "$new") | awk -F'\t' '$2!="proven" && $3=="proven"{print $1}' | tr '\n' ' ')
-  echo "$name: $(grep -c '	proven$' "$new") of $(wc -l < "$new" | tr -d ' ') proven (baseline $(grep -c '	proven$' "$base"))${won:+; newly proven: $won}${lost:+; LOST: $lost}"
+  echo "$name: $proven of $total proven (baseline $(grep -c '	proven$' "$base"))${won:+; newly proven: $won}${lost:+; LOST: $lost}"
   [ -n "$lost" ] && fail=1
-  [ "$(wc -l < "$new")" -lt "$(wc -l < "$base")" ] && { echo "FAIL: $name: fewer theorems than the baseline"; fail=1; }
-  [ "$MODE" = --bless ] && [ -z "$lost" ] && [ -z "$rej" ] && cp "$new" "$base"
+  [ "$total" -lt "$(wc -l < "$base")" ] && { echo "FAIL: $name: fewer theorems than the baseline"; fail=1; }
+  # (--bless: a benchmark that now proves everything gets the baseline "all")
+  if [ "$MODE" = --bless ] && [ -z "$lost" ] && [ -z "$rej" ]; then
+    if [ "$proven" = "$total" ]; then echo all > "$base"; else cp "$new" "$base"; fi
+  fi
   rm -f "$new" "$new.err"
 }
 bench isaplanner-iso iso bench/isaplanner
