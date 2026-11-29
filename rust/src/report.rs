@@ -1345,14 +1345,24 @@ fn blocked_lemma(prog: &mut Program, s: &Subject<'_>, goal: &Sexp, hyps: &[Sexp]
 
 /// The variables of a term that `where_` takes apart, replaced by their patterns.
 pub fn at_patterns(x: &Sexp, where_: &[(Sym, Sexp)]) -> Sexp {
-  match x {
-    Sexp::Sym(s) => match where_.iter().find(|(v, _)| v == s) {
-      Some((_, p)) => at_patterns(p, where_),
-      None => x.clone(),
-    },
-    Sexp::List(l) => list(l.iter().map(|y| at_patterns(y, where_)).collect()),
-    _ => x.clone(),
+  // (a variable is not expanded inside its own expansion: a pattern may name
+  // its value's part as the value, `t` as `(cons h t)`, H14)
+  fn go(x: &Sexp, where_: &[(Sym, Sexp)], open: &mut Vec<Sym>) -> Sexp {
+    match x {
+      Sexp::Sym(s) => match where_.iter().find(|(v, _)| v == s) {
+        Some((v, p)) if !open.contains(v) => {
+          open.push(v.clone());
+          let r = go(p, where_, open);
+          open.pop();
+          r
+        }
+        _ => x.clone(),
+      },
+      Sexp::List(l) => list(l.iter().map(|y| go(y, where_, open)).collect()),
+      _ => x.clone(),
+    }
   }
+  go(x, where_, &mut vec![])
 }
 
 /// `(none :tested n)` or the counterexample of the stuck goal under its hypotheses.

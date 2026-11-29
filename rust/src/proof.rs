@@ -773,21 +773,24 @@ impl<'a, 'p> Session<'a, 'p> {
         if let (Some(pos), Some(cl)) = (pos, cl) {
           if let Some(&a) = args.get(nf + pos) {
             let base = rp::tree(env, cx, a, &ren);
-            fn go(prog: &Program, p: &crate::elab::Pat, path: Sexp, m: &mut HashMap<String, Sexp>) {
+            // (a pattern name the theorem uses for a variable of its own is
+            // not taken: `t` in `(cons h t)` for a theorem about `t`, H14)
+            fn go(prog: &Program, p: &crate::elab::Pat, path: Sexp, m: &mut HashMap<String, Sexp>, own: &HashSet<Sym>) {
               match p {
-                crate::elab::Pat::Var(n, _) => {
+                crate::elab::Pat::Var(n, _) if !own.contains(n) => {
                   m.entry(path.to_string()).or_insert(Sexp::Sym(n.clone()));
                 }
                 crate::elab::Pat::Ctor(c, ps, _) => {
                   for (k, q) in ps.iter().enumerate() {
-                    go(prog, q, rp::field_path(prog, c, k, &path), m);
+                    go(prog, q, rp::field_path(prog, c, k, &path), m, own);
                   }
                 }
                 _ => {}
               }
             }
+            let own: HashSet<Sym> = plan.prop.params.iter().map(|q| q.name.clone()).collect();
             if base.as_sym().is_some() {
-              go(prog0, &cl.pat, base, &mut fields);
+              go(prog0, &cl.pat, base, &mut fields, &own);
             }
           }
         }

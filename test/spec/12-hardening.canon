@@ -113,3 +113,22 @@
 (defthm mx-comm ((a Nat) (b Nat)) (= (mx a b) (mx b a)))
 (defthm mx-assoc ((a Nat) (b Nat) (c Nat))
   (= (mx (mx a b) c) (mx a (mx b c))))
+
+;;;; case checkpoint-names-avoid-the-theorems-variables
+;; feature: checkpoints
+;; H14: the theorem's own t met rev's pattern (cons h t); the :where
+;; pattern t := (cons h t) was expanded inside itself until the stack
+;; overflowed. The case's fields are now named apart from the theorem's.
+;; $ canon check main.canon
+;; expect: (checkpoint l :goal-name "Subgoal *1/1'" :where ((t (cons head tail))) ...)
+;; expect: (open l :code E021)
+(defun count ((n Nat) (xs (List Nat))) Nat
+  (match xs
+    (nil 0)
+    ((cons h t) (if (= n h) (+ 1 (count n t)) (count n t)))))
+(defun rev ((xs (List A))) (List A)
+  (match xs
+    (nil nil)
+    ((cons h t) (append (rev t) (list h)))))
+(defthm l ((h Nat) (t (List Nat)))
+  (= (count h (append (rev t) (cons h nil))) (+ 1 (count h t))))
