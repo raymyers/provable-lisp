@@ -12,7 +12,7 @@ A session picking this up needs only this file, the ADR and the repository. Read
 
 **Before any task:** section 2.3 lists three amendments to the ADR that this plan assumes. Until the ADR's author has accepted or rejected them (recorded in the box below), work may proceed on M1.1, M2.1, P1 and H1, which do not depend on the answer. M1 is not ticked as done until the box is.
 
-- [ ] Amendments of 2.3 decided (write the decision next to each one there).
+- [x] Amendments of 2.3 decided (write the decision next to each one there). All three accepted by the ADR's author, 2026-11-28.
 
 **The order:**
 
@@ -106,9 +106,9 @@ The spike is on the branch: `defthm` in `elab.rs`, `Session::waterfall` in `proo
 
 For the ADR's author to accept or reject; the plan below assumes them.
 
-- **M1's "done when".** The ADR asks that all 13 lemma-dependent properties prove with bare lemmas at M1. Five do. The other eight need M3 and M5 machinery (finding 9). Proposed: M1 is done at the 67 plus those five; the eight are tracked in the table above and close as their milestone lands.
-- **Decision 5** does not apply to the choice of induction (finding 2).
-- **Decision 4, simplify: "Canon's unfolding rule".** It stays the default, but p58 and p82 show a case ACL2 opens and Canon does not. M3 decides between widening the rule and requiring `:expand`.
+- **M1's "done when".** The ADR asks that all 13 lemma-dependent properties prove with bare lemmas at M1. Five do. The other eight need M3 and M5 machinery (finding 9). Proposed: M1 is done at the 67 plus those five; the eight are tracked in the table above and close as their milestone lands. **Accepted** (ADR author, 2026-11-28).
+- **Decision 5** does not apply to the choice of induction (finding 2). **Accepted** (ADR author, 2026-11-28).
+- **Decision 4, simplify: "Canon's unfolding rule".** It stays the default, but p58 and p82 show a case ACL2 opens and Canon does not. M3 decides between widening the rule and requiring `:expand`. **Accepted** (ADR author, 2026-11-28), with M3.6's answer: the rule stays, `:expand` is the escape (p58 and p82 prove by the merged induction).
 
 ### 2.4 Spike switches
 
@@ -224,7 +224,7 @@ M0 done
 - [x] `bench/defthm.sh` (`iso`, `cum`, `file`), `bench/isaplanner/lemmas/{A,B}.canon`, `bench/baseline/*.tsv`.
 - [x] `test/waterfall-gate.sh`; `test/spec/11-waterfall.canon` (9 cases).
 
-### M1. `defthm`, global rules, the driver, `:induct` and `:use`
+### M1. `defthm`, global rules, the driver, `:induct` and `:use` (done, 2026-11-28)
 
 Done when: `isaplanner-iso` ≥ 67 with every tier 1 property among them, `lemmas-A` and `lemmas-B` prove at least p20, p52, p53, p73, p78 (see 2.3 for the other eight), all with mm0-c's verdict; no `CANON_WF_*` switch is needed for the result; `defprop`/`defproof` cases still pass.
 
