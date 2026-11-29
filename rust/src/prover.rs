@@ -3541,6 +3541,60 @@ impl Prover<'_, '_> {
         }
         None => continue,
       };
+      // (T4: an equation `holds (EQUAL a b)` is also simplified without the
+      // context's equations `a = ..`, `b = ..` it gave, which rewrite it to T:
+      // so that in `(= (ht l) (+ 2 (ht r)))`, l now a node, `ht` opens for the
+      // arithmetic, as it does in an inequality)
+      if let Node::App(h2, ab) = cx.node(x).clone() {
+        if pos && h2 == self.tid("EQUAL") {
+          let eq_t = self.tid("eq");
+          // (every context equation rewriting either side: the fact's own,
+          // and those of its earlier forms)
+          let own = |cx: &Ctx, f: E| matches!(cx.node(f), Node::App(h, ys) if *h == eq_t && (ys[0] == ab[0] || ys[0] == ab[1]));
+          // (an equation of arithmetic, one side a sum or a negation, as
+          // `(= (ht l) (+ 2 (ht r)))`, and neither a variable nor a field
+          // `(CAR (CDR x))` of one, whose equation substitutes for it)
+          let (car, cdr) = (self.tid("CAR"), self.tid("CDR"));
+          let field = |cx: &Ctx, mut y: E| loop {
+            match cx.node(y) {
+              Node::Var(_) | Node::Dummy(..) => break true,
+              Node::App(h, zs) if *h == car || *h == cdr => y = zs[0],
+              _ => break false,
+            }
+          };
+          let (plus, minus) = (self.tid("BINARY_PLUS"), self.tid("UNARY_MINUS"));
+          let sum = |cx: &Ctx, y: E| matches!(cx.node(y), Node::App(h, _) if *h == plus || *h == minus);
+          let numeric = !ab.iter().any(|&y| field(cx, y)) && ab.iter().any(|&y| sum(cx, y));
+          if numeric && c2.facts.iter().any(|&(f, _)| own(cx, f)) {
+            // (as before, then the equation simplified without them as well)
+            self.add_simplified(cx, c2, x, p)?;
+            let mut c3 = c2.clone();
+            c3.facts.retain(|&(f, _)| !own(cx, f));
+            // (c3 has c2's hypothesis and fewer facts: no memo entry of c2 may answer for it)
+            self.simp_gen += 1;
+            let saved = std::mem::replace(&mut self.goal_simp, false);
+            let r = self.simp(cx, &c3, x);
+            self.goal_simp = saved;
+            self.simp_gen += 1;
+            if let Some((a2, eqp)) = r? {
+              let env = &self.lg.env;
+              let iff = env.use_thm(cx, "holdseqd", &[eqp], &[], None)?;
+              let p2 = env.use_thm(cx, "mpbid", &[iff, p], &[], None)?;
+              let h3 = pf::holds(env, cx, a2)?;
+              if self.is(cx, a2, "EQUAL") {
+                // (no equation of the context from it: the arithmetic reads it
+                // as it is, `linear::facts_of`)
+                if c2.find(h3).is_none() {
+                  c2.facts.push((h3, p2));
+                }
+              } else {
+                self.add_fact(cx, c2, h3, p2, 0)?;
+              }
+            }
+            continue;
+          }
+        }
+      }
       self.add_simplified(cx, c2, x, p)?;
     }
     Ok(())

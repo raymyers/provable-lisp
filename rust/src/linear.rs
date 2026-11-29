@@ -208,6 +208,8 @@ pub enum How {
   NotNhd(P),
   /// `y = x` from `x = y`.
   Com(P),
+  /// `x = y` from `holds (EQUAL x y)` (or `y = x`, when flipped).
+  Equal(P, bool),
 }
 
 #[derive(Clone)]
@@ -322,7 +324,12 @@ impl<'e> Lin<'e> {
       let mut push = |x: E, y: E, kind: Kind, how: How| out.push(Fact { x, y, kind, how: Some(how), m: Poly::new() });
       match hn {
         "holds" => {
-          if let Some((x, y)) = lt_of(xs[0]) {
+          if name(env, cx, xs[0]) == "EQUAL" {
+            // (an equation of numbers kept as a fact, not as the context's x = y)
+            let ab = args(cx, xs[0]);
+            push(ab[0], ab[1], Kind::Eq, How::Equal(p, false));
+            push(ab[1], ab[0], Kind::Eq, How::Equal(p, true));
+          } else if let Some((x, y)) = lt_of(xs[0]) {
             push(x, y, Kind::Lt, How::Direct(p));
           } else if let Some((x, y)) = not_lt_of(xs[0]) {
             push(x, y, Kind::Le, How::Direct(p));
@@ -361,6 +368,10 @@ impl<'e> Lin<'e> {
       Some(How::NhdNot(p)) => env.use_thm(cx, "nhd_NOT", &[p], &[], None)?,
       Some(How::NotNhd(p)) => env.use_thm(cx, "NOT_nhd", &[p], &[], None)?,
       Some(How::Com(p)) => env.use_thm(cx, "eqcomd", &[p], &[], None)?,
+      Some(How::Equal(p, flip)) => {
+        let q = env.use_thm(cx, "holds_EQUAL", &[p], &[], None)?;
+        if flip { env.use_thm(cx, "eqcomd", &[q], &[], None)? } else { q }
+      }
     })
   }
 
@@ -552,6 +563,31 @@ impl<'e> Lin<'e> {
     Ok(out)
   }
 
+  /// `G2 -> holds (LT 0 0)` from the facts with their atoms' nonnegativity,
+  /// tightened over the integers when `int`. The facts read from equations
+  /// kept whole (`How::Equal`) are used only when the others do not suffice
+  /// (so the proofs that did not need them stay as they were, and as small).
+  fn solve(&self, cx: &mut Ctx, c2: &Context, all: Vec<Fact>, o: &mut dyn Oracle, int: bool) -> KResult<Option<P>> {
+    let kept = |q: &Fact| matches!(q.how, Some(How::Equal(..)));
+    let rest: Vec<Fact> = all.iter().filter(|q| !kept(q)).cloned().collect();
+    let tries = if rest.len() == all.len() || rest.is_empty() { vec![all] } else { vec![rest, all] };
+    for mut facts in tries {
+      self.add_nonneg(cx, c2, &mut facts, o)?;
+      let mut r = self.search(cx, c2.g, &facts)?;
+      if r.is_none() && int {
+        let more = self.tighten(cx, c2, &facts, o)?;
+        if !more.is_empty() {
+          facts.extend(more);
+          r = self.search(cx, c2.g, &facts)?;
+        }
+      }
+      if r.is_some() {
+        return Ok(r);
+      }
+    }
+    Ok(None)
+  }
+
   /// `G -> e = T` (want) or `G -> e = NIL` (not want), e = (LT x y), by linear arithmetic; or None.
   pub fn prove_lt(&self, cx: &mut Ctx, c: &Context, e: E, want: bool, o: &mut dyn Oracle, int: bool) -> KResult<Option<P>> {
     let env = self.env;
@@ -566,16 +602,8 @@ impl<'e> Lin<'e> {
       return Ok(None);
     }
     let one = self.one(cx)?;
-    let mut facts: Vec<Fact> = connected(&all, &goal_idx, one).into_iter().map(|i| all[i].clone()).collect();
-    self.add_nonneg(cx, &c2, &mut facts, o)?;
-    let mut r = self.search(cx, c2.g, &facts)?;
-    if r.is_none() && int {
-      let more = self.tighten(cx, &c2, &facts, o)?;
-      if !more.is_empty() {
-        facts.extend(more);
-        r = self.search(cx, c2.g, &facts)?;
-      }
-    }
+    let facts: Vec<Fact> = connected(&all, &goal_idx, one).into_iter().map(|i| all[i].clone()).collect();
+    let r = self.solve(cx, &c2, facts, o, int)?;
     let Some(p00) = r else { return Ok(None) };
     let pg = env.use_thm(cx, "lin_contra", &[p00], &[("p", goal)], None)?;
     Ok(Some(if want {
@@ -688,20 +716,11 @@ impl<'e> Lin<'e> {
     let hp = pf::holds(env, cx, p)?;
     let nhp = pf::not(env, cx, hp)?;
     let c2 = c.extend(env, cx, nhp)?;
-    let mut facts = self.facts_of(cx, &c2);
+    let facts = self.facts_of(cx, &c2);
     if facts.is_empty() {
       return Ok(None);
     }
-    self.add_nonneg(cx, &c2, &mut facts, o)?;
-    let mut r = self.search(cx, c2.g, &facts)?;
-    if r.is_none() {
-      let more = self.tighten(cx, &c2, &facts, o)?;
-      if !more.is_empty() {
-        facts.extend(more);
-        r = self.search(cx, c2.g, &facts)?;
-      }
-    }
-    let Some(p00) = r else { return Ok(None) };
+    let Some(p00) = self.solve(cx, &c2, facts, o, true)? else { return Ok(None) };
     Ok(Some(env.use_thm(cx, "lin_contra", &[p00], &[("p", p)], None)?))
   }
 

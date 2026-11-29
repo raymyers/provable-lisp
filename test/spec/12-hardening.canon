@@ -292,4 +292,25 @@
 (defthm rev-rev ((x (List A))) (= (rev (rev x)) x))
 (defthm rev-120 ((x (List A)))
   (= (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev (rev x)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) x)
+
+;;;; case equality-hypothesis-opens-for-arithmetic
+;; feature: simplifier
+;; T4 (the store trial, avl-rot-r): an equality hypothesis (= (ht l) ..) gave
+;; the context the equation (ht l) = .., which rewrote the fact itself to true
+;; when the split on l made it (ht (bin l2 r2)), so ht never opened there and
+;; the arithmetic missed the contradiction; as two inequalities it proved. The
+;; equation is now simplified without the context's equations of its sides.
+;; $ canon check main.canon
+;; expect: (proven ht-eq)
+;; expect: (proven ht-eq-flipped)
+(deftype Tree tip (bin (l Tree) (r Tree)))
+(defun ht ((t Tree)) Nat
+  (match t (tip 0) ((bin l r) (+ 1 (if (< (ht l) (ht r)) (ht r) (ht l))))))
+(defthm ht-eq ((l Tree) (r Tree))
+  (implies (= (ht l) (+ 2 (ht r)))
+           (match l (tip false) ((bin a b) (<= (ht b) (+ 1 (ht r))))))
+  :hints (("Goal" :do-not-induct t)))
+(defthm ht-eq-flipped ((l Tree) (r Tree))
+  (implies (= (+ 2 (ht r)) (ht l))
+           (match l (tip false) ((bin a b) (<= (ht b) (+ 1 (ht r))))))
   :hints (("Goal" :do-not-induct t)))
