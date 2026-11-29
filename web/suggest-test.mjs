@@ -1,16 +1,20 @@
 // Accepting suggestions (web/suggest.js), first as text edits in Node, then
-// on the editor page in headless Chromium: web/examples/rle.canon without
-// decode-push, whose checkpoint suggests decode-push as a defthm ("Add lemma"
-// makes the file prove, mm0-c accepting it, and Ctrl/Cmd-Z takes it back
-// out), and a theorem whose suggested :cases hint is merged into the entry
-// for the same goal in its :hints ("Add hint").
+// on the editor page in headless Chromium. Opening a failed theorem's panel
+// checks its suggestions in a second worker; the test waits for that, then
+//   - add-comm over a MyNat without add-succ-right: the top suggestion is
+//     add-succ-right, which proves and makes add-comm prove; "Add lemma" makes
+//     the file prove, mm0-c accepting it;
+//   - web/examples/rle.canon without decode-push: likewise decode-push, and
+//     Ctrl/Cmd-Z takes it back out;
+//   - a theorem whose :cases hint makes it prove: shown once checked, and
+//     merged into the entry for the same goal in its :hints ("Add hint").
 //
 //   node web/suggest-test.mjs                  the text edits only
 //   node web/serve.js 8792 &
 //   PLAYWRIGHT=.../playwright/index.mjs CHROMIUM=.../Chromium node web/suggest-test.mjs http://127.0.0.1:8792/web/
 import { readFileSync } from 'node:fs';
 import { readAll } from './forms.js';
-import { suggestions, addLemma, addHint, apply } from './suggest.js';
+import { suggestions, addLemma, addHint, apply, checkedText } from './suggest.js';
 
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
@@ -35,6 +39,12 @@ eq(list.length, 2, 'its two suggestions');
 eq(list[0].defthm, '(defthm decode-push ((h Nat) (ys (List Run)))\n  (= (decode (push h ys)) (cons h (decode ys)))\n  :hints (("Goal" :in-theory (enable push))))', 'the lemma, readably: a line for the statement and for each option');
 eq(list[0].tested, 2000, 'how many tests it passed');
 eq(JSON.stringify([list[1].goal, list[1].key, list[1].value, list[1].entry]), JSON.stringify(['Subgoal *1/1', ':cases', '(t)', '("Subgoal *1/1" :cases (t))']), 'the hint: its goal, key, value and entry');
+
+{
+  const c = suggestions('(checkpoint t :goal-name "Goal" :suggest ((lemma (defthm l ((n Nat)) (= n n)) :tested 2000 :checked (proves makes-theorem-prove)) (hint ("Goal" :cases (n)) :checked (makes-theorem-prove))))').list;
+  eq(JSON.stringify(c.map((x) => x.checked)), JSON.stringify([['proves', 'makes-theorem-prove'], ['makes-theorem-prove']]), 'what a full check found, as words');
+  eq(checkedText(c[0], 'add-comm'), 'proves, and makes add-comm prove', 'said in words');
+}
 
 const thm = '; header\n(defun f ((x Nat)) Nat x)\n(defthm t1 ((xs (List Nat))) (= xs xs))\n';
 const at = thm.indexOf('(defthm');
@@ -73,6 +83,12 @@ const casesFile = `(defun ln ((xs (List Nat))) Nat
   :hints (("Goal" :do-not-induct t)))
 `;
 
+const addComm = `(deftype MyNat zero (succ (n MyNat)))
+(defun add ((a MyNat) (b MyNat)) MyNat
+  (match a (zero b) ((succ a-prev) (succ (add a-prev b)))))
+(defthm add-comm ((a MyNat) (b MyNat)) (= (add a b) (add b a)))
+`;
+
 const { chromium } = await import(process.env.PLAYWRIGHT ?? 'playwright');
 const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
 try {
@@ -99,21 +115,40 @@ try {
     await page.mouse.click(xy.x, xy.y);
   };
 
+  const verified = (name) => page.waitForFunction((name) => { const v = window.canonEditor.verifying(); return v && v.name === name && v.phase === 'done'; }, name, { timeout: 300_000 });
+  const cardsOf = () => page.$$eval('#suggest .card', (cs) => cs.map((c) => c.textContent));
+
+  // 0. add-comm without add-succ-right: the checked top suggestion, accepted
+  await setText(addComm);
+  await settled('not proved');
+  await clickMarker('add-comm');
+  await page.waitForSelector('#suggest:not([hidden])');
+  check(/Checking the suggestions/.test(await page.textContent('#suggest-body')), 'the panel shows the suggestions being checked');
+  await verified('add-comm');
+  const acards = await cardsOf();
+  console.log(`the panel: ${await page.textContent('#suggest-title')}; ${acards.length} suggestions, checked`);
+  check(/defthm add-succ-right/.test(acards[0]) && /proves, and makes add-comm prove/.test(acards[0]), `the top suggestion is add-succ-right: proves, and makes add-comm prove (${acards[0]})`);
+  await page.click('#suggest .card:first-of-type button');
+  await settled('mm0-c accepted');
+  const s0 = await states();
+  check(s0['add-succ-right'] === 'accepted' && s0['add-comm'] === 'accepted' && Object.values(s0).every((x) => x === 'accepted'), `with it, every item is proved and accepted by mm0-c: ${await page.textContent('#status')}`);
+  await page.click('#suggest-close');
+
   // 1. rle.canon without decode-push: "Add lemma"
   await setText(noPush);
   await settled('not proved');
   check((await states())['decode-encode'] === 'failed', 'decode-encode is not proved without decode-push');
   await clickMarker('decode-encode');
   await page.waitForSelector('#suggest:not([hidden]) .card button');
-  const cards = await page.$$eval('#suggest .card', (cs) => cs.map((c) => c.textContent));
+  await verified('decode-encode');
+  const cards = await cardsOf();
   console.log(`the panel: ${await page.textContent('#suggest-title')}; ${cards.length} suggestions`);
-  check(/decode-push/.test(cards[0]) && /Add lemma/.test(cards[0]) && /tested on 2000 cases, not proved/.test(cards[0]), 'the first is the lemma decode-push, tested and not proved, with an Add lemma button');
-  check(cards.some((c) => /"Subgoal \*1\/1" :cases \(t\)/.test(c) && /Add hint/.test(c)), 'a :cases hint is offered too');
-  check(!cards.some((c) => /"Goal" :cases \(xs\)/.test(c)), 'no split of xs at Goal');
+  check(/decode-push/.test(cards[0]) && /Add lemma/.test(cards[0]) && /proves, and makes decode-encode prove/.test(cards[0]), 'the first is the lemma decode-push, which proves and makes decode-encode prove, with an Add lemma button');
+  check(!cards.some((c) => /:cases/.test(c)), 'no hint that does not make it prove');
   const before = await doc();
   await page.click('#suggest .card:first-of-type button');
   const after = await doc();
-  const lemma = '(defthm decode-push ((h Nat) (ys (List Run)))\n  (= (decode (push h ys)) (cons h (decode ys)))\n  :hints (("Goal" :in-theory (enable push))))\n\n(defthm decode-encode';
+  const lemma = '(defthm decode-push ((n Nat) (xs (List Run)))\n  (= (decode (push n xs)) (cons n (decode xs)))\n  :hints (("Goal" :in-theory (enable push))))\n\n(defthm decode-encode';
   check(after.includes(lemma) && after.replace(lemma, '(defthm decode-encode') === before, 'Add lemma puts the defthm before the theorem, readably, with a blank line after it, and changes nothing else');
   check(/Added the lemma decode-push before decode-encode/.test(await page.textContent('#suggest .applied')), 'the panel says which suggestion was applied');
   await settled('mm0-c accepted');
@@ -131,9 +166,10 @@ try {
   await setText(casesFile);
   await settled('not proved');
   await clickMarker('p');
-  await page.waitForSelector('#suggest:not([hidden]) .card button');
-  const hcards = await page.$$eval('#suggest .card', (cs) => cs.map((c) => c.textContent));
-  check(hcards.length === 1 && /\("Goal" :cases \(xs\)\)/.test(hcards[0]) && /Add hint/.test(hcards[0]), 'p\'s checkpoint suggests ("Goal" :cases (xs)), with an Add hint button');
+  await page.waitForSelector('#suggest:not([hidden])');
+  await verified('p');
+  const hcards = await cardsOf();
+  check(hcards.length === 1 && /\("Goal" :cases \(xs\)\)/.test(hcards[0]) && /makes p prove/.test(hcards[0]) && /Add hint/.test(hcards[0]), 'p\'s checked suggestion is ("Goal" :cases (xs)), which makes p prove, with an Add hint button');
   await page.click('#suggest .card button');
   check((await doc()).includes(':hints (("Goal" :do-not-induct t :cases (xs)))'), 'Add hint merges :cases (xs) into the "Goal" entry of its :hints');
   check(/Added :cases \(xs\) on "Goal" to the hints of p/.test(await page.textContent('#suggest .applied')), 'the panel says which hint was added');

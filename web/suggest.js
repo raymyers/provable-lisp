@@ -32,17 +32,37 @@ export function suggestions(line) {
   const list = [];
   for (const s of sug?.items ?? []) {
     const head = atom(s.items?.[0]);
+    // (what a full check found: `:checked (proves makes-theorem-prove)`, as words; null when not tried)
+    const ci = s.items?.findIndex((y) => atom(y) === ':checked') ?? -1;
+    const checked = ci < 0 ? null : (s.items[ci + 1]?.items ?? []).map(atom);
     if (head === 'lemma' && s.items[1]?.kind === 'list') {
       const d = s.items[1];
       const ti = s.items.findIndex((y) => atom(y) === ':tested');
-      list.push({ kind: 'lemma', name: atom(d.items[1]), defthm: formatDefthm(d, line), tested: ti < 0 ? null : Number(atom(s.items[ti + 1])) });
+      list.push({ kind: 'lemma', name: atom(d.items[1]), defthm: formatDefthm(d, line), tested: ti < 0 ? null : Number(atom(s.items[ti + 1])), checked });
     } else if (head === 'hint' && s.items[1]?.kind === 'list') {
       const e = s.items[1];
       const [g, k, v] = e.items;
-      if (g?.kind === 'str' && atom(k) && v) list.push({ kind: 'hint', goal: g.text, key: atom(k), value: show(v, line), entry: show(e, line) });
+      if (g?.kind === 'str' && atom(k) && v) list.push({ kind: 'hint', goal: g.text, key: atom(k), value: show(v, line), entry: show(e, line), checked });
     }
   }
   return { goalName, list };
+}
+
+/** What a full check found, in words: "proves, and makes add-comm prove". */
+export function checkedText(s, theorem) {
+  const c = s.checked;
+  if (!c) return s.kind === 'lemma' ? (s.tested ? `tested on ${s.tested} cases, not tried` : 'not tried') : 'not tried';
+  const effect = c.includes('makes-theorem-prove') ? `makes ${theorem} prove` : c.includes('clears-checkpoint') ? 'clears this checkpoint' : `does not help ${theorem}`;
+  if (c.includes('proves')) return `proves, and ${effect}`;
+  if (c.includes('needs-proof')) return `needs its own proof; ${effect}`;
+  return effect;
+}
+
+/** The rank of a suggestion by what was checked (smaller is better; untried last). */
+export function checkedRank(s) {
+  const c = s.checked;
+  if (!c) return 9;
+  return (c.includes('makes-theorem-prove') ? 0 : c.includes('clears-checkpoint') ? 2 : 4) + (c.includes('needs-proof') ? 1 : 0);
 }
 
 /** A parsed defthm, readably: its name and parameters, then the statement and each option on a line of its own. */

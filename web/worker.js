@@ -8,6 +8,8 @@
 //      {type: 'ask', module, files, main, query}
 //      {type: 'session'}                           (the last check's proof)
 //      {type: 'detail', name}                      (an item's steps and MM0, of the forms checked so far)
+//      {type: 'verify', seq, module, files, main, name, steps}  (check a failed theorem's suggestions)
+//      {type: 'cancel'}                            (stop the verification at its next step)
 // Out: {type: 'resume', seq, kept, units}          (forms kept, of all)
 //      {type: 'step', seq, unit, printed, status}  (one form: what it printed, its gate lines)
 //      {type: 'proved', seq, proven, lines, size, ms}  (lines: the gate's, or a load error)
@@ -16,6 +18,17 @@
 //      {type: 'session', mm0, mmb}
 //      {type: 'detail', name, steps, mm0}          (each text, or null: not proved, or not checked yet)
 //      {type: 'error', seq, message}
+//      {type: 'seeking', seq, name}                (checking the forms up to the theorem)
+//      {type: 'trials', seq, name, n}              (how many suggestions it tries)
+//      {type: 'trial', seq, name, k, n, item}      (one tried: the suggestion with :checked)
+//      {type: 'verified', seq, name, lines}        (its checkpoints with what was checked)
+//
+// The suggestions are checked in a worker of their own (the editor makes a
+// second one), with its own canon instance in the full suggestion mode: it
+// checks the forms up to the theorem (keeping them between requests, as
+// the check does), then runs one trial at a time, each put back after it
+// (suggest.rs). It never changes the main worker's checker, and a newer
+// request or a cancel takes effect at its next step.
 
 import { loadCanon } from './canon-wasm.js';
 import { checkMMB } from './check.js';
@@ -58,10 +71,55 @@ async function run() {
   running = false;
 }
 
+let vpending = null, vrunning = false, cancelled = false;
+async function verify() {
+  vrunning = true;
+  while (vpending) {
+    const m = vpending;
+    vpending = null;
+    cancelled = false;
+    const stop = () => cancelled || vpending;
+    try {
+      if (!canon) { canon = await loadCanon(m.module); canon.setFull(true); }
+      canon.update(m.files, m.main);
+      postMessage({ type: 'seeking', seq: m.seq, name: m.name });
+      let where;
+      for (;;) {
+        await tick();
+        if (stop()) break;
+        where = canon.seek(m.name);
+        if (where !== 'stepped') break;
+      }
+      if (stop()) continue;
+      const n = where === 'there' ? canon.verifyBegin(m.name, m.steps ?? 0) : null;
+      postMessage({ type: 'trials', seq: m.seq, name: m.name, n: n ?? 0 });
+      if (n == null) { postMessage({ type: 'verified', seq: m.seq, name: m.name, lines: [] }); continue; }
+      for (let k = 0; ; k++) {
+        await tick();
+        if (stop()) break;
+        const item = canon.verifyNext();
+        if (item == null) break;
+        postMessage({ type: 'trial', seq: m.seq, name: m.name, k: k + 1, n, item });
+      }
+      if (stop()) continue;
+      postMessage({ type: 'verified', seq: m.seq, name: m.name, lines: canon.verifyEnd() });
+    } catch (err) {
+      canon = null;
+      postMessage({ type: 'error', seq: m.seq, message: String(err?.stack ?? err) });
+    }
+  }
+  vrunning = false;
+}
+
 onmessage = async (e) => {
   const m = e.data;
   try {
-    if (m.type === 'edit') {
+    if (m.type === 'verify') {
+      vpending = m;
+      if (!vrunning) verify();
+    } else if (m.type === 'cancel') {
+      cancelled = true;
+    } else if (m.type === 'edit') {
       pending = m;
       if (!running) run();
     } else if (m.type === 'ask') {

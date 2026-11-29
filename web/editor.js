@@ -14,7 +14,7 @@ import {
 } from './vendor/codemirror.js';
 import { highlight } from './highlight.js';
 import { fileItems, parseLine } from './forms.js';
-import { suggestions, addLemma, addHint } from './suggest.js';
+import { suggestions, addLemma, addHint, checkedText, checkedRank } from './suggest.js';
 import { renderSteps } from './steps.js';
 
 const $ = (id) => document.getElementById(id);
@@ -161,6 +161,8 @@ function itemsOf(text, old) {
 
 async function check(view) {
   const text = view.state.doc.toString();
+  // (an edit stops a check of suggestions in progress: its text is gone)
+  if (vstate && vstate.text !== text) { vworker?.postMessage({ type: 'cancel' }); vstate = null; }
   localStorage.setItem(SAVED, text);
   if (!worker) {
     worker = newWorker();
@@ -178,6 +180,8 @@ function update(view, f) {
   const next = items.map((e) => ({ ...e, lines: e.lines.slice() }));
   const s = f(next, syntax) ?? syntax;
   view.dispatch({ effects: setItems.of({ items: next, syntax: s }) });
+  // (the open panel's theorem failed: check its suggestions, for this text)
+  if (panel && next.some((x) => x.name === panel.name && x.head === 'defthm' && x.state === 'failed')) startVerify(view, panel.name);
   renderSuggestions(view);
   renderDetail(view);
 }
@@ -190,6 +194,37 @@ function update(view, f) {
 
 let panel = null; // {name, applied: message or null}
 
+// Checking suggestions, on demand: when a failed theorem's panel opens, a
+// second worker (its own canon instance, in the full suggestion mode) checks
+// the forms up to it and tries each suggestion, one trial at a time
+// (suggest.rs): the lemma proved, then the theorem with it. On demand, not
+// in the background after every check: a trial costs up to a few seconds,
+// a file may have many failed theorems, and only the one whose panel is
+// open is wanted; the main check and mm0-c's verdict never wait for it, and
+// an edit cancels it. Its result is kept for that text and theorem.
+let vworker = null, vseq = 0;
+let vstate = null; // {seq, name, text, phase: 'seeking'|'trying'|'done', k, n, lines}
+
+async function startVerify(view, name) {
+  const text = view.state.doc.toString();
+  if (vstate && vstate.name === name && vstate.text === text) return;
+  if (!vworker) {
+    vworker = newWorker();
+    vworker.onmessage = (e) => onVerify(view, e.data);
+  }
+  vstate = { seq: ++vseq, name, text, phase: 'seeking', k: 0, n: 0, lines: null };
+  vworker.postMessage({ type: 'verify', seq: vstate.seq, module: await module, files: { [MAIN]: text }, main: MAIN, name });
+}
+
+function onVerify(view, m) {
+  if (!vstate || m.seq !== vstate.seq) return;
+  if (m.type === 'trials') { vstate.phase = 'trying'; vstate.n = m.n; }
+  else if (m.type === 'trial') { vstate.k = m.k; }
+  else if (m.type === 'verified') { vstate.phase = 'done'; vstate.lines = m.lines; }
+  else if (m.type === 'error') { vstate.phase = 'done'; vstate.lines = []; console.error(m.message); }
+  renderSuggestions(view);
+}
+
 /** The checkpoints of an item with suggestions: [{goalName, list}]. */
 function suggestionsOf(e) {
   return e.lines.filter((l) => l.startsWith('(checkpoint ')).map(suggestions).filter((c) => c.list.length);
@@ -198,6 +233,8 @@ function suggestionsOf(e) {
 function openSuggestions(view, name) {
   panel = { name, applied: panel?.name === name ? panel.applied : null };
   $('side').classList.remove('closed');
+  const e = view.state.field(itemsField).items.find((x) => x.name === name && x.head === 'defthm');
+  if (e?.state === 'failed') startVerify(view, name);
   renderSuggestions(view);
 }
 
@@ -215,9 +252,20 @@ function renderSuggestions(view) {
   if (!e) { body.append(el('p', 'note', 'The theorem is no longer in the file.')); return; }
   if (e.state === 'running' || e.state === 'pending') { body.append(el('p', 'note', 'Checking…')); return; }
   if (e.state !== 'failed') { body.append(el('p', 'note', `${panel.name} is ${LABEL[e.state]}.`)); return; }
-  const cps = suggestionsOf(e);
-  if (!cps.length) { body.append(el('p', 'note', 'Its checkpoints suggest nothing to add. Hover the marker for them.')); return; }
-  body.append(el('p', 'note', 'Each lemma passed the tests shown, but is not proved: once added, it is checked like any theorem. A hint goes in the theorem\'s :hints.'));
+  // (the checked suggestions, once the trials for this text are done; until then the tested ones)
+  const text = view.state.doc.toString();
+  const v = vstate && vstate.name === panel.name && vstate.text === text ? vstate : null;
+  const checked = v?.phase === 'done' && v.lines;
+  let cps = checked ? v.lines.map(suggestions).filter((c) => c.list.length) : suggestionsOf(e);
+  if (checked) cps = cps.map((c) => ({ ...c, list: c.list.map((s, i) => [s, i]).sort((a, b) => checkedRank(a[0]) - checkedRank(b[0]) || a[1] - b[1]).map(([s]) => s) }));
+  const progress = el('p', 'note progress');
+  if (!v) progress.textContent = '';
+  else if (v.phase === 'seeking') progress.textContent = 'Checking the suggestions: checking the forms up to the theorem…';
+  else if (v.phase === 'trying') progress.textContent = `Checking the suggestions: ${v.k} of ${v.n} tried…`;
+  else progress.textContent = `Checked: each suggestion was tried (the lemma proved, then ${panel.name} with it). A hint is shown only if it makes ${panel.name} prove.`;
+  if (v) body.append(progress);
+  if (!cps.length) { body.append(el('p', 'note', checked ? 'No suggestion helps. Hover the marker for the checkpoints.' : 'Its checkpoints suggest nothing to add. Hover the marker for them.')); return; }
+  if (!checked) body.append(el('p', 'note', 'Each lemma passed the tests shown, but is not proved: once added, it is checked like any theorem.'));
   for (const c of cps) {
     body.append(el('h3', null, c.goalName));
     for (const s of c.list) {
@@ -227,8 +275,11 @@ function renderSuggestions(view) {
       const what = el('span', 'what');
       if (s.kind === 'lemma') {
         what.append('lemma, before the theorem · ');
-        what.append(el('span', 'tested', s.tested ? `tested on ${s.tested} cases, not proved` : 'not proved'));
-      } else what.textContent = `hint on "${s.goal}", into :hints`;
+        what.append(el('span', 'tested', checkedText(s, panel.name)));
+      } else {
+        what.append(`hint on "${s.goal}", into :hints · `);
+        what.append(el('span', 'tested', checkedText(s, panel.name)));
+      }
       const b = el('button', null, s.kind === 'lemma' ? 'Add lemma' : 'Add hint');
       b.onclick = () => acceptSuggestion(view, e, s);
       row.append(what, b);
@@ -440,7 +491,7 @@ const view = new EditorView({
     ],
   }),
 });
-window.canonEditor = { view, items: () => view.state.field(itemsField), suggestions: () => panel, detail: () => detail };
+window.canonEditor = { view, items: () => view.state.field(itemsField), suggestions: () => panel, detail: () => detail, verifying: () => vstate };
 
 function setText(text) {
   view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });

@@ -78,6 +78,33 @@ export async function loadCanon(src) {
     steps(name) { return named(x.canon_steps, name); },
     /** The MM0 an item added (its statements and its proofs, cut), or null. */
     mm0(name) { return named(x.canon_mm0, name); },
+    // The checker of suggestions (the editor's second worker, web.rs): check
+    // in the full suggestion mode, move to just after a failed theorem, then
+    // run its trials one at a time.
+    setFull(on) { x.canon_set_full(on ? 1 : 0); },
+    /** 'there' | 'stepped' (call again) | 'none'. */
+    seek(name) {
+      const [p, n] = put(enc.encode(name));
+      try { return ['there', 'stepped', 'none'][x.canon_seek(p, n)]; } finally { x.canon_free(p, n); }
+    },
+    /** How many suggestions there are to try, or null. `steps`: the budget (0: the default). */
+    verifyBegin(name, steps = 0) {
+      const [p, n] = put(enc.encode(name));
+      try { const k = x.canon_verify_begin(p, n, steps); return k ? k - 1 : null; } finally { x.canon_free(p, n); }
+    },
+    /** One trial: the suggestion with `:checked`, as text, or null when done. */
+    verifyNext() {
+      let out = null;
+      sink = (l) => { out = l; };
+      return x.canon_verify_next() === 1 ? out : null;
+    },
+    /** The theorem's checkpoints with what the trials found, as lines. */
+    verifyEnd() {
+      const lines = [];
+      sink = (l) => lines.push(l);
+      x.canon_verify_end();
+      return lines;
+    },
     /** The instance's memory in bytes (it grows, and never shrinks). */
     memory: () => mem.buffer.byteLength,
     /** The bytes canon's allocator holds (freed memory is not counted). */

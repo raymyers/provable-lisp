@@ -84,8 +84,13 @@ checkpoints, counterexamples and warnings. A query box runs `(eval ..)`,
 Clicking a failed theorem's marker lists its checkpoints' suggestions in the
 side panel. "Add lemma" puts the suggested `defthm` before the theorem, and
 "Add hint" adds the hint to its `:hints`, merged with an entry for the same
-goal. A lemma shows how many tests it passed; it is not proved until the
-check proves it. Each edit is one undo step, and is checked like any edit.
+goal. Opening the panel also checks the suggestions, in a second worker:
+each lemma is proved, then the theorem with it (`canon check --suggest
+full`). The panel shows the progress, then ranks the suggestions and says
+what each did: "proves, and makes add-comm prove". Until then a lemma shows
+how many tests it passed. A hint is shown only once it is checked to make
+the theorem prove. The main check and mm0-c never wait for this, and an
+edit cancels it. Each edit is one undo step, and is checked like any edit.
 
 Clicking a proved item's marker opens its details in the side panel. The
 "Steps" tab shows how the waterfall proved a theorem, and the "MM0" tab the
