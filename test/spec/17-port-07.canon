@@ -36,7 +36,7 @@
 ;; feature: checkpoints
 ;; Mechanical.
 ;; $ canon check main.canon
-;; expect: (checkpoint sorted-insert ... :suggest (... (cases t) ...))
+;; expect: (checkpoint sorted-insert ... :suggest (... (hint ("Subgoal *1/1" :cases (t))) ...))
 (defun sorted ((O (Order T)) (xs (List T))) Bool
   (match xs
     ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
@@ -55,9 +55,10 @@
 ;; feature: checkpoints
 ;; By hand: the defproof split on t inside the case before the report; the
 ;; checkpoint of the induction case suggests the fact (O.le h x), which
-;; follows from O.total, already, beside (cases t).
+;; follows from O.total, already, beside (cases t). It is suggested as the
+;; :use of O.total that gives it (with it, the theorem proves).
 ;; $ canon check main.canon
-;; expect: (checkpoint sorted-insert ... :hyps (... (not (O.le x h)) ...) ... :suggest (... (O.le h x) ...))
+;; expect: (checkpoint sorted-insert ... :hyps (... (not (O.le x h)) ...) ... :suggest (... (hint ("Subgoal *1/1" :use ((:instance O.total (a x) (b h))))) ...))
 (defun sorted ((O (Order T)) (xs (List T))) Bool
   (match xs
     ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
@@ -76,7 +77,7 @@
 ;; feature: checkpoints
 ;; Mechanical.
 ;; $ canon check main.canon
-;; expect: (checkpoint isort-sorted ... :suggest (... (lemma _ :tested 2000) ...))
+;; expect: (checkpoint isort-sorted ... :suggest (... (lemma (defthm sorted-insert ((O (Order T)) (ys (List T)) (h T)) _) :tested 2000) ...))
 (defun sorted ((O (Order T)) (xs (List T))) Bool
   (match xs
     ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
@@ -172,7 +173,7 @@
 ;; $ canon check main.canon
 ;; expect: (checkpoint use-at-app ...)
 ;; expect-not: (lemma (implies _ (= (at xs i) (at xs i))) ...)
-;; expect: (lemma (= (app xs nil) xs) :tested 2000)
+;; expect: (lemma (defthm app-nil ((xs (List Nat))) (= (app xs nil) xs)) :tested 2000)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun ln ((xs (List A))) Nat
@@ -196,7 +197,7 @@
 ;; expect: (checkpoint p ... :hyps (... (not (= xs nil)) ...) ...)
 ;; expect-not: (= xs false)
 ;; With the goal false, the blocked calls are the hypotheses'.
-;; expect: (checkpoint p ... :suggest ((cases xs) ...))
+;; expect: (checkpoint p ... :suggest ((hint ("Goal" :cases (xs)))))
 (defun ln ((xs (List Nat))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
 
@@ -305,7 +306,7 @@
 ;; cites instances inside a case; here it is member-in, which proves alone.)
 ;; $ canon check main.canon
 ;; expect: (checkpoint member-correct ... :near-misses ((member-in (member x t))) ...)
-;; expect: (checkpoint member-correct ... :suggest (... (cases (member x t)) ...))
+;; expect: (checkpoint member-correct ... :suggest (... (hint ("Goal" :cases ((member x t)))) ...))
 (deftype Tree leaf (node (left Tree) (val Nat) (right Tree)))
 (defun in ((x Nat) (t Tree)) Bool
   (match t (leaf false) ((node l v r) (or (= x v) (in x l) (in x r)))))

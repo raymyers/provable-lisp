@@ -152,7 +152,7 @@ struct Checkpoint {
   goal: Sexp,
   /// The conditions of the near-misses.
   near: Vec<Sexp>,
-  /// The `(lemma X …)` suggestions' X.
+  /// The statements of the `(lemma (defthm …) …)` suggestions.
   suggested: Vec<Sexp>,
   /// `:where`: each name (a variable of the theorem, or a call) with the
   /// constructor term it stands for in this checkpoint.
@@ -176,7 +176,8 @@ fn checkpoints(out: &[Sexp], name: &str) -> Vec<Checkpoint> {
     // (a checkpoint out of steps has no goal, only what looped or opened)
     let goal = get(":goal").cloned().unwrap_or_else(|| Sexp::sym("true"));
     let near = items(":near-misses").iter().filter_map(|n| n.as_list().and_then(|v| v.get(1)).cloned()).collect();
-    let suggested = items(":suggest").iter().filter(|s| s.head() == Some("lemma")).filter_map(|s| s.as_list().and_then(|v| v.get(1)).cloned()).collect();
+    // (`(lemma (defthm name params stmt ..) :tested n)`: its statement)
+    let suggested = items(":suggest").iter().filter(|s| s.head() == Some("lemma")).filter_map(|s| s.as_list().and_then(|v| v.get(1)).and_then(Sexp::as_list).and_then(|d| d.get(3)).cloned()).collect();
     let goal_name = match get(":goal-name") {
       Some(Sexp::Str(s)) => s.to_string(),
       _ => String::new(),
@@ -425,52 +426,12 @@ fn candidates_of(prog: &Program, thm_vars: &[Sym], cp: &Checkpoint) -> Vec<Candi
 
 fn contains(x: &Sexp, y: &Sexp) -> bool { x == y || x.as_list().is_some_and(|l| l.iter().any(|z| contains(z, y))) }
 
-/// A type in source syntax; an unsolved type is a type variable (`A`, `B` ..).
-fn ty_sexp(prog: &Program, t: &Ty, tvs: &mut HashMap<u32, String>, used: &mut BTreeSet<String>) -> Sexp {
-  match prog.metas.prune(t) {
-    Ty::Con(n, a) | Ty::Iface(n, a) => {
-      if a.is_empty() {
-        Sexp::Sym(n)
-      } else {
-        let mut v = vec![Sexp::Sym(n)];
-        v.extend(a.iter().map(|x| ty_sexp(prog, x, tvs, used)));
-        Sexp::list(v)
-      }
-    }
-    Ty::Tv(n) => Sexp::Sym(n),
-    Ty::Meta(m) => {
-      if let Some(n) = tvs.get(&m) {
-        return Sexp::sym(n);
-      }
-      let n = (b'A'..=b'Z').map(|c| (c as char).to_string()).find(|c| !used.contains(c)).unwrap_or_else(|| "T".into());
-      used.insert(n.clone());
-      tvs.insert(m, n.clone());
-      Sexp::sym(&n)
-    }
-    Ty::Fn(a, r) => {
-      let mut v = vec![Sexp::sym("->")];
-      v.extend(a.iter().map(|x| ty_sexp(prog, x, tvs, used)));
-      v.push(ty_sexp(prog, &r, tvs, used));
-      Sexp::list(v)
-    }
-  }
-}
-
 /// The candidate as a `defthm` named `name`, its variables typed by
 /// inference (the theorem's own variables keep their types); None when it
 /// is no term.
 fn defthm(prog: &mut Program, thm: &str, name: &str, body: &Sexp) -> Option<(Sexp, Vec<crate::elab::Param>, crate::elab::Expr)> {
   let known: Vec<(Sym, Ty)> = prog.props.get(thm).map(|p| p.params.iter().map(|q| (q.name.clone(), q.ty.clone())).collect()).unwrap_or_default();
-  let (params, e) = prog.term_typed(body, &known, name).ok()?;
-  let mut used: BTreeSet<String> = BTreeSet::new();
-  for p in &params {
-    let mut tv = BTreeSet::new();
-    crate::types::type_vars(&p.ty, &mut tv);
-    used.extend(tv.iter().map(|s| s.to_string()));
-  }
-  let mut tvs = HashMap::new();
-  let ps: Vec<Sexp> = params.iter().map(|p| Sexp::list(vec![Sexp::Sym(p.name.clone()), ty_sexp(prog, &p.ty, &mut tvs, &mut used)])).collect();
-  Some((app("defthm", vec![Sexp::sym(name), Sexp::list(ps), body.clone()]), params, e))
+  crate::report::defthm_of(prog, &known, name, body, vec![])
 }
 
 /// A name for the advisor's `k`th lemma (from 1) that the file does not use.
@@ -508,18 +469,7 @@ const MAX_HINTS_OF_KIND: [usize; 3] = [4, 4, 4];
 /// How many hint candidates are checked (each a run of the committed check).
 pub const HINT_BUDGET: usize = 12;
 
-/// The goal name a hint about a checkpoint goes on: "Goal" for the top-level
-/// checkpoint, "Subgoal *1/k" for a case of the induction on the original
-/// goal (its primes dropped); None for a clause pushed from a case (no hint
-/// reaches it yet).
-fn hint_goal(cp: &str) -> Option<String> {
-  let n = cp.trim_end_matches('\'');
-  if n.eq_ignore_ascii_case("Goal") {
-    return Some("Goal".into());
-  }
-  n.strip_prefix("Subgoal *1/")?.parse::<usize>().ok()?;
-  Some(n.to_string())
-}
+use crate::report::hint_goal;
 
 /// A checkpoint's term over the theorem's variables, as a hint on its goal
 /// takes it: each `:where` constructor term replaced by its name; None when a

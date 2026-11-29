@@ -265,7 +265,8 @@ fn pretty_at(x: &Sexp, indent: usize) -> String {
     return flat;
   }
   let pad = " ".repeat(indent + 2);
-  let mut s = format!("({}", show(&items[0]));
+  // (a list first, as the first of a list of forms, breaks as the rest do)
+  let mut s = format!("({}", pretty_at(&items[0], indent + 1));
   let mut k = 1;
   while k < items.len() {
     let item = &items[k];

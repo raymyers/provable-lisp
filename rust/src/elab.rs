@@ -415,6 +415,9 @@ pub struct Program {
   /// its definition".
   all_names: HashSet<Sym>,
   pub metas: Metas,
+  /// The names of the lemmas a failed theorem's `:suggest` offers, by
+  /// statement (`report::suggest`; cleared for each theorem).
+  pub suggested: HashMap<String, Sym>,
 }
 
 impl TypeScope for Program {
@@ -1782,6 +1785,19 @@ impl Program {
   pub fn term_free(&mut self, x: &Sexp, where_: &str) -> Result<(Vec<Param>, Expr)> { self.term_typed(x, &[], where_) }
 
   /// As [`Program::term_free`], the variables in `known` with their given types.
+  /// Whether a name is defined anywhere in the files loaded (a def, type,
+  /// constructor, interface, impl or theorem, before or after this point).
+  pub fn name_taken(&self, n: &str) -> bool {
+    self.all_names.contains(n) || self.defs.contains_key(n) || self.props.contains_key(n) || self.ctors.contains_key(n) || self.types.contains_key(n) || self.ifaces.contains_key(n) || self.impls.contains_key(n)
+  }
+
+  /// The free variables of a term, in order of appearance.
+  pub fn free_names(&self, x: &Sexp) -> Vec<Sym> {
+    let mut names = vec![];
+    self.free_vars(x, &mut vec![], &mut names);
+    names
+  }
+
   pub fn term_typed(&mut self, x: &Sexp, known: &[(Sym, Ty)], where_: &str) -> Result<(Vec<Param>, Expr)> {
     let mut names: Vec<Sym> = vec![];
     self.free_vars(x, &mut vec![], &mut names);

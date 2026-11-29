@@ -106,6 +106,8 @@ pub struct Pool {
   pub limit: Option<usize>,
   /// In a group induction that failed: the theorem whose case failed.
   pub group_failed: Option<usize>,
+  /// The induction on the original goal last attempted (for its checkpoints' suggestions).
+  pub cand: Option<Cand>,
 }
 
 /// A theorem of a `(mutual (defthm ..) ..)` group: its "Goal" hints, in
@@ -370,6 +372,7 @@ impl<'a, 'p> Session<'a, 'p> {
     let dbg = debug();
     let name = plan.prop.name.clone();
     self.pr.st.wf.top = None;
+    self.pr.st.wf.cand = None;
     self.pr.st.wf.failed.clear();
     // `:induct` on "Goal": that scheme, at once
     // (`:induct t`: the waterfall's own best candidate, as ACL2's heuristic choice; chosen above)
@@ -739,6 +742,7 @@ impl<'a, 'p> Session<'a, 'p> {
     self.pr.st.wf.do_not = do_not;
     self.pr.st.wf.subs = vec![];
     self.pr.st.wf.top = None;
+    self.pr.st.wf.cand = None;
     self.pr.st.wf.failed.clear();
     self.pr.st.wf.group_failed = None;
     self.pr.st.law_hyps = vec![];
@@ -822,13 +826,47 @@ impl<'a, 'p> Session<'a, 'p> {
 
   /// The report of a failed theorem: its key checkpoints (M4.2); the stuck
   /// goal `s` when none was recorded.
-  fn report_checkpoints(&mut self, cx: &Ctx, plan: &Plan, s: E, ind: Option<&(u32, Vec<E>)>) {
-    let cps = self.checkpoints(cx, plan, ind);
+  fn report_checkpoints(&mut self, cx: &mut Ctx, plan: &Plan, s: E, ind: Option<&(u32, Vec<E>)>) {
+    // (the names of its suggested lemmas are new for each theorem)
+    self.prog.suggested.clear();
+    let iv = match ind {
+      Some(i) => self.induction_parts(cx, plan, i),
+      None => Default::default(),
+    };
+    let cps = self.checkpoints(cx, plan, ind, &iv);
     if cps.is_empty() {
-      let r = self.stuck(cx, plan, s, ind, ind.is_some());
+      let r = self.stuck(cx, plan, s, ind, ind.is_some(), &iv);
       self.st.reports.push(r);
     }
     self.st.reports.extend(cps);
+  }
+
+  /// What the induction `(f args)` on the original goal takes apart: the
+  /// theorem's variables that the recursion of `f` changes, that its scheme
+  /// changes (a merged one changes more) or that `f` measures; and the names
+  /// a hint on one of its cases may use ([`Self::case_vars`] of the scheme
+  /// last attempted, as the hints were read with, when it is this call's).
+  fn induction_parts(&mut self, cx: &mut Ctx, plan: &Plan, (f, args): &(u32, Vec<E>)) -> crate::report::Induction {
+    let ch = self.pr.changing(*f).unwrap_or_default();
+    let nf = self.pr.lg.st.nfun.get(f).copied().unwrap_or(0);
+    let mut changed: Vec<E> = vec![];
+    for (j, &a) in args.iter().enumerate() {
+      if j >= nf && ch.get(j).copied().unwrap_or(false) && matches!(cx.node(a), Node::Var(_)) && !changed.contains(&a) {
+        changed.push(a);
+      }
+    }
+    let cand = match self.pr.st.wf.cand.clone().filter(|c| c.f == *f && c.args == *args) {
+      Some(c) => c,
+      None => Cand { f: *f, args: args.clone(), merged: vec![], subst: None, changed: changed.clone(), fixed: vec![], flawed: false, score: 0, k: 0, pos: 0 },
+    };
+    let mut takes: Vec<E> = changed;
+    takes.extend(cand.changed.iter().copied());
+    if let Some(&k) = self.pr.lg.st.measured.get(&cand.f) {
+      takes.extend(cand.args.get(k).copied());
+    }
+    let split = plan.vars.iter().filter(|(_, v, _)| takes.contains(v)).map(|(n, _, _)| n.clone()).collect();
+    let case_vars = self.case_vars(cx, plan, &cand).map(|vs| vs.into_iter().map(|(n, _, _)| n).collect()).unwrap_or_default();
+    crate::report::Induction { split, case_vars }
   }
 
   /// The context the simplifier was stuck in at `s` (its `G` holds the
@@ -1120,6 +1158,7 @@ impl<'a, 'p> Session<'a, 'p> {
     self.pr.st.wf.failed.clear();
     self.pr.st.wf.next_label = ind.map(|_| "*1".to_string());
     if ind.is_some() {
+      self.pr.st.wf.cand = ind.cloned();
       self.pr.st.wf.log.push("*1 (the initial Goal) is pushed for proof by induction".into());
     }
     Ok(match ind {

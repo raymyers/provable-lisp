@@ -90,6 +90,17 @@ pub(crate) const NEAR_MISSES: usize = 8;
 
 fn err(p: &Prop, code: &'static str, msg: impl Into<String>) -> Fail { Fail::Canon(CanonError::new(&*p.name, code, msg)) }
 
+/// Where a checkpoint's hints go (`hgoal`) and the names they may use: the
+/// theorem's variables, and on a case of the induction the case's; `split`,
+/// the variables not to split.
+fn hint_site<'b>(plan: &Plan, hgoal: Option<String>, iv: &crate::report::Induction, split: &'b HashSet<Sym>) -> crate::report::HintSite<'b> {
+  let mut names: HashSet<Sym> = plan.prop.params.iter().map(|q| q.name.clone()).collect();
+  if hgoal.as_deref().is_some_and(|g| g != "Goal") {
+    names.extend(iv.case_vars.iter().cloned());
+  }
+  crate::report::HintSite { goal: hgoal, names, split }
+}
+
 impl<'a, 'p> Session<'a, 'p> {
   pub fn new(lg: &'a mut Logic<'p>) -> Session<'a, 'p> {
     let prog = lg.prog.clone();
@@ -556,7 +567,7 @@ impl<'a, 'p> Session<'a, 'p> {
   /// syntax, with the case's destructured variables as patterns, its
   /// hypotheses, the calls that cannot open, a counterexample search and
   /// suggestions (as the JS `stuck` and `report`).
-  pub(crate) fn stuck(&mut self, cx: &Ctx, plan: &Plan, goal: E, ind: Option<&(u32, Vec<E>)>, inducting: bool) -> Sexp {
+  pub(crate) fn stuck(&mut self, cx: &Ctx, plan: &Plan, goal: E, ind: Option<&(u32, Vec<E>)>, inducting: bool, iv: &crate::report::Induction) -> Sexp {
     use crate::report as rp;
     let env = &self.pr.lg.env;
     let ren: HashMap<E, E> = self.pr.st.renames.iter().filter(|(id, _, _)| *id == cx.id).map(|&(_, a, b)| (a, b)).collect();
@@ -576,19 +587,41 @@ impl<'a, 'p> Session<'a, 'p> {
     let gtree = rp::tree(env, cx, goal, &ren);
     let near: Vec<(String, Sexp, Sexp)> = self.pr.st.near.iter().filter(|(id, ..)| *id == cx.id).map(|(_, r, at_t, needs, _)| (r.clone(), rp::tree(env, cx, *at_t, &ren), rp::tree(env, cx, *needs, &ren))).collect();
     let head = vec![Sexp::sym("stuck"), Sexp::Sym(plan.prop.name.clone()), Sexp::sym(":code"), Sexp::sym("E021")];
-    self.case_report(head, cx, plan, (&htrees, &gtree, &near), 4, ind, inducting)
+    // (a hint goes on the case last begun, or on Goal)
+    let hgoal = if inducting { rp::hint_goal(&self.pr.st.wf.case) } else { Some("Goal".into()) };
+    let empty = HashSet::new();
+    let site = hint_site(plan, hgoal, iv, &empty);
+    self.case_report(head, cx, plan, (&htrees, &gtree, &near), 4, ind, inducting, &site)
   }
 
   /// A failed `defthm`'s key checkpoints (ADR 0003 decision 7, plan M4.2), as
   /// ACL2 prints them: the one at the top level (the clause simplification
   /// left before induction) and those under the theorem's own induction.
-  pub(crate) fn checkpoints(&mut self, cx: &Ctx, plan: &Plan, ind: Option<&(u32, Vec<E>)>) -> Vec<Sexp> {
+  ///
+  /// `iv` is what the induction on the original goal took apart, if there
+  /// was one (`ind`). The checkpoint at Goal of a theorem then inducted on
+  /// suggests no split of those variables; left with no suggestion, it
+  /// points to the induction's checkpoints with `:see`.
+  pub(crate) fn checkpoints(&mut self, cx: &Ctx, plan: &Plan, ind: Option<&(u32, Vec<E>)>, iv: &crate::report::Induction) -> Vec<Sexp> {
     let mut cps: Vec<(crate::waterfall::Checkpoint, bool)> = self.pr.st.wf.top.iter().map(|c| (c.clone(), false)).collect();
     cps.extend(self.pr.st.wf.failed.iter().filter(|c| c.depth == 0).map(|c| (c.clone(), true)));
+    let unders: Vec<Sexp> = cps.iter().filter(|(_, u)| *u).map(|(c, _)| Sexp::str(&c.name)).collect();
+    let empty = HashSet::new();
     let mut out = vec![];
     for (cp, under) in cps {
       let head = vec![Sexp::sym("checkpoint"), Sexp::Sym(plan.prop.name.clone()), Sexp::sym(":goal-name"), Sexp::str(&cp.name)];
-      out.push(self.case_report(head, cx, plan, (&cp.hyps, &cp.goal, &cp.near), NEAR_MISSES, if under { ind } else { None }, under));
+      let split = if !under && ind.is_some() { &iv.split } else { &empty };
+      let site = hint_site(plan, crate::report::hint_goal(&cp.name), iv, split);
+      let r = self.case_report(head, cx, plan, (&cp.hyps, &cp.goal, &cp.near), NEAR_MISSES, if under { ind } else { None }, under, &site);
+      let r = match r.as_list() {
+        Some(l) if !under && !unders.is_empty() && l.last().is_some_and(|x| x.as_list().is_some_and(|v| v.is_empty())) => {
+          let mut v = l.to_vec();
+          v.extend([Sexp::sym(":see"), Sexp::list(unders.clone())]);
+          Sexp::list(v)
+        }
+        _ => r,
+      };
+      out.push(r);
     }
     out
   }
@@ -596,7 +629,7 @@ impl<'a, 'p> Session<'a, 'p> {
   /// The body of a stuck report or a checkpoint, after `head`: a case given
   /// by its hypotheses, goal and near-misses as logic trees, in Canon syntax.
   #[allow(clippy::too_many_arguments)]
-  fn case_report(&mut self, head: Vec<Sexp>, cx: &Ctx, plan: &Plan, (htrees, gtree, near_trees): (&[Sexp], &Sexp, &[(String, Sexp, Sexp)]), cap: usize, ind: Option<&(u32, Vec<E>)>, inducting: bool) -> Sexp {
+  fn case_report(&mut self, head: Vec<Sexp>, cx: &Ctx, plan: &Plan, (htrees, gtree, near_trees): (&[Sexp], &Sexp, &[(String, Sexp, Sexp)]), cap: usize, ind: Option<&(u32, Vec<E>)>, inducting: bool, site: &crate::report::HintSite<'_>) -> Sexp {
     use crate::report::{self as rp, Names};
     let prog0: &Program = self.pr.lg.prog;
     let env = &self.pr.lg.env;
@@ -718,7 +751,7 @@ impl<'a, 'p> Session<'a, 'p> {
     let free = |x: &Sexp| !rp::mentions_any(x, &bound);
     let hp: Vec<Sexp> = hp.into_iter().filter(|h| free(h)).collect();
     let np: Vec<Sexp> = np.into_iter().filter(|h| free(h)).collect();
-    let sug = rp::suggest(&mut self.prog, &subj, if free(&gp) { Some(&gp) } else { None }, &hp, &blocked, &np, &where_, inducting);
+    let sug = rp::suggest(&mut self.prog, &subj, if free(&gp) { Some(&gp) } else { None }, &hp, &blocked, &np, &where_, inducting, site);
     r.extend([Sexp::sym(":suggest"), Sexp::list(sug)]);
     Sexp::list(r)
   }

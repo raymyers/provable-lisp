@@ -427,12 +427,12 @@ When the waterfall cannot prove a theorem, it prints its key checkpoints (Theore
              ((ln t) :waits-on t :because (variable t)))
   :near-misses ()
   :counterexample (none :tested 2000)
-  :suggest ((cases t)
-             (lemma
-               (implies
-                 (= (ln ys) (ln t))
-                 (= (ln (app ys (cons h nil))) (+ 1 (ln t))))
-               :tested 2000)))
+  :suggest ((lemma
+              (defthm ln-app
+                ((ys (List A)) (h A))
+                (= (ln (app ys (cons h nil))) (+ 1 (ln ys))))
+              :tested 2000)
+             (hint ("Subgoal *1/1" :cases (t)))))
 ```
 
 - **The case** is one the rules so far don't close. Cases that the induction hypothesis or a rule closes are left out, so this is where to work.
@@ -442,7 +442,17 @@ When the waterfall cannot prove a theorem, it prints its key checkpoints (Theore
 - **`:near-misses`** lists rules whose left side matched a term but whose condition failed, with the condition that failed. This is the usual sign that a hypothesis or lemma is missing.
 - **When a proof runs out of steps**, the checkpoint says where they went instead: `:opened` names the defs opened most, with counts, and `:splits` the case splits made. A def opened hundreds of times, such as `(ht 348)`, usually wants a lemma about it at the shape the goal builds (the height of a rotated node). Rules that rewrite in a cycle are reported as `:looped` with `:rewrites`, what each last rewrote and to what.
 - **`:counterexample`** is a search on the case with its hypotheses. Finding one means this route fails, though the theorem may still be true. Typically the induction hypothesis is too weak and a more general lemma is needed.
-- **`:suggest`** lists fixes the checker has tested but not proven, best first. They are case splits on blocking variables (a `:cases` hint), a split on a Bool call in a near-miss condition that no hypothesis decides, such as `(cases (in x t))`, near-miss conditions to prove, and candidate lemmas. For a call blocked on a def that tests its argument with `if`, such as `(repeat (+ 1 n) x)`, a candidate is the equation for one step of it, `(= (repeat (+ 1 n) x) (cons x (repeat n x)))`. A candidate lemma comes from generalizing the stuck term, or the induction hypothesis's call, as here `(rv t)` became `ys`. When a near-miss condition differs from a hypothesis in one term, the candidate is the equation between the two, such as `(= (app xs nil) xs)`. A candidate is kept only if it survives 2,000 test cases and says something (a conclusion `(= t t)` does not). Proving a suggestion is still your job, or `canon advise`'s (Theorems, Advice).
+- **`:suggest`** lists fixes to try. Each is printed in the exact form to add to the file. Lemmas come first, then hints.
+  - **`(lemma (defthm ...) :tested 2000)`** is a lemma to put before the theorem. Paste the `defthm` as it is. `:tested 2000` is outside it: the lemma passed 2,000 tests, but it is not proved. The checker may not prove it either.
+    - Its name comes from the calls it is about: `ln-app` for `(ln (app ...))`. It is never a name the file has; `decode-push-2` if `decode-push` exists.
+    - Its parameters get their types by inference. The theorem's variables keep theirs, and a type left open becomes a type variable.
+    - If the theory has disabled a def that the lemma calls, the lemma enables it for its own proof: `:hints (("Goal" :in-theory (enable push)))`.
+  - **`(hint ("Subgoal *1/1" :cases (t)))`** is a hint. Its entry, `("Subgoal *1/1" :cases (t))`, goes in the theorem's `:hints`. If `:hints` already has an entry for that goal, add `:cases (t)` to it, or add `t` to the `:cases` it has. The goal is the checkpoint's own, without its primes: `"Goal"`, or the induction case `"Subgoal *1/k"`. The hint's terms name only what that goal can name (Hints). A checkpoint of a clause pushed from a case gets no hints.
+  - **Where they come from.** A candidate lemma generalizes the stuck term, or the induction hypothesis's call: here `(rv t)` became `ys`. A hypothesis `(= (ln ys) (ln t))` is then used up: `(ln ys)` replaces `(ln t)` in the conclusion, if testing agrees. For a call blocked on a def that tests its argument with `if`, such as `(repeat (+ 1 n) x)`, a candidate is the equation for one step of it, `(= (repeat (+ 1 n) x) (cons x (repeat n x)))`. A near-miss condition is a candidate too, alone or under the hypotheses about its variables. When a near-miss condition differs from a hypothesis in one term, the candidate is the equation between the two, such as `(= (app xs nil) xs)`. A candidate is kept only if it passes 2,000 tests and says something (a conclusion `(= t t)` does not).
+  - **Hints** are a `:cases` split on each variable a call is blocked on, a `:cases` split on a Bool call in a near-miss condition that no hypothesis decides, such as `:cases ((in x t))`, and a `:use` of an interface law that gives the other side of a hypothesis `(not (O.le x h))`: `:use ((:instance O.total (a x) (b h)))`.
+  - **No split the induction made.** A variable already taken apart (in `:where`) is not split again. At `"Goal"` of a theorem that was then inducted on, the variables the induction took apart are not split either: the induction's cases already split them.
+  - **`:suggest ()`** means there is nothing to suggest. At `"Goal"`, `:see ("Subgoal *1/1'")` then names the induction's checkpoints, where to look next.
+  - Proving a suggestion is still your job, or `canon advise`'s (Theorems, Advice). The editor's tooltip has buttons that make these edits (README).
 
 ### Queries
 
