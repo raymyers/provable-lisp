@@ -47,20 +47,20 @@ export function readAll(text) {
 
 const atom = (x) => (x?.kind === 'atom' ? x.text : null);
 
-/** The named items of a file: [{name, head, from, to}], members of a `mutual` group each on their own. */
+/** The named items of a file: [{name, head, from, to, form}], members of a `mutual` group each on their own (form: the index of the top-level form). */
 export function fileItems(text) {
   let forms, error = null;
   try { forms = readAll(text); } catch (e) { forms = []; error = e; }
   const items = [];
-  const add = (f) => {
+  const add = (f, form) => {
     const head = atom(f.items?.[0]);
-    if (head === 'mutual') { f.items.slice(1).forEach(add); return; }
+    if (head === 'mutual') { f.items.slice(1).forEach((m) => add(m, form)); return; }
     let name = atom(f.items?.[1]);
     // (deftype (Bind E) ..): the type's name is the head of its pattern
     if (!name && f.items?.[1]?.kind === 'list') name = atom(f.items[1].items[0]);
-    if (head) items.push({ name, head, from: f.start, to: f.end });
+    if (head) items.push({ name, head, from: f.start, to: f.end, form });
   };
-  forms.forEach((f) => f.kind === 'list' && add(f));
+  forms.forEach((f, i) => f.kind === 'list' && add(f, i));
   return { items, error };
 }
 

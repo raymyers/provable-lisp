@@ -360,6 +360,8 @@ pub struct Item {
   pub kind: ItemKind,
   pub name: Sym,
   pub file: FileId,
+  /// The top-level form of the file it comes from (an index into `FileInfo::forms`).
+  pub form: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -369,6 +371,8 @@ pub struct FileInfo {
   pub base: bool,
   pub uses: HashSet<Sym>,
   pub imports: Vec<FileId>,
+  /// The file's top-level forms, as read (the incremental checker hashes them).
+  pub forms: Vec<Sexp>,
 }
 
 /// Where file text comes from: the file system, or (in the browser) a table.
@@ -570,11 +574,15 @@ impl Program {
       }
     }
     let id = self.files.len();
-    self.files.push(FileInfo { path: path.clone(), name, base, uses: HashSet::new(), imports });
+    self.files.push(FileInfo { path: path.clone(), name, base, uses: HashSet::new(), imports, forms: if base { vec![] } else { forms.clone() } });
     self.file_ids.insert(path.clone(), id);
     self.loading.remove(&path);
-    for f in &forms {
+    for (i, f) in forms.iter().enumerate() {
+      let n = self.items.len();
       self.top_form(f, id)?;
+      for it in &mut self.items[n..] {
+        it.form = i;
+      }
     }
     Ok(id)
   }
@@ -710,7 +718,7 @@ impl Program {
     for c in ctors {
       self.ctors.insert(c.name.clone(), c);
     }
-    self.items.push(Item { kind: ItemKind::Type, name, file });
+    self.items.push(Item { kind: ItemKind::Type, name, file, form: 0 });
     Ok(())
   }
 
@@ -819,7 +827,7 @@ impl Program {
     self.def_order.push(name.clone());
     if !io && n > 0 && !self.files[file].base {
       for k in 0..n {
-        self.items.push(Item { kind: ItemKind::Measure { def: name.clone(), call: k }, name: format!("{name}.measure.{}", k + 1).into(), file });
+        self.items.push(Item { kind: ItemKind::Measure { def: name.clone(), call: k }, name: format!("{name}.measure.{}", k + 1).into(), file, form: 0 });
       }
     }
     Ok(())
@@ -910,7 +918,7 @@ impl Program {
       self.def_order.push(d.name.clone());
       if n > 0 && !self.files[file].base {
         for k in 0..n {
-          self.items.push(Item { kind: ItemKind::Measure { def: d.name.clone(), call: k }, name: format!("{}.measure.{}", d.name, k + 1).into(), file });
+          self.items.push(Item { kind: ItemKind::Measure { def: d.name.clone(), call: k }, name: format!("{}.measure.{}", d.name, k + 1).into(), file, form: 0 });
         }
       }
     }
@@ -1018,7 +1026,7 @@ impl Program {
     if iface.is_none() {
       self.props.insert(name.clone(), prop.clone());
       if !self.files[file].base {
-        self.items.push(Item { kind: ItemKind::Prop, name, file });
+        self.items.push(Item { kind: ItemKind::Prop, name, file, form: 0 });
       }
     }
     Ok(prop)
@@ -1120,7 +1128,7 @@ impl Program {
       return Err(e);
     }
     self.ifaces.insert(name.clone(), iface);
-    self.items.push(Item { kind: ItemKind::Iface, name, file });
+    self.items.push(Item { kind: ItemKind::Iface, name, file, form: 0 });
     Ok(())
   }
 
@@ -1179,7 +1187,7 @@ impl Program {
     self.impl_order.push(name.clone());
     if !self.files[file].base {
       for p in &iface.props {
-        self.items.push(Item { kind: ItemKind::Impl { impl_: name.clone(), prop: p.name.clone() }, name: format!("{name}.{}", p.short).into(), file });
+        self.items.push(Item { kind: ItemKind::Impl { impl_: name.clone(), prop: p.name.clone() }, name: format!("{name}.{}", p.short).into(), file, form: 0 });
       }
     }
     Ok(())

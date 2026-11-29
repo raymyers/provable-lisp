@@ -134,6 +134,8 @@ pub struct Names<'a> {
   prog: &'a Program,
   /// Variables (`v_xs`) to the Canon variables and their types.
   pub vars: HashMap<String, (Sym, Ty)>,
+  /// The variables' logic names in the order given (`vars` is unordered).
+  order: Vec<String>,
   /// Function variables (`t_O_le`) to their keys (`O.le`) and arities.
   pub keys: HashMap<String, (Sym, usize)>,
   /// Def terms (`c_len`) to the defs, with their numbers of function arguments.
@@ -147,16 +149,20 @@ pub struct Names<'a> {
 impl<'a> Names<'a> {
   pub fn new(prog: &'a Program, lg: &Logic<'_>) -> Names<'a> {
     let mut defs = HashMap::new();
-    for (n, info) in &lg.defs {
+    for (n, info) in &lg.st.defs {
       let tn = lg.env.terms[info.term as usize].name.clone();
-      defs.insert(tn, (n.clone(), lg.nfun.get(&info.term).copied().unwrap_or(0)));
+      defs.insert(tn, (n.clone(), lg.st.nfun.get(&info.term).copied().unwrap_or(0)));
     }
     let tags = prog.ctors.keys().map(|c| (tag_name(c), c.clone())).collect();
-    Names { prog, vars: HashMap::new(), keys: HashMap::new(), defs, tags, types: HashMap::new() }
+    Names { prog, vars: HashMap::new(), order: vec![], keys: HashMap::new(), defs, tags, types: HashMap::new() }
   }
 
   /// A variable of the property: its logic name, Canon name and type.
-  pub fn var(&mut self, lname: &str, name: Sym, ty: Ty) { self.vars.insert(lname.into(), (name, ty)); }
+  pub fn var(&mut self, lname: &str, name: Sym, ty: Ty) {
+    if self.vars.insert(lname.into(), (name, ty)).is_none() {
+      self.order.push(lname.into());
+    }
+  }
 
   /// The function variables of a property's template parameters.
   pub fn template_params(&mut self, tparams: &[(Sym, Ty)]) {
@@ -712,7 +718,8 @@ pub fn shape_names(names: &Names<'_>, terms: &[Sexp], fields: &mut HashMap<Strin
       }
     });
   }
-  roots.sort_by_key(|r| names.vars.keys().position(|k| k == r));
+  // (in the order the variables were given: the map's order differs between runs)
+  roots.sort_by_key(|r| names.order.iter().position(|k| k == r));
   for r in &roots {
     let (n, t) = &names.vars[r];
     used.insert(n.clone());

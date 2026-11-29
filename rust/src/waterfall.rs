@@ -69,7 +69,7 @@ pub const BUDGET: usize = 110_000;
 /// The driver's state inside the prover: whether the hook is on, how deep the
 /// pushes are, whether a pushed clause has failed (the theorem has, then), and
 /// a log for `CANON_WF_DEBUG`.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Pool {
   pub on: bool,
   pub depth: usize,
@@ -124,7 +124,7 @@ pub struct MemberState {
 
 /// The hints on one induction case, prepared at "Goal" (their terms are over
 /// the theorem's variables; `Prover::here` takes them into the case).
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct SubHints {
   pub name: String,
   pub insts: Vec<(u32, Vec<E>, Vec<P>, Vec<E>)>,
@@ -140,6 +140,7 @@ pub struct SubHints {
 }
 
 /// What a case's hints replaced, put back when the case is done.
+#[derive(Clone)]
 pub struct Restore {
   insts: Vec<(u32, Vec<E>, Vec<P>, Vec<E>)>,
   law_insts: Vec<(P, Vec<E>, Vec<E>)>,
@@ -186,6 +187,7 @@ impl Checkpoint {
 
 /// An induction in progress: its label, how many cases, how many begun, how
 /// many clauses pushed from it.
+#[derive(Clone)]
 pub struct Frame {
   pub label: Option<String>,
   pub total: usize,
@@ -228,12 +230,12 @@ impl<'a, 'p> Session<'a, 'p> {
     if !names.is_empty() {
       let msg = format!("the rule's left side calls the non-recursive {} {}, which opens before the rule can match a call that rewriting produces (a call written in the goal still matches); disable {} once {} lemmas are proved", if names.len() == 1 { "def" } else { "defs" }, names.join(", "), names.join(", "), if names.len() == 1 { "its" } else { "their" });
       let w = vec![Sexp::sym("warning"), Sexp::sym(name), Sexp::sym(":code"), Sexp::sym("W002"), Sexp::str(&msg), Sexp::sym(":defs"), Sexp::list(names.iter().map(|d| Sexp::sym(d)).collect())];
-      self.reports.push(Sexp::list(w));
+      self.st.reports.push(Sexp::list(w));
     }
     if debug() {
       eprintln!("[wf] {name}: rule{}", if r.perm { ", permutative (loop-stopper)" } else { "" });
     }
-    self.global_rules.add(r);
+    self.st.global_rules.add(r);
   }
 
   /// The driver: simplify with every proven theorem as a rule; failing that,
@@ -241,22 +243,22 @@ impl<'a, 'p> Session<'a, 'p> {
   /// The rules and defs are those enabled by the theory (`spec.disabled`,
   /// changed by an `:in-theory` hint on "Goal"): a disabled def stays closed.
   pub(crate) fn waterfall(&mut self, cx: &mut Ctx, plan: &mut Plan, goal: E, spec: &ThmSpec) -> R<P> {
-    let budget = self.pr.wf.limit.unwrap_or(BUDGET);
-    self.pr.budget = budget;
-    self.pr.wf.pushed_steps = 0;
-    self.pr.wf.do_not.clear();
+    let budget = self.pr.st.wf.limit.unwrap_or(BUDGET);
+    self.pr.st.budget = budget;
+    self.pr.st.wf.pushed_steps = 0;
+    self.pr.st.wf.do_not.clear();
     let r = self.waterfall1(cx, plan, goal, spec);
-    self.pr.wf.steps = budget - self.pr.budget;
+    self.pr.st.wf.steps = budget - self.pr.st.budget;
     if debug() {
-      eprintln!("[wf] {} steps {} of {budget}, {}", plan.prop.name, self.pr.wf.steps, if r.is_ok() { "proved" } else { "failed" });
+      eprintln!("[wf] {} steps {} of {budget}, {}", plan.prop.name, self.pr.st.wf.steps, if r.is_ok() { "proved" } else { "failed" });
     }
-    self.pr.disabled.clear();
-    self.pr.expand.clear();
+    self.pr.st.disabled.clear();
+    self.pr.st.expand.clear();
     // a hint on a goal that never appeared
-    for sh in std::mem::take(&mut self.pr.wf.subs) {
+    for sh in std::mem::take(&mut self.pr.st.wf.subs) {
       if !sh.used {
         let n = &plan.prop.name;
-        self.reports.push(Sexp::list(vec![Sexp::sym("warning"), Sexp::Sym(n.clone()), Sexp::sym(":code"), Sexp::sym("W004"), Sexp::str(&format!("the hints on \"{}\" were not used: the proof has no goal of that name", sh.name)), Sexp::sym(":goal-name"), Sexp::str(&sh.name)]));
+        self.st.reports.push(Sexp::list(vec![Sexp::sym("warning"), Sexp::Sym(n.clone()), Sexp::sym(":code"), Sexp::sym("W004"), Sexp::str(&format!("the hints on \"{}\" were not used: the proof has no goal of that name", sh.name)), Sexp::sym(":goal-name"), Sexp::str(&sh.name)]));
       }
     }
     r
@@ -287,7 +289,7 @@ impl<'a, 'p> Session<'a, 'p> {
             for x in xs {
               match x.as_sym() {
                 Some("induct") => do_not_induct = true,
-                Some(p) if PROCESSES.contains(&p) => self.pr.wf.do_not.push(p.into()),
+                Some(p) if PROCESSES.contains(&p) => self.pr.st.wf.do_not.push(p.into()),
                 _ => return Err(bad_do_not(x)),
               }
             }
@@ -349,40 +351,40 @@ impl<'a, 'p> Session<'a, 'p> {
     for sh in &mut subs {
       if let Some(d) = &sh.theory {
         let env = &self.pr.lg.env;
-        sh.rules = Some(self.global_rules.enabled_rules(d));
+        sh.rules = Some(self.st.global_rules.enabled_rules(d));
         sh.defs = Some(d.iter().filter(|n| self.prog.defs.contains_key(n.as_str())).map(|n| format!("c_{}", mangle(n))).filter(|t| env.has_term(t)).map(|t| env.term_id(&t)).collect());
       }
     }
-    self.pr.wf.subs = subs;
-    let rules = self.global_rules.enabled_rules(&disabled);
+    self.pr.st.wf.subs = subs;
+    let rules = self.st.global_rules.enabled_rules(&disabled);
     let env = &self.pr.lg.env;
-    self.pr.disabled = disabled.iter().filter(|n| self.prog.defs.contains_key(n.as_str())).map(|n| format!("c_{}", mangle(n))).filter(|t| env.has_term(t)).map(|t| env.term_id(&t)).collect();
+    self.pr.st.disabled = disabled.iter().filter(|n| self.prog.defs.contains_key(n.as_str())).map(|n| format!("c_{}", mangle(n))).filter(|t| env.has_term(t)).map(|t| env.term_id(&t)).collect();
     self.pr.set_global_rules(rules);
-    self.pr.insts = cited.insts.clone();
-    self.pr.law_insts = cited.law_insts.clone();
-    self.pr.law_hyps = plan.law_hyps.clone();
-    self.pr.splits = cited.splits.clone();
-    self.pr.expand = expand;
-    self.pr.ih_cites = vec![];
-    self.pr.ih_vars = plan.vars.iter().map(|(_, v, _)| *v).collect();
+    self.pr.st.insts = cited.insts.clone();
+    self.pr.st.law_insts = cited.law_insts.clone();
+    self.pr.st.law_hyps = plan.law_hyps.clone();
+    self.pr.st.splits = cited.splits.clone();
+    self.pr.st.expand = expand;
+    self.pr.st.ih_cites = vec![];
+    self.pr.st.ih_vars = plan.vars.iter().map(|(_, v, _)| *v).collect();
     let dbg = debug();
     let name = plan.prop.name.clone();
-    self.pr.wf.top = None;
-    self.pr.wf.failed.clear();
+    self.pr.st.wf.top = None;
+    self.pr.st.wf.failed.clear();
     // `:induct` on "Goal": that scheme, at once
     // (`:induct t`: the waterfall's own best candidate, as ACL2's heuristic choice; chosen above)
     if induct.is_some() {
       let cand = early.take().and_then(|c| c.into_iter().next()).expect("the :induct scheme is chosen above");
       let (f, args) = (cand.f, cand.args.clone());
-      self.pr.wf.on = true;
+      self.pr.st.wf.on = true;
       let r = self.wf_attempt(cx, goal, Some(&cand));
-      self.pr.wf.on = false;
+      self.pr.st.wf.on = false;
       if dbg {
-        for l in self.pr.wf.log.drain(..) {
+        for l in self.pr.st.wf.log.drain(..) {
           eprintln!("[wf] {name} {l}");
         }
       }
-      self.pr.wf.log.clear();
+      self.pr.st.wf.log.clear();
       let ind = Some((f, args.clone()));
       return match r {
         Ok(Ok(p)) => {
@@ -399,7 +401,7 @@ impl<'a, 'p> Session<'a, 'p> {
         }
         Err(Fail::Kernel(e)) => {
           let rep = self.steps_checkpoint(cx, plan, &e.0);
-          self.reports.push(rep);
+          self.st.reports.push(rep);
           Err(Fail::Open("E021"))
         }
         Err(e) => Err(e),
@@ -409,15 +411,15 @@ impl<'a, 'p> Session<'a, 'p> {
     // abandoned, and the original goal inducted on), or with `:otf-flg t` on
     // (each stuck clause is pushed, and the theorem stands or falls by them)
     let otf = spec.otf_flg && !do_not_induct;
-    self.pr.wf.on = otf;
+    self.pr.st.wf.on = otf;
     let r = self.wf_attempt(cx, goal, None);
-    self.pr.wf.on = false;
+    self.pr.st.wf.on = false;
     if dbg {
-      for l in self.pr.wf.log.drain(..) {
+      for l in self.pr.st.wf.log.drain(..) {
         eprintln!("[wf] {name} {l}");
       }
     }
-    self.pr.wf.log.clear();
+    self.pr.st.wf.log.clear();
     let mut last = match r {
       Ok(Ok(p)) => {
         if dbg {
@@ -440,7 +442,7 @@ impl<'a, 'p> Session<'a, 'p> {
           }
         }
         let cp = self.pr.checkpoint(cx, &c, s, if s == goal || s == body { "Goal".into() } else { "Goal'".into() });
-        self.pr.wf.top = Some(cp);
+        self.pr.st.wf.top = Some(cp);
         Some(s)
       }
       Err(Fail::Kernel(_)) => None,
@@ -455,7 +457,7 @@ impl<'a, 'p> Session<'a, 'p> {
         Some(stuck) => self.report_checkpoints(cx, plan, stuck, None),
         None => {
           let rep = self.steps_checkpoint(cx, plan, "too many steps");
-          self.reports.push(rep);
+          self.st.reports.push(rep);
         }
       }
       return Err(Fail::Open("E021"));
@@ -473,15 +475,15 @@ impl<'a, 'p> Session<'a, 'p> {
     // (committed: the best-scored candidate only; others are the advisor's, M6)
     for (i, cand) in cands.iter().enumerate().take(1) {
       ind = Some((cand.f, cand.args.clone()));
-      self.pr.wf.on = true;
+      self.pr.st.wf.on = true;
       let r = self.wf_attempt(cx, goal, Some(cand));
-      self.pr.wf.on = false;
+      self.pr.st.wf.on = false;
       if dbg {
-        for l in self.pr.wf.log.drain(..) {
+        for l in self.pr.st.wf.log.drain(..) {
           eprintln!("[wf] {name} {l}");
         }
       }
-      self.pr.wf.log.clear();
+      self.pr.st.wf.log.clear();
       match r {
         Ok(Ok(p)) => {
           if dbg {
@@ -504,7 +506,7 @@ impl<'a, 'p> Session<'a, 'p> {
     }
     if dbg {
       eprintln!("[wf] {name} FAILED with {} cands", cands.len());
-      for cp in self.pr.wf.top.iter().chain(&self.pr.wf.failed) {
+      for cp in self.pr.st.wf.top.iter().chain(&self.pr.st.wf.failed) {
         let hs: Vec<String> = cp.hyps.iter().map(|h| h.to_string()).collect();
         eprintln!("[wf] {name} checkpoint {} (depth {}): {} => {}", cp.name, cp.depth, hs.join(" "), cp.goal);
       }
@@ -513,7 +515,7 @@ impl<'a, 'p> Session<'a, 'p> {
       Some(stuck) => self.report_checkpoints(cx, plan, stuck, ind.as_ref()),
       None => {
         let rep = self.steps_checkpoint(cx, plan, "too many steps");
-        self.reports.push(rep);
+        self.st.reports.push(rep);
       }
     }
     Err(Fail::Open("E021"))
@@ -570,9 +572,9 @@ impl<'a, 'p> Session<'a, 'p> {
     vinfo.push(VarInfo { name: "w".into(), sort: obj, bound: true });
     let mut cx = Ctx::new(&self.pr.lg.env, vinfo);
     let wv = cx.var(cx.vars.len() - 1);
-    let saved_lam = self.pr.lg.lam_var.replace((cx.id, wv));
+    let saved_lam = self.pr.lg.st.lam_var.replace((cx.id, wv));
     let r = self.prove_group1(names, &props, &specs, &mut cx, &tys);
-    self.pr.lg.lam_var = saved_lam;
+    self.pr.lg.st.lam_var = saved_lam;
     r
   }
 
@@ -608,7 +610,7 @@ impl<'a, 'p> Session<'a, 'p> {
       for h in sp.for_goal("Goal") {
         if let Hint::Induct(a) = h {
           let (_, f, args, _) = self.induction(cx, &plans[i], a)?;
-          if !self.pr.lg.groups.contains_key(&f) {
+          if !self.pr.lg.st.groups.contains_key(&f) {
             return Err(gerr("E020", format!("mutual {}: :induct {} in {}: not a call of a def of a mutual group", first, show(a), names[i])));
           }
           calls[i] = Some((f, args));
@@ -628,7 +630,7 @@ impl<'a, 'p> Session<'a, 'p> {
       let mut out: Vec<(u32, Vec<E>, bool)> = vec![];
       fn go(s: &Session, cx: &Ctx, e: E, inc: bool, out: &mut Vec<(u32, Vec<E>, bool)>) {
         if let Node::App(f, xs) = cx.node(e) {
-          if let (true, Some(&k)) = (s.pr.lg.groups.contains_key(f), s.pr.lg.measured.get(f)) {
+          if let (true, Some(&k)) = (s.pr.lg.st.groups.contains_key(f), s.pr.lg.st.measured.get(f)) {
             if matches!(cx.node(xs[k]), Node::Var(_)) && !out.iter().any(|(g, a, _)| g == f && **a == **xs) {
               out.push((*f, xs.to_vec(), inc));
             }
@@ -643,11 +645,11 @@ impl<'a, 'p> Session<'a, 'p> {
     let cands: Vec<Vec<(u32, Vec<E>, bool)>> = goals.iter().map(|&g| found(self, cx, g)).collect();
     // the group: that of the :induct calls, else one every theorem calls (most in conclusions)
     let group: Vec<u32> = match calls.iter().flatten().next() {
-      Some((f, _)) => self.pr.lg.groups[f].clone(),
+      Some((f, _)) => self.pr.lg.st.groups[f].clone(),
       None => {
         let mut best: Option<(usize, Vec<u32>)> = None;
         for c in cands.iter().flatten() {
-          let g = self.pr.lg.groups[&c.0].clone();
+          let g = self.pr.lg.st.groups[&c.0].clone();
           if !cands.iter().all(|cs| cs.iter().any(|(f, _, _)| g.contains(f))) {
             continue;
           }
@@ -723,7 +725,7 @@ impl<'a, 'p> Session<'a, 'p> {
         }
       }
       let env = &self.pr.lg.env;
-      ms.rules = self.global_rules.enabled_rules(&disabled);
+      ms.rules = self.st.global_rules.enabled_rules(&disabled);
       ms.defs = disabled.iter().filter(|n| self.prog.defs.contains_key(n.as_str())).map(|n| format!("c_{}", mangle(n))).filter(|t| env.has_term(t)).map(|t| env.term_id(&t)).collect();
       ms.insts = cited.insts;
       ms.law_insts = cited.law_insts;
@@ -731,48 +733,48 @@ impl<'a, 'p> Session<'a, 'p> {
       states.push(ms);
     }
     // the group's induction, with the theorems' one budget
-    let budget = self.pr.wf.limit.unwrap_or(BUDGET) * names.len();
-    self.pr.budget = budget;
-    self.pr.wf.pushed_steps = 0;
-    self.pr.wf.do_not = do_not;
-    self.pr.wf.subs = vec![];
-    self.pr.wf.top = None;
-    self.pr.wf.failed.clear();
-    self.pr.wf.group_failed = None;
-    self.pr.law_hyps = vec![];
-    self.pr.ih_cites = vec![];
-    self.pr.ih_vars = vec![];
-    self.pr.stuck_at = None;
-    self.pr.recent_rules.clear();
-    self.pr.recent_rewrites.clear();
-    self.pr.open_counts.clear();
-    self.pr.split_count = 0;
-    self.pr.near.clear();
-    self.pr.wf.dead = false;
-    self.pr.wf.frames.clear();
-    self.pr.wf.out_at = None;
-    self.pr.wf.top_pushed = 0;
-    self.pr.wf.case = "Goal".into();
-    self.pr.wf.next_label = Some("*1".to_string());
-    self.pr.wf.log.push("*1 (the initial Goal) is pushed for proof by induction".into());
+    let budget = self.pr.st.wf.limit.unwrap_or(BUDGET) * names.len();
+    self.pr.st.budget = budget;
+    self.pr.st.wf.pushed_steps = 0;
+    self.pr.st.wf.do_not = do_not;
+    self.pr.st.wf.subs = vec![];
+    self.pr.st.wf.top = None;
+    self.pr.st.wf.failed.clear();
+    self.pr.st.wf.group_failed = None;
+    self.pr.st.law_hyps = vec![];
+    self.pr.st.ih_cites = vec![];
+    self.pr.st.ih_vars = vec![];
+    self.pr.st.stuck_at = None;
+    self.pr.st.recent_rules.clear();
+    self.pr.st.recent_rewrites.clear();
+    self.pr.st.open_counts.clear();
+    self.pr.st.split_count = 0;
+    self.pr.st.near.clear();
+    self.pr.st.wf.dead = false;
+    self.pr.st.wf.frames.clear();
+    self.pr.st.wf.out_at = None;
+    self.pr.st.wf.top_pushed = 0;
+    self.pr.st.wf.case = "Goal".into();
+    self.pr.st.wf.next_label = Some("*1".to_string());
+    self.pr.st.wf.log.push("*1 (the initial Goal) is pushed for proof by induction".into());
     let members: Vec<(E, u32, Vec<E>)> = goals.iter().zip(&calls).map(|(&g, c)| (g, c.as_ref().unwrap().0, c.as_ref().unwrap().1.clone())).collect();
     let t0 = crate::clock::Instant::now();
     let r = self.pr.induct_group(cx, &members, &states);
     if debug() {
-      eprintln!("[wf] {first} group induction {:?}, {} steps", t0.elapsed(), budget.saturating_sub(self.pr.budget));
+      eprintln!("[wf] {first} group induction {:?}, {} steps", t0.elapsed(), budget.saturating_sub(self.pr.st.budget));
     }
-    self.pr.wf.on = false;
-    self.pr.wf.steps = budget.saturating_sub(self.pr.budget);
+    self.pr.st.wf.on = false;
+    self.pr.st.wf.steps = budget.saturating_sub(self.pr.st.budget);
     let dbg = debug();
     if dbg {
-      for l in self.pr.wf.log.drain(..) {
+      for l in self.pr.st.wf.log.drain(..) {
         eprintln!("[wf] {first} {l}");
       }
     }
-    self.pr.wf.log.clear();
-    self.pr.disabled.clear();
-    self.pr.expand.clear();
-    let at = self.pr.wf.group_failed.unwrap_or(0);
+    self.pr.st.wf.log.clear();
+    self.pr.st.disabled.clear();
+    self.pr.st.expand.clear();
+    let at = self.pr.st.wf.group_failed.unwrap_or(0);
     let ind = Some((members[at].1, members[at].2.clone()));
     let pfs = match r {
       Ok(Ok(pfs)) => pfs,
@@ -783,7 +785,7 @@ impl<'a, 'p> Session<'a, 'p> {
       }
       Err(e) => {
         let rep = self.steps_checkpoint(cx, &plans[at], &e.0);
-        self.reports.push(rep);
+        self.st.reports.push(rep);
         return Err(Fail::Open("E021"));
       }
     };
@@ -799,10 +801,10 @@ impl<'a, 'p> Session<'a, 'p> {
       eprintln!("[wf] {first} theorems {:?}", t0.elapsed());
     }
     for (i, &id) in ids.iter().enumerate() {
-      self.thm_of.insert(names[i].clone(), id);
+      self.st.thm_of.insert(names[i].clone(), id);
       if specs[i].rule_classes.contains(&crate::hints::RuleClass::Linear) {
         if let Ok(r) = crate::rules::linear_rule_of(&self.pr.lg.env, id, &names[i]) {
-          self.global_rules.add(r);
+          self.st.global_rules.add(r);
         }
       }
       if specs[i].rule_classes.contains(&crate::hints::RuleClass::Rewrite) {
@@ -810,7 +812,7 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     }
     let mut uses: Vec<Sym> = vec![];
-    for r in self.global_rules.enabled_rules(&Default::default()).iter().rev() {
+    for r in self.st.global_rules.enabled_rules(&Default::default()).iter().rev() {
       if used.contains(&r.thm) && !names.iter().any(|n| **n == *r.name) && !uses.iter().any(|u| **u == *r.name) {
         uses.push(r.name.as_str().into());
       }
@@ -824,15 +826,15 @@ impl<'a, 'p> Session<'a, 'p> {
     let cps = self.checkpoints(cx, plan, ind);
     if cps.is_empty() {
       let r = self.stuck(cx, plan, s, ind, ind.is_some());
-      self.reports.push(r);
+      self.st.reports.push(r);
     }
-    self.reports.extend(cps);
+    self.st.reports.extend(cps);
   }
 
   /// The context the simplifier was stuck in at `s` (its `G` holds the
   /// clause's hypotheses), or the empty one.
   fn stuck_context(&mut self, cx: &mut Ctx, s: E) -> R<Context> {
-    if let Some((_, _, c)) = self.pr.stuck_at.as_ref().filter(|(id, g, _)| *id == cx.id && *g == s) {
+    if let Some((_, _, c)) = self.pr.st.stuck_at.as_ref().filter(|(id, g, _)| *id == cx.id && *g == s) {
       return Ok(c.clone());
     }
     let tru = cx.app_n(&self.pr.lg.env, "tru", &[])?;
@@ -842,10 +844,10 @@ impl<'a, 'p> Session<'a, 'p> {
   /// An induction stuck at `s` with no clause recorded as failed (it failed
   /// where no push was tried): `s` is the checkpoint, in the case last begun.
   fn wf_record_stuck(&mut self, cx: &mut Ctx, s: E) -> R<()> {
-    if self.pr.wf.failed.is_empty() {
+    if self.pr.st.wf.failed.is_empty() {
       let c = self.stuck_context(cx, s)?;
-      let cp = self.pr.checkpoint(cx, &c, s, format!("{}'", self.pr.wf.case));
-      self.pr.wf.failed.push(cp);
+      let cp = self.pr.checkpoint(cx, &c, s, format!("{}'", self.pr.st.wf.case));
+      self.pr.st.wf.failed.push(cp);
     }
     Ok(())
   }
@@ -944,9 +946,9 @@ impl<'a, 'p> Session<'a, 'p> {
     let mut out: Vec<(Sym, E, Ty)> = vec![];
     let var_of = |e: E| plan.vars.iter().find(|(_, v, _)| *v == e).cloned();
     // the followed def's first pattern with fields, for the argument it matches on
-    if let Some((dn, _)) = self.pr.lg.defs.iter().find(|(_, d)| d.term == cand.f) {
+    if let Some((dn, _)) = self.pr.lg.st.defs.iter().find(|(_, d)| d.term == cand.f) {
       let d = &prog.defs[dn];
-      let nf = self.pr.lg.nfun.get(&cand.f).copied().unwrap_or(0);
+      let nf = self.pr.lg.st.nfun.get(&cand.f).copied().unwrap_or(0);
       let pos = crate::report::scrut_param(&prog, dn).and_then(|sv| d.params.iter().filter(|p| !p.ty.is_template()).position(|p| p.name == sv));
       let cl = d.body.as_ref().and_then(|b| match &b.k {
         ExprK::Match { clauses, .. } => clauses.iter().find(|c| matches!(&c.pat, Pat::Ctor(_, a, _) if !a.is_empty())),
@@ -1013,7 +1015,7 @@ impl<'a, 'p> Session<'a, 'p> {
       Ok(())
     }
     let mut takes: Vec<E> = cand.changed.clone();
-    if let Some(&k) = self.pr.lg.measured.get(&cand.f) {
+    if let Some(&k) = self.pr.lg.st.measured.get(&cand.f) {
       takes.extend(cand.args.get(k).copied());
     }
     for (_, v, ty) in plan.vars.iter().filter(|(_, v, _)| takes.contains(v)) {
@@ -1074,7 +1076,7 @@ impl<'a, 'p> Session<'a, 'p> {
   /// An `:expand` term: a call of a def, over the theorem's variables.
   fn expand_term(&mut self, cx: &mut Ctx, plan: &Plan, t: &Sexp) -> R<E> {
     let (x, _) = self.canon_term(cx, plan, t)?;
-    let ok = matches!(cx.node(x), Node::App(f, _) if self.pr.lg.env.terms[*f as usize].def.is_some() || self.pr.lg.measured.contains_key(f) || self.pr.lg.lex.contains_key(f));
+    let ok = matches!(cx.node(x), Node::App(f, _) if self.pr.lg.env.terms[*f as usize].def.is_some() || self.pr.lg.st.measured.contains_key(f) || self.pr.lg.st.lex.contains_key(f));
     if !ok {
       return Err(Fail::Canon(CanonError::new(&*plan.prop.name, "E020", format!("defthm {}: :expand {}: expected a call of a def", plan.prop.name, show(t)))));
     }
@@ -1087,8 +1089,8 @@ impl<'a, 'p> Session<'a, 'p> {
   fn steps_checkpoint(&mut self, cx: &Ctx, plan: &Plan, msg: &str) -> Sexp {
     let rep = self.steps_report(cx, plan, msg);
     let Some(l) = rep.as_list() else { return rep };
-    let at = self.pr.wf.out_at.clone().unwrap_or_else(|| self.pr.wf.case.clone());
-    let mut out = vec![Sexp::sym("checkpoint"), l[1].clone(), Sexp::sym(":goal-name"), Sexp::str(&at), Sexp::sym(":steps"), Sexp::num(self.pr.wf.limit.unwrap_or(BUDGET) as u64)];
+    let at = self.pr.st.wf.out_at.clone().unwrap_or_else(|| self.pr.st.wf.case.clone());
+    let mut out = vec![Sexp::sym("checkpoint"), l[1].clone(), Sexp::sym(":goal-name"), Sexp::str(&at), Sexp::sym(":steps"), Sexp::num(self.pr.st.wf.limit.unwrap_or(BUDGET) as u64)];
     let mut i = 2;
     while i < l.len() {
       if l[i].is_sym(":code") {
@@ -1104,21 +1106,21 @@ impl<'a, 'p> Session<'a, 'p> {
   /// One attempt: simplify (`ind` None) or induct by `ind` (its steps from
   /// the theorem's one budget).
   fn wf_attempt(&mut self, cx: &mut Ctx, goal: E, ind: Option<&Cand>) -> R<Result<P, E>> {
-    self.pr.stuck_at = None;
-    self.pr.recent_rules.clear();
-    self.pr.recent_rewrites.clear();
-    self.pr.open_counts.clear();
-    self.pr.split_count = 0;
-    self.pr.near.clear();
-    self.pr.wf.dead = false;
-    self.pr.wf.frames.clear();
-    self.pr.wf.out_at = None;
-    self.pr.wf.top_pushed = 0;
-    self.pr.wf.case = "Goal".into();
-    self.pr.wf.failed.clear();
-    self.pr.wf.next_label = ind.map(|_| "*1".to_string());
+    self.pr.st.stuck_at = None;
+    self.pr.st.recent_rules.clear();
+    self.pr.st.recent_rewrites.clear();
+    self.pr.st.open_counts.clear();
+    self.pr.st.split_count = 0;
+    self.pr.st.near.clear();
+    self.pr.st.wf.dead = false;
+    self.pr.st.wf.frames.clear();
+    self.pr.st.wf.out_at = None;
+    self.pr.st.wf.top_pushed = 0;
+    self.pr.st.wf.case = "Goal".into();
+    self.pr.st.wf.failed.clear();
+    self.pr.st.wf.next_label = ind.map(|_| "*1".to_string());
     if ind.is_some() {
-      self.pr.wf.log.push("*1 (the initial Goal) is pushed for proof by induction".into());
+      self.pr.st.wf.log.push("*1 (the initial Goal) is pushed for proof by induction".into());
     }
     Ok(match ind {
       Some(c) => self.pr.induct_cand(cx, goal, c)?,
@@ -1148,11 +1150,11 @@ impl<'a, 'p> Prover<'a, 'p> {
         _ => 1,
       }
     }
-    let label = self.wf.next_label.take();
+    let label = self.st.wf.next_label.take();
     if let Some(l) = &label {
-      self.wf.log.push(format!("{l}: induction on {}", self.lg.env.terms[f as usize].name));
+      self.st.wf.log.push(format!("{l}: induction on {}", self.lg.env.terms[f as usize].name));
     }
-    self.wf.frames.push(Frame { label, total: leaves(cx, body, f, if_t), next: 0, pushed: 0, restore: None });
+    self.st.wf.frames.push(Frame { label, total: leaves(cx, body, f, if_t), next: 0, pushed: 0, restore: None });
   }
 
   /// A group induction begins (`induct_group`): its cases are those of each
@@ -1166,98 +1168,98 @@ impl<'a, 'p> Prover<'a, 'p> {
         _ => 1,
       }
     }
-    let label = self.wf.next_label.take();
+    let label = self.st.wf.next_label.take();
     if let Some(l) = &label {
       let names: Vec<String> = defs.iter().map(|&f| self.lg.env.terms[f as usize].name.clone()).collect();
-      self.wf.log.push(format!("{l}: induction on the mutual group {}", names.join(" ")));
+      self.st.wf.log.push(format!("{l}: induction on the mutual group {}", names.join(" ")));
     }
     let total = bodies.iter().map(|&b| leaves(cx, b, defs, if_t)).sum();
-    self.wf.frames.push(Frame { label, total, next: 0, pushed: 0, restore: None });
+    self.st.wf.frames.push(Frame { label, total, next: 0, pushed: 0, restore: None });
   }
 
   /// A theorem of a group begins its cases (`induct_group`): its hints in force.
   pub(crate) fn wf_member_begin(&mut self, ms: &MemberState) {
     self.set_global_rules(ms.rules.clone());
-    self.disabled = ms.defs.clone();
-    self.insts = ms.insts.clone();
-    self.law_insts = ms.law_insts.clone();
-    self.splits = ms.splits.clone();
-    self.expand = ms.expand.clone();
-    self.wf.on = ms.on;
-    self.simp_gen += 1;
+    self.st.disabled = ms.defs.clone();
+    self.st.insts = ms.insts.clone();
+    self.st.law_insts = ms.law_insts.clone();
+    self.st.splits = ms.splits.clone();
+    self.st.expand = ms.expand.clone();
+    self.st.wf.on = ms.on;
+    self.st.simp_gen += 1;
   }
 
   pub(crate) fn wf_induction_end(&mut self, proved: bool) {
-    if let Some(r) = self.wf.frames.last_mut().and_then(|f| f.restore.take()) {
+    if let Some(r) = self.st.wf.frames.last_mut().and_then(|f| f.restore.take()) {
       self.restore_case(r);
     }
-    if let Some(Frame { label: Some(l), .. }) = self.wf.frames.pop() {
-      self.wf.log.push(format!("{l} is {}", if proved { "COMPLETED" } else { "not proved" }));
+    if let Some(Frame { label: Some(l), .. }) = self.st.wf.frames.pop() {
+      self.st.wf.log.push(format!("{l} is {}", if proved { "COMPLETED" } else { "not proved" }));
     }
   }
 
   fn restore_case(&mut self, r: Restore) {
-    self.insts = r.insts;
-    self.law_insts = r.law_insts;
-    self.splits = r.splits;
-    self.expand = r.expand;
+    self.st.insts = r.insts;
+    self.st.law_insts = r.law_insts;
+    self.st.splits = r.splits;
+    self.st.expand = r.expand;
     if let Some(rs) = r.rules {
-      self.rules = rs;
-      self.simp_gen += 1;
+      self.st.rules = rs;
+      self.st.simp_gen += 1;
     }
     if let Some(d) = r.defs {
-      self.disabled = d;
-      self.simp_gen += 1;
+      self.st.disabled = d;
+      self.st.simp_gen += 1;
     }
-    self.wf.on = r.on;
+    self.st.wf.on = r.on;
   }
 
   /// `ind_split` reached a case of the innermost induction: its name, and the
   /// hints on that name in force until the next case or the induction's end.
   pub(crate) fn wf_case_begin(&mut self) {
-    if let Some(r) = self.wf.frames.last_mut().and_then(|f| f.restore.take()) {
+    if let Some(r) = self.st.wf.frames.last_mut().and_then(|f| f.restore.take()) {
       self.restore_case(r);
     }
-    let Some(fr) = self.wf.frames.last_mut() else { return };
+    let Some(fr) = self.st.wf.frames.last_mut() else { return };
     fr.next += 1;
     let Some(l) = fr.label.clone() else { return };
     let k = fr.total + 1 - fr.next.min(fr.total);
-    self.wf.case = format!("Subgoal {l}/{k}");
-    self.wf.log.push(self.wf.case.clone());
+    self.st.wf.case = format!("Subgoal {l}/{k}");
+    self.st.wf.log.push(self.st.wf.case.clone());
     // (only the induction on the original goal: hint terms are over its variables)
-    if l != "*1" || self.wf.depth > 0 {
+    if l != "*1" || self.st.wf.depth > 0 {
       return;
     }
-    let name = self.wf.case.clone();
-    let Some(i) = self.wf.subs.iter().position(|h| h.name.eq_ignore_ascii_case(&name)) else { return };
-    self.wf.subs[i].used = true;
-    let sh = &self.wf.subs[i];
+    let name = self.st.wf.case.clone();
+    let Some(i) = self.st.wf.subs.iter().position(|h| h.name.eq_ignore_ascii_case(&name)) else { return };
+    self.st.wf.subs[i].used = true;
+    let sh = &self.st.wf.subs[i];
     let r = Restore {
-      insts: self.insts.clone(),
-      law_insts: self.law_insts.clone(),
-      splits: self.splits.clone(),
-      expand: self.expand.clone(),
-      rules: sh.rules.as_ref().map(|_| self.rules.clone()),
-      defs: sh.defs.as_ref().map(|_| self.disabled.clone()),
-      on: self.wf.on,
+      insts: self.st.insts.clone(),
+      law_insts: self.st.law_insts.clone(),
+      splits: self.st.splits.clone(),
+      expand: self.st.expand.clone(),
+      rules: sh.rules.as_ref().map(|_| self.st.rules.clone()),
+      defs: sh.defs.as_ref().map(|_| self.st.disabled.clone()),
+      on: self.st.wf.on,
     };
-    self.insts.extend(sh.insts.iter().cloned());
-    self.law_insts.extend(sh.law_insts.iter().cloned());
-    self.splits.extend(sh.splits.iter().copied());
-    self.expand.extend(sh.expand.iter().copied());
+    self.st.insts.extend(sh.insts.iter().cloned());
+    self.st.law_insts.extend(sh.law_insts.iter().cloned());
+    self.st.splits.extend(sh.splits.iter().copied());
+    self.st.expand.extend(sh.expand.iter().copied());
     if let Some(rs) = &sh.rules {
-      self.rules = rs.clone().into();
-      self.simp_gen += 1;
+      self.st.rules = rs.clone().into();
+      self.st.simp_gen += 1;
     }
     if let Some(d) = &sh.defs {
-      self.disabled = d.clone();
-      self.simp_gen += 1;
+      self.st.disabled = d.clone();
+      self.st.simp_gen += 1;
     }
     if sh.do_not_induct {
-      self.wf.on = false;
+      self.st.wf.on = false;
     }
-    self.wf.log.push(format!("{name}: its hints are in force"));
-    self.wf.frames.last_mut().unwrap().restore = Some(r);
+    self.st.wf.log.push(format!("{name}: its hints are in force"));
+    self.st.wf.frames.last_mut().unwrap().restore = Some(r);
   }
 
   /// The clause `g` under `c` (of `cx`) as a checkpoint named `name`: its
@@ -1266,7 +1268,7 @@ impl<'a, 'p> Prover<'a, 'p> {
   pub(crate) fn checkpoint(&self, cx: &Ctx, c: &Context, g: E, name: String) -> Checkpoint {
     use crate::report as rp;
     let env = &self.lg.env;
-    let ren: HashMap<E, E> = self.renames.iter().filter(|(id, _, _)| *id == cx.id).map(|&(_, a, b)| (a, b)).collect();
+    let ren: HashMap<E, E> = self.st.renames.iter().filter(|(id, _, _)| *id == cx.id).map(|&(_, a, b)| (a, b)).collect();
     let mut hyps = vec![];
     for (a, neg, _) in self.literals(cx, c, g) {
       let t = rp::tree(env, cx, a, &ren);
@@ -1283,15 +1285,15 @@ impl<'a, 'p> Prover<'a, 'p> {
         hyps.push(t);
       }
     }
-    let near = self.near.iter().filter(|(id, ..)| *id == cx.id).map(|(_, r, at, needs, _)| (r.clone(), rp::tree(env, cx, *at, &ren), rp::tree(env, cx, *needs, &ren))).collect();
-    Checkpoint { name, depth: self.wf.depth, hyps, goal: rp::tree(env, cx, g, &ren), near }
+    let near = self.st.near.iter().filter(|(id, ..)| *id == cx.id).map(|(_, r, at, needs, _)| (r.clone(), rp::tree(env, cx, *at, &ren), rp::tree(env, cx, *needs, &ren))).collect();
+    Checkpoint { name, depth: self.st.wf.depth, hyps, goal: rp::tree(env, cx, g, &ren), near }
   }
 
   /// Record a clause that failed under induction, at position `at`; the first
   /// of a name (the simplifier may come back to a clause it could not push).
   fn wf_failed(&mut self, at: usize, cp: Checkpoint) {
-    if !self.wf.failed.iter().any(|x| x.name == cp.name) {
-      self.wf.failed.insert(at.min(self.wf.failed.len()), cp);
+    if !self.st.wf.failed.iter().any(|x| x.name == cp.name) {
+      self.st.wf.failed.insert(at.min(self.st.wf.failed.len()), cp);
     }
   }
 
@@ -1440,16 +1442,16 @@ impl<'a, 'p> Prover<'a, 'p> {
   /// simplification and then the best induction.
   fn push(&mut self, cx: &mut Ctx, cl: Clause) -> KResult<Outcome> {
     let (c, g) = (cl.ctx, cl.goal);
-    if !self.wf.on || self.wf.dead || self.relieving > 0 || self.quiet || c.absurd {
+    if !self.st.wf.on || self.st.wf.dead || self.st.relieving > 0 || self.st.quiet || c.absurd {
       return Ok(Outcome::Miss);
     }
     // (a clause that cannot be pushed fails where it is: a checkpoint)
     let unpushed = |me: &mut Self, cx: &Ctx| {
-      let cp = me.checkpoint(cx, c, g, format!("{}'", me.wf.case));
+      let cp = me.checkpoint(cx, c, g, format!("{}'", me.st.wf.case));
       me.wf_failed(usize::MAX, cp);
       Ok(Outcome::Miss)
     };
-    if self.wf.depth >= MAX_PUSH_DEPTH {
+    if self.st.wf.depth >= MAX_PUSH_DEPTH {
       return unpushed(self, cx);
     }
     let (lam, obj) = (self.tid("lam"), self.lg.obj());
@@ -1460,7 +1462,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     let mut lits = self.literals(cx, c, g);
     // the interface laws: hypotheses of the lemma too (their bound variables
     // become the lemma's, after the others)
-    let laws = self.law_hyps.clone();
+    let laws = self.st.law_hyps.clone();
     // destructor elimination (M5.1): the eliminated terms are conses of fresh
     // variables; their `(CONSP x)` literals are true there and dropped
     let law_sts: Vec<E> = laws.iter().map(|l| l.0).collect();
@@ -1551,65 +1553,65 @@ impl<'a, 'p> Prover<'a, 'p> {
     }
     let shown = self.lg.env.show(&cx2, goal2);
     // its name: the clause after simplification (a prime), pushed as *1.1 ..
-    let parent = self.wf.frames.iter_mut().rev().find(|f| f.label.is_some());
+    let parent = self.st.wf.frames.iter_mut().rev().find(|f| f.label.is_some());
     let (clause_name, label) = match parent {
       Some(fr) => {
         fr.pushed += 1;
-        (format!("{}'", self.wf.case), format!("{}.{}", fr.label.as_ref().unwrap(), fr.pushed))
+        (format!("{}'", self.st.wf.case), format!("{}.{}", fr.label.as_ref().unwrap(), fr.pushed))
       }
       None => {
-        self.wf.top_pushed += 1;
-        (format!("{}'", self.wf.case), format!("*{}", self.wf.top_pushed))
+        self.st.wf.top_pushed += 1;
+        (format!("{}'", self.st.wf.case), format!("*{}", self.st.wf.top_pushed))
       }
     };
     // proved on its own: the rules stay, the rest of the proof's state is put aside
-    let rules = self.rules.clone();
-    let held = self.held.clone();
-    let disabled = self.disabled.clone();
+    let rules = self.st.rules.clone();
+    let held = self.st.held.clone();
+    let disabled = self.st.disabled.clone();
     let saved = self.isolate();
-    self.rules = rules;
-    self.held = held;
-    let saved_laws = std::mem::replace(&mut self.law_hyps, laws2);
+    self.st.rules = rules;
+    self.st.held = held;
+    let saved_laws = std::mem::replace(&mut self.st.law_hyps, laws2);
     // (the :expand terms are of this clause's context, not the lemma's)
-    let saved_expand = std::mem::take(&mut self.expand);
-    let saved_case = self.wf.case.clone();
+    let saved_expand = std::mem::take(&mut self.st.expand);
+    let saved_case = self.st.wf.case.clone();
     // (the clause, should it fail, goes before the checkpoints of its own proof)
     let cp = self.checkpoint(cx, c, g, clause_name.clone());
-    let failed_at = self.wf.failed.len();
-    self.disabled = disabled;
-    self.wf.depth += 1;
-    let before = self.budget;
+    let failed_at = self.st.wf.failed.len();
+    self.st.disabled = disabled;
+    self.st.wf.depth += 1;
+    let before = self.st.budget;
     // (the pushed clause's steps come from the theorem's budget: `unisolate`
     // puts back the budget before the push, so what is left is kept)
     let r = (|| -> KResult<Option<P>> {
       // Process::Simplify on the pushed clause, hook off
       let tru = cx2.app_n(&self.lg.env, "tru", &[])?;
       let c0 = Context::of(&self.lg.env, &mut cx2, tru)?;
-      let on = std::mem::replace(&mut self.wf.on, false);
+      let on = std::mem::replace(&mut self.st.wf.on, false);
       let r1 = self.prove_leaf(&mut cx2, &c0, goal2);
-      self.wf.on = on;
+      self.st.wf.on = on;
       if let Ok(p) = r1? {
         return Ok(Some(self.lg.env.use_thm(&mut cx2, "trud", &[p], &[], None)?));
       }
       // the lossy processes (fertilize ..), gated: their child is proved
       // instead, by simplification and then induction, and gives the clause back
-      if self.law_hyps.is_empty() {
+      if self.st.law_hyps.is_empty() {
         if let Some(mut l) = self.lossy(&mut cx2, goal2)? {
           for s in &l.steps {
-            self.wf.log.push(format!("{label} ({clause_name}) {s}"));
+            self.st.wf.log.push(format!("{label} ({clause_name}) {s}"));
           }
           let tru = l.cx.app_n(&self.lg.env, "tru", &[])?;
           let c0 = Context::of(&self.lg.env, &mut l.cx, tru)?;
-          let on = std::mem::replace(&mut self.wf.on, false);
+          let on = std::mem::replace(&mut self.st.wf.on, false);
           let r1 = self.prove_leaf(&mut l.cx, &c0, l.goal);
-          self.wf.on = on;
+          self.st.wf.on = on;
           let p3 = match r1? {
             Ok(p) => Some(self.lg.env.use_thm(&mut l.cx, "trud", &[p], &[], None)?),
             Err(_) => {
               let cands = self.induction_candidates(&mut l.cx, l.goal, 0)?;
               let Some(c) = cands.first() else { return Ok(None) };
-              self.wf.log.push(format!("{label} ({clause_name}) is pushed for proof by induction"));
-              self.wf.next_label = Some(label.clone());
+              self.st.wf.log.push(format!("{label} ({clause_name}) is pushed for proof by induction"));
+              self.st.wf.next_label = Some(label.clone());
               let goal3 = l.goal;
               self.induct_cand(&mut l.cx, goal3, c)?.ok()
             }
@@ -1623,44 +1625,44 @@ impl<'a, 'p> Prover<'a, 'p> {
       // Process::Induct on the pushed clause, hook on
       let cands = self.induction_candidates(&mut cx2, goal2, 0)?;
       let Some(c) = cands.first() else { return Ok(None) };
-      self.wf.log.push(format!("{label} ({clause_name}) is pushed for proof by induction"));
-      self.wf.next_label = Some(label.clone());
+      self.st.wf.log.push(format!("{label} ({clause_name}) is pushed for proof by induction"));
+      self.st.wf.next_label = Some(label.clone());
       Ok(self.induct_cand(&mut cx2, goal2, c)?.ok())
     })();
-    self.wf.depth -= 1;
-    self.wf.next_label = None;
+    self.st.wf.depth -= 1;
+    self.st.wf.next_label = None;
     // (where the steps ran out, if they did: the innermost goal, M4.3)
-    if matches!(&r, Err(e) if e.0.contains("too many steps") || e.0.contains("recursed too deeply")) && self.wf.out_at.is_none() {
-      self.wf.out_at = Some(self.wf.case.clone());
+    if matches!(&r, Err(e) if e.0.contains("too many steps") || e.0.contains("recursed too deeply")) && self.st.wf.out_at.is_none() {
+      self.st.wf.out_at = Some(self.st.wf.case.clone());
     }
-    self.wf.case = saved_case;
-    self.law_hyps = saved_laws;
-    self.expand = saved_expand;
-    let left = self.budget;
-    if self.wf.depth == 0 {
-      self.wf.pushed_steps += before - left;
+    self.st.wf.case = saved_case;
+    self.st.law_hyps = saved_laws;
+    self.st.expand = saved_expand;
+    let left = self.st.budget;
+    if self.st.wf.depth == 0 {
+      self.st.wf.pushed_steps += before - left;
     }
     self.unisolate(saved);
-    self.budget = left;
+    self.st.budget = left;
     let p2 = match r {
       Ok(Some(p)) => p,
       Ok(None) | Err(_) => {
         // the checkpoints of the pushed proof, in this clause's terms
         let env = &self.lg.env;
-        let ren: HashMap<E, E> = self.renames.iter().filter(|(id, _, _)| *id == cx.id).map(|&(_, a, b)| (a, b)).collect();
+        let ren: HashMap<E, E> = self.st.renames.iter().filter(|(id, _, _)| *id == cx.id).map(|&(_, a, b)| (a, b)).collect();
         let m: HashMap<String, Sexp> = origs.iter().enumerate().map(|(i, &e)| (format!("s{i}"), crate::report::tree(env, cx, e, &ren))).collect();
-        for x in &mut self.wf.failed[failed_at..] {
+        for x in &mut self.st.wf.failed[failed_at..] {
           x.subst(&m);
         }
         self.wf_failed(failed_at, cp);
-        self.wf.log.push(format!("pushed, not proved (depth {}, {nlits} literals): {}", self.wf.depth + 1, shown.chars().take(400).collect::<String>()));
-        self.wf.dead = true;
+        self.st.wf.log.push(format!("pushed, not proved (depth {}, {nlits} literals): {}", self.st.wf.depth + 1, shown.chars().take(400).collect::<String>()));
+        self.st.wf.dead = true;
         return Ok(Outcome::Miss);
       }
     };
     // (what failed inside on the way is not a checkpoint)
-    self.wf.failed.truncate(failed_at);
-    self.wf.log.push(format!("pushed and proved (depth {}, {nlits} literals): {}", self.wf.depth + 1, shown.chars().take(400).collect::<String>()));
+    self.st.wf.failed.truncate(failed_at);
+    self.st.wf.log.push(format!("pushed and proved (depth {}, {nlits} literals): {}", self.st.wf.depth + 1, shown.chars().take(400).collect::<String>()));
     // the parent from the child: add it as a theorem, instantiate, discharge the literals
     let name = format!("t_pushed_{}", self.lg.env.thms.len());
     self.lg.env.add_thm(&name, &mut cx2, p2, false)?;
@@ -1683,7 +1685,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       }
       if s2 != want {
         // (the clause had a (CONS (CAR x) (CDR x)) of its own)
-        self.wf.log.push("destructor elimination: the instance does not give the clause back".into());
+        self.st.wf.log.push("destructor elimination: the instance does not give the clause back".into());
         return Ok(Outcome::Miss);
       }
       p = p2;
@@ -1729,7 +1731,7 @@ mod tests {
     for n in names {
       let r = sess.prove_prop(n).unwrap();
       assert!(!matches!(r, crate::proof::Status::Proven { .. }), "{n} proved");
-      out.push((sess.pr.wf.top.take(), std::mem::take(&mut sess.pr.wf.failed)));
+      out.push((sess.pr.st.wf.top.take(), std::mem::take(&mut sess.pr.st.wf.failed)));
     }
     out
   }
@@ -1800,9 +1802,9 @@ mod tests {
     prog.load_file(&PathBuf::from("/t/main.canon"), &Mem(SRC.into())).unwrap();
     let mut lg = Logic::new(&prog).unwrap();
     let mut sess = Session::new(&mut lg);
-    sess.pr.wf.limit = limit;
+    sess.pr.st.wf.limit = limit;
     let st = sess.prove_prop(name).unwrap();
-    (matches!(st, Status::Proven { .. }), sess.pr.wf.steps, sess.pr.wf.pushed_steps)
+    (matches!(st, Status::Proven { .. }), sess.pr.st.wf.steps, sess.pr.st.wf.pushed_steps)
   }
 
   /// M3.3: one deterministic step counter per theorem, shared by its pushes.

@@ -730,7 +730,7 @@ fn induct_candidates1(prog: &Program, name: &str) -> Option<(Vec<Sexp>, Vec<Sexp
   vinfo.push(VarInfo { name: "w".into(), sort: obj, bound: true });
   let mut cx = Ctx::new(&lg.env, vinfo);
   let wv = cx.var(cx.vars.len() - 1);
-  lg.lam_var = Some((cx.id, wv));
+  lg.st.lam_var = Some((cx.id, wv));
   let mut names: Vec<Sym> = keys.clone();
   names.extend(vals.iter().map(|q| q.name.clone()));
   let sc: Vec<(Sym, E)> = names.iter().enumerate().map(|(i, n)| (n.clone(), cx.var(i))).collect();

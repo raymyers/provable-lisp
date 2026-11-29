@@ -63,6 +63,10 @@ pub struct Tester<'p> {
   lawful: RefCell<HashMap<Sym, bool>>,
 }
 
+/// A tester's cache: which impls passed their laws' tests (the incremental
+/// checker keeps it in its marks, `gate::Stepper`).
+pub type TesterState = HashMap<Sym, bool>;
+
 fn mentions(t: &Ty, name: &str) -> bool {
   match t {
     Ty::Con(n, a) => &**n == name || a.iter().any(|x| mentions(x, name)),
@@ -81,6 +85,9 @@ fn same_type(a: &Ty, b: &Ty) -> bool {
 
 impl<'p> Tester<'p> {
   pub fn new(prog: &'p Program) -> Tester<'p> { Tester { prog, lawful: RefCell::new(HashMap::new()) } }
+  /// A tester with the cache of an earlier one ([`Tester::state`]).
+  pub fn with_state(prog: &'p Program, st: TesterState) -> Tester<'p> { Tester { prog, lawful: RefCell::new(st) } }
+  pub fn state(&self) -> TesterState { self.lawful.borrow().clone() }
 
   /// An impl whose interface properties survive testing: a lawful model to test generic properties with.
   pub fn lawful(&self, impl_: &str) -> bool {

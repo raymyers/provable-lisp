@@ -9,7 +9,7 @@
 
 use crate::ask::{ask, Answer};
 use crate::elab::{Program, Source};
-use crate::gate::{gate_with, GateOptions};
+use crate::gate::{gate_with, Checker, GateOptions};
 use crate::syntax::{pretty, read, CanonError, Sexp};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -25,11 +25,48 @@ unsafe extern "C" {
 
 pub fn now_ms() -> f64 { unsafe { js_now_ms() } }
 
+/// The system allocator, counting the bytes in use (`canon_heap`: the
+/// incremental test's check that a rollback frees what it cut).
+struct Counting;
+static LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static PEAK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+fn grew(n: usize) {
+  let now = LIVE.fetch_add(n, std::sync::atomic::Ordering::Relaxed) + n;
+  PEAK.fetch_max(now, std::sync::atomic::Ordering::Relaxed);
+}
+unsafe impl std::alloc::GlobalAlloc for Counting {
+  unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+    grew(l.size());
+    unsafe { std::alloc::System.alloc(l) }
+  }
+  unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
+    LIVE.fetch_sub(l.size(), std::sync::atomic::Ordering::Relaxed);
+    unsafe { std::alloc::System.dealloc(p, l) }
+  }
+  unsafe fn realloc(&self, p: *mut u8, l: std::alloc::Layout, n: usize) -> *mut u8 {
+    grew(n);
+    LIVE.fetch_sub(l.size(), std::sync::atomic::Ordering::Relaxed);
+    unsafe { std::alloc::System.realloc(p, l, n) }
+  }
+}
+#[global_allocator]
+static ALLOC: Counting = Counting;
+
+/// The bytes the allocator has handed out and not taken back.
+#[unsafe(no_mangle)]
+pub extern "C" fn canon_heap() -> usize { LIVE.load(std::sync::atomic::Ordering::Relaxed) }
+
+/// The most bytes in use since the last call (which starts a new count).
+#[unsafe(no_mangle)]
+pub extern "C" fn canon_heap_peak() -> usize { PEAK.swap(LIVE.load(std::sync::atomic::Ordering::Relaxed), std::sync::atomic::Ordering::Relaxed) }
+
 fn emit(s: &str) { unsafe { js_emit(s.as_ptr(), s.len()) } }
 
 thread_local! {
   /// The last check's proof: `.mmb` bytes and `.mm0` text.
   static RESULT: RefCell<(Vec<u8>, Vec<u8>)> = const { RefCell::new((vec![], vec![])) };
+  /// The editor's incremental checker, kept between calls.
+  static CHECKER: RefCell<Checker> = RefCell::new(Checker::new());
 }
 
 /// Files by name: a path is looked up by its text, then by its file name.
@@ -113,6 +150,53 @@ pub unsafe extern "C" fn canon_check(input: *const u8, len: usize) -> u32 {
     RESULT.with(|c| *c.borrow_mut() = (mmb, mm0.into_bytes()));
   }
   r.proven as u32
+}
+
+/// The incremental check (the editor's worker): take the files in `input`
+/// after an edit, and return how many top-level forms are kept (checked
+/// before and unchanged up to comments and layout). Then `canon_step` until
+/// it returns 0, then `canon_finish`.
+///
+/// # Safety
+/// `input` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn canon_update(input: *const u8, len: usize) -> u32 {
+  hook();
+  let input = unsafe { std::slice::from_raw_parts(input, len) };
+  let (main, table) = files(input);
+  // (the last proof is the worker's now: free it before the next is built)
+  RESULT.with(|r| *r.borrow_mut() = (vec![], vec![]));
+  CHECKER.with(|c| c.borrow_mut().update(&main, &table)) as u32
+}
+
+/// The number of top-level forms of the last update's file (0: it did not load).
+#[unsafe(no_mangle)]
+pub extern "C" fn canon_units() -> u32 { CHECKER.with(|c| c.borrow().len()) as u32 }
+
+/// Check the next top-level form: emit what it printed, then its gate lines.
+/// 0 when every form is checked, else 1 + the number of gate lines.
+#[unsafe(no_mangle)]
+pub extern "C" fn canon_step() -> u32 {
+  hook();
+  let Some(out) = CHECKER.with(|c| c.borrow_mut().step()) else { return 0 };
+  for x in out.printed.iter().chain(&out.status) {
+    emit(&pretty(x));
+  }
+  1 + out.status.len() as u32
+}
+
+/// After the last step: emit the gate's line (or the load error), keep the
+/// proof for `canon_result`, and return 1 when every item is proven.
+#[unsafe(no_mangle)]
+pub extern "C" fn canon_finish() -> u32 {
+  hook();
+  let f = CHECKER.with(|c| c.borrow().finish());
+  for x in &f.lines {
+    emit(&pretty(x));
+  }
+  let (mmb, mm0) = f.proof.unwrap_or_default();
+  RESULT.with(|r| *r.borrow_mut() = (mmb, mm0.into_bytes()));
+  f.proven as u32
 }
 
 /// `canon ask` on the files in `input` and the query `q` (`(eval ..)`,

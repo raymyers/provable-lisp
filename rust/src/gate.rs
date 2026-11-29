@@ -2,12 +2,14 @@
 
 use crate::elab::{ItemKind, Param, Program};
 use crate::eval::Closure;
-use crate::logic::Logic;
-use crate::proof::{Session, Status};
-use crate::syntax::{CanonError, Sexp, Sym};
-use crate::testing::{Options, Tester};
+use crate::kernel::Env;
+use crate::logic::{Logic, LogicState};
+use crate::proof::{Session, SessionState, Status};
+use crate::prover::ProverState;
+use crate::syntax::{show, CanonError, Sexp, Sym};
+use crate::testing::{Options, Tester, TesterState};
 use crate::types::subst;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 pub struct GateResult {
@@ -55,16 +57,8 @@ pub struct GateOptions {
 pub fn gate(prog: &Program, file: usize, print: &mut dyn FnMut(&Sexp)) -> GateResult { gate_with(prog, file, &GateOptions::default(), print) }
 
 pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dyn FnMut(&Sexp)) -> GateResult {
-  let files = prog.closure(file);
-  let tester = Tester::new(prog);
-  let mut lines = vec![];
-  let mut lg = match Logic::new(prog) {
-    Ok(l) => l,
-    Err(e) => panic!("the base theory: {}", e.0),
-  };
-  let mut sess = Session::new(&mut lg);
-  let wanted = |n: &Sym| opts.only.as_ref().is_none_or(|o| o.iter().any(|x| x.as_str() == &**n));
   if let Some(o) = &opts.only {
+    let files = prog.closure(file);
     for n in o {
       if !prog.items.iter().any(|it| files.contains(&it.file) && &*it.name == n.as_str()) {
         let e = CanonError::new(n.as_str(), "E002", format!("--only {n}: no property, measure obligation or impl obligation of that name"));
@@ -72,108 +66,22 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
       }
     }
   }
-  // (--only and a defthm: every property before the last such item is
-  // tested and proved first, silently, as in the full check, so that the
-  // rules of the theorems before it are there; their results are not printed)
-  let mine: Vec<&crate::elab::Item> = prog.items.iter().filter(|it| files.contains(&it.file)).collect();
-  let before = opts.only.as_ref().and_then(|_| mine.iter().rposition(|it| wanted(&it.name) && prog.thms.contains_key(&it.name))).unwrap_or(0);
-  for it in mine[..before].iter().filter(|it| !wanted(&it.name)) {
-    match &it.kind {
-      ItemKind::Prop => {
-        let p = &prog.props[&it.name];
-        if matches!(tester.test(&p.params, &p.body, Options::default()), Ok(t) if t.ok) {
-          let _ = sess.prove_prop(&it.name);
-        }
-      }
-      // (a def is admitted where it is defined, with the rules before it)
-      ItemKind::Measure { def, .. } => {
-        let _ = sess.prove_measure(def);
-      }
-      _ => {}
-    }
-    let _ = sess.take_reports();
-  }
-  for it in mine.into_iter().filter(|it| wanted(&it.name)) {
-    let l = match &it.kind {
-      ItemKind::Prop => {
-        let p = &prog.props[&it.name];
-        match tester.test(&p.params, &p.body, Options::default()) {
-          Err(e) => error_line(it, e, print),
-          Ok(t) if !t.ok => line("false", &it.name, counterexample(&t.counterexample)),
-          Ok(_) => {
-            let r = sess.prove_prop(&it.name);
-            for x in sess.take_reports() {
-              print(&x);
-            }
-            match r {
-              Err(e) => error_line(it, e, print),
-              Ok(st @ Status::Proven { .. }) => match p.params.iter().find_map(|q| match &q.ty {
-                crate::types::Ty::Iface(i, _) if !has_witness(prog, &mut sess, i) => Some(i.clone()),
-                _ => None,
-              }) {
-                Some(i) => line("vacuous-risk", &it.name, vec![Sexp::sym(":interface"), Sexp::Sym(i)]),
-                None => status_line(&it.name, &st),
-              },
-              Ok(st) => status_line(&it.name, &st),
-            }
-          }
-        }
-      }
-      ItemKind::Impl { impl_, prop } => {
-        let (params, pname) = impl_obligation(prog, impl_, prop);
-        let iface = &prog.ifaces[&prog.impls[impl_].iface];
-        let body = &iface.props.iter().find(|q| q.name == pname).unwrap().body;
-        let opts = Options { tenv0: vec![("$self".into(), Closure::Impl(impl_.clone()))], ..Options::default() };
-        match tester.test(&params, body, opts) {
-          Err(e) => error_line(it, e, print),
-          Ok(t) if !t.ok => line("false", &it.name, counterexample(&t.counterexample)),
-          Ok(_) => {
-            let r = sess.prove_impl(impl_, prop);
-            for x in sess.take_reports() {
-              print(&x);
-            }
-            match r {
-              Err(e) => error_line(it, e, print),
-              Ok(st) => status_line(&it.name, &st),
-            }
-          }
-        }
-      }
-      ItemKind::Measure { def, .. } => {
-        // (structural termination is not listed unless it fails)
-        let r = sess.prove_measure(def);
-        for x in sess.take_reports() {
-          print(&x);
-        }
-        match r {
-          Err(e) => error_line(it, e, print),
-          Ok(None) => continue,
-          Ok(Some(st)) => status_line(&it.name, &st),
-        }
-      }
-      ItemKind::Type | ItemKind::Iface => continue,
-    };
-    lines.push(l);
-  }
-  let proven = lines.iter().all(|l| l.as_list().unwrap()[0].is_sym("proven"));
-  let mut g = vec![Sexp::sym("gate"), Sexp::sym(&prog.file(file).name)];
-  g.extend(lines);
+  let mut st = Stepper::new(prog, file, opts.only.as_deref(), false);
+  while st.step(prog, print).is_some() {}
+  let (g, proven) = st.gate_line(prog);
+  print(&g);
   if opts.only.is_some() {
-    g.push(Sexp::sym(if proven && g.len() > 2 { "ITEMS-PROVEN" } else { "ITEMS-OPEN" }));
-    print(&Sexp::list(g));
     return GateResult { proven: false, ..Default::default() };
   }
-  g.push(Sexp::sym(if proven { "PROVEN" } else { "OPEN" }));
-  print(&Sexp::list(g));
-  drop(sess);
+  let env = st.env();
   if opts.session {
-    return GateResult { proven, session: Some((lg.env.mmb_bytes(), lg.env.mm0_text())) };
+    return GateResult { proven, session: Some((env.mmb_bytes(), env.mm0_text())) };
   }
   if !opts.verdict && opts.cert.is_none() {
     return GateResult { proven, ..Default::default() };
   }
-  let mmb = lg.env.mmb_bytes();
-  let text = lg.env.mm0_text();
+  let mmb = env.mmb_bytes();
+  let text = env.mm0_text();
   // every run with -o leaves its certificate, checked or not (the guide, "Kernel")
   let mut wrote = true;
   if let Some(cert) = &opts.cert {
@@ -197,6 +105,507 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
     return GateResult { proven: proven && ok && wrote, ..Default::default() };
   }
   GateResult { proven: proven && wrote, ..Default::default() }
+}
+
+// ---------------------------------------------------------------------------
+// The stepping checker: one top-level form at a time, with a mark after each
+// (docs/adr/0005-incremental-checking.md).
+
+/// One step: the gate items of one top-level form (or, with `--only`, the
+/// properties proved silently first, then each item asked for).
+struct Unit {
+  /// Indices into `Program::items`, and whether the item is proved silently.
+  items: Vec<(usize, bool)>,
+  /// The chained hash of the forms up to this one ([`units_of`]).
+  hash: u64,
+}
+
+/// Everything the checker grows besides the `Env`. Each part is an owned
+/// struct, so a clone is a complete snapshot.
+#[derive(Clone)]
+struct Snap {
+  logic: LogicState,
+  prover: ProverState,
+  session: SessionState,
+  tester: TesterState,
+  /// The gate's lines so far (the statuses of the items checked).
+  lines: Vec<Sexp>,
+}
+
+/// The state before a unit: the hash of the forms before it, the `Env`'s
+/// lengths (the proofs are not copied), the next context id, the rest cloned.
+struct Mark {
+  hash: u64,
+  env: (usize, usize, usize),
+  ctx: u64,
+  snap: Snap,
+}
+
+struct Live {
+  env: Env,
+  /// The session's copy of the program (for terms written in hints).
+  sprog: Program,
+  snap: Snap,
+}
+
+/// What one step printed: the reports and errors, then the gate's status lines.
+#[derive(Clone, Default)]
+pub struct StepOutput {
+  pub printed: Vec<Sexp>,
+  pub status: Vec<Sexp>,
+}
+
+/// The gate's per-item loop, one unit per call ([`Stepper::step`]). With
+/// marks on (`incremental`), [`Stepper::update`] takes an edited program and
+/// rolls back to the first form whose hash changed.
+pub struct Stepper {
+  units: Vec<Unit>,
+  next: usize,
+  live: Option<Live>,
+  /// `marks[k]`: the state before unit `k` (`marks[0]`: the initial one).
+  marks: Vec<Mark>,
+  /// What each unit checked so far printed.
+  outs: Vec<StepOutput>,
+  incremental: bool,
+  only: bool,
+  file: usize,
+}
+
+/// An increment to the hash format, so that an old mark never matches.
+const HASH_VERSION: u64 = 1;
+
+fn hash_of(x: impl std::hash::Hash) -> u64 {
+  use std::hash::Hasher;
+  let mut h = std::collections::hash_map::DefaultHasher::new();
+  x.hash(&mut h);
+  h.finish()
+}
+
+/// The names a top-level form defines, or extends (a `defimpl` its interface).
+fn defined_by(f: &Sexp, out: &mut Vec<Sym>) {
+  let Some(l) = f.as_list() else { return };
+  let name = |x: Option<&Sexp>| -> Option<Sym> {
+    match x? {
+      Sexp::Sym(s) => Some(s.clone()),
+      Sexp::List(l) => l.first().and_then(Sexp::as_sym).map(Sym::from),
+      _ => None,
+    }
+  };
+  match f.head() {
+    Some("mutual") => l[1..].iter().for_each(|m| defined_by(m, out)),
+    Some("defun") | Some("defthm") => out.extend(name(l.get(1))),
+    Some("deftype") => {
+      out.extend(name(l.get(1)));
+      out.extend(l.iter().skip(2).filter_map(|c| name(Some(c))));
+    }
+    Some("definterface") => {
+      let Some(i) = name(l.get(1)) else { return };
+      for m in &l[2..] {
+        let n = if m.head() == Some("defprop") { m.as_list().and_then(|ml| name(ml.get(1))) } else { name(Some(m)) };
+        if let Some(n) = n {
+          out.push(format!("{i}.{n}").into());
+          out.push(n);
+        }
+      }
+      out.push(i);
+    }
+    Some("defimpl") => {
+      out.extend(name(l.get(1)));
+      out.extend(name(l.get(2)));
+    }
+    _ => {}
+  }
+}
+
+/// Every symbol of a form, and the parts of the dotted ones (`O.le`: `O`, `le`).
+fn mentioned(f: &Sexp, out: &mut HashSet<Sym>) {
+  match f {
+    Sexp::Sym(s) => {
+      if s.contains('.') {
+        out.extend(s.split('.').map(Sym::from));
+      }
+      out.insert(s.clone());
+    }
+    Sexp::List(l) => l.iter().for_each(|x| mentioned(x, out)),
+    _ => {}
+  }
+}
+
+/// The units of a full check, each a top-level form of the files checked (in
+/// load order), with its chained hash: of the hash before it and the form as
+/// read and printed, so that comments and layout do not count. A form may
+/// depend on later forms (docs/adr/0005-incremental-checking.md): a `:use` of
+/// a later theorem (proved on demand), a hint's term naming a later def, an
+/// impl defined later of an interface it is about (testing and `vacuous-risk`
+/// look at every impl). Its hash then also covers the forms up to the last
+/// one it may depend on (`reach`). The first hash (`marks[0]`) is of what the
+/// whole program sets up front: whether it divides (`Prover::new` admits
+/// division and remainder before the first item).
+fn units_of(prog: &Program, file: usize) -> (u64, Vec<Unit>) {
+  let closure = prog.closure(file);
+  let mut fids: Vec<usize> = closure.iter().copied().filter(|&f| !prog.file(f).base).collect();
+  fids.sort();
+  let forms: Vec<(usize, usize, &Sexp)> = fids.iter().flat_map(|&f| prog.file(f).forms.iter().enumerate().map(move |(i, x)| (f, i, x))).collect();
+  let n = forms.len();
+  // the interface-generic names: a form mentioning one may depend on every impl
+  let mut generic: HashSet<Sym> = prog.ifaces.keys().chain(prog.impls.keys()).cloned().collect();
+  generic.extend(prog.props.values().filter(|p| p.params.iter().any(|q| matches!(q.ty, crate::types::Ty::Iface(..)))).map(|p| p.name.clone()));
+  generic.extend(prog.defs.values().filter(|d| d.params.iter().any(|q| matches!(q.ty, crate::types::Ty::Iface(..)))).map(|d| d.name.clone()));
+  let mut def_at: HashMap<Sym, Vec<usize>> = HashMap::new();
+  let mut last_impl = None;
+  for (k, (_, _, f)) in forms.iter().enumerate() {
+    let mut d = vec![];
+    defined_by(f, &mut d);
+    for s in d {
+      def_at.entry(s).or_default().push(k);
+    }
+    if f.head() == Some("defimpl") {
+      last_impl = Some(k);
+    }
+  }
+  let mut reach: Vec<usize> = (0..n).collect();
+  for k in (0..n).rev() {
+    let mut m = HashSet::new();
+    mentioned(forms[k].2, &mut m);
+    let mut r = k;
+    for s in &m {
+      for &j in def_at.get(s).into_iter().flatten() {
+        if j > k {
+          r = r.max(reach[j]);
+        }
+      }
+    }
+    if let Some(j) = last_impl.filter(|&j| j > k && m.iter().any(|s| generic.contains(s))) {
+      r = r.max(reach[j]);
+    }
+    // (what the forms in between depend on, too)
+    let mut j = k + 1;
+    while j <= r {
+      r = r.max(reach[j]);
+      j += 1;
+    }
+    reach[k] = r;
+  }
+  // division and remainder anywhere (Prover::new)
+  let mut ops = (false, false);
+  let exprs = prog.defs.values().filter_map(|d| d.body.as_ref()).chain(prog.props.values().map(|q| &q.body)).chain(prog.ifaces.values().flat_map(|i| i.props.iter().map(|q| &q.body)));
+  for e in exprs {
+    crate::elab::walk(e, &mut |y| {
+      if let crate::elab::ExprK::Prim { op, .. } = &y.k {
+        match op {
+          crate::elab::Prim::Div => ops.0 = true,
+          crate::elab::Prim::Mod => ops.1 = true,
+          _ => {}
+        }
+      }
+    });
+  }
+  let seed = hash_of((HASH_VERSION, ops));
+  let mut by_form: HashMap<(usize, usize), Vec<(usize, bool)>> = HashMap::new();
+  for (i, it) in prog.items.iter().enumerate() {
+    if closure.contains(&it.file) {
+      by_form.entry((it.file, it.form)).or_default().push((i, false));
+    }
+  }
+  let mut h = seed;
+  let mut units = vec![];
+  for (k, &(f, i, x)) in forms.iter().enumerate() {
+    let ahead: Vec<String> = forms[k + 1..=reach[k]].iter().map(|(_, _, y)| show(y)).collect();
+    h = hash_of((h, &prog.file(f).name, show(x), &ahead));
+    units.push(Unit { items: by_form.remove(&(f, i)).unwrap_or_default(), hash: h });
+  }
+  (seed, units)
+}
+
+/// The units of `--only`: the properties before the last item asked for,
+/// proved silently in one unit (as in the full check, so that the rules of
+/// the theorems before it are there; their results are not printed), then
+/// each item asked for.
+fn only_units(prog: &Program, file: usize, only: &[String]) -> Vec<Unit> {
+  let files = prog.closure(file);
+  let wanted = |n: &Sym| only.iter().any(|x| x.as_str() == &**n);
+  let mine: Vec<usize> = (0..prog.items.len()).filter(|&i| files.contains(&prog.items[i].file)).collect();
+  let before = mine.iter().rposition(|&i| wanted(&prog.items[i].name) && prog.thms.contains_key(&prog.items[i].name)).unwrap_or(0);
+  let mut units = vec![Unit { items: mine[..before].iter().filter(|&&i| !wanted(&prog.items[i].name)).map(|&i| (i, true)).collect(), hash: 0 }];
+  units.extend(mine.iter().filter(|&&i| wanted(&prog.items[i].name)).map(|&i| Unit { items: vec![(i, false)], hash: 0 }));
+  units
+}
+
+impl Stepper {
+  /// A checker of `file` before its first item. `incremental`: keep a mark
+  /// after each unit, for [`Stepper::update`].
+  pub fn new(prog: &Program, file: usize, only: Option<&[String]>, incremental: bool) -> Stepper {
+    let mut lg = match Logic::new(prog) {
+      Ok(l) => l,
+      Err(e) => panic!("the base theory: {}", e.0),
+    };
+    let sess = Session::new(&mut lg);
+    let (prover, sprog, session) = sess.into_parts();
+    let Logic { env, st: logic, .. } = lg;
+    let (seed, units) = match only {
+      Some(o) => (0, only_units(prog, file, o)),
+      None => units_of(prog, file),
+    };
+    let snap = Snap { logic, prover, session, tester: TesterState::default(), lines: vec![] };
+    let marks = if incremental { vec![Mark { hash: seed, env: env.snapshot(), ctx: crate::kernel::next_ctx_id(), snap: snap.clone() }] } else { vec![] };
+    Stepper { units, next: 0, live: Some(Live { env, sprog, snap }), marks, outs: vec![], incremental, only: only.is_some(), file }
+  }
+
+  /// The number of units, and of those checked.
+  pub fn len(&self) -> usize { self.units.len() }
+  pub fn done(&self) -> usize { self.next }
+  pub fn is_empty(&self) -> bool { self.units.is_empty() }
+
+  /// What the units checked so far printed (with marks on).
+  pub fn outputs(&self) -> &[StepOutput] { &self.outs }
+
+  /// The proof so far.
+  pub fn env(&self) -> &Env { &self.live.as_ref().unwrap().env }
+
+  /// Check the next unit; None when all are checked.
+  pub fn step(&mut self, prog: &Program, print: &mut dyn FnMut(&Sexp)) -> Option<StepOutput> {
+    let unit = self.units.get(self.next)?;
+    let Live { env, sprog, snap } = self.live.take().unwrap();
+    let Snap { logic, prover, session, tester, mut lines } = snap;
+    let mut lg = Logic { prog, env, st: logic };
+    let mut sess = Session::from_parts(&mut lg, prover, sprog, session);
+    let tester = Tester::with_state(prog, tester);
+    let mut out = StepOutput::default();
+    let mut pr = |x: &Sexp| {
+      out.printed.push(x.clone());
+      print(x);
+    };
+    for &(i, silent) in &unit.items {
+      let it = &prog.items[i];
+      if silent {
+        quiet_item(prog, &tester, &mut sess, it);
+      } else if let Some(l) = item_line(prog, &tester, &mut sess, it, &mut pr) {
+        out.status.push(l.clone());
+        lines.push(l);
+      }
+    }
+    let tester = tester.state();
+    let (mut prover, sprog, session) = sess.into_parts();
+    prover.forget_contexts();
+    let Logic { env, st: logic, .. } = lg;
+    let snap = Snap { logic, prover, session, tester, lines };
+    if self.incremental {
+      self.marks.push(Mark { hash: unit.hash, env: env.snapshot(), ctx: crate::kernel::next_ctx_id(), snap: snap.clone() });
+      self.outs.push(out.clone());
+    }
+    self.live = Some(Live { env, sprog, snap });
+    self.next += 1;
+    Some(out)
+  }
+
+  /// Take an edited program (of the same file): roll back to the first unit
+  /// whose hash changed and return its index (the units before it are kept).
+  pub fn update(&mut self, prog: &Program, file: usize) -> usize {
+    assert!(self.incremental && !self.only, "Stepper::update needs marks");
+    let (seed, units) = units_of(prog, file);
+    if self.marks[0].hash != seed {
+      *self = Stepper::new(prog, file, None, true);
+      return 0;
+    }
+    let mut k = 0;
+    while k < units.len() && k + 1 < self.marks.len() && self.marks[k + 1].hash == units[k].hash {
+      k += 1;
+    }
+    let m = &self.marks[k];
+    let mut env = self.live.take().unwrap().env;
+    env.restore(m.env);
+    debug_assert_eq!(env.snapshot(), m.env, "the Env after a rollback is at its mark");
+    crate::kernel::set_next_ctx_id(m.ctx);
+    self.live = Some(Live { env, sprog: prog.clone(), snap: m.snap.clone() });
+    self.marks.truncate(k + 1);
+    self.outs.truncate(k);
+    self.units = units;
+    self.next = k;
+    self.file = file;
+    k
+  }
+
+  /// The gate's line, and whether every item is proven. Before the last
+  /// unit, the lines of the items checked so far.
+  pub fn gate_line(&self, prog: &Program) -> (Sexp, bool) {
+    let lines = &self.live.as_ref().unwrap().snap.lines;
+    let proven = lines.iter().all(|l| l.as_list().unwrap()[0].is_sym("proven"));
+    let mut g = vec![Sexp::sym("gate"), Sexp::sym(&prog.file(self.file).name)];
+    g.extend(lines.iter().cloned());
+    if self.only {
+      g.push(Sexp::sym(if proven && g.len() > 2 { "ITEMS-PROVEN" } else { "ITEMS-OPEN" }));
+      return (Sexp::list(g), false);
+    }
+    g.push(Sexp::sym(if proven { "PROVEN" } else { "OPEN" }));
+    (Sexp::list(g), proven)
+  }
+}
+
+/// A property before the last `--only` item: tested, and proved if it passes,
+/// with nothing printed.
+fn quiet_item(prog: &Program, tester: &Tester<'_>, sess: &mut Session<'_, '_>, it: &crate::elab::Item) {
+  match &it.kind {
+    ItemKind::Prop => {
+      let p = &prog.props[&it.name];
+      if matches!(tester.test(&p.params, &p.body, Options::default()), Ok(t) if t.ok) {
+        let _ = sess.prove_prop(&it.name);
+      }
+    }
+    // (a def is admitted where it is defined, with the rules before it)
+    ItemKind::Measure { def, .. } => {
+      let _ = sess.prove_measure(def);
+    }
+    _ => {}
+  }
+  let _ = sess.take_reports();
+}
+
+/// Check one item: what it prints goes to `print`, its gate line (if it has
+/// one) is returned.
+fn item_line(prog: &Program, tester: &Tester<'_>, sess: &mut Session<'_, '_>, it: &crate::elab::Item, print: &mut dyn FnMut(&Sexp)) -> Option<Sexp> {
+  Some(match &it.kind {
+    ItemKind::Prop => {
+      let p = &prog.props[&it.name];
+      match tester.test(&p.params, &p.body, Options::default()) {
+        Err(e) => error_line(it, e, print),
+        Ok(t) if !t.ok => line("false", &it.name, counterexample(&t.counterexample)),
+        Ok(_) => {
+          let r = sess.prove_prop(&it.name);
+          for x in sess.take_reports() {
+            print(&x);
+          }
+          match r {
+            Err(e) => error_line(it, e, print),
+            Ok(st @ Status::Proven { .. }) => match p.params.iter().find_map(|q| match &q.ty {
+              crate::types::Ty::Iface(i, _) if !has_witness(prog, sess, i) => Some(i.clone()),
+              _ => None,
+            }) {
+              Some(i) => line("vacuous-risk", &it.name, vec![Sexp::sym(":interface"), Sexp::Sym(i)]),
+              None => status_line(&it.name, &st),
+            },
+            Ok(st) => status_line(&it.name, &st),
+          }
+        }
+      }
+    }
+    ItemKind::Impl { impl_, prop } => {
+      let (params, pname) = impl_obligation(prog, impl_, prop);
+      let iface = &prog.ifaces[&prog.impls[impl_].iface];
+      let body = &iface.props.iter().find(|q| q.name == pname).unwrap().body;
+      let opts = Options { tenv0: vec![("$self".into(), Closure::Impl(impl_.clone()))], ..Options::default() };
+      match tester.test(&params, body, opts) {
+        Err(e) => error_line(it, e, print),
+        Ok(t) if !t.ok => line("false", &it.name, counterexample(&t.counterexample)),
+        Ok(_) => {
+          let r = sess.prove_impl(impl_, prop);
+          for x in sess.take_reports() {
+            print(&x);
+          }
+          match r {
+            Err(e) => error_line(it, e, print),
+            Ok(st) => status_line(&it.name, &st),
+          }
+        }
+      }
+    }
+    ItemKind::Measure { def, .. } => {
+      // (structural termination is not listed unless it fails)
+      let r = sess.prove_measure(def);
+      for x in sess.take_reports() {
+        print(&x);
+      }
+      match r {
+        Err(e) => error_line(it, e, print),
+        Ok(None) => return None,
+        Ok(Some(st)) => status_line(&it.name, &st),
+      }
+    }
+    ItemKind::Type | ItemKind::Iface => return None,
+  })
+}
+
+/// The incremental checker of one file (the editor, `web.rs`): the program
+/// and a [`Stepper`] with marks. [`Checker::update`] takes the files after an
+/// edit and returns the first unit (top-level form) to check again;
+/// [`Checker::step`] checks one unit; [`Checker::finish`] gives the gate's
+/// line and the proof for mm0-c.
+#[derive(Default)]
+pub struct Checker {
+  prog: Option<(Program, usize)>,
+  st: Option<Stepper>,
+  /// The last update's load error, and the file's name.
+  error: Option<(CanonError, String)>,
+}
+
+/// The end of a check: the lines to print (a load error, the gate's line),
+/// whether every item is proven, and the proof (`.mmb`, `.mm0`).
+pub struct Finish {
+  pub lines: Vec<Sexp>,
+  pub proven: bool,
+  pub proof: Option<(Vec<u8>, String)>,
+}
+
+impl Checker {
+  pub fn new() -> Checker { Checker::default() }
+
+  /// Load `main` (and what it imports) from `src`, and [`Checker::update_program`].
+  pub fn update(&mut self, main: &str, src: &impl crate::elab::Source) -> usize {
+    let mut prog = Program::new();
+    let r = prog.load_base().and_then(|_| prog.load_file(std::path::Path::new(main), src));
+    match r {
+      Ok(id) => self.update_program(prog, id),
+      Err(e) => {
+        self.prog = None;
+        self.error = Some((e, main.to_string()));
+        0
+      }
+    }
+  }
+
+  /// Take the edited program: the units before the first changed one are
+  /// kept, their output in [`Checker::kept`]; returns how many.
+  pub fn update_program(&mut self, prog: Program, file: usize) -> usize {
+    self.error = None;
+    let k = match &mut self.st {
+      Some(st) => st.update(&prog, file),
+      None => {
+        self.st = Some(Stepper::new(&prog, file, None, true));
+        0
+      }
+    };
+    self.prog = Some((prog, file));
+    k
+  }
+
+  /// The number of units of the file (0 when it did not load).
+  pub fn len(&self) -> usize { if self.prog.is_some() { self.st.as_ref().map_or(0, Stepper::len) } else { 0 } }
+  pub fn is_empty(&self) -> bool { self.len() == 0 }
+
+  /// What the units checked so far printed, in order.
+  pub fn kept(&self) -> &[StepOutput] { self.st.as_ref().filter(|_| self.prog.is_some()).map_or(&[], |s| s.outputs()) }
+
+  /// Check the next unit: what it printed. None when every unit is checked.
+  pub fn step(&mut self) -> Option<StepOutput> {
+    let (prog, _) = self.prog.as_ref()?;
+    self.st.as_mut()?.step(prog, &mut |_| {})
+  }
+
+  /// The gate's line (after a load error: the error and an open gate), and
+  /// the proof. Every unit must have been checked.
+  pub fn finish(&self) -> Finish {
+    match (&self.prog, &self.st) {
+      (Some((prog, _)), Some(st)) => {
+        debug_assert_eq!(st.done(), st.len(), "Checker::finish before the last step");
+        let (g, proven) = st.gate_line(prog);
+        let env = st.env();
+        Finish { lines: vec![g], proven, proof: Some((env.mmb_bytes(), env.mm0_text())) }
+      }
+      _ => {
+        let (e, main) = self.error.clone().unwrap_or_else(|| (CanonError::new("check", "E002", "nothing to check"), String::new()));
+        Finish { lines: vec![e.to_sexp(), Sexp::list(vec![Sexp::sym("gate"), Sexp::sym(&main), Sexp::sym("OPEN")])], proven: false, proof: None }
+      }
+    }
+  }
 }
 
 /// An impl of the interface whose laws are all proven (an impl in a base file counts).
@@ -230,4 +639,82 @@ fn status_line(name: &Sym, st: &Status) -> Sexp {
 fn error_line(it: &crate::elab::Item, e: CanonError, print: &mut dyn FnMut(&Sexp)) -> Sexp {
   print(&e.to_sexp());
   line("open", &it.name, code(e.code))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::syntax::pretty;
+  use std::path::Path;
+
+  struct Text(String);
+  impl crate::elab::Source for Text {
+    fn read(&self, _: &Path) -> Option<String> { Some(self.0.clone()) }
+  }
+
+  fn fresh(text: &str) -> Vec<String> {
+    let mut prog = Program::new();
+    prog.load_base().unwrap();
+    let id = prog.load_file(Path::new("main.canon"), &Text(text.into())).unwrap();
+    let mut out = vec![];
+    gate(&prog, id, &mut |x| out.push(pretty(x)));
+    out
+  }
+
+  /// The resumed check's lines (as `canon check` prints them), the forms kept, the forms checked.
+  fn resumed(c: &mut Checker, text: &str) -> (Vec<String>, usize, usize) {
+    let kept = c.update("main.canon", &Text(text.into()));
+    let mut steps = 0;
+    while c.step().is_some() {
+      steps += 1;
+    }
+    let mut out: Vec<String> = c.kept().iter().flat_map(|s| s.printed.iter().map(pretty)).collect();
+    out.extend(c.finish().lines.iter().map(pretty));
+    (out, kept, steps)
+  }
+
+  const APP: &str = "(defun app ((xs (List A)) (ys (List A))) (List A)\n  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))\n";
+
+  #[test]
+  fn resumes_at_the_first_changed_form() {
+    let t1 = format!("{APP}(defthm app-nil ((xs (List A))) (= (app xs nil) xs))\n(defthm app-assoc ((a (List A)) (b (List A)) (c (List A))) (= (app (app a b) c) (app a (app b c))))\n");
+    let mut c = Checker::new();
+    let (o, kept, steps) = resumed(&mut c, &t1);
+    assert_eq!((o, kept, steps), (fresh(&t1), 0, 3));
+    // a comment and a line break: nothing is checked again
+    let t2 = t1.replace("(defthm app-assoc", ";; associativity\n(defthm\n  app-assoc");
+    let (o, kept, steps) = resumed(&mut c, &t2);
+    assert_eq!((o, kept, steps), (fresh(&t1), 3, 0));
+    // the last theorem changed (now false)
+    let t3 = t1.replace("(app a (app b c))))", "(app a (app c b))))");
+    let (o, kept, steps) = resumed(&mut c, &t3);
+    assert_eq!((o, kept, steps), (fresh(&t3), 2, 1));
+    assert!(c.finish().lines[0].to_string().contains("(false app-assoc"));
+    // back, and a theorem inserted in the middle
+    let t4 = t1.replace("(defthm app-assoc", "(defthm app-nil-2 ((xs (List Nat))) (= (app xs nil) xs))\n(defthm app-assoc");
+    let (o, kept, steps) = resumed(&mut c, &t4);
+    assert_eq!((o, kept, steps), (fresh(&t4), 2, 2));
+    // a load error keeps the marks: the next good text resumes
+    let (o, _, steps) = resumed(&mut c, "(defthm oops");
+    assert_eq!(steps, 0);
+    assert!(o.last().unwrap().contains("OPEN"));
+    let (o, kept, _) = resumed(&mut c, &t4);
+    assert_eq!((o, kept), (fresh(&t4), 4));
+  }
+
+  #[test]
+  fn a_theorem_citing_a_later_one_is_checked_again_when_that_one_changes() {
+    let t1 = "(defthm p ((x Nat)) (= (+ x 0) x)\n  :hints ((\"Goal\" :use ((:instance q (x x))))))\n(defthm q ((x Nat)) (= (+ 0 x) x))\n(defthm r ((x Nat)) (= (+ x 1) (+ 1 x)))\n";
+    let mut c = Checker::new();
+    let (o, _, _) = resumed(&mut c, t1);
+    assert_eq!(o, fresh(t1));
+    // q is proved on demand by p, the first form: an edit of q starts there
+    let t2 = t1.replace("(= (+ 0 x) x))", "(= (+ 0 x) (+ x 0)))");
+    let (o, kept, _) = resumed(&mut c, &t2);
+    assert_eq!((o, kept), (fresh(&t2), 0));
+    // an edit of r, which nothing cites, keeps p and q
+    let t3 = t2.replace("(+ x 1) (+ 1 x)", "(+ x 2) (+ 2 x)");
+    let (o, kept, _) = resumed(&mut c, &t3);
+    assert_eq!((o, kept), (fresh(&t3), 2));
+  }
 }

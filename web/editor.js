@@ -1,5 +1,6 @@
-// The Canon editor: a CodeMirror document, checked as a whole by canon (wasm)
-// in a worker after each pause in typing, then re-checked by mm0-c. Each
+// The Canon editor: a CodeMirror document, checked by canon (wasm) in a
+// worker after each pause in typing, then re-checked by mm0-c. The worker
+// keeps what it checked above the first changed top-level form. Each
 // item (defun, deftype, defthm, ..) gets a gutter marker; hover it for what
 // canon printed about it (checkpoints, counterexamples, warnings).
 
@@ -112,18 +113,27 @@ const theme = EditorView.theme({
 });
 
 // ---------------------------------------------------------------------------
-// Checking: a fresh worker per check (terminating the old one cancels it)
+// Checking: one worker for the whole session. Each check sends the text; the
+// worker keeps the top-level forms above the first changed one (their items
+// keep their markers and output here) and checks the rest one form at a time.
 
 const module = WebAssembly.compileStreaming
   ? WebAssembly.compileStreaming(fetch(new URL('./canon.wasm', import.meta.url)))
   : fetch(new URL('./canon.wasm', import.meta.url)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b));
 const newWorker = () => new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-let worker = null, run = null;
+let worker = null, run = null, seq = 0;
+// What each top-level form printed, by form index (kept across checks).
+let outs = [];
 
-function itemsOf(text) {
+// The items of `text`; an item of the same form and name as before keeps its
+// result until the worker says how many forms it kept.
+function itemsOf(text, old) {
   const { items, error } = fileItems(text);
   return {
-    items: items.map((e) => ({ ...e, state: 'running', lines: [], warned: false })),
+    items: items.map((e) => {
+      const o = old.find((x) => x.form === e.form && x.name === e.name && x.head === e.head);
+      return o ? { ...e, state: o.state, lines: o.lines.slice(), warned: o.warned } : { ...e, state: 'running', lines: [], warned: false };
+    }),
     syntax: error ? { from: error.pos, to: error.pos + 1, message: error.message } : null,
   };
 }
@@ -131,15 +141,15 @@ function itemsOf(text) {
 async function check(view) {
   const text = view.state.doc.toString();
   localStorage.setItem(SAVED, text);
-  worker?.terminate();
-  const w = (worker = newWorker());
-  const st = itemsOf(text);
+  if (!worker) {
+    worker = newWorker();
+    worker.onmessage = (e) => onMessage(view, e.data);
+  }
+  const st = itemsOf(text, view.state.field(itemsField).items);
   view.dispatch({ effects: setItems.of(st) });
-  run = { t0: performance.now(), lines: [], gate: null, proveMs: 0, size: 0, verdict: null };
-  $('out').textContent = '';
+  run = { seq: ++seq, t0: performance.now(), gate: null, finished: null, proveMs: 0, size: 0, verdict: null, kept: null, units: null };
   $('status').textContent = 'Checking…';
-  w.onmessage = (e) => onMessage(view, w, e.data);
-  w.postMessage({ type: 'check', module: await module, files: { [MAIN]: text }, main: MAIN });
+  worker.postMessage({ type: 'edit', seq: run.seq, module: await module, files: { [MAIN]: text }, main: MAIN });
 }
 
 function update(view, f) {
@@ -149,52 +159,76 @@ function update(view, f) {
   view.dispatch({ effects: setItems.of({ items: next, syntax: s }) });
 }
 
-function onMessage(view, w, m) {
-  if (w !== worker) return;
-  if (m.type === 'line') {
-    run.lines.push(m.text);
-    $('out').textContent += m.text + '\n';
-    const l = parseLine(m.text);
+function showOut() {
+  const lines = [...outs.flat(), ...(run.finished ?? [])];
+  if (run.verdict) lines.push(run.verdict.ok ? `(verdict ${MAIN} ${run.gate?.verdict === 'PROVEN' ? 'PROVEN' : 'OPEN'})` : `(verdict ${MAIN} (rejected ${JSON.stringify(run.verdict.output.trim().slice(0, 500))}) OPEN)`);
+  $('out').textContent = lines.map((l) => l + '\n').join('');
+}
+
+// A line canon printed about an item (a report, an error, a warning).
+function noteLine(view, items, syntax, text) {
+  const l = parseLine(text);
+  if (l.head === 'error' && l.name === MAIN) {
+    // (E001: a reading error, "... at line N")
+    const n = /at line (\d+)/.exec(l.text)?.[1];
+    if (n) {
+      const line = view.state.doc.line(Math.min(Number(n), view.state.doc.lines));
+      return { from: line.from, to: line.to, message: l.text };
+    }
+    return syntax;
+  }
+  for (const e of items.filter((x) => x.name === l.name)) {
+    e.lines.push(l.text);
+    if (l.head === 'warning') e.warned = true;
+    if (l.head === 'error') e.state = 'failed';
+  }
+  return syntax;
+}
+
+function onMessage(view, m) {
+  // (an older edit's messages are dropped, except its steps: the worker keeps
+  // them, and the next edit may keep the forms they checked)
+  if (m.seq !== undefined && m.seq !== run.seq && m.type !== 'step') return;
+  if (m.type === 'resume') {
+    run.kept = m.kept; run.units = m.units;
+    outs = outs.slice(0, m.kept);
+    // (the forms from the first changed one on are checked again)
+    update(view, (items) => { for (const e of items) if (e.form >= m.kept) { e.state = 'running'; e.lines = []; e.warned = false; } });
+    showOut();
+  } else if (m.type === 'step') {
+    outs[m.unit] = [...m.printed];
     update(view, (items, syntax) => {
-      const byName = (n) => items.filter((e) => e.name === n);
-      if (l.head === 'gate') {
-        run.gate = l;
-        const failed = new Set();
-        for (const c of l.children) {
-          const ok = c.head === 'proven';
-          for (const e of byName(c.name)) { e.state = ok ? 'proved' : 'failed'; e.lines.unshift(c.text); if (!ok) failed.add(e); }
-        }
-        // (a file that does not load lists no items: what it names failed, the rest is unchecked)
-        const loaded = l.children.length > 0 || !run.lines.some((x) => x.startsWith('(error '));
-        for (const e of items) if (e.state === 'running') e.state = loaded ? 'proved' : 'pending';
-        return syntax;
+      for (const t of m.printed) syntax = noteLine(view, items, syntax, t);
+      for (const t of m.status) {
+        const c = parseLine(t);
+        for (const e of items.filter((x) => x.name === c.name)) { e.state = c.head === 'proven' ? 'proved' : 'failed'; e.lines.unshift(c.text); }
       }
-      if (l.head === 'error' && l.name === MAIN) {
-        // (E001: a reading error, "... at line N")
-        const n = /at line (\d+)/.exec(l.text)?.[1];
-        if (n) {
-          const line = view.state.doc.line(Math.min(Number(n), view.state.doc.lines));
-          return { from: line.from, to: line.to, message: l.text };
-        }
-        return syntax;
-      }
-      for (const e of byName(l.name)) {
-        e.lines.push(l.text);
-        if (l.head === 'warning') e.warned = true;
-        if (l.head === 'error') e.state = 'failed';
-      }
+      // (a form with no gate line of its own, as a defun or a deftype, is done)
+      for (const e of items) if (e.form === m.unit && e.state === 'running') e.state = 'proved';
       return syntax;
     });
+    showOut();
   } else if (m.type === 'proved') {
-    run.proveMs = m.ms; run.size = m.size;
-    if (!m.size) update(view, (items) => { for (const e of items) if (e.state === 'running') e.state = 'pending'; });
+    run.proveMs = m.ms; run.size = m.size; run.finished = m.lines;
+    update(view, (items, syntax) => {
+      for (const t of m.lines) {
+        const l = parseLine(t);
+        if (l.head === 'gate') run.gate = l;
+        else syntax = noteLine(view, items, syntax, t);
+      }
+      // (a file that does not load lists no items: what it names failed, the rest is unchecked)
+      for (const e of items) if (e.state === 'running') e.state = m.size ? 'proved' : 'pending';
+      return syntax;
+    });
+    showOut();
   } else if (m.type === 'verdict') {
     run.verdict = m;
-    update(view, (items) => { for (const e of items) if (e.state === 'proved') e.state = m.ok ? 'accepted' : 'rejected'; });
-    $('out').textContent += m.ok ? `(verdict ${MAIN} ${run.gate?.verdict === 'PROVEN' ? 'PROVEN' : 'OPEN'})\n` : `(verdict ${MAIN} (rejected ${JSON.stringify(m.output.trim().slice(0, 500))}) OPEN)\n`;
+    update(view, (items) => { for (const e of items) if (e.state === 'proved' || e.state === 'accepted') e.state = m.ok ? 'accepted' : 'rejected'; });
+    showOut();
   } else if (m.type === 'error') {
     $('out').textContent += `internal error: ${m.message}\n`;
     console.error(m.message);
+    update(view, (items) => { for (const e of items) if (e.state === 'running') e.state = 'pending'; });
   } else if (m.type === 'session') {
     download('session.mm0', m.mm0, 'text/plain');
     if (m.mmb) download('session.mmb', m.mmb, 'application/octet-stream');
@@ -216,7 +250,7 @@ function status(view) {
     if (n('failed')) parts.push(`${n('failed')} items not proved (hover a red marker)`);
     if (run.verdict) parts.push(run.verdict.ok ? `mm0-c accepted the proof (${(run.size / 1024).toFixed(0)} KB, ${(run.verdict.ms / 1000).toFixed(1)} s)` : 'mm0-c REJECTED the proof');
     else if (run.size) parts.push('mm0-c is checking…');
-    parts.push(`prover ${(run.proveMs / 1000).toFixed(1)} s`);
+    parts.push(`prover ${(run.proveMs / 1000).toFixed(1)} s` + (run.kept ? ` (${run.kept} of ${run.units} forms kept)` : ''));
   }
   $('status').textContent = parts.join(' · ');
 }

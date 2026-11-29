@@ -8,6 +8,8 @@
 #   4. test/to-defthm.test.mjs: agent A's proof converted to defthm still checks.
 #   5. test/require-store.test.mjs: the trial checker (canon check --require) on
 #      the store trial's REQUIRED.canon.
+#   6. web/incremental-test.mjs --quick: the editor's incremental checker (the
+#      wasm build, web/build.sh) prints what fresh checks print after edits.
 #
 #   test/waterfall-gate.sh            all of it (about 3 minutes)
 #   test/waterfall-gate.sh --quick    1 and 2 only
@@ -51,5 +53,10 @@ rq=$(node test/require-store.test.mjs) || { echo "FAIL: test/require-store.test.
 # the store trial's proven file (M7.3) against its requirements (M8.2)
 rq=$(cd docs/trials/2026-11-28-store-defthm && "$CANON" check store.canon --require REQUIRED.canon 2>&1 | tail -1)
 case "$rq" in *"(require REQUIRED.canon store.canon PROVEN)"*) echo "require-store-proven: ok" ;; *) echo "FAIL: require-store-proven: $rq"; fail=1 ;; esac
+# the editor's incremental checker against fresh checks (docs/adr/0005-incremental-checking.md)
+if web/build.sh >/dev/null 2>&1; then
+  inc=$(node web/incremental-test.mjs --quick 2>&1 | tail -1); echo "incremental: $inc"
+  case "$inc" in "incremental checks agree"*) ;; *) echo "FAIL: incremental (run: node web/incremental-test.mjs --quick)"; fail=1 ;; esac
+else echo "FAIL: web/build.sh"; fail=1; fi
 [ $fail = 0 ] && echo "GATE OK" || echo "GATE FAILED"
 exit $fail

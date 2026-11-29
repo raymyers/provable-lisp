@@ -1011,6 +1011,11 @@ pub struct Ctx {
 
 static CTX_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// The next context id. Caches are keyed by context ids, so the incremental
+/// checker (`gate::Stepper`) saves it in a mark and sets it back on rollback.
+pub fn next_ctx_id() -> u64 { CTX_IDS.load(std::sync::atomic::Ordering::Relaxed) }
+pub fn set_next_ctx_id(n: u64) { CTX_IDS.store(n, std::sync::atomic::Ordering::Relaxed) }
+
 impl Ctx {
   pub fn new(env: &Env, vars: Vec<VarInfo>) -> Ctx {
     let id = CTX_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

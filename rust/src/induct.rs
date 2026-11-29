@@ -132,10 +132,10 @@ impl<'a, 'p> Prover<'a, 'p> {
     let mut out: Vec<(u32, Vec<E>)> = vec![];
     fn go(lg: &Logic, cx: &Ctx, e: E, out: &mut Vec<(u32, Vec<E>)>) {
       if let Node::App(f, xs) = cx.node(e) {
-        let ok = if let Some(&k) = lg.measured.get(f) {
+        let ok = if let Some(&k) = lg.st.measured.get(f) {
           matches!(cx.node(xs[k]), Node::Var(_))
-        } else if lg.lex.contains_key(f) || lg.explicit.contains_key(f) {
-          let nf = lg.nfun.get(f).copied().unwrap_or(0);
+        } else if lg.st.lex.contains_key(f) || lg.st.explicit.contains_key(f) {
+          let nf = lg.st.nfun.get(f).copied().unwrap_or(0);
           xs[nf..].iter().enumerate().all(|(i, a)| matches!(cx.node(*a), Node::Var(_)) && !xs[nf..nf + i].contains(a))
         } else {
           false
@@ -170,7 +170,7 @@ impl<'a, 'p> Prover<'a, 'p> {
             let b = cands.remove(j);
             let a = &mut cands[i];
             // (a scheme's case structure is a measured def's: swap in the other if needed)
-            if !self.lg.measured.contains_key(&a.f) && self.lg.measured.contains_key(&b.f) {
+            if !self.lg.st.measured.contains_key(&a.f) && self.lg.st.measured.contains_key(&b.f) {
               a.merged.push((std::mem::replace(&mut a.f, b.f), std::mem::replace(&mut a.args, b.args)));
             } else {
               a.merged.push((b.f, b.args));
@@ -214,7 +214,7 @@ impl<'a, 'p> Prover<'a, 'p> {
   /// The candidate of one call `(f args)`, at position `pos` in the goal.
   fn cand(&mut self, cx: &mut Ctx, f: u32, args: Vec<E>, pos: usize) -> KResult<Cand> {
     let ch = self.changing(f)?;
-    let nf = self.lg.nfun.get(&f).copied().unwrap_or(0);
+    let nf = self.lg.st.nfun.get(&f).copied().unwrap_or(0);
     let nv = args.len().saturating_sub(nf).max(1);
     let changes = |j: usize| j >= nf && ch.get(j).copied().unwrap_or(false);
     let mut changed = vec![];
@@ -237,7 +237,7 @@ impl<'a, 'p> Prover<'a, 'p> {
   /// When `f` recurses once: each changed variable argument of `(f args)` to
   /// its value in the recursive call (the defining equation at `args`).
   fn recursion_subst(&mut self, cx: &mut Ctx, f: u32, args: &[E], ch: &[bool]) -> KResult<Option<Vec<(E, E)>>> {
-    let Some(&def_thm) = self.rec_defs.get(&f) else { return Ok(None) };
+    let Some(&def_thm) = self.st.rec_defs.get(&f) else { return Ok(None) };
     let env = &self.lg.env;
     let thm = &env.thms[def_thm as usize];
     if thm.var_names.len() != args.len() {
@@ -282,7 +282,7 @@ impl<'a, 'p> Prover<'a, 'p> {
   /// call changes it (its controllers and accumulators).
   pub fn changing(&mut self, f: u32) -> KResult<Vec<bool>> {
     self.refresh_defs();
-    let Some(&def_thm) = self.rec_defs.get(&f) else { return Ok(vec![]) };
+    let Some(&def_thm) = self.st.rec_defs.get(&f) else { return Ok(vec![]) };
     let env = &self.lg.env;
     let thm = &env.thms[def_thm as usize];
     let n = thm.var_names.len();
@@ -305,9 +305,9 @@ impl<'a, 'p> Prover<'a, 'p> {
     let mut vars = vec![];
     vars_of(cx, goal, &mut vars);
     let cite: Vec<E> = vars.iter().map(|v| s.iter().find(|(w, _)| w == v).map_or(*v, |&(_, t)| t)).collect();
-    let saved = (std::mem::replace(&mut self.ih_vars, vars), std::mem::replace(&mut self.ih_cites, vec![(cite, vec![])]));
+    let saved = (std::mem::replace(&mut self.st.ih_vars, vars), std::mem::replace(&mut self.st.ih_cites, vec![(cite, vec![])]));
     let r = self.induct_def(cx, goal, c.f, &c.args);
-    (self.ih_vars, self.ih_cites) = saved;
+    (self.st.ih_vars, self.st.ih_cites) = saved;
     r
   }
 }

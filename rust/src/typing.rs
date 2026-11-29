@@ -50,9 +50,9 @@ use std::collections::HashMap;
 pub fn by_walk(p: &mut Prover<'_, '_>, name: &str, m: &Inst) -> KResult<u32> {
   let snap = p.lg.env.snapshot();
   let saved = p.isolate();
-  let mut ty = std::mem::take(&mut p.walk);
+  let mut ty = std::mem::take(&mut p.st.walk);
   let r = ty.type_lemma_at(p, name, m);
-  p.walk = ty;
+  p.st.walk = ty;
   p.unisolate(saved);
   if r.is_err() {
     p.restore_env(snap);
@@ -67,10 +67,10 @@ fn typed_ret(p: &Prover<'_, '_>, t: &Ty) -> bool { matches!(t, Ty::Con(n, _) if 
 /// generic, no function parameters), its type lemma as a type rule; each def
 /// once (`Prover::refresh_defs`).
 pub fn nonrec_rules(p: &mut Prover<'_, '_>) {
-  let mut todo: Vec<(Sym, u32)> = p.lg.defs.iter().filter(|(_, d)| !d.recursive).map(|(n, d)| (n.clone(), d.term)).collect();
+  let mut todo: Vec<(Sym, u32)> = p.lg.st.defs.iter().filter(|(_, d)| !d.recursive).map(|(n, d)| (n.clone(), d.term)).collect();
   todo.sort_by_key(|(_, t)| *t);
   for (name, f) in todo {
-    if !p.nonrec_tried.insert(f) || p.lg.nfun.get(&f).copied().unwrap_or(0) > 0 {
+    if !p.st.nonrec_tried.insert(f) || p.lg.st.nfun.get(&f).copied().unwrap_or(0) > 0 {
       continue;
     }
     let Some(d) = p.lg.prog.defs.get(&name) else { continue };
@@ -83,7 +83,7 @@ pub fn nonrec_rules(p: &mut Prover<'_, '_>) {
       continue;
     }
     if let Some((_, rule)) = walk_rule(p, &name, &Inst::new()) {
-      p.type_rules.push(rule);
+      p.st.type_rules.push(rule);
     }
   }
 }
@@ -91,15 +91,15 @@ pub fn nonrec_rules(p: &mut Prover<'_, '_>) {
 /// For a recursive def (just admitted) returning a datatype or a number, its
 /// type lemma as a type rule.
 pub fn rec_rule(p: &mut Prover<'_, '_>, f: u32) {
-  if !p.lg.measured.contains_key(&f) && !p.lg.lex.contains_key(&f) && !p.lg.explicit.contains_key(&f) {
+  if !p.lg.st.measured.contains_key(&f) && !p.lg.st.lex.contains_key(&f) && !p.lg.st.explicit.contains_key(&f) {
     return;
   }
-  let Some(name) = p.lg.defs.iter().find(|(_, d)| d.term == f).map(|(n, _)| n.clone()) else { return };
+  let Some(name) = p.lg.st.defs.iter().find(|(_, d)| d.term == f).map(|(n, _)| n.clone()) else { return };
   if !typed_ret(p, &p.lg.prog.defs[&name].ret) {
     return;
   }
   if let Some((_, rule)) = walk_rule(p, &name, &Inst::new()) {
-    p.type_rules.push(rule);
+    p.st.type_rules.push(rule);
   }
 }
 
@@ -108,18 +108,18 @@ pub fn rec_rule(p: &mut Prover<'_, '_>, f: u32) {
 /// y)` (the generic lemma only says a list of anything), as a type rule; on
 /// demand (`Prover::by_rule`).
 pub fn instance_rule(p: &mut Prover<'_, '_>, f: u32, pred: u32) -> Option<u32> {
-  let name = p.lg.defs.iter().find(|(_, d)| d.term == f).map(|(n, _)| n.clone())?;
+  let name = p.lg.st.defs.iter().find(|(_, d)| d.term == f).map(|(n, _)| n.clone())?;
   let d = &p.lg.prog.defs[&name];
-  if p.lg.nfun.get(&f).copied().unwrap_or(0) > 0 || d.tvs.is_empty() {
+  if p.lg.st.nfun.get(&f).copied().unwrap_or(0) > 0 || d.tvs.is_empty() {
     return None;
   }
-  let target = p.lg.pred_types.iter().find(|(_, q)| *q == pred).map(|(t, _)| t.clone())?;
+  let target = p.lg.st.pred_types.iter().find(|(_, q)| *q == pred).map(|(t, _)| t.clone())?;
   let mut m = Inst::new();
   if !match_ty(&d.ret, &target, &mut m) || matches!(&target, Ty::Con(_, a) if a.iter().any(|x| matches!(x, Ty::Tv(_)))) {
     return None;
   }
   let (id, rule) = walk_rule(p, &name, &m)?;
-  p.type_rules.push(rule);
+  p.st.type_rules.push(rule);
   Some(id)
 }
 
@@ -150,7 +150,7 @@ pub type Inst = HashMap<Sym, Ty>;
 fn kerr<T>(m: impl Into<String>) -> KResult<T> { Err(KernelError(m.into())) }
 
 /// The type lemmas proved by the walk, and the fixed lemmas they use.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Typing {
   /// By def and instance (see [`inst_key`]): the theorem.
   pub lemmas: HashMap<String, u32>,
@@ -323,7 +323,7 @@ impl Typing {
       }
       return self.group_lemmas(p, &d.group, name);
     }
-    let nf = p.lg.nfun.get(&f).copied().unwrap_or(0);
+    let nf = p.lg.st.nfun.get(&f).copied().unwrap_or(0);
     // the variables: a recursive def's those of its defining equation (the
     // search's statement), else the function variables and `v_` parameters
     let vars: Vec<VarInfo> = if info.recursive {
@@ -494,7 +494,7 @@ impl Typing {
   /// `G -> holds (p (f args))`: the body walked, the def opened.
   fn body(&mut self, p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, sp: &Spec<'_>, call: E, args: &[E]) -> KResult<P> {
     let d = sp.def;
-    let recursive = p.lg.defs[&d.name].recursive;
+    let recursive = p.lg.st.defs[&d.name].recursive;
     let (opened, eq) = if recursive {
       let thm = format!("{}_def", p.lg.env.terms[sp.f as usize].name);
       let th = &p.lg.env.thms[p.lg.env.thm_id(&thm) as usize];
@@ -509,11 +509,11 @@ impl Typing {
     // (a function term `(fn (x) ..)` in the body: its binder is the
     // definition's, so that the walk's terms are the body's)
     let saved = match lam_binder(p, cx, opened) {
-      Some(w) => p.lg.lam_var.replace((cx.id, w)),
-      None => p.lg.lam_var,
+      Some(w) => p.lg.st.lam_var.replace((cx.id, w)),
+      None => p.lg.st.lam_var,
     };
     let r = self.body_at(p, cx, c, sp, call, opened, eq);
-    p.lg.lam_var = saved;
+    p.lg.st.lam_var = saved;
     r
   }
 
@@ -695,7 +695,7 @@ impl Typing {
     let tru = cx.app_n(&p.lg.env, "tru", &[])?;
     let c0 = Context::of(&p.lg.env, &mut cx, tru)?;
     let saved = p.isolate();
-    p.budget = 50_000;
+    p.st.budget = 50_000;
     let r = match induct {
       Some(f) => p.induct_def(&mut cx, goal, f, &xs),
       None => p.prove_leaf(&mut cx, &c0, goal),
@@ -1007,7 +1007,7 @@ impl Walk<'_, '_> {
         let (thm_or_ih, m2, gterm, with_hyps) = if *name == self.sp.def.name {
           (None, self.sp.m.clone(), self.sp.f, self.sp.hyps)
         } else if self.sp.group.contains(name) {
-          (None, self.sp.m.clone(), p.lg.defs[name].term, self.sp.hyps)
+          (None, self.sp.m.clone(), p.lg.st.defs[name].term, self.sp.hyps)
         } else {
           let mut m2 = Inst::new();
           for (q, a) in g.value_params().zip(args) {
@@ -1018,7 +1018,7 @@ impl Walk<'_, '_> {
           let _ = match_ty(&g.ret, &subst(&e.ty, &self.sp.m), &mut m2);
           // (a callee whose lemma does not exist: neither does this one, as far as the walk goes)
           let (id, h) = self.ty.lemma(p, name, &m2).map_err(|e| if absent(p, name, &e.0) { KernelError(format!("no lemma for the callee {}: {}", inst_key(name, &m2), e.0)) } else { e })?;
-          (Some(id), m2, p.lg.defs[name].term, h)
+          (Some(id), m2, p.lg.st.defs[name].term, h)
         };
         let (hyps, _, goal) = statement(p, cx, gterm, g, &m2, &funs, &xs, with_hyps)?;
         let mut hps = vec![];
@@ -1089,7 +1089,7 @@ impl Walk<'_, '_> {
         let key = format!("prim/{}/{nat}/{}/{}", op.name(), shown.join(","), Logic::type_key(&ety));
         let (op2, atys2, ety2, lits2) = (*op, atys.clone(), ety.clone(), lits.clone());
         // (Nat division and remainder: by the induction following them)
-        let induct = if matches!(op, Prim::Div | Prim::Mod) && nat { p.lg.divs.get(&(*op == Prim::Div)).copied() } else { None };
+        let induct = if matches!(op, Prim::Div | Prim::Mod) && nat { p.lg.st.divs.get(&(*op == Prim::Div)).copied() } else { None };
         let nv = lits.iter().filter(|l| l.is_none()).count();
         let id = self.ty.fixed(p, &key, nv, induct, &|lg, cx, vs| {
           let mut all = vec![];
@@ -1220,7 +1220,7 @@ impl Walk<'_, '_> {
           }
           let h = p.lg.type_hyp(cx, ty, nil)?.unwrap();
           let saved = p.isolate();
-          p.budget = 20_000;
+          p.st.budget = 20_000;
           let r = p.prove(cx, c, h);
           p.unisolate(saved);
           match r? {
@@ -1276,7 +1276,7 @@ impl Walk<'_, '_> {
             Some(pt) => Some(pt),
             None => {
               let saved = p.isolate();
-              p.budget = 20_000;
+              p.st.budget = 20_000;
               let r = (|| {
                 // the type fact opened (the value is a cons), the earlier
                 // clauses' failed tests simplified with that (to the other
@@ -1384,11 +1384,11 @@ mod tests {
     let mut v: Vec<String> = prog
       .defs
       .values()
-      .filter(|d| lg.defs.get(&d.name).is_some_and(|i| i.recursive == rec && (rec || lg.nfun.get(&i.term).copied().unwrap_or(0) == 0)))
+      .filter(|d| lg.st.defs.get(&d.name).is_some_and(|i| i.recursive == rec && (rec || lg.st.nfun.get(&i.term).copied().unwrap_or(0) == 0)))
       .filter(|d| simple(&d.ret) && (rec || (!has_tv(&d.ret) && d.params.iter().all(|q| !q.ty.is_template() && !has_tv(&q.ty)))))
       .map(|d| d.name.to_string())
       .collect();
-    v.sort_by_key(|n| lg.defs[n.as_str()].term);
+    v.sort_by_key(|n| lg.st.defs[n.as_str()].term);
     v
   }
 
@@ -1462,7 +1462,7 @@ mod tests {
         out.push(line(&mut p, &n, &Inst::new()));
       }
       if rec {
-        let preds = p.lg.pred_types.clone();
+        let preds = p.lg.st.pred_types.clone();
         for n in typed_defs(&prog, p.lg, true) {
           let g = &prog.defs[n.as_str()];
           if g.tvs.is_empty() {

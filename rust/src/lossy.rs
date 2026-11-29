@@ -135,6 +135,13 @@ pub struct Gate {
   pub rejected: Vec<Rejected>,
 }
 
+/// A clone (the incremental checker's marks) leaves the scratch program out:
+/// it is a copy of the input, made again on first use, and the checker may
+/// resume on an edited program.
+impl Clone for Gate {
+  fn clone(&self) -> Gate { Gate { scratch: None, rejected: self.rejected.clone() } }
+}
+
 /// FNV-1a of a clause's text: the tester's seed.
 pub fn seed_of(text: &str) -> u32 {
   let mut h: u32 = 0x811c_9dc5;
@@ -178,7 +185,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         "INTEGERP" => crate::types::int(),
         "BOOLEANP" => crate::types::bool_(),
         "STRINGP" => crate::types::string(),
-        _ => match self.lg.pred_types.iter().find(|(_, p)| p == t) {
+        _ => match self.lg.st.pred_types.iter().find(|(_, p)| p == t) {
           Some((ty, _)) => ty.clone(),
           None => return,
         },
@@ -266,8 +273,8 @@ impl<'a, 'p> Prover<'a, 'p> {
     if !r.passed() {
       let rej = Rejected { process: process.into(), clause, why: r.clone() };
       // (shown under CANON_WF_DEBUG, its clause cut short)
-      self.wf.log.push(rej.sexp().to_string().chars().take(600).collect());
-      self.wf.gate.rejected.push(rej);
+      self.st.wf.log.push(rej.sexp().to_string().chars().take(600).collect());
+      self.st.wf.gate.rejected.push(rej);
     }
     r
   }
@@ -311,7 +318,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       }
     }
     // (a nullary def is written as a bare name, which decodes to no Canon term)
-    let defs: HashSet<u32> = self.lg.defs.values().map(|d| d.term).filter(|&t| !env.terms[t as usize].args.is_empty()).collect();
+    let defs: HashSet<u32> = self.lg.st.defs.values().map(|d| d.term).filter(|&t| !env.terms[t as usize].args.is_empty()).collect();
     for &e in &terms {
       walk(env, cx, e, &mut vars, &mut bad, &defs);
     }
@@ -381,7 +388,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     };
     // the seed: the clause's text with its variables named by position
     let seed = seed_of(&rename(&clause, &canon).to_string());
-    let prog = self.wf.gate.scratch.get_or_insert_with(|| prog0.clone());
+    let prog = self.st.wf.gate.scratch.get_or_insert_with(|| prog0.clone());
     let (params, body) = match prog.term_typed(&clause, &known, "the gate") {
       Ok(x) => x,
       Err(e) => return untested(format!("does not elaborate: {}", e.message), clause),
@@ -624,7 +631,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     let types = self.lit_types(cx, &hyps);
     let mut steps = vec![];
     // (`:do-not` on "Goal" rules a process out)
-    let off = |p: &str| self.wf.do_not.iter().any(|x| x == p);
+    let off = |p: &str| self.st.wf.do_not.iter().any(|x| x == p);
     let (no_fert, no_gen, no_irr) = (off("fertilize"), off("generalize"), off("eliminate-irrelevance"));
     // the child's conclusion, and `G -> concl_f = g` (None while it is `g`)
     let (mut concl_f, mut back): (E, Option<P>) = (g, None);
@@ -760,9 +767,9 @@ impl<'a, 'p> Prover<'a, 'p> {
       for t in cands {
         let Some(ty) = self.term_ty(cx, t, &types) else { continue };
         let Some(lit) = self.lg.type_hyp(cx, &ty, t)? else { continue };
-        let on = std::mem::replace(&mut self.wf.on, false);
+        let on = std::mem::replace(&mut self.st.wf.on, false);
         let r = self.prove_leaf(cx, &cn, lit);
-        self.wf.on = on;
+        self.st.wf.on = on;
         let Ok(p) = r? else { continue };
         ok_gens.push(t);
         lits.push((lit, p));
@@ -857,7 +864,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         "AND" => is_type(p, cx, xs[0], none) && is_type(p, cx, xs[1], none),
         "IF" if rp::tree(env, cx, xs[2], none).is_sym("NIL") => is_type(p, cx, xs[0], none) && is_type(p, cx, xs[1], none),
         "IF" if rp::tree(env, cx, xs[1], none).is_sym("NIL") && rp::tree(env, cx, xs[2], none).is_sym("T") => lt0(xs[0]),
-        _ => xs.len() == 1 && p.lg.pred_types.iter().any(|(_, q)| q == t),
+        _ => xs.len() == 1 && p.lg.st.pred_types.iter().any(|(_, q)| q == t),
       }
     }
     let av: Vec<Vec<E>> = hyps.iter().map(|&h| {
@@ -891,7 +898,7 @@ impl<'a, 'p> Prover<'a, 'p> {
   /// variable in them, that occur in both sides of the conclusion `(EQUAL a
   /// b)`, or in a hypothesis and the conclusion; the maximal ones.
   fn gen_candidates(&self, cx: &Ctx, hyps: &[E], g: E) -> Vec<E> {
-    let defs: HashSet<u32> = self.lg.defs.values().map(|d| d.term).collect();
+    let defs: HashSet<u32> = self.lg.st.defs.values().map(|d| d.term).collect();
     fn calls(cx: &Ctx, e: E, defs: &HashSet<u32>, out: &mut Vec<E>) {
       if let Node::App(t, xs) = cx.node(e) {
         if defs.contains(t) && !closed(cx, e) && !out.contains(&e) {
@@ -945,7 +952,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     match cx.node(e) {
       Node::Var(_) => types.iter().find(|x| x.0 == e).map(|x| x.1.clone()),
       Node::App(t, xs) => {
-        let name = self.lg.defs.iter().find(|(_, d)| d.term == *t)?.0.clone();
+        let name = self.lg.st.defs.iter().find(|(_, d)| d.term == *t)?.0.clone();
         let d = self.lg.prog.defs.get(&name)?;
         if d.params.len() != xs.len() {
           return None;
@@ -1101,7 +1108,7 @@ mod tests {
       shown.push(pr.gate_test(&c).1.to_string());
       out.push(pr.gate("generalize", &c));
     }
-    let recs = pr.wf.gate.rejected.iter().map(|r| r.sexp().to_string()).collect();
+    let recs = pr.st.wf.gate.rejected.iter().map(|r| r.sexp().to_string()).collect();
     (out, recs, shown)
   }
 
@@ -1152,6 +1159,6 @@ mod tests {
     let mut pr = Prover::new(&mut lg);
     let c = Child::of_lemma(&pr.lg.env, &cx, stmt);
     assert_eq!(pr.gate("fertilize", &c), GateResult::Untested("no Canon form for CAR".into()));
-    assert_eq!(pr.wf.gate.rejected[0].sexp().to_string(), "(miss fertilize :clause (IMPLIES (p_List_Nat s0) (EQUAL (CAR s0) 0)) :untested \"no Canon form for CAR\")");
+    assert_eq!(pr.st.wf.gate.rejected[0].sexp().to_string(), "(miss fertilize :clause (IMPLIES (p_List_Nat s0) (EQUAL (CAR s0) 0)) :untested \"no Canon form for CAR\")");
   }
 }

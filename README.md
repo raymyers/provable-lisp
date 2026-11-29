@@ -80,16 +80,22 @@ marker, and hovering it shows what `canon check` printed about it:
 checkpoints, counterexamples and warnings. A query box runs `(eval ..)`,
 `(test ..)`, `(simp ..)` and `(rules f)`.
 
+The check is incremental (ADR 0005). After an edit, the worker keeps the
+work for every top-level form above the first changed one and checks the
+rest one form at a time. Comments and layout do not count as changes. mm0-c
+still checks the whole proof at the end.
+
 ```sh
 web/build.sh                # web/canon.wasm, and web/vendor/ from ../nqthm-repl
 node web/serve.js 8000      # http://127.0.0.1:8000/web/
 node web/cli.mjs FILE       # the wasm build in Node, like canon check FILE --verdict
+node web/incremental-test.mjs   # resumed checks against fresh ones, after edits
 ```
 
 The wasm build prints what the CLI prints. It runs about 1.5 times slower:
 compiler pass 01 (`bench/compiler/`) takes 6 s to prove, and mm0-c checks
-its 96 MB proof in 0.4 s. The editor checks one file, so `import` is not
-available there.
+its 96 MB proof in 0.4 s. After an edit to its last theorem, the re-check
+takes 0.1 s. The editor checks one file, so `import` is not available there.
 
 ## Tests and benchmarks
 
@@ -146,6 +152,7 @@ required theorems.
   - 0002: the Rust rewrite.
   - 0003: the committed waterfall.
   - 0004: mutual recursion (a flag function, flag induction).
+  - 0005: incremental checking in the editor (form hashes, marks, rollback).
 - `docs/plans/0003-waterfall-plan.md`: the work plan for 0003, with what
   was done and what is open.
 - `docs/trials/`: agent trials against ACL2.

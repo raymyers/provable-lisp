@@ -62,6 +62,15 @@ pub struct DefInfo {
 pub struct Logic<'p> {
   pub prog: &'p Program,
   pub env: Env,
+  /// Everything else this logic builds (cloned for the incremental
+  /// checker's marks, `gate::Stepper`).
+  pub st: LogicState,
+}
+
+/// The tables a [`Logic`] grows besides its `Env`: owned, so that a clone of
+/// it is a complete snapshot (the incremental checker, `gate::Stepper`).
+#[derive(Clone, Default)]
+pub struct LogicState {
   tags: HashMap<String, u32>,
   pub defs: HashMap<Sym, DefInfo>,
   /// The measured argument of each recursive def (by MM0 term).
@@ -177,7 +186,7 @@ fn lookup(sc: &Scope, n: &str) -> Option<E> { sc.iter().rev().find(|(m, _)| &**m
 
 impl<'p> Logic<'p> {
   pub fn new(prog: &'p Program) -> KResult<Logic<'p>> {
-    Ok(Logic { prog, env: Env::base()?, tags: HashMap::new(), defs: HashMap::new(), measured: HashMap::new(), lex: HashMap::new(), explicit: HashMap::new(), lam_var: None, self_impl: None, rec_keys: vec![], nfun: HashMap::new(), pred_types: vec![], self_call: None, group_call: None, groups: HashMap::new(), preds: HashMap::new(), building: vec![], sizes: HashMap::new(), divs: HashMap::new() })
+    Ok(Logic { prog, env: Env::base()?, st: LogicState::default() })
   }
 
   pub fn obj(&self) -> u8 { self.env.sort_id("obj") }
@@ -219,7 +228,7 @@ impl<'p> Logic<'p> {
   /// The tag symbol of a constructor, as its definition `Q_<name>`.
   pub fn tag(&mut self, cx: &mut Ctx, ctor: &str) -> KResult<E> {
     let name = format!("K-{ctor}").to_uppercase();
-    let id = match self.tags.get(&name) {
+    let id = match self.st.tags.get(&name) {
       Some(&id) => id,
       None => {
         let mut c0 = Ctx::new(&self.env, vec![]);
@@ -238,7 +247,7 @@ impl<'p> Logic<'p> {
         let w = c0.app_n(&self.env, "W_ACL2", &[])?;
         let sym = c0.app_n(&self.env, "INTERN_IN_PACKAGE_OF_SYMBOL", &[s, w])?;
         let id = self.env.add_def(&format!("Q_{}", mangle(&name)), &mut c0, sym, false)?;
-        self.tags.insert(name, id);
+        self.st.tags.insert(name, id);
         id
       }
     };
@@ -427,12 +436,12 @@ impl<'p> Logic<'p> {
         for a in args {
           xs.push(self.term(cx, a, sc, known)?);
         }
-        if let Some(gc) = self.group_call.clone() {
+        if let Some(gc) = self.st.group_call.clone() {
           if let Some(j) = gc.names.iter().position(|n| n == name) {
             return self.call_member(cx, j, &xs);
           }
         }
-        if let Some((sname, mode)) = self.self_call.clone() {
+        if let Some((sname, mode)) = self.st.self_call.clone() {
           if &sname == name {
             // (the same template arguments: the def's own parameters)
             let d: &'p Def = &self.prog.defs[name];
@@ -454,7 +463,7 @@ impl<'p> Logic<'p> {
             };
           }
         }
-        let Some(info) = self.defs.get(name).cloned() else { return kerr(format!("{name} is not admitted")) };
+        let Some(info) = self.st.defs.get(name).cloned() else { return kerr(format!("{name} is not admitted")) };
         let d: &'p Def = &self.prog.defs[name];
         let mut funs = vec![];
         for (k, ta) in targs.iter().enumerate() {
@@ -472,9 +481,9 @@ impl<'p> Logic<'p> {
         }
         self.app_fun(cx, f, &xs)
       }
-      ExprK::ICall { param, method, .. } if &**param == "$self" && self.self_impl.is_some() => {
+      ExprK::ICall { param, method, .. } if &**param == "$self" && self.st.self_impl.is_some() => {
         let ExprK::ICall { args, .. } = &e.k else { unreachable!() };
-        let imp = self.self_impl.clone().unwrap();
+        let imp = self.st.self_impl.clone().unwrap();
         let Some((_, dn)) = self.prog.impls[&*imp].methods.iter().find(|(m, _)| m == method).cloned() else { return kerr(format!("{imp} does not implement {method}")) };
         let info = self.admit(&dn)?;
         let mut xs = vec![];
@@ -558,7 +567,7 @@ impl<'p> Logic<'p> {
         ap(cx, "IF", &[p, car, a[1]])
       }
       Prim::Div | Prim::Mod if nat => {
-        let Some(&id) = self.divs.get(&(op == Prim::Div)) else { return kerr(format!("internal: {} is not admitted", op.name())) };
+        let Some(&id) = self.st.divs.get(&(op == Prim::Div)) else { return kerr(format!("internal: {} is not admitted", op.name())) };
         cx.app(&self.env, id, &[a[0], a[1]])
       }
       Prim::Div | Prim::Mod => kerr(format!("{} on Int is not in the logic yet", op.name())),
@@ -591,7 +600,7 @@ impl<'p> Logic<'p> {
       return Ok(None);
     }
     let key = Logic::type_key(t);
-    if let Some(s) = self.sizes.get(&key) {
+    if let Some(s) = self.st.sizes.get(&key) {
       return Ok(*s);
     }
     if self.prog.types.get(tname).is_none_or(|d| d.opaque) {
@@ -696,9 +705,9 @@ impl<'p> Logic<'p> {
     };
     let id = res?;
     for (i, k) in keys.iter().enumerate() {
-      self.sizes.insert(k.clone(), Some((id, multi.then_some(i))));
+      self.st.sizes.insert(k.clone(), Some((id, multi.then_some(i))));
     }
-    Ok(self.sizes[&key])
+    Ok(self.st.sizes[&key])
   }
 
   // -------------------------------------------------------------------------
@@ -775,14 +784,14 @@ impl<'p> Logic<'p> {
   /// as a mutual group (`admit_flag_group`).
   pub fn recognizer(&mut self, t: &Ty) -> KResult<Option<u32>> {
     let key = Logic::type_key(t);
-    if let Some(p) = self.preds.get(&key) {
+    if let Some(p) = self.st.preds.get(&key) {
       return Ok(*p);
     }
     // a type nested in one whose predicate is being built: no predicate
-    if self.building.iter().any(|b| b != &key) && self.building.iter().any(|b| key.contains(b.as_str())) {
+    if self.st.building.iter().any(|b| b != &key) && self.st.building.iter().any(|b| key.contains(b.as_str())) {
       return Ok(None);
     }
-    if self.building.contains(&key) {
+    if self.st.building.contains(&key) {
       return Ok(None);
     }
     let Ty::Con(tname, targs) = t.clone() else { return Ok(None) };
@@ -795,8 +804,8 @@ impl<'p> Logic<'p> {
     let ctors: Vec<crate::elab::Ctor> = d.ctors.iter().map(|c| self.prog.ctors[c].clone()).collect();
     let recursive = ctors.iter().any(|c| c.fields.iter().any(|f| Logic::type_key(&crate::types::subst(&f.ty, &m)) == key));
     let name = format!("p_{}", mangle(&key));
-    self.building.push(key.clone());
-    let saved_gc = self.group_call.take();
+    self.st.building.push(key.clone());
+    let saved_gc = self.st.group_call.take();
     let t2 = t.clone();
     let build = move |lg: &mut Logic<'_>, cx: &mut Ctx, xs: &[E]| -> KResult<E> { lg.pred_body(cx, &t2, xs[0], &[]) };
     let res = if recursive {
@@ -812,20 +821,20 @@ impl<'p> Logic<'p> {
         Ok(id)
       })
     };
-    self.group_call = saved_gc;
-    self.building.pop();
+    self.st.group_call = saved_gc;
+    self.st.building.pop();
     let id = res?;
-    self.preds.insert(key, Some(id));
-    self.pred_types.push((t.clone(), id));
+    self.st.preds.insert(key, Some(id));
+    self.st.pred_types.push((t.clone(), id));
     Ok(Some(id))
   }
 
   /// The predicates of a type group, admitted together; that of `key`.
   fn recognizer_group(&mut self, key: &str, group: &[Ty]) -> KResult<Option<u32>> {
     let keys: Vec<String> = group.iter().map(Logic::type_key).collect();
-    let n0 = self.building.len();
-    self.building.extend(keys.iter().cloned());
-    let saved_gc = self.group_call.take();
+    let n0 = self.st.building.len();
+    self.st.building.extend(keys.iter().cloned());
+    let saved_gc = self.st.group_call.take();
     let members: Vec<Member<'static>> = group
       .iter()
       .map(|u| {
@@ -837,14 +846,14 @@ impl<'p> Logic<'p> {
       .collect();
     let names: Vec<Sym> = keys.iter().map(|k| Sym::from(format!("%{k}"))).collect();
     let r = self.admit_flag_group(&format!("pg_{}", mangle(&keys[0])), &names, &members);
-    self.group_call = saved_gc;
-    self.building.truncate(n0);
+    self.st.group_call = saved_gc;
+    self.st.building.truncate(n0);
     let terms = r?;
     for (u, &id) in group.iter().zip(&terms) {
-      self.preds.insert(Logic::type_key(u), Some(id));
-      self.pred_types.push((u.clone(), id));
+      self.st.preds.insert(Logic::type_key(u), Some(id));
+      self.st.pred_types.push((u.clone(), id));
     }
-    Ok(self.preds[key])
+    Ok(self.st.preds[key])
   }
 
   /// The body of the predicate of `t` at `x`: its shape, and its fields'
@@ -945,7 +954,7 @@ impl<'p> Logic<'p> {
 
   /// Admit a def (and, first, what it calls).
   pub fn admit(&mut self, name: &str) -> KResult<DefInfo> {
-    if let Some(i) = self.defs.get(name) {
+    if let Some(i) = self.st.defs.get(name) {
       return Ok(i.clone());
     }
     let d: &Def = self.prog.defs.get(name).ok_or_else(|| KernelError(format!("unknown def {name}")))?;
@@ -954,7 +963,7 @@ impl<'p> Logic<'p> {
     if !d.group.is_empty() {
       let group = d.group.clone();
       self.admit_group(&group)?;
-      return Ok(self.defs[name].clone());
+      return Ok(self.st.defs[name].clone());
     }
     let mut calls = vec![];
     crate::elab::walk(body, &mut |x| {
@@ -982,9 +991,9 @@ impl<'p> Logic<'p> {
     let value = self.term(&mut cx, body, &sc, &[])?;
     let id = self.env.add_def(&format!("c_{}", mangle(name)), &mut cx, value, false)?;
     self.add_eqd_f(id, keys.len(), vals.len())?;
-    self.nfun.insert(id, keys.len());
+    self.st.nfun.insert(id, keys.len());
     let info = DefInfo { term: id, recursive: false };
-    self.defs.insert(name.into(), info.clone());
+    self.st.defs.insert(name.into(), info.clone());
     Ok(info)
   }
 
@@ -1077,7 +1086,7 @@ impl<'p> Logic<'p> {
 
   /// The binder for a function term in this context.
   fn lam_binder(&self, cx: &mut Ctx) -> E {
-    match self.lam_var {
+    match self.st.lam_var {
       Some((id, w)) if id == cx.id => w,
       _ => cx.dummy(self.obj()),
     }
@@ -1123,11 +1132,11 @@ impl<'p> Logic<'p> {
     let body = d.body.as_ref().unwrap();
     let params: Vec<Sym> = d.params.iter().filter(|p| !p.ty.is_template()).map(|p| p.name.clone()).collect();
     let keys = self.template_keys(&d.params);
-    let saved = std::mem::replace(&mut self.rec_keys, keys);
+    let saved = std::mem::replace(&mut self.st.rec_keys, keys);
     let info = self.admit_recursive(name, &format!("c_{}", mangle(name)), &params, &Body::Canon(body));
-    self.rec_keys = saved;
+    self.st.rec_keys = saved;
     let info = info?;
-    self.defs.insert(name.into(), info.clone());
+    self.st.defs.insert(name.into(), info.clone());
     Ok(info)
   }
 
@@ -1154,7 +1163,7 @@ impl<'p> Logic<'p> {
   /// [`Logic::call_self`] for one def): the flag function's recursive call
   /// while it is built, the member's own term once the members are defined.
   pub fn call_member(&mut self, cx: &mut Ctx, j: usize, args: &[E]) -> KResult<E> {
-    let Some(gc) = self.group_call.clone() else { return kerr("no mutual group is being built") };
+    let Some(gc) = self.st.group_call.clone() else { return kerr("no mutual group is being built") };
     match &gc.terms {
       Some(ts) => cx.app(&self.env, ts[j], args),
       None => {
@@ -1167,7 +1176,7 @@ impl<'p> Logic<'p> {
   /// A mutual group of defs (ADR 0004): admitted by [`Logic::admit_flag_group`],
   /// each member then a def of the program.
   pub fn admit_group(&mut self, names: &[Sym]) -> KResult<()> {
-    if names.iter().all(|n| self.defs.contains_key(n)) {
+    if names.iter().all(|n| self.st.defs.contains_key(n)) {
       return Ok(());
     }
     let ds: Vec<&'p Def> = names.iter().map(|n| &self.prog.defs[n]).collect();
@@ -1194,7 +1203,7 @@ impl<'p> Logic<'p> {
       Err(e) => return Err(e),
     };
     for (d, &t) in ds.iter().zip(&terms) {
-      self.defs.insert(d.name.clone(), DefInfo { term: t, recursive: true });
+      self.st.defs.insert(d.name.clone(), DefInfo { term: t, recursive: true });
     }
     Ok(())
   }
@@ -1245,13 +1254,13 @@ impl<'p> Logic<'p> {
     let mut last_err = None;
     for ks in choices {
       let snap = self.env.snapshot();
-      let tags = self.tags.clone();
+      let tags = self.st.tags.clone();
       let gc = GroupCall { names: names.to_vec(), ks: ks.clone(), width, terms: None };
       match self.try_admit_flag_group(gname, &gc, &params, members) {
         Ok(terms) => return Ok(terms),
         Err(e) => {
           self.restore(snap);
-          self.tags = tags;
+          self.st.tags = tags;
           if last_err.is_none() {
             last_err = Some(e);
           }
@@ -1263,7 +1272,7 @@ impl<'p> Logic<'p> {
 
   /// A member's body at its parameters' expressions `xs`, its calls of members as `gc` says.
   fn member_body(&mut self, cx: &mut Ctx, m: &Member<'_>, xs: &[E], gc: &GroupCall) -> KResult<E> {
-    let saved = self.group_call.replace(gc.clone());
+    let saved = self.st.group_call.replace(gc.clone());
     let r = match &m.body {
       Body::Canon(e) => {
         let sc: Scope = m.params.iter().cloned().zip(xs.iter().copied()).collect();
@@ -1271,7 +1280,7 @@ impl<'p> Logic<'p> {
       }
       Body::Built(f) => f(self, cx, xs),
     };
-    self.group_call = saved;
+    self.st.group_call = saved;
     r
   }
 
@@ -1306,9 +1315,9 @@ impl<'p> Logic<'p> {
       Ok(body)
     };
     let body = Body::Built(std::rc::Rc::new(build));
-    let saved = std::mem::take(&mut self.rec_keys);
+    let saved = std::mem::take(&mut self.st.rec_keys);
     let g = self.try_admit_rec(&format!("%group {gname}"), gname, &format!("{gname}_fn"), params, &Measure::Count(nm - 1), &[], n, obj, fun, &body);
-    self.rec_keys = saved;
+    self.st.rec_keys = saved;
     let g = g?;
     // the members
     let mut terms = vec![];
@@ -1320,8 +1329,8 @@ impl<'p> Logic<'p> {
       let v = cx.app(&self.env, g.term, &gargs)?;
       let id = self.env.add_def(&m.mname, &mut cx, v, false)?;
       self.add_eqd_f(id, 0, m.params.len())?;
-      self.nfun.insert(id, 0);
-      self.measured.insert(id, gc.ks[i]);
+      self.st.nfun.insert(id, 0);
+      self.st.measured.insert(id, gc.ks[i]);
       terms.push(id);
     }
     // each member's defining equation, from the flag function's
@@ -1357,7 +1366,7 @@ impl<'p> Logic<'p> {
       self.env.add_thm(&format!("{}_def", m.mname), &mut cx, fdef, false)?;
     }
     for &t in &terms {
-      self.groups.insert(t, terms.clone());
+      self.st.groups.insert(t, terms.clone());
     }
     Ok(terms)
   }
@@ -1365,11 +1374,11 @@ impl<'p> Logic<'p> {
   /// The function variables of the template keys being admitted, and a context's scope for them.
   fn rec_fun_vars(&self) -> Vec<VarInfo> {
     let fun = self.env.sort_id("fun");
-    self.rec_keys.iter().map(|k| VarInfo { name: Logic::fun_var_name(k), sort: fun, bound: false }).collect()
+    self.st.rec_keys.iter().map(|k| VarInfo { name: Logic::fun_var_name(k), sort: fun, bound: false }).collect()
   }
   fn rec_scope(&self, cx: &Ctx) -> (Scope, Vec<E>) {
-    let fs: Vec<E> = (0..self.rec_keys.len()).map(|i| cx.var(i)).collect();
-    (self.rec_keys.iter().cloned().zip(fs.iter().copied()).collect(), fs)
+    let fs: Vec<E> = (0..self.st.rec_keys.len()).map(|i| cx.var(i)).collect();
+    (self.st.rec_keys.iter().cloned().zip(fs.iter().copied()).collect(), fs)
   }
 
   /// A recursive definition named `mname`, with parameters `params` and
@@ -1401,12 +1410,12 @@ impl<'p> Logic<'p> {
     }
     for meas in measures.iter().take(n + 30) {
       let snap = self.env.snapshot();
-      let tags = self.tags.clone();
+      let tags = self.st.tags.clone();
       match self.try_admit_rec(key, mname, &fn_name, params, meas, &[], n, obj, fun, body) {
         Ok(info) => return Ok(info),
         Err(e) => {
           self.restore(snap);
-          self.tags = tags;
+          self.st.tags = tags;
           if last_err.is_none() || matches!(meas, Measure::Count(_)) {
             last_err = Some(e);
           }
@@ -1418,7 +1427,7 @@ impl<'p> Logic<'p> {
 
   /// A recursive call of the def being built (for [`Body::Built`]).
   pub fn call_self(&mut self, cx: &mut Ctx, args: &[E]) -> KResult<E> {
-    match self.self_call.clone() {
+    match self.st.self_call.clone() {
       Some((_, SelfCall::App(f))) => {
         let t = self.tuple(cx, args)?;
         cx.app_n(&self.env, "app", &[f, t])
@@ -1444,7 +1453,7 @@ impl<'p> Logic<'p> {
   #[allow(clippy::too_many_arguments)]
   fn try_admit_rec(&mut self, name: &str, mname: &str, fn_name: &str, params: &[Sym], meas: &Measure, nats: &[bool], n: usize, obj: u8, fun: u8, body: &Body<'_>) -> KResult<DefInfo> {
     let k = meas.k();
-    let nk = self.rec_keys.len();
+    let nk = self.st.rec_keys.len();
     if nk > 0 && meas.fixed() {
       return kerr(format!("{name}: a def with function or interface parameters and a Nat or explicit measure is not in the Rust logic yet"));
     }
@@ -1460,9 +1469,9 @@ impl<'p> Logic<'p> {
       sc.push((p.clone(), e));
     }
     // (a nested admission, a predicate another needs, restores ours: M9.1)
-    let outer_call = self.self_call.replace((name.into(), SelfCall::App(g)));
+    let outer_call = self.st.self_call.replace((name.into(), SelfCall::App(g)));
     let body_g = self.build_body(&mut c0, body, &sc);
-    self.self_call = outer_call;
+    self.st.self_call = outer_call;
     let body_g = body_g?;
     let mv = self.meas_body(&mut c0, meas, v, n)?;
     let m0 = c0.app_n(&self.env, "lam", &[v, mv])?;
@@ -1503,14 +1512,14 @@ impl<'p> Logic<'p> {
     let fv = c1.app_n(&self.env, "app", &[r1, tup])?;
     let f_id = self.env.add_def(mname, &mut c1, fv, false)?;
     self.add_eqd_f(f_id, nk, n)?;
-    self.nfun.insert(f_id, nk);
+    self.st.nfun.insert(f_id, nk);
     // 3. F_fn_eq {x}: F_fn @ x = body_R(x)
     self.fn_eq(name, fn_id, params, meas, nats, n, obj, fun, body)?;
     // 4. F_def (x1 .. xn): F x1 .. xn = body
     let mut c3 = Ctx::new(&self.env, vars);
     let xd = c3.dummy(obj);
     let (sc3, fs3) = self.rec_scope(&c3);
-    let fnames: Vec<String> = self.rec_keys.iter().map(|k| Logic::fun_var_name(k)).collect();
+    let fnames: Vec<String> = self.st.rec_keys.iter().map(|k| Logic::fun_var_name(k)).collect();
     let mut esub: Vec<(&str, E)> = vec![("x", xd)];
     esub.extend(fnames.iter().map(|n| n.as_str()).zip(fs3.iter().copied()));
     let eqx = self.env.use_thm(&mut c3, &format!("{fn_name}_eq"), &[], &esub, None)?;
@@ -1535,9 +1544,9 @@ impl<'p> Logic<'p> {
       sc.push((p.clone(), e));
     }
     // (a nested admission, a predicate another needs, restores ours: M9.1)
-    let outer_call = self.self_call.replace((name.into(), SelfCall::Term(f_id, fs3.clone())));
+    let outer_call = self.st.self_call.replace((name.into(), SelfCall::Term(f_id, fs3.clone())));
     let user = self.build_body(&mut c3, body, &sc);
-    self.self_call = outer_call;
+    self.st.self_call = outer_call;
     let user = user?;
     let all3: Vec<E> = fs3.iter().copied().chain(vs.iter().copied()).collect();
     let fx = c3.app(&self.env, f_id, &all3)?;
@@ -1547,13 +1556,13 @@ impl<'p> Logic<'p> {
     // (positions in the term's arguments, the function arguments first)
     match meas {
       Measure::Lex(o) => {
-        self.lex.insert(f_id, o.clone());
+        self.st.lex.insert(f_id, o.clone());
       }
       Measure::Expr { .. } => {
-        self.explicit.insert(f_id, meas.clone());
+        self.st.explicit.insert(f_id, meas.clone());
       }
       _ => {
-        self.measured.insert(f_id, nk + k);
+        self.st.measured.insert(f_id, nk + k);
       }
     }
     Ok(DefInfo { term: f_id, recursive: true })
@@ -1580,7 +1589,7 @@ impl<'p> Logic<'p> {
     let mut v2 = self.rec_fun_vars();
     v2.push(VarInfo { name: "x".into(), sort: obj, bound: true });
     let mut c2 = Ctx::new(&self.env, v2);
-    let xx = c2.var(self.rec_keys.len());
+    let xx = c2.var(self.st.rec_keys.len());
     let (sc2, fs2) = self.rec_scope(&c2);
     let r = c2.app(&self.env, fn_id, &fs2)?;
     let gd = c2.dummy(fun);
@@ -1596,9 +1605,9 @@ impl<'p> Logic<'p> {
     let m_body = self.meas_body(&mut c2, meas, vd, n)?;
     let m = c2.app_n(&self.env, "lam", &[vd, m_body])?;
     // (a nested admission, a predicate another needs, restores ours: M9.1)
-    let outer_call = self.self_call.replace((name.into(), SelfCall::App(gd)));
+    let outer_call = self.st.self_call.replace((name.into(), SelfCall::App(gd)));
     let b = self.build_body(&mut c2, body, &pv);
-    self.self_call = outer_call;
+    self.st.self_call = outer_call;
     let b = b?;
     let mut memo = HashMap::new();
     let c_r = crate::proofs::replace(&self.env, &mut c2, b, gd, r, &mut memo)?;
@@ -1931,9 +1940,9 @@ impl<'p> Logic<'p> {
       sc.push((p.clone(), e));
     }
     // (a nested admission, a predicate another needs, restores ours: M9.1)
-    let outer_call = self.self_call.replace((name.into(), SelfCall::App(g)));
+    let outer_call = self.st.self_call.replace((name.into(), SelfCall::App(g)));
     let b = self.build_body(&mut cx, body, &sc);
-    self.self_call = outer_call;
+    self.st.self_call = outer_call;
     let b = b?;
     let mut calls = vec![];
     collect_calls(&self.env, &cx, b, g, &mut vec![], &mut calls);
@@ -1971,7 +1980,7 @@ impl<'p> Logic<'p> {
     let obj = self.obj();
     let fun = self.env.sort_id("fun");
     let info = self.try_admit_rec(name, &mname, &fn_name, &params, &meas, &nats, params.len(), obj, fun, &Body::Canon(body))?;
-    self.defs.insert(name.into(), info.clone());
+    self.st.defs.insert(name.into(), info.clone());
     Ok(info)
   }
 
@@ -2010,10 +2019,10 @@ impl<'p> Logic<'p> {
   }
 
   /// A checkpoint of the logic (to undo a failed admission).
-  pub fn checkpoint(&self) -> ((usize, usize, usize), HashMap<String, u32>) { (self.env.snapshot(), self.tags.clone()) }
+  pub fn checkpoint(&self) -> ((usize, usize, usize), HashMap<String, u32>) { (self.env.snapshot(), self.st.tags.clone()) }
   pub fn rollback(&mut self, c: ((usize, usize, usize), HashMap<String, u32>)) {
     self.restore(c.0);
-    self.tags = c.1;
+    self.st.tags = c.1;
   }
 
   /// Undo the terms and theorems added since `snap` (an [`Env::snapshot`]),
@@ -2024,16 +2033,16 @@ impl<'p> Logic<'p> {
   pub fn restore(&mut self, snap: (usize, usize, usize)) {
     self.env.restore(snap);
     let (nt, nh) = (snap.0 as u32, snap.1 as u32);
-    self.tags.retain(|_, t| *t < nt);
-    self.defs.retain(|_, d| d.term < nt);
-    self.measured.retain(|t, _| *t < nt);
-    self.pred_types.retain(|(_, t)| *t < nt);
-    self.nfun.retain(|t, _| *t < nt);
-    self.lex.retain(|t, _| *t < nt);
-    self.explicit.retain(|t, m| *t < nt && !matches!(m, Measure::Nat { thms, .. } | Measure::Expr { thms, .. } if thms.iter().any(|h| *h >= nh)));
-    self.preds.retain(|_, p| p.is_none_or(|p| p < nt));
-    self.sizes.retain(|_, s| s.is_none_or(|(t, _)| t < nt));
-    self.divs.retain(|_, t| *t < nt);
+    self.st.tags.retain(|_, t| *t < nt);
+    self.st.defs.retain(|_, d| d.term < nt);
+    self.st.measured.retain(|t, _| *t < nt);
+    self.st.pred_types.retain(|(_, t)| *t < nt);
+    self.st.nfun.retain(|t, _| *t < nt);
+    self.st.lex.retain(|t, _| *t < nt);
+    self.st.explicit.retain(|t, m| *t < nt && !matches!(m, Measure::Nat { thms, .. } | Measure::Expr { thms, .. } if thms.iter().any(|h| *h >= nh)));
+    self.st.preds.retain(|_, p| p.is_none_or(|p| p < nt));
+    self.st.sizes.retain(|_, s| s.is_none_or(|(t, _)| t < nt));
+    self.st.divs.retain(|_, t| *t < nt);
   }
 
   /// A recursive call under the Nat measure: `G -> g @ t = R @ t`, its

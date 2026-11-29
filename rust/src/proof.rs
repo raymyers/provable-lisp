@@ -40,6 +40,14 @@ pub struct Session<'a, 'p> {
   pub pr: Prover<'a, 'p>,
   /// A copy of the program, for elaborating the terms written in proofs.
   pub(crate) prog: Program,
+  /// What the session has proved (cloned for the incremental checker's marks).
+  pub st: SessionState,
+}
+
+/// A session's results: owned, so that a clone is a complete snapshot (the
+/// incremental checker, `gate::Stepper`).
+#[derive(Clone, Default)]
+pub struct SessionState {
   results: HashMap<Sym, Status>,
   pub(crate) thm_of: HashMap<Sym, u32>,
   stack: Vec<Sym>,
@@ -85,10 +93,17 @@ fn err(p: &Prop, code: &'static str, msg: impl Into<String>) -> Fail { Fail::Can
 impl<'a, 'p> Session<'a, 'p> {
   pub fn new(lg: &'a mut Logic<'p>) -> Session<'a, 'p> {
     let prog = lg.prog.clone();
-    Session { pr: Prover::new(lg), prog, results: HashMap::new(), thm_of: HashMap::new(), stack: vec![], reports: vec![], global_rules: Default::default() }
+    Session { pr: Prover::new(lg), prog, st: SessionState::default() }
   }
 
-  pub fn take_reports(&mut self) -> Vec<Sexp> { std::mem::take(&mut self.reports) }
+  /// A session from its parts: the logic, the prover's and the session's own
+  /// state, and the program copy (the incremental checker, `gate::Stepper`).
+  pub fn from_parts(lg: &'a mut Logic<'p>, pst: crate::prover::ProverState, prog: Program, st: SessionState) -> Session<'a, 'p> { Session { pr: Prover { lg, st: pst }, prog, st } }
+
+  /// The parts of [`Session::from_parts`].
+  pub fn into_parts(self) -> (crate::prover::ProverState, Program, SessionState) { (self.pr.st, self.prog, self.st) }
+
+  pub fn take_reports(&mut self) -> Vec<Sexp> { std::mem::take(&mut self.st.reports) }
 
   /// The measure items of a def: `f.measure.1` ..
   fn measure_items(&self, def: &str) -> Vec<Sym> {
@@ -101,20 +116,20 @@ impl<'a, 'p> Session<'a, 'p> {
   /// gate's order, those before it). Blocked, on its measure items, when it
   /// cannot be shown to terminate.
   pub(crate) fn admit(&mut self, name: &str) -> R<crate::logic::DefInfo> {
-    if let Some(i) = self.pr.lg.defs.get(name) {
+    if let Some(i) = self.pr.lg.st.defs.get(name) {
       return Ok(i.clone());
     }
     let Some(d) = self.prog.defs.get(name).cloned() else { return Ok(self.pr.admit(name)?) };
     for c in crate::prover::callees(&d) {
       self.admit(&c)?;
     }
-    if d.measure.is_some() && d.self_calls > 0 && !self.pr.measure_rules.contains_key(name) {
-      let rules = self.global_rules.enabled_rules(&Default::default());
-      self.pr.measure_rules.insert(name.into(), rules);
+    if d.measure.is_some() && d.self_calls > 0 && !self.pr.st.measure_rules.contains_key(name) {
+      let rules = self.st.global_rules.enabled_rules(&Default::default());
+      self.pr.st.measure_rules.insert(name.into(), rules);
     }
     match self.pr.admit(name) {
       Ok(i) => Ok(i),
-      Err(_) if self.pr.unadmitted.contains_key(name) => Err(Fail::Blocked(self.measure_items(name))),
+      Err(_) if self.pr.st.unadmitted.contains_key(name) => Err(Fail::Blocked(self.measure_items(name))),
       Err(e) => Err(Fail::Kernel(e)),
     }
   }
@@ -128,7 +143,7 @@ impl<'a, 'p> Session<'a, 'p> {
       Ok(_) if has => Ok(Some(Status::Proven { uses: vec![] })),
       Ok(_) => Ok(None),
       Err(Fail::Canon(e)) => Err(e),
-      Err(_) if self.pr.unadmitted.contains_key(def) || has => Ok(Some(Status::Open { code: "E030" })),
+      Err(_) if self.pr.st.unadmitted.contains_key(def) || has => Ok(Some(Status::Open { code: "E030" })),
       Err(_) => Ok(None),
     }
   }
@@ -176,9 +191,9 @@ impl<'a, 'p> Session<'a, 'p> {
     vinfo.push(VarInfo { name: "w".into(), sort: obj, bound: true });
     let mut cx = Ctx::new(&self.pr.lg.env, vinfo);
     let wv = cx.var(cx.vars.len() - 1);
-    let saved_lam = self.pr.lg.lam_var.replace((cx.id, wv));
+    let saved_lam = self.pr.lg.st.lam_var.replace((cx.id, wv));
     let r = self.simp_query1(&mut cx, params, body);
-    self.pr.lg.lam_var = saved_lam;
+    self.pr.lg.st.lam_var = saved_lam;
     r.map_err(kerr)
   }
 
@@ -190,14 +205,14 @@ impl<'a, 'p> Session<'a, 'p> {
     self.pr.refresh_defs();
     // (the global rules and disabled defs of the theory at the end of the file)
     let theory = &self.prog.theory;
-    self.pr.set_global_rules(self.global_rules.enabled_rules(theory));
+    self.pr.set_global_rules(self.st.global_rules.enabled_rules(theory));
     let env = &self.pr.lg.env;
-    self.pr.disabled = theory.iter().filter(|n| self.prog.defs.contains_key(n.as_str())).map(|n| format!("c_{}", mangle(n))).filter(|t| env.has_term(t)).map(|t| env.term_id(&t)).collect();
-    self.pr.insts = vec![];
-    self.pr.law_insts = vec![];
-    self.pr.splits = vec![];
-    self.pr.ih_cites = vec![];
-    self.pr.budget = 200_000;
+    self.pr.st.disabled = theory.iter().filter(|n| self.prog.defs.contains_key(n.as_str())).map(|n| format!("c_{}", mangle(n))).filter(|t| env.has_term(t)).map(|t| env.term_id(&t)).collect();
+    self.pr.st.insts = vec![];
+    self.pr.st.law_insts = vec![];
+    self.pr.st.splits = vec![];
+    self.pr.st.ih_cites = vec![];
+    self.pr.st.budget = 200_000;
     let tru = cx.app_n(&self.pr.lg.env, "tru", &[])?;
     let mut c = Context::of(&self.pr.lg.env, cx, tru)?;
     for (_, v, t) in &vars {
@@ -218,9 +233,9 @@ impl<'a, 'p> Session<'a, 'p> {
     let env = &self.pr.lg.env;
     let opened: HashSet<String> = used.iter().filter_map(|&t| env.thms[t as usize].name.strip_suffix("_def").map(str::to_string)).collect();
     let prog0: &Program = self.pr.lg.prog;
-    let mut rules: Vec<Sexp> = prog0.def_order.iter().filter(|n| self.pr.lg.defs.get(*n).is_some_and(|d| opened.contains(&env.terms[d.term as usize].name))).map(|n| Sexp::Sym(n.clone())).collect();
+    let mut rules: Vec<Sexp> = prog0.def_order.iter().filter(|n| self.pr.lg.st.defs.get(*n).is_some_and(|d| opened.contains(&env.terms[d.term as usize].name))).map(|n| Sexp::Sym(n.clone())).collect();
     // (and the theorems whose rules it used, oldest first)
-    rules.extend(self.global_rules.enabled_rules(&self.prog.theory).iter().rev().filter(|r| used.contains(&r.thm)).map(|r| Sexp::sym(&r.name)));
+    rules.extend(self.st.global_rules.enabled_rules(&self.prog.theory).iter().rev().filter(|r| used.contains(&r.thm)).map(|r| Sexp::sym(&r.name)));
     let mut names = crate::report::Names::new(prog0, &self.pr.lg);
     for (n, v, t) in &vars {
       if let Some(s) = crate::report::tree(env, cx, *v, &HashMap::new()).as_sym() {
@@ -234,46 +249,46 @@ impl<'a, 'p> Session<'a, 'p> {
   }
 
   fn prove_named(&mut self, name: &str, prop: Prop, self_impl: Option<Sym>) -> Result<Status, CanonError> {
-    if let Some(r) = self.results.get(name) {
+    if let Some(r) = self.st.results.get(name) {
       return Ok(r.clone());
     }
     // a theorem of a mutual group: the group, proved together (each member's status)
     if let Some(group) = self.prog.thm_group.get(name).cloned() {
-      let saved = (std::mem::take(&mut self.pr.rules), std::mem::take(&mut self.pr.insts), std::mem::take(&mut self.pr.splits), self.pr.budget);
+      let saved = (std::mem::take(&mut self.pr.st.rules), std::mem::take(&mut self.pr.st.insts), std::mem::take(&mut self.pr.st.splits), self.pr.st.budget);
       let r = self.prove_group(&group);
-      (self.pr.rules, self.pr.insts, self.pr.splits, self.pr.budget) = saved;
+      (self.pr.st.rules, self.pr.st.insts, self.pr.st.splits, self.pr.st.budget) = saved;
       let st = match r {
         Ok(uses) => Status::Proven { uses },
         Err(Fail::Open(code)) => Status::Open { code },
         Err(Fail::Blocked(w)) => Status::Blocked { waits_on: w },
         Err(Fail::Kernel(e)) => {
-          self.reports.push(Sexp::list(vec![Sexp::sym("stuck"), Sexp::sym(name), Sexp::sym(":code"), Sexp::sym("E021"), Sexp::sym(":message"), Sexp::str(&e.0)]));
+          self.st.reports.push(Sexp::list(vec![Sexp::sym("stuck"), Sexp::sym(name), Sexp::sym(":code"), Sexp::sym("E021"), Sexp::sym(":message"), Sexp::str(&e.0)]));
           Status::Open { code: "E021" }
         }
         Err(Fail::Canon(e)) => {
           for g in &group {
-            self.results.insert(g.clone(), Status::Open { code: e.code });
+            self.st.results.insert(g.clone(), Status::Open { code: e.code });
           }
           return Err(e);
         }
       };
       for g in &group {
-        self.results.insert(g.clone(), st.clone());
+        self.st.results.insert(g.clone(), st.clone());
       }
       return Ok(st);
     }
-    if self.stack.iter().any(|n| &**n == name) {
-      let mut cycle: Vec<Sym> = self.stack.iter().skip_while(|n| &***n != name).cloned().collect();
+    if self.st.stack.iter().any(|n| &**n == name) {
+      let mut cycle: Vec<Sym> = self.st.stack.iter().skip_while(|n| &***n != name).cloned().collect();
       cycle.push(name.into());
       let text = cycle.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(" -> ");
       return Err(CanonError::new(&*cycle[0], "E013", format!("circular citation: {text}")).with_extra(vec![Sexp::sym(":cycle"), Sexp::list(cycle.iter().map(|s| Sexp::Sym(s.clone())).collect())]));
     }
-    self.stack.push(name.into());
+    self.st.stack.push(name.into());
     // (a cited proof runs inside another: keep the outer one's hints)
-    let saved = (std::mem::take(&mut self.pr.rules), std::mem::take(&mut self.pr.insts), std::mem::take(&mut self.pr.splits), self.pr.budget);
+    let saved = (std::mem::take(&mut self.pr.st.rules), std::mem::take(&mut self.pr.st.insts), std::mem::take(&mut self.pr.st.splits), self.pr.st.budget);
     let r = self.prove_prop1(name, prop, self_impl);
-    (self.pr.rules, self.pr.insts, self.pr.splits, self.pr.budget) = saved;
-    self.stack.pop();
+    (self.pr.st.rules, self.pr.st.insts, self.pr.st.splits, self.pr.st.budget) = saved;
+    self.st.stack.pop();
     let st = match r {
       Ok(uses) => Status::Proven { uses },
       Err(Fail::Open(code)) => Status::Open { code },
@@ -284,8 +299,8 @@ impl<'a, 'p> Session<'a, 'p> {
         // rules repeating among the recent ones, as the JS)
         let mut looped: Vec<String> = vec![];
         if e.0.contains("recursed too deeply") || e.0.contains("too many steps") {
-          for n in &self.pr.recent_rules {
-            if !looped.contains(n) && self.pr.recent_rules.iter().filter(|m| *m == n).count() > 2 {
+          for n in &self.pr.st.recent_rules {
+            if !looped.contains(n) && self.pr.st.recent_rules.iter().filter(|m| *m == n).count() > 2 {
               looped.push(n.clone());
             }
           }
@@ -295,15 +310,15 @@ impl<'a, 'p> Session<'a, 'p> {
         } else {
           r.extend([Sexp::sym(":looped"), Sexp::list(looped.iter().map(|n| Sexp::sym(n)).collect())]);
         }
-        self.reports.push(Sexp::list(r));
+        self.st.reports.push(Sexp::list(r));
         Status::Open { code: "E021" }
       }
       Err(Fail::Canon(e)) => {
-        self.results.insert(name.into(), Status::Open { code: e.code });
+        self.st.results.insert(name.into(), Status::Open { code: e.code });
         return Err(e);
       }
     };
-    self.results.insert(name.into(), st.clone());
+    self.st.results.insert(name.into(), st.clone());
     Ok(st)
   }
 
@@ -347,11 +362,11 @@ impl<'a, 'p> Session<'a, 'p> {
     vinfo.push(VarInfo { name: "w".into(), sort: obj, bound: true });
     let mut cx = Ctx::new(&self.pr.lg.env, vinfo);
     let wv = cx.var(cx.vars.len() - 1);
-    let saved_lam = self.pr.lg.lam_var.replace((cx.id, wv));
-    let saved_impl = std::mem::replace(&mut self.pr.lg.self_impl, self_impl.clone());
+    let saved_lam = self.pr.lg.st.lam_var.replace((cx.id, wv));
+    let saved_impl = std::mem::replace(&mut self.pr.lg.st.self_impl, self_impl.clone());
     let r = self.prove_prop2(name, prop, &mut cx, keys, vals, tparams, lawspecs);
-    self.pr.lg.lam_var = saved_lam;
-    self.pr.lg.self_impl = saved_impl;
+    self.pr.lg.st.lam_var = saved_lam;
+    self.pr.lg.st.self_impl = saved_impl;
     r
   }
 
@@ -422,16 +437,16 @@ impl<'a, 'p> Session<'a, 'p> {
     // (its uses are also the theorems whose rules its proof used, oldest first)
     let mut used = HashSet::new();
     used_thms(cx, p, &mut used);
-    plan.uses.extend(self.global_rules.enabled_rules(&Default::default()).iter().rev().filter(|r| used.contains(&r.thm)).map(|r| Sym::from(r.name.as_str())));
+    plan.uses.extend(self.st.global_rules.enabled_rules(&Default::default()).iter().rev().filter(|r| used.contains(&r.thm)).map(|r| Sym::from(r.name.as_str())));
     let id = self.pr.lg.env.add_thm(&format!("t_{}", mangle(name)), cx, p, false)?;
-    self.thm_of.insert(name.into(), id);
+    self.st.thm_of.insert(name.into(), id);
     // (a :linear rule, T5: a fact of the arithmetic, no rewrite)
     if spec.as_ref().is_some_and(|s| s.rule_classes.contains(&crate::hints::RuleClass::Linear)) {
       match crate::rules::linear_rule_of(&self.pr.lg.env, id, name) {
-        Ok(r) => self.global_rules.add(r),
+        Ok(r) => self.st.global_rules.add(r),
         Err(why) => {
           let msg = format!("{why}, so the theorem is no :linear rule");
-          self.reports.push(Sexp::list(vec![Sexp::sym("warning"), Sexp::sym(name), Sexp::sym(":code"), Sexp::sym("W003"), Sexp::str(&msg)]));
+          self.st.reports.push(Sexp::list(vec![Sexp::sym("warning"), Sexp::sym(name), Sexp::sym(":code"), Sexp::sym("W003"), Sexp::str(&msg)]));
         }
       }
     }
@@ -443,13 +458,13 @@ impl<'a, 'p> Session<'a, 'p> {
       if spec.is_some() && !free.is_empty() {
         let msg = format!("neither the rule's left side nor a hypothesis mentions {}, so the theorem is no rule; give an instance with :use, or state it with {} in the left side or a hypothesis", free.join(", "), if free.len() == 1 { "it" } else { "them" });
         let w = vec![Sexp::sym("warning"), Sexp::sym(name), Sexp::sym(":code"), Sexp::sym("W003"), Sexp::str(&msg), Sexp::sym(":vars"), Sexp::list(free.iter().map(|v| Sexp::sym(v)).collect())];
-        self.reports.push(Sexp::list(w));
+        self.st.reports.push(Sexp::list(w));
       }
       if let (Some(_), Some(vs)) = (&spec, crate::rules::equated_vars(&self.pr.lg.env, id)) {
         let vs: Vec<String> = vs.iter().map(|k| plan.prop.params.iter().find(|q| format!("v_{}", mangle(&q.name)) == *k).map_or(k.clone(), |q| q.name.to_string())).collect();
         let msg = format!("the conclusion equates the variables {} and {}, so the rule would rewrite a variable and the theorem is no rule; give an instance with :use", vs[0], vs[1]);
         let w = vec![Sexp::sym("warning"), Sexp::sym(name), Sexp::sym(":code"), Sexp::sym("W003"), Sexp::str(&msg), Sexp::sym(":vars"), Sexp::list(vs.iter().map(|v| Sexp::sym(v)).collect())];
-        self.reports.push(Sexp::list(w));
+        self.st.reports.push(Sexp::list(w));
       }
     }
     let me: Sym = name.into();
@@ -484,7 +499,7 @@ impl<'a, 'p> Session<'a, 'p> {
     }
     names.template_params(&plan.tparams);
     let mut r = vec![Sexp::sym("stuck"), Sexp::Sym(plan.prop.name.clone()), Sexp::sym(":code"), Sexp::sym("E021")];
-    let recent = &self.pr.recent_rules;
+    let recent = &self.pr.st.recent_rules;
     let mut looped: Vec<String> = vec![];
     for n in recent {
       if !looped.contains(n) && recent.iter().filter(|m| *m == n).count() > 2 {
@@ -494,10 +509,10 @@ impl<'a, 'p> Session<'a, 'p> {
     if !looped.is_empty() {
       // what each rule of the cycle last rewrote, and to what: in the names
       // of the values they take apart (difficulties item 3)
-      let ren: HashMap<E, E> = self.pr.renames.iter().filter(|(id, _, _)| *id == cx.id).map(|&(_, a, b)| (a, b)).collect();
+      let ren: HashMap<E, E> = self.pr.st.renames.iter().filter(|(id, _, _)| *id == cx.id).map(|&(_, a, b)| (a, b)).collect();
       let mut trees = vec![];
       for n in &looped {
-        if let Some((_, from, to)) = self.pr.recent_rewrites.iter().rev().find(|(m, _, _)| m == n) {
+        if let Some((_, from, to)) = self.pr.st.recent_rewrites.iter().rev().find(|(m, _, _)| m == n) {
           trees.push((n, rp::tree(env, cx, *from, &ren), rp::tree(env, cx, *to, &ren)));
         }
       }
@@ -520,10 +535,10 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     } else {
       r.extend([Sexp::sym(":message"), Sexp::str(msg)]);
-      let mut opened: Vec<(u32, usize)> = self.pr.open_counts.iter().map(|(&t, &n)| (t, n)).collect();
+      let mut opened: Vec<(u32, usize)> = self.pr.st.open_counts.iter().map(|(&t, &n)| (t, n)).collect();
       opened.sort_by(|a, b| b.1.cmp(&a.1));
       let canon_name = |t: u32| -> Sexp {
-        match self.pr.lg.defs.iter().find(|(_, d)| d.term == t) {
+        match self.pr.lg.st.defs.iter().find(|(_, d)| d.term == t) {
           Some((n, _)) => Sexp::Sym(n.clone()),
           None => Sexp::sym(&env.terms[t as usize].name.to_lowercase()),
         }
@@ -532,7 +547,7 @@ impl<'a, 'p> Session<'a, 'p> {
       if !top.is_empty() {
         r.extend([Sexp::sym(":opened"), Sexp::list(top)]);
       }
-      r.extend([Sexp::sym(":splits"), Sexp::num(self.pr.split_count as u64)]);
+      r.extend([Sexp::sym(":splits"), Sexp::num(self.pr.st.split_count as u64)]);
     }
     Sexp::list(r)
   }
@@ -544,10 +559,10 @@ impl<'a, 'p> Session<'a, 'p> {
   pub(crate) fn stuck(&mut self, cx: &Ctx, plan: &Plan, goal: E, ind: Option<&(u32, Vec<E>)>, inducting: bool) -> Sexp {
     use crate::report as rp;
     let env = &self.pr.lg.env;
-    let ren: HashMap<E, E> = self.pr.renames.iter().filter(|(id, _, _)| *id == cx.id).map(|&(_, a, b)| (a, b)).collect();
+    let ren: HashMap<E, E> = self.pr.st.renames.iter().filter(|(id, _, _)| *id == cx.id).map(|&(_, a, b)| (a, b)).collect();
     // the hypotheses: what the case assumed (the conjuncts of its context's G)
     let mut htrees = vec![];
-    if let Some((_, _, c)) = self.pr.stuck_at.as_ref().filter(|(id, g, _)| *id == cx.id && *g == goal) {
+    if let Some((_, _, c)) = self.pr.st.stuck_at.as_ref().filter(|(id, g, _)| *id == cx.id && *g == goal) {
       let mut hs = vec![];
       rp::conjuncts(env, cx, c.g, &mut hs);
       for h in hs {
@@ -559,7 +574,7 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     }
     let gtree = rp::tree(env, cx, goal, &ren);
-    let near: Vec<(String, Sexp, Sexp)> = self.pr.near.iter().filter(|(id, ..)| *id == cx.id).map(|(_, r, at_t, needs, _)| (r.clone(), rp::tree(env, cx, *at_t, &ren), rp::tree(env, cx, *needs, &ren))).collect();
+    let near: Vec<(String, Sexp, Sexp)> = self.pr.st.near.iter().filter(|(id, ..)| *id == cx.id).map(|(_, r, at_t, needs, _)| (r.clone(), rp::tree(env, cx, *at_t, &ren), rp::tree(env, cx, *needs, &ren))).collect();
     let head = vec![Sexp::sym("stuck"), Sexp::Sym(plan.prop.name.clone()), Sexp::sym(":code"), Sexp::sym("E021")];
     self.case_report(head, cx, plan, (&htrees, &gtree, &near), 4, ind, inducting)
   }
@@ -568,8 +583,8 @@ impl<'a, 'p> Session<'a, 'p> {
   /// ACL2 prints them: the one at the top level (the clause simplification
   /// left before induction) and those under the theorem's own induction.
   pub(crate) fn checkpoints(&mut self, cx: &Ctx, plan: &Plan, ind: Option<&(u32, Vec<E>)>) -> Vec<Sexp> {
-    let mut cps: Vec<(crate::waterfall::Checkpoint, bool)> = self.pr.wf.top.iter().map(|c| (c.clone(), false)).collect();
-    cps.extend(self.pr.wf.failed.iter().filter(|c| c.depth == 0).map(|c| (c.clone(), true)));
+    let mut cps: Vec<(crate::waterfall::Checkpoint, bool)> = self.pr.st.wf.top.iter().map(|c| (c.clone(), false)).collect();
+    cps.extend(self.pr.st.wf.failed.iter().filter(|c| c.depth == 0).map(|c| (c.clone(), true)));
     let mut out = vec![];
     for (cp, under) in cps {
       let head = vec![Sexp::sym("checkpoint"), Sexp::Sym(plan.prop.name.clone()), Sexp::sym(":goal-name"), Sexp::str(&cp.name)];
@@ -585,7 +600,7 @@ impl<'a, 'p> Session<'a, 'p> {
     use crate::report::{self as rp, Names};
     let prog0: &Program = self.pr.lg.prog;
     let env = &self.pr.lg.env;
-    let ren: HashMap<E, E> = self.pr.renames.iter().filter(|(id, _, _)| *id == cx.id).map(|&(_, a, b)| (a, b)).collect();
+    let ren: HashMap<E, E> = self.pr.st.renames.iter().filter(|(id, _, _)| *id == cx.id).map(|&(_, a, b)| (a, b)).collect();
     let mut names = Names::new(prog0, &self.pr.lg);
     for (n, v, t) in &plan.vars {
       if let Some(s) = rp::tree(env, cx, *v, &HashMap::new()).as_sym() {
@@ -596,9 +611,9 @@ impl<'a, 'p> Session<'a, 'p> {
     // the fields named as the followed def's first pattern
     let mut fields: HashMap<String, Sexp> = HashMap::new();
     if let Some((f, args)) = ind {
-      if let Some((dn, _)) = self.pr.lg.defs.iter().find(|(_, d)| d.term == *f) {
+      if let Some((dn, _)) = self.pr.lg.st.defs.iter().find(|(_, d)| d.term == *f) {
         let d = &prog0.defs[dn];
-        let nf = self.pr.lg.nfun.get(f).copied().unwrap_or(0);
+        let nf = self.pr.lg.st.nfun.get(f).copied().unwrap_or(0);
         let pos = rp::scrut_param(prog0, dn).and_then(|sv| d.params.iter().filter(|p| !p.ty.is_template()).position(|p| p.name == sv));
         let cl = d.body.as_ref().and_then(|b| match &b.k {
           ExprK::Match { clauses, .. } => clauses.iter().find(|c| matches!(&c.pat, crate::elab::Pat::Ctor(_, a, _) if !a.is_empty())),
@@ -742,11 +757,11 @@ impl<'a, 'p> Session<'a, 'p> {
     if !self.prog.props.contains_key(name) {
       return Err(err(&plan.prop, "E020", format!("(use {name}): {name} is not a property")));
     }
-    if let Some(&t) = self.thm_of.get(name) {
+    if let Some(&t) = self.st.thm_of.get(name) {
       return Ok(t);
     }
     match self.prove_prop(name)? {
-      Status::Proven { .. } => Ok(self.thm_of[name]),
+      Status::Proven { .. } => Ok(self.st.thm_of[name]),
       _ => Err(Fail::Blocked(vec![name.into()])),
     }
   }
@@ -836,7 +851,7 @@ impl<'a, 'p> Session<'a, 'p> {
       for l in self.prog.ifaces[&imp.iface].props.clone() {
         let name = format!("{}.{}", imp.name, l.short);
         if let Ok(Some(Status::Proven { .. })) = self.prove_impl(&imp.name, &l.name).map(Some) {
-          if let Some(&t) = self.thm_of.get(&*name) {
+          if let Some(&t) = self.st.thm_of.get(&*name) {
             if let Some(r) = rule_of(&self.pr.lg.env, t, &name) {
               rules.push(r);
             }
@@ -844,16 +859,16 @@ impl<'a, 'p> Session<'a, 'p> {
         }
       }
     }
-    let saved = (std::mem::take(&mut self.pr.rules), std::mem::take(&mut self.pr.insts), std::mem::take(&mut self.pr.splits), std::mem::take(&mut self.pr.law_insts), self.pr.budget);
+    let saved = (std::mem::take(&mut self.pr.st.rules), std::mem::take(&mut self.pr.st.insts), std::mem::take(&mut self.pr.st.splits), std::mem::take(&mut self.pr.st.law_insts), self.pr.st.budget);
     if std::env::var("CANON_DEBUG").is_ok() {
       eprintln!("[discharge] {} rules: {:?}", rules.len(), rules.iter().map(|r| r.name.clone()).collect::<Vec<_>>());
     }
     self.pr.set_rules(rules);
-    self.pr.budget = 100_000;
+    self.pr.st.budget = 100_000;
     let tru = cx.app_n(&self.pr.lg.env, "tru", &[])?;
     let c0 = Context::of(&self.pr.lg.env, cx, tru)?;
     let r = self.pr.prove_leaf(cx, &c0, goal);
-    (self.pr.rules, self.pr.insts, self.pr.splits, self.pr.law_insts, self.pr.budget) = saved;
+    (self.pr.st.rules, self.pr.st.insts, self.pr.st.splits, self.pr.st.law_insts, self.pr.st.budget) = saved;
     let mut p = match r? {
       Ok(p) => self.pr.lg.env.use_thm(cx, "trud", &[p], &[], None)?,
       Err(_) => return Ok(None),
@@ -943,21 +958,21 @@ impl<'a, 'p> Session<'a, 'p> {
       None => {
         let (t, _) = self.canon_term(cx, plan, a)?;
         if let Node::App(f, _) = cx.node(t) {
-          if let Some((dn, _)) = self.pr.lg.defs.iter().find(|(_, d)| d.term == *f && !d.recursive) {
+          if let Some((dn, _)) = self.pr.lg.st.defs.iter().find(|(_, d)| d.term == *f && !d.recursive) {
             return Err(err(&plan.prop, "E020", format!(":induct {}: {dn} is not recursive, so it gives no induction; split its cases with :cases instead", show(a))));
           }
         }
-        if !matches!(cx.node(t), Node::App(f, _) if self.pr.lg.measured.contains_key(f) || self.pr.lg.lex.contains_key(f) || self.pr.lg.explicit.contains_key(f)) {
+        if !matches!(cx.node(t), Node::App(f, _) if self.pr.lg.st.measured.contains_key(f) || self.pr.lg.st.lex.contains_key(f) || self.pr.lg.st.explicit.contains_key(f)) {
           return Err(err(&plan.prop, "E020", format!(":induct {}: expected a call of a recursive def", show(a))));
         }
         t
       }
     };
     let Node::App(f, args) = cx.node(call).clone() else { unreachable!() };
-    if self.pr.lg.lex.contains_key(&f) || self.pr.lg.explicit.contains_key(&f) {
+    if self.pr.lg.st.lex.contains_key(&f) || self.pr.lg.st.explicit.contains_key(&f) {
       return Ok((args[0], f, args.to_vec(), 0));
     }
-    let Some(&k) = self.pr.lg.measured.get(&f) else {
+    let Some(&k) = self.pr.lg.st.measured.get(&f) else {
       return Err(err(&plan.prop, "E020", format!(":induct {}: no recursion to follow", show(a))));
     };
     let v = args[k];
