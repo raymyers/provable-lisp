@@ -590,6 +590,21 @@ impl Program {
     Ok(id)
   }
 
+  /// Elaborate one more top-level form into a loaded file (the suggestion
+  /// checker's trial copy of the program, `suggest.rs`): its items come last
+  /// and belong to no form of the file's text.
+  pub fn add_form(&mut self, f: &Sexp, file: FileId) -> Result<()> {
+    if let Some(n) = f.as_list().and_then(|l| l.get(1)).and_then(Sexp::as_sym) {
+      self.all_names.insert(n.into());
+    }
+    let n = self.items.len();
+    self.top_form(f, file)?;
+    for it in &mut self.items[n..] {
+      it.form = usize::MAX;
+    }
+    Ok(())
+  }
+
   fn top_form(&mut self, f: &Sexp, file: FileId) -> Result<()> {
     let fname = self.files[file].name.clone();
     let Some(l) = f.as_list().filter(|l| l.first().and_then(Sexp::as_sym).is_some()) else {

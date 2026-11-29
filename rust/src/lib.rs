@@ -23,6 +23,7 @@ pub mod report;
 pub mod require;
 pub mod rules;
 pub mod steps;
+pub mod suggest;
 pub mod prover;
 pub mod syntax;
 pub mod testing;

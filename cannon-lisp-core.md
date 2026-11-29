@@ -355,58 +355,51 @@ So `rev-rev`, `(= (len (rev xs)) (len xs))`, `(= (count n (rev xs)) (count n xs)
 
 ### Advice: `canon advise`
 
-The waterfall commits to one route and never searches. When a theorem fails, `canon advise FILE NAME` searches for you, outside the checked semantics: it reruns the theorem, reads its key checkpoints and proposes edits to the file. A proof never depends on the advisor. An edit it proposes is ordinary source, and once it is in the file the file proves without the advisor.
+The waterfall commits to one route and never searches. When a theorem fails, `canon advise FILE NAME` searches for you, outside the checked semantics. It runs the same pipeline as `:suggest` (Feedback), with the full steps on and a larger budget, and prints the first edit that works. A proof never depends on the advisor. An edit it prints is ordinary source: once it is in the file, the file proves without the advisor.
 
 ```lisp
 (advise rv-ln
   (lemma
-    (defthm rv-ln-lemma
-      ((ys (List A)) (h A))
-      (= (ln (app ys (cons h nil))) (+ 1 (ln ys))))))
+    (defthm ln-app
+      ((xs (List A)) (x A))
+      (= (ln (app xs (cons x nil))) (+ 1 (ln xs))))
+    :checked (proves makes-theorem-prove)))
 ```
 
 That is the advice for `rv-ln`, `(= (ln (rv xs)) (ln xs))`, when there is no lemma about `(ln (app xs ys))` and the theorem has `:hints (("Goal" :do-not '(fertilize generalize)))` (without that hint the waterfall fertilizes and generalizes the same way itself, and proves it). Its step case is stuck at `(= (ln (app (rv t) (cons h nil))) (+ 1 (ln t)))` under the induction hypothesis `(= (ln (rv t)) (ln t))`. To apply the edit, put the `defthm` before the theorem.
 
-The candidate lemmas come from each checkpoint, in this order:
+How it works:
 
-- **Generalized checkpoints.** The checkpoint's clause as a lemma. First it is cross-fertilized: an equality hypothesis, such as that induction hypothesis, has one side replaced by the other in the goal and is dropped. Then each subterm that occurs twice or more, here `(rv t)`, is replaced by a fresh variable, named after its type (`ys` for a list, `k` for a number). Hypotheses that bring in a variable the goal no longer has are dropped.
-- **Near-miss conditions:** the condition of a near-miss, as a lemma under the clause's hypotheses.
-- **The `:suggest` lemmas** of the checkpoint report.
+1. It checks the file up to the theorem, as `canon check` does.
+2. It takes the candidates of the theorem's checkpoints (Feedback, `:suggest`): lemmas, then hints.
+3. It tries each one, as `--suggest full` does: the lemma is proved, then the theorem is proved with it. Each try is a trial on the checker, which is put back after it.
+4. It prints the best lemma that proves and makes the theorem prove, after mm0-c accepts the edited file up to the theorem.
+5. A lemma that proves and clears its checkpoint, but leaves the theorem open, is kept. The checkpoints of the next check give a second lemma. The edit is then `(lemmas (defthm ...) (defthm ...) :checked ...)`. In IsaPlanner's `(= (rev (filter p xs)) (filter p (rev xs)))`, the first lemma covers the step case where `(p h)` holds, and the second the case where it does not.
+6. A hint that makes the theorem prove, and that mm0-c accepts, is printed after the lemma, as `(hint ("Goal" :induct (rva xs ys)) :checked (makes-theorem-prove))`. It goes in the theorem's own `:hints`, as for `:suggest`.
 
-A lemma's variables get their types by inference. The theorem's own variables keep theirs, and a type left open becomes a type variable. An equation is oriented for a rule: a call of a def on the left, and of two calls the larger.
-
-Each candidate is then verified, and only verified edits are printed:
-
-1. It must pass 2,000 tests.
-2. A scratch copy of the file gets the lemma as a `defthm` before the theorem, and goes through the ordinary check. The lemma must prove there on its own.
-3. The edit counts only if the theorem then proves, and mm0-c accepts the file up to it.
-
-A lemma that proves but leaves the theorem open is kept. The checkpoints of that run give the candidates for a second lemma, and the edit is then `(lemmas (defthm ...) (defthm ...))`. In IsaPlanner's `(= (rev (filter p xs)) (filter p (rev xs)))`, the first lemma covers the step case where `(p h)` holds, and the second lemma the case where it does not.
-
-The search is bounded: at most 12 candidates are proved, in a fixed order (`--budget N` changes the number). A check of a scratch copy that crashes or runs longer than 60 seconds counts as a failure. Apart from that time limit, the same file always gets the same advice. The advisor stops at the first verified lemma edit.
-
-**Hints.** After the lemmas, the advisor tries hints, each added to the theorem's own `:hints` in a scratch copy (a new goal entry, a new key on it, or more items for a key it has) and verified as a lemma is: the theorem proves there and mm0-c accepts the file. The candidates, in this order, at most 4 of each kind:
+The hints it tries, besides those of the checkpoints:
 
 - **Other inductions,** as `:induct` on `"Goal"`: the waterfall's next-scored induction candidates (step 3 of What the waterfall does; it tries only the best), then each candidate's call with an argument that is no variable replaced by a variable of that argument, an accumulator generalized, then the calls merged into a candidate, each alone.
 - **Disabling a rule,** as `:in-theory (disable r)` on `"Goal"`: a rule in `:looped`, a near-miss's rule, a def in `:opened`.
-- **`:use` of an earlier theorem** whose rule did not fire, on the checkpoint's goal (`"Goal"`, or `"Subgoal *1/k"` for a case of the induction): a near-miss's rule, its variables bound by matching its hypotheses against the near-miss's condition and its conclusion against the checkpoint's terms; or a theorem whose conclusion matches the checkpoint's goal, such as one that is no rule (W003). An instance whose terms would name a variable of the case is not proposed yet, though a hint may name one (Hints).
+- **`:use` of an earlier theorem** whose rule did not fire, on the checkpoint's goal: a near-miss's rule, its variables bound by matching, or a theorem whose conclusion matches the checkpoint's goal, such as one that is no rule (W003).
 
-At most 12 hints are checked. The first that verifies is printed after the lemma edit, if there is one:
+The budget: at most 12 lemmas and 12 hints, each proof within the waterfall's 110,000 steps, and 3,000,000 steps in all. `--budget N` sets how many lemmas are tried. The same file always gets the same advice.
 
 ```lisp
 (advise rva-ln
   (lemma
-    (defthm rva-ln-lemma
-      ((xs (List A)) (ws (List A)))
-      (= (ln (rva xs ws)) (+ (ln xs) (ln ws)))))
-  (hint ("Goal" :induct (rva xs ys))))
+    (defthm ln-rva
+      ((xs (List A)) (ys (List A)))
+      (= (ln (rva xs ys)) (+ (ln xs) (ln ys))))
+    :checked (proves makes-theorem-prove))
+  (hint ("Goal" :induct (rva xs ys)) :checked (makes-theorem-prove)))
 ```
 
-That is for `(= (ln (rva xs (app ys zs))) (+ (ln xs) (ln (app ys zs))))`, which the waterfall inducts on by `(ln xs)` and fails. Either edit alone proves it. A rule pair that loops gets `(hint ("Goal" :in-theory (disable f-g)))`.
+That is for `(= (ln (rva xs (app ys zs))) (+ (ln xs) (ln (app ys zs))))`, which the waterfall inducts on by `(ln xs)` and fails. Either edit alone proves it. A rule pair that loops gets `(hint ("Goal" :in-theory (disable f-g)) :checked (makes-theorem-prove))`.
 
-If neither search finds an edit, the advisor prints `(advise NAME :tried N)`, where N is how many lemmas got as far as a proof attempt plus how many hints were checked. A theorem that proves prints `(advise NAME :proven)`, and one with a counterexample prints its `false` line and `(advise NAME :false)`. `--candidates` prints every lemma candidate without verifying it, with the checkpoint it came from: `(candidates NAME (lemma (defthm ...) :from "Subgoal *1/1'" :by generalize) ...)`.
+If nothing works, the advisor prints `(advise NAME :tried N)`, where N is how many trials ran. A theorem that proves prints `(advise NAME :proven)`, and one with a counterexample prints its `false` line and `(advise NAME :false)`. `--candidates` prints the lemma candidates without trying them, with the checkpoint each came from and the step that made it: `(candidates NAME (lemma (defthm ...) :from "Subgoal *1/1'" :by generalize) ...)`. `CANON_SUGGEST_DEBUG=1` prints each test and trial on stderr.
 
-`:expand` and `:cases` are not proposed.
+`:expand` is not proposed.
 
 ## Feedback
 
@@ -429,30 +422,68 @@ When the waterfall cannot prove a theorem, it prints its key checkpoints (Theore
   :counterexample (none :tested 2000)
   :suggest ((lemma
               (defthm ln-app
-                ((ys (List A)) (h A))
-                (= (ln (app ys (cons h nil))) (+ 1 (ln ys))))
+                ((xs (List A)) (x A))
+                (= (ln (app xs (cons x nil))) (+ 1 (ln xs))))
               :tested 2000)
-             (hint ("Subgoal *1/1" :cases (t)))))
+             ...))
 ```
 
 - **The case** is one the rules so far don't close. Cases that the induction hypothesis or a rule closes are left out, so this is where to work.
+- **Terms** are printed in Canon, each value in its type's own constructors (`(succ n)`, `(some x)`, `(plus a b)`), never in the logic's encoding of them.
 - **`:where`** gives each value the case has taken apart as a pattern, with names for its fields, nested for records in a list: `((rs (cons (run count item) tail)))`. The hypotheses and goal use those names, so any term in them is valid Canon in that case. The names are the fields' own names unless the followed def's pattern names them. The constructor tests this implies, and `Nat` facts such as `(>= x 0)`, are left out.
 - **`:hyps`** are the case's hypotheses, the induction hypothesis among them.
 - **`:blocked`** names each call that could not unfold, and why. When the goal is `false` (the hypotheses should contradict), these are the hypotheses' calls.
 - **`:near-misses`** lists rules whose left side matched a term but whose condition failed, with the condition that failed. This is the usual sign that a hypothesis or lemma is missing.
 - **When a proof runs out of steps**, the checkpoint says where they went instead: `:opened` names the defs opened most, with counts, and `:splits` the case splits made. A def opened hundreds of times, such as `(ht 348)`, usually wants a lemma about it at the shape the goal builds (the height of a rotated node). Rules that rewrite in a cycle are reported as `:looped` with `:rewrites`, what each last rewrote and to what.
 - **`:counterexample`** is a search on the case with its hypotheses. Finding one means this route fails, though the theorem may still be true. Typically the induction hypothesis is too weak and a more general lemma is needed.
-- **`:suggest`** lists fixes to try. Each is printed in the exact form to add to the file. Lemmas come first, then hints.
-  - **`(lemma (defthm ...) :tested 2000)`** is a lemma to put before the theorem. Paste the `defthm` as it is. `:tested 2000` is outside it: the lemma passed 2,000 tests, but it is not proved. The checker may not prove it either.
-    - Its name comes from the calls it is about: `ln-app` for `(ln (app ...))`. It is never a name the file has; `decode-push-2` if `decode-push` exists.
-    - Its parameters get their types by inference. The theorem's variables keep theirs, and a type left open becomes a type variable.
-    - If the theory has disabled a def that the lemma calls, the lemma enables it for its own proof: `:hints (("Goal" :in-theory (enable push)))`.
-  - **`(hint ("Subgoal *1/1" :cases (t)))`** is a hint. Its entry, `("Subgoal *1/1" :cases (t))`, goes in the theorem's `:hints`. If `:hints` already has an entry for that goal, add `:cases (t)` to it, or add `t` to the `:cases` it has. The goal is the checkpoint's own, without its primes: `"Goal"`, or the induction case `"Subgoal *1/k"`. The hint's terms name only what that goal can name (Hints). A checkpoint of a clause pushed from a case gets no hints.
-  - **Where they come from.** A candidate lemma generalizes the stuck term, or the induction hypothesis's call: here `(rv t)` became `ys`. A hypothesis `(= (ln ys) (ln t))` is then used up: `(ln ys)` replaces `(ln t)` in the conclusion, if testing agrees. For a call blocked on a def that tests its argument with `if`, such as `(repeat (+ 1 n) x)`, a candidate is the equation for one step of it, `(= (repeat (+ 1 n) x) (cons x (repeat n x)))`. A near-miss condition is a candidate too, alone or under the hypotheses about its variables. When a near-miss condition differs from a hypothesis in one term, the candidate is the equation between the two, such as `(= (app xs nil) xs)`. A candidate is kept only if it passes 2,000 tests and says something (a conclusion `(= t t)` does not).
-  - **Hints** are a `:cases` split on each variable a call is blocked on, a `:cases` split on a Bool call in a near-miss condition that no hypothesis decides, such as `:cases ((in x t))`, and a `:use` of an interface law that gives the other side of a hypothesis `(not (O.le x h))`: `:use ((:instance O.total (a x) (b h)))`.
-  - **No split the induction made.** A variable already taken apart (in `:where`) is not split again. At `"Goal"` of a theorem that was then inducted on, the variables the induction took apart are not split either: the induction's cases already split them.
+- **`:suggest`** lists fixes to try, each in the exact form to add to the file. It follows ACL2's Method: the key checkpoint is the next lemma to prove. See Suggestions below.
+  - Proving a suggestion is still your job, or `canon advise`'s (Theorems, Advice). The editor's panel has buttons that make these edits (README).
   - **`:suggest ()`** means there is nothing to suggest. At `"Goal"`, `:see ("Subgoal *1/1'")` then names the induction's checkpoints, where to look next.
-  - Proving a suggestion is still your job, or `canon advise`'s (Theorems, Advice). The editor's tooltip has buttons that make these edits (README).
+
+#### Suggestions
+
+Every check runs the fast steps. They print lemmas only, each tested:
+
+```lisp
+(lemma (defthm add-succ-right ((a MyNat) (b MyNat))
+         (= (add a (succ b)) (succ (add a b))))
+       :tested 2000)
+```
+
+1. **The goal is the lemma.** A checkpoint of an induction case is a lemma candidate: its goal alone, else its goal under the fewest of its hypotheses it needs. The top-level goal is not one: it is the theorem itself.
+2. **Generalized.** Then come these candidates:
+   - the goal cross-fertilized with an equality hypothesis (the induction hypothesis, one side put for the other);
+   - each subterm that occurs twice or more, or the stuck call, replaced by a variable;
+   - the case folded back: a side of the goal over the parts of a value the case took apart, when a call on the whole value equals it, becomes that call, and the value a variable. In a case `(plus a b)` with goal `(= (tm-big-step (tm-small-step (plus a b))) (+ (tm-big-step a) (tm-big-step b)))`, the right side is `(tm-big-step (plus a b))`, so the lemma is `(= (tm-big-step (tm-small-step s)) (tm-big-step s))`;
+   - a comparison among the hypotheses that the others refute;
+   - the conditions of near-misses, one step of a call blocked on an `if`, and the equation between a near-miss condition and a hypothesis that differs from it in one term.
+3. **A rule.** Each candidate is oriented as a rewrite rule. The left side is a call: the stuck call if it is a side, else the larger side. The right side has no instance of the left side, unless the rule only permutes its arguments, and no variable that the left side and the hypotheses lack. A candidate that is no rule this way is dropped.
+
+Each candidate must pass 2,000 tests and say something. Candidates with fewer defs come first, then shorter ones. At most 3 are printed.
+
+- **The name** comes from the calls it is about: `ln-app` for `(ln (app ...))`, `add-succ-right` for `(add a (succ b))`. It is never a name the file has; `decode-push-2` if `decode-push` exists.
+- **The variables** are renamed in order: a parameter of the theorem of the same type gives its name, else a usual name for the type (`xs`, `n`, `x`). The types come by inference, a type left open being a type variable. Function and interface parameters keep their names and come first.
+- **A disabled def** that the lemma calls is enabled for its own proof: `:hints (("Goal" :in-theory (enable push)))`.
+
+**The full steps** run only when asked: `canon check FILE --suggest full`, `canon advise`, and the editor's panel. Each candidate gets a trial on the checker as it is just after the failed theorem. The checker is put back after each trial, so nothing it does is seen by the forms after it, or by mm0-c.
+
+4. **Does it help?** The theorem is proved again with the lemma as a rule. A lemma that does not prove is assumed for the trial.
+5. **Does the lemma prove?** It is proved first, within 30,000 steps.
+6. **Hints last.** Hints are tried too: a split on a variable a call is blocked on, a split on a Bool near-miss condition, a `:use` of an interface law, and the advisor's hints (Advice). A hint is printed only when its trial proves the theorem. A normal check prints no hint.
+
+The full steps add what was checked to each suggestion, and rank them: first those that make the theorem prove, then those that clear their checkpoint, then the rest. At each rank, a lemma that proves comes first.
+
+```lisp
+(lemma (defthm add-succ-right ...) :tested 2000 :checked (proves makes-theorem-prove))
+(lemma (defthm ...) :tested 2000 :checked (needs-proof clears-checkpoint))
+(hint ("Subgoal *1/1" :use ((:instance O.total (a x) (b h)))) :checked (makes-theorem-prove))
+```
+
+- `proves`: the lemma proves as it is. `needs-proof`: it passed its tests, but needs a proof of its own (a lemma before it, or a hint).
+- `makes-theorem-prove`: with it, the theorem proves. `clears-checkpoint`: the checkpoint it came from is gone, but the theorem is still open. `does-not-help`: neither.
+- A suggestion without `:checked` was not tried: the budget ran out.
+
+The budget is in simplifier steps, so the same file always gets the same result: the theorem's proof in each trial gets its usual 110,000 steps, and all the trials of one theorem 400,000 steps (a few seconds). `--suggest-budget STEPS` changes the total. `--suggest fast` is the default.
 
 ### Proof steps
 

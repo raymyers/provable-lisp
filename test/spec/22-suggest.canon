@@ -93,3 +93,134 @@
   (match t (leaf (node leaf x leaf)) ((node l v r) (if (< x v) (node (ins x l) v r) (node l v (ins x r))))))
 (defun nats ((n Nat)) (List MyNat)
   (if (= n 0) nil (cons (succ zero) (nats (- n 1)))))
+
+;;;; case display-tagged-constructor
+;; feature: display
+;; A type of two constructors with fields is tagged in the logic: the tag,
+;; then the fields. A case of the induction that is a plus prints as one,
+;; its fields named, and no car, cdr or consp of its encoding is printed.
+;; $ canon check main.canon
+;; expect: (checkpoint tm-small-big-eq :goal-name "Subgoal *1/1'" :where ((s (plus a b))) ... :goal (= (tm-big-step (tm-small-step (plus a b))) (+ (tm-big-step a) (tm-big-step b))) ...)
+;; expect-not: (car ...)
+;; expect-not: (cdr ...)
+;; expect-not: (consp ...)
+(deftype Tm (const (n Nat)) (plus (a Tm) (b Tm)))
+(defun tm-big-step ((s Tm)) Nat
+  (match s ((const n) n) ((plus a b) (+ (tm-big-step a) (tm-big-step b)))))
+(defun tm-small-step ((s Tm)) Tm
+  (match s
+    ((const n) (const n))
+    ((plus (const a) (const b)) (const (+ a b)))
+    ((plus (const a) bexpr) (plus (const a) (tm-small-step bexpr)))
+    ((plus aexpr bexpr) (plus (tm-small-step aexpr) bexpr))))
+(defun tm-size ((s Tm)) Nat (match s ((const n) 1) ((plus a b) (+ 1 (+ (tm-size a) (tm-size b))))))
+(defun is-const ((s Tm)) Bool (match s ((const n) true) (_ false)))
+(defthm step-shrinks ((s Tm)) (implies (not (is-const s)) (< (tm-size (tm-small-step s)) (tm-size s))))
+(defun tm-small-eval ((s Tm)) Nat :measure (tm-size s)
+  (match s ((const n) n) (_ (tm-small-eval (tm-small-step s)))))
+(defthm tm-small-big-eq ((s Tm)) (= (tm-small-eval s) (tm-big-step s)))
+
+;;;; case display-result-type
+;; feature: display
+;; A result type, out-of-fuel or (ok n): ok is (CONS n NIL), and an
+;; equation of two oks takes its type from the theorem's equations.
+;; $ canon check main.canon
+;; expect: (checkpoint tm-small-big-eq :goal-name "Subgoal *1/1'" :where ((s (plus a b))) ... :goal (= (ok (tm-big-step (tm-small-step (plus a b)))) (ok (+ (tm-big-step a) (tm-big-step b)))) ...)
+;; expect-not: (cons ...)
+;; expect-not: (car ...)
+(deftype Tm (const (n Nat)) (plus (a Tm) (b Tm)))
+(defun tm-big-step ((s Tm)) Nat
+  (match s ((const n) n) ((plus a b) (+ (tm-big-step a) (tm-big-step b)))))
+(defun tm-small-step ((s Tm)) Tm
+  (match s
+    ((const n) (const n))
+    ((plus (const a) (const b)) (const (+ a b)))
+    ((plus (const a) bexpr) (plus (const a) (tm-small-step bexpr)))
+    ((plus aexpr bexpr) (plus (tm-small-step aexpr) bexpr))))
+(deftype TmResult out-of-fuel (ok (n Nat)))
+(defun tm-small-eval ((s Tm) (fuel Nat)) TmResult
+  (if (< fuel 1) out-of-fuel
+      (match s ((const n) (ok n)) (_ (tm-small-eval (tm-small-step s) (- fuel 1))))))
+(defthm tm-small-big-eq ((s Tm) (fuel Nat))
+  (or (= (tm-small-eval s fuel) out-of-fuel)
+      (= (tm-small-eval s fuel) (ok (tm-big-step s)))))
+
+;;;; case suggest-add-comm
+;; feature: suggest
+;; The user's add-comm without add-succ-right. Its step case's goal is the
+;; lemma (The Method): oriented with the stuck call on the left, its
+;; variables named after the theorem's. The full check proves it, and the
+;; theorem with it.
+;; $ canon check main.canon --suggest full
+;; expect: (checkpoint add-comm :goal-name "Subgoal *1/2'" ...
+;;   :suggest ((lemma (defthm add-succ-right ((a MyNat) (b MyNat)) (= (add a (succ b)) (succ (add a b))))
+;;              :tested 2000 :checked (proves makes-theorem-prove)) ...))
+(deftype MyNat zero (succ (n MyNat)))
+(defun add ((a MyNat) (b MyNat)) MyNat
+  (match a (zero b) ((succ a-prev) (succ (add a-prev b)))))
+(defthm add-comm ((a MyNat) (b MyNat)) (= (add a b) (add b a)))
+
+;;;; case suggest-add-comm-accepted
+;; feature: suggest
+;; The suggested lemma pasted before the theorem: both prove, and mm0-c accepts the file.
+;; $ canon check main.canon --verdict
+;; expect: (proven add-succ-right)
+;; expect: (proven add-comm ...)
+;; expect: (verdict main.canon PROVEN)
+(deftype MyNat zero (succ (n MyNat)))
+(defun add ((a MyNat) (b MyNat)) MyNat
+  (match a (zero b) ((succ a-prev) (succ (add a-prev b)))))
+(defthm add-succ-right ((a MyNat) (b MyNat)) (= (add a (succ b)) (succ (add a b))))
+(defthm add-comm ((a MyNat) (b MyNat)) (= (add a b) (add b a)))
+
+;;;; case suggest-fold-the-case
+;; feature: suggest
+;; The case is a plus, and its goal's right side, (+ (tm-big-step a)
+;; (tm-big-step b)), is (tm-big-step (plus a b)): folded back, with the plus
+;; generalized, the goal is the key lemma. It proves, and so does the theorem.
+;; $ canon check main.canon --suggest full
+;; expect: (checkpoint tm-small-big-eq :goal-name "Subgoal *1/1'" ...
+;;   :suggest ((lemma (defthm tm-big-step-tm-small-step ((s Tm)) (= (tm-big-step (tm-small-step s)) (tm-big-step s)))
+;;              :tested 2000 :checked (proves makes-theorem-prove)) ...))
+(deftype Tm (const (n Nat)) (plus (a Tm) (b Tm)))
+(defun tm-big-step ((s Tm)) Nat
+  (match s ((const n) n) ((plus a b) (+ (tm-big-step a) (tm-big-step b)))))
+(defun tm-small-step ((s Tm)) Tm
+  (match s
+    ((const n) (const n))
+    ((plus (const a) (const b)) (const (+ a b)))
+    ((plus (const a) bexpr) (plus (const a) (tm-small-step bexpr)))
+    ((plus aexpr bexpr) (plus (tm-small-step aexpr) bexpr))))
+(deftype TmResult out-of-fuel (ok (n Nat)))
+(defun tm-small-eval ((s Tm) (fuel Nat)) TmResult
+  (if (< fuel 1) out-of-fuel
+      (match s ((const n) (ok n)) (_ (tm-small-eval (tm-small-step s) (- fuel 1))))))
+(defthm tm-small-big-eq ((s Tm) (fuel Nat))
+  (or (= (tm-small-eval s fuel) out-of-fuel)
+      (= (tm-small-eval s fuel) (ok (tm-big-step s)))))
+
+;;;; case suggest-no-unchecked-hints
+;; feature: suggest
+;; A normal check prints no hint: a hint is printed only when a full
+;; check's trial shows that it makes the theorem prove (port-stuck-report-prints-nil).
+;; $ canon check main.canon
+;; expect: (checkpoint p ... :suggest () ...)
+;; expect-not: (hint ...)
+(defun ln ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defthm p ((xs (List Nat))) (implies (not (= xs nil)) (>= (ln xs) 1))
+  :hints (("Goal" :do-not-induct t)))
+
+;;;; case suggest-default-is-fast
+;; feature: suggest
+;; The default check runs only the fast steps: its suggestions are tested,
+;; never tried (no :checked), and it has none of the full check's fields.
+;; $ canon check main.canon
+;; expect: (checkpoint add-comm :goal-name "Subgoal *1/2'" ... :suggest ((lemma (defthm add-succ-right _ _) :tested 2000) ...))
+;; expect-not: (lemma ... :checked ...)
+;; expect-not: (checkpoint ... :unchecked-hints ...)
+;; expect-not: (lemma ... :by ...)
+(deftype MyNat zero (succ (n MyNat)))
+(defun add ((a MyNat) (b MyNat)) MyNat
+  (match a (zero b) ((succ a-prev) (succ (add a-prev b)))))
+(defthm add-comm ((a MyNat) (b MyNat)) (= (add a b) (add b a)))

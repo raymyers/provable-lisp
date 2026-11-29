@@ -149,6 +149,9 @@ pub struct Names<'a> {
   /// The type of the sides of the theorem's equation, if it is one: the type
   /// of an equation between two constructor terms, which say nothing of it.
   pub eq_ty: Option<Ty>,
+  /// Names for the fields of a destructured value, from the followed def's
+  /// patterns: by constructor and field path (`plus|(CAR (CDR v_s))`).
+  pub pat_names: HashMap<String, Sym>,
 }
 
 impl<'a> Names<'a> {
@@ -159,7 +162,7 @@ impl<'a> Names<'a> {
       defs.insert(tn, (n.clone(), lg.st.nfun.get(&info.term).copied().unwrap_or(0)));
     }
     let tags = prog.ctors.keys().map(|c| (tag_name(c), c.clone())).collect();
-    Names { prog, vars: HashMap::new(), order: vec![], keys: HashMap::new(), defs, tags, types: HashMap::new(), eq_ty: None }
+    Names { prog, vars: HashMap::new(), order: vec![], keys: HashMap::new(), defs, tags, types: HashMap::new(), eq_ty: None, pat_names: HashMap::new() }
   }
 
   /// A variable of the property: its logic name, Canon name and type.
@@ -557,6 +560,15 @@ impl<'a> Names<'a> {
 /// this is true of every value of the patterns' types, as the inner cells of
 /// a record's encoding (H17), and is not printed.
 pub fn implied_value(x: &Sexp, implied: &HashSet<String>) -> Option<bool> {
+  // (a value fixed by its type, `(IF (p_Tm v) v d)`, is the value)
+  fn unfix(x: &Sexp) -> Sexp {
+    match x.as_list() {
+      Some([h, c, p, _]) if h.is_sym("IF") && type_test_of(c, p) => unfix(p),
+      Some(l) => list(l.iter().map(unfix).collect()),
+      None => x.clone(),
+    }
+  }
+  let x = &unfix(x);
   let k = key(x);
   if implied.contains(&k) || x.is_sym("T") {
     return Some(true);
@@ -565,6 +577,10 @@ pub fn implied_value(x: &Sexp, implied: &HashSet<String>) -> Option<bool> {
     return Some(false);
   }
   match x.as_list()? {
+    // (a type test, which the printed terms leave out, as `(p_Tm (CAR (CDR v_s)))`)
+    [h, _] if h.as_sym().is_some_and(|s| s.starts_with("p_") || s == "INTEGERP") => Some(true),
+    // (a cons is not NIL: true as a test)
+    [h, _, _] if h.is_sym("CONS") => Some(true),
     [h, a] if h.is_sym("NOT") => implied_value(a, implied).map(|v| !v),
     [h, a, b, c] if h.is_sym("IF") => match implied_value(a, implied) {
       Some(true) => implied_value(b, implied),
@@ -575,7 +591,7 @@ pub fn implied_value(x: &Sexp, implied: &HashSet<String>) -> Option<bool> {
   }
 }
 
-fn walk_sexp(x: &Sexp, f: &mut impl FnMut(&Sexp)) {
+pub(crate) fn walk_sexp(x: &Sexp, f: &mut impl FnMut(&Sexp)) {
   f(x);
   if let Some(l) = x.as_list() {
     l.iter().for_each(|y| walk_sexp(y, f));
@@ -681,14 +697,16 @@ fn match_ty(p: &Ty, t: &Ty, sub: &mut HashMap<Sym, Ty>) {
 
 /// The type of the two sides of a property's conclusion, when it is an equation.
 pub fn eq_ty_of(body: &crate::elab::Expr) -> Option<Ty> {
-  let mut e = body;
-  loop {
-    match &e.k {
-      ExprK::Prim { op: crate::elab::Prim::Implies, args, .. } if args.len() == 2 => e = &args[1],
-      ExprK::Prim { op: crate::elab::Prim::Eq, args, .. } if args.len() == 2 => return Some(args[0].ty.clone()),
-      _ => return None,
+  // (every equation of the statement, under its connectives: the one type they all equate)
+  let mut tys: Vec<Ty> = vec![];
+  crate::elab::walk(body, &mut |e| {
+    if let ExprK::Prim { op: crate::elab::Prim::Eq, args, .. } = &e.k {
+      if args.len() == 2 && !tys.contains(&args[0].ty) {
+        tys.push(args[0].ty.clone());
+      }
     }
-  }
+  });
+  if tys.len() == 1 { tys.pop() } else { None }
 }
 
 /// The field types of constructor `c` at the type `t` of its value.
@@ -797,12 +815,18 @@ pub fn shape_names(names: &Names<'_>, terms: &[Sexp], fields: &mut HashMap<Strin
   let mut eqs = vec![];
   // (the tag equations that hold: not those under a negation, as
   // `(not (= (car e) num))` in the case `add`)
+  // (only where they hold: a conjunct, an AND's, `(IF a b NIL)`'s; not an
+  // implication's hypothesis, as an induction hypothesis `(IMPLIES (= (car s) plus) ..)`)
   fn positive_eqs(x: &Sexp, out: &mut Vec<Sexp>) {
     let Some(l) = x.as_list() else { return };
     match x.head() {
-      Some("NOT") => {}
       Some("EQUAL") => out.push(x.clone()),
-      _ => l.iter().skip(1).for_each(|y| positive_eqs(y, out)),
+      Some("AND") => l.iter().skip(1).for_each(|y| positive_eqs(y, out)),
+      Some("IF") if l.len() == 4 && l[3].is_sym("NIL") => {
+        positive_eqs(&l[1], out);
+        positive_eqs(&l[2], out);
+      }
+      _ => {}
     }
   }
   for t in terms {
@@ -945,8 +969,12 @@ fn expand(names: &Names<'_>, y: &Sexp, t: &Ty, depth: usize, keys: &HashSet<Stri
       pat.push(sub);
       continue;
     }
-    let name = match fields.get(&kp).and_then(Sexp::as_sym) {
-      Some(s) => s.into(),
+    let own = names.pat_names.get(&format!("{c}|{kp}")).filter(|n| !used.contains(*n)).cloned();
+    let name = match fields.get(&kp).and_then(Sexp::as_sym).map(Sym::from).or(own) {
+      Some(s) => {
+        used.insert(s.clone());
+        s
+      }
       None => {
         let mut n: Sym = fd.name.clone();
         let mut i = 1;
@@ -1162,7 +1190,7 @@ pub fn blocked_calls(prog: &Program, goal: &Sexp) -> Vec<Blocked> {
   kept
 }
 
-fn replace(x: &Sexp, a: &Sexp, b: &Sexp) -> Sexp {
+pub(crate) fn replace(x: &Sexp, a: &Sexp, b: &Sexp) -> Sexp {
   if x == a {
     return b.clone();
   }
@@ -1196,7 +1224,7 @@ fn fold_arith(x: &Sexp) -> Sexp {
   list(y)
 }
 
-fn conj(xs: &[Sexp]) -> Sexp { if xs.len() == 1 { xs[0].clone() } else { app("and", xs.to_vec()) } }
+pub(crate) fn conj(xs: &[Sexp]) -> Sexp { if xs.len() == 1 { xs[0].clone() } else { app("and", xs.to_vec()) } }
 
 /// The property a stuck report is for: what testing a candidate needs.
 pub struct Subject<'a> {
@@ -1218,7 +1246,7 @@ pub fn test_term(prog: &mut Program, s: &Subject<'_>, term: &Sexp) -> Option<cra
 /// A candidate lemma that 2000 tests pass (one whose conclusion is trivially
 /// true says nothing), with each hypothesis `(= e v)` on a variable `v` not
 /// in `e` dropped and `e` put for `v` ([`fertilize`]).
-fn tested(prog: &mut Program, s: &Subject<'_>, cand: Sexp) -> Option<Sexp> {
+pub(crate) fn tested(prog: &mut Program, s: &Subject<'_>, cand: Sexp) -> Option<Sexp> {
   // (the stronger form first, then the one that says the same)
   let strong = fertilize(prog, cand.clone(), true);
   let weak = fertilize(prog, cand, false);
@@ -1247,7 +1275,7 @@ fn tested(prog: &mut Program, s: &Subject<'_>, cand: Sexp) -> Option<Sexp> {
 }
 
 /// Is `x` a variable of a term (no constructor, def or constant)?
-fn is_var(prog: &Program, x: &Sexp) -> bool { x.as_sym().is_some() && prog.free_names(x).len() == 1 }
+pub(crate) fn is_var(prog: &Program, x: &Sexp) -> bool { x.as_sym().is_some() && prog.free_names(x).len() == 1 }
 
 /// `(implies (and .. (= e v) ..) c)`, with `v` a variable that `e` does not
 /// contain, says the same as `(implies (and ..) c)` with `e` for `v`: the
@@ -1258,7 +1286,7 @@ fn is_var(prog: &Program, x: &Sexp) -> bool { x.as_sym().is_some() && prog.free_
 /// elsewhere only inside `b` goes too, `e` put for `b`: that generalizes `b`
 /// first, so the lemma says more, and it must be tested again
 /// (`(= (ln ys) (ln t))` with `(+ 1 (ln t))` gives `(+ 1 (ln ys))`).
-fn fertilize(prog: &Program, x: Sexp, strong: bool) -> Sexp {
+pub(crate) fn fertilize(prog: &Program, x: Sexp, strong: bool) -> Sexp {
   let Some([_, h, c]) = x.as_list().filter(|_| x.head() == Some("implies")) else { return x };
   let mut hs: Vec<Sexp> = match h.as_list() {
     Some(l) if h.head() == Some("and") => l[1..].to_vec(),
@@ -1305,7 +1333,7 @@ fn orient(stmt: &Sexp) -> Sexp {
   }
 }
 
-fn contains_term(x: &Sexp, y: &Sexp) -> bool { x == y || x.as_list().is_some_and(|l| l.iter().any(|z| contains_term(z, y))) }
+pub(crate) fn contains_term(x: &Sexp, y: &Sexp) -> bool { x == y || x.as_list().is_some_and(|l| l.iter().any(|z| contains_term(z, y))) }
 
 /// A type in source syntax; an unsolved type is a type variable (`A`, `B` ..).
 pub fn ty_sexp(prog: &Program, t: &Ty, tvs: &mut HashMap<u32, String>, used: &mut std::collections::BTreeSet<String>) -> Sexp {
@@ -1404,6 +1432,14 @@ fn lemma_name(prog: &Program, thm: &str, stmt: &Sexp) -> Sym {
         parts.push(a.to_string());
         break;
       }
+      // (a constructor applied: `add-succ-right` for `(add a (succ b))`)
+      if let Some(c) = a.head().filter(|c| prog.ctors.contains_key(*c) && *c != "cons") {
+        parts.push(c.to_string());
+        if !std::ptr::eq(a, &l[1]) {
+          parts.push("right".into());
+        }
+        break;
+      }
     }
   }
   let base = match parts.len() {
@@ -1426,7 +1462,7 @@ fn lemma_name(prog: &Program, thm: &str, stmt: &Sexp) -> Sym {
 /// A def the theory has disabled at the theorem, and that the statement
 /// calls, is enabled for the lemma's proof by a hint (the lemma goes where
 /// the theorem is, so it has the same theory).
-fn lemma_form(prog: &mut Program, s: &Subject<'_>, stmt: &Sexp) -> Option<Sexp> {
+pub(crate) fn lemma_form(prog: &mut Program, s: &Subject<'_>, stmt: &Sexp) -> Option<Sexp> {
   // (an equation whose right side contains its left is turned, so that its
   // rule does not loop: `(= (append x nil) x)`, not `(= x (append x nil))`)
   let stmt = &orient(stmt);
@@ -1454,6 +1490,7 @@ fn lemma_form(prog: &mut Program, s: &Subject<'_>, stmt: &Sexp) -> Option<Sexp> 
   };
   let known: Vec<(Sym, Ty)> = s.params.iter().map(|q| (q.name.clone(), q.ty.clone())).collect();
   let (d, _, _) = defthm_of(prog, &known, &name, stmt, opts)?;
+  let d = crate::suggest::clean_names(prog, s, d);
   prog.suggested.insert(k, name);
   Some(list(vec![sym("lemma"), d, sym(":tested"), Sexp::num(TESTS as u64)]))
 }
@@ -1490,24 +1527,27 @@ impl HintSite<'_> {
   }
 }
 
-/// The suggestions of a stuck report, each in the form to add to the file:
-/// first the tested lemmas, `(lemma (defthm ..) :tested 2000)`, then hints
-/// on the checkpoint's goal, `(hint ("Subgoal *1/1" :cases (t)))`, whose
-/// entry goes in the theorem's `:hints`.
+/// The suggestions of a stuck report: the lemmas of the fast steps of the
+/// pipeline (`suggest.rs`), each in the form to add to the file,
+/// `(lemma (defthm ..) :tested 2000)`, and the hints a full check verifies,
+/// `(hint ("Subgoal *1/1" :cases (t)))`, whose entry goes in the theorem's
+/// `:hints`. A hint is printed only once a trial shows that it makes the
+/// theorem prove, so the fast steps print none.
 ///
 /// `near` holds the conditions of near-misses: a Bool call in one that no
 /// hypothesis decides is a split to try, `:cases ((in x t))`, and the
 /// condition itself a fact to prove; when a hypothesis is the condition
 /// about a different term, the equation between the two terms is a lemma.
+/// With `full`, each lemma says where it came from (`:by`), which the full
+/// check takes out again.
 #[allow(clippy::too_many_arguments)]
-pub fn suggest(prog: &mut Program, s: &Subject<'_>, goal: Option<&Sexp>, hyps: &[Sexp], blocked: &[Blocked], near: &[Sexp], where_: &[(Sym, Sexp)], inducting: bool, site: &HintSite<'_>) -> Vec<Sexp> {
+pub fn suggest(prog: &mut Program, s: &Subject<'_>, goal: Option<&Sexp>, hyps: &[Sexp], blocked: &[Blocked], near: &[Sexp], where_: &[(Sym, Sexp)], inducting: bool, site: &HintSite<'_>, full: bool) -> Suggestions {
   let add = |v: &mut Vec<Sexp>, x: Sexp| {
     if !v.contains(&x) {
       v.push(x);
     }
   };
-  // (statements of lemmas, tested; `:use` items; `:cases` terms)
-  let mut lemmas: Vec<Sexp> = vec![];
+  // (`:use` items; `:cases` terms)
   let mut uses: Vec<Sexp> = vec![];
   let mut cases: Vec<Sexp> = vec![];
   // a value already split (a case's variable), or one the induction went on
@@ -1522,9 +1562,6 @@ pub fn suggest(prog: &mut Program, s: &Subject<'_>, goal: Option<&Sexp>, hyps: &
   }
   let known: HashSet<Sexp> = hyps.iter().flat_map(|h| std::iter::once(h.clone()).chain(h.as_list().filter(|l| l.len() == 2 && l[0].is_sym("not")).map(|l| l[1].clone()))).collect();
   for cond in near {
-    if cond.is_sym("true") {
-      continue;
-    }
     let parts: Vec<Sexp> = match cond.as_list() {
       Some(l) if !l.is_empty() && l[0].is_sym("and") => l[1..].to_vec(),
       _ => vec![cond.clone()],
@@ -1535,36 +1572,8 @@ pub fn suggest(prog: &mut Program, s: &Subject<'_>, goal: Option<&Sexp>, hyps: &
         add(&mut cases, q.clone());
       }
     }
-    // the condition as a fact: alone, or under the hypotheses about its variables
-    let fact = match tested(prog, s, cond.clone()) {
-      Some(l) => Some(l),
-      None => {
-        let vs = prog.free_names(cond);
-        let rel: Vec<Sexp> = hyps.iter().filter(|h| prog.free_names(h).iter().any(|n| vs.contains(n))).cloned().collect();
-        if rel.is_empty() {
-          None
-        } else {
-          tested(prog, s, app("implies", vec![conj(&rel), cond.clone()]))
-        }
-      }
-    };
-    if let Some(l) = fact {
-      add(&mut lemmas, l);
-    }
   }
-  // a call of a def whose body is an if, blocked on a non-variable argument:
-  // the equation for one step of it, if testing agrees
-  for b in blocked {
-    for l in unfold_lemmas(prog, s, &b.waits_on) {
-      add(&mut lemmas, l);
-    }
-  }
-  for cond in near {
-    for l in bridge_lemmas(prog, s, cond, hyps) {
-      add(&mut lemmas, l);
-    }
-  }
-  if let Some(goal) = goal {
+  if goal.is_some() {
     // the other side of an interface law `(or (m a b) (n c d))` when a
     // hypothesis negates one side: (O.le h x) from (not (O.le x h)), by
     // totality, as a `:use` of the law at those arguments
@@ -1577,27 +1586,43 @@ pub fn suggest(prog: &mut Program, s: &Subject<'_>, goal: Option<&Sexp>, hyps: &
         }
       }
     }
-    let cand = if inducting { ih_lemma(prog, s, goal) } else { None };
-    if let Some(c) = cand.or_else(|| blocked_lemma(prog, s, goal, hyps, blocked)) {
-      add(&mut lemmas, c);
+  }
+  let mut lemmas: Vec<Sexp> = vec![];
+  let shown = if full { crate::suggest::FULL_SHOWN } else { crate::suggest::SHOWN };
+  for c in crate::suggest::lemma_candidates(prog, s, goal, hyps, blocked, near, where_, inducting) {
+    if lemmas.len() >= shown {
+      break;
+    }
+    if let Some(mut x) = lemma_form(prog, s, &c.stmt) {
+      if full {
+        if let Sexp::List(l) = &mut x {
+          let mut v = l.to_vec();
+          v.extend([sym(":by"), sym(c.by)]);
+          x = list(v);
+        }
+      }
+      add(&mut lemmas, x);
     }
   }
-  let mut out: Vec<Sexp> = vec![];
-  for l in &lemmas {
-    if let Some(x) = lemma_form(prog, s, l) {
-      add(&mut out, x);
-    }
-  }
+  let mut hints = vec![];
   if let Some(g) = &site.goal {
     let hint = |k: &str, x: &Sexp| list(vec![sym("hint"), list(vec![Sexp::str(g), sym(k), list(vec![x.clone()])])]);
     for u in uses.iter().filter(|u| site.says(prog, u)) {
-      add(&mut out, hint(":use", u));
+      add(&mut hints, hint(":use", u));
     }
     for c in cases.iter().filter(|c| site.says(prog, c)) {
-      add(&mut out, hint(":cases", c));
+      add(&mut hints, hint(":cases", c));
     }
   }
-  out
+  Suggestions { lemmas, hints }
+}
+
+/// What [`suggest`] gives a checkpoint.
+pub struct Suggestions {
+  /// `(lemma (defthm ..) :tested 2000)`, best first.
+  pub lemmas: Vec<Sexp>,
+  /// `(hint (GOAL key value))`, not verified: a full check tries each.
+  pub hints: Vec<Sexp>,
 }
 
 /// For a call `(P.m args)` of an interface method: each of the interface's
@@ -1651,7 +1676,7 @@ fn law_instances(prog: &Program, call: &Sexp) -> Vec<Sexp> {
 /// form and differ in one place, `a` in the hypothesis and `b` in `c`:
 /// proving it turns the hypothesis into the condition. E.g. the hypothesis
 /// `(< i (ln (app xs nil)))` and the condition `(< i (ln xs))`.
-fn bridge_lemmas(prog: &mut Program, s: &Subject<'_>, c: &Sexp, hyps: &[Sexp]) -> Vec<Sexp> {
+pub(crate) fn bridge_lemmas(prog: &mut Program, s: &Subject<'_>, c: &Sexp, hyps: &[Sexp]) -> Vec<Sexp> {
   fn diff(x: &Sexp, y: &Sexp, out: &mut Vec<(Sexp, Sexp)>) {
     if x == y {
       return;
@@ -1685,7 +1710,7 @@ fn bridge_lemmas(prog: &mut Program, s: &Subject<'_>, c: &Sexp, hyps: &[Sexp]) -
 
 /// For a call `(f a ..)` of a def whose body is an if: each branch at the
 /// arguments, as `(lemma (= (f a ..) branch))` when testing does not refute it.
-fn unfold_lemmas(prog: &mut Program, s: &Subject<'_>, call: &Sexp) -> Vec<Sexp> {
+pub(crate) fn unfold_lemmas(prog: &mut Program, s: &Subject<'_>, call: &Sexp) -> Vec<Sexp> {
   let Some(l) = call.as_list().filter(|l| !l.is_empty()) else { return vec![] };
   let Some(d) = l[0].as_sym().and_then(|h| prog.defs.get(h)).cloned() else { return vec![] };
   let Some(src) = d.src_body.clone() else { return vec![] };
@@ -1716,7 +1741,7 @@ fn unfold_lemmas(prog: &mut Program, s: &Subject<'_>, call: &Sexp) -> Vec<Sexp> 
 /// `(isort O t)` in `(sorted O (insert O h (isort O t)))`), the lemma
 /// `(implies P' goal')` with `c` replaced by a fresh variable in the property
 /// `P[v := w]` and in the goal.
-fn ih_lemma(prog: &mut Program, s: &Subject<'_>, goal: &Sexp) -> Option<Sexp> {
+pub(crate) fn ih_lemma(prog: &mut Program, s: &Subject<'_>, goal: &Sexp) -> Option<Sexp> {
   let body = s.body.clone()?;
   let vals: Vec<Sym> = s.params.iter().filter(|q| !q.ty.is_template()).map(|q| q.name.clone()).collect();
   let mut atoms: Vec<Sym> = vec![];
@@ -1773,7 +1798,7 @@ fn ih_lemma(prog: &mut Program, s: &Subject<'_>, goal: &Sexp) -> Option<Sexp> {
 }
 
 /// The goal with a blocked non-variable call generalized, kept if testing does not refute it.
-fn blocked_lemma(prog: &mut Program, s: &Subject<'_>, goal: &Sexp, hyps: &[Sexp], blocked: &[Blocked]) -> Option<Sexp> {
+pub(crate) fn blocked_lemma(prog: &mut Program, s: &Subject<'_>, goal: &Sexp, hyps: &[Sexp], blocked: &[Blocked]) -> Option<Sexp> {
   let gens: Vec<&Sexp> = blocked.iter().filter(|b| b.waits_on.as_list().is_some() && !b.because.head().is_some_and(|h| h == "variable")).map(|b| &b.waits_on).collect();
   let terms: Vec<&Sexp> = if gens.is_empty() { blocked.iter().map(|b| &b.waits_on).filter(|w| w.as_list().is_some()).collect() } else { gens };
   let t = (*terms.first()?).clone();

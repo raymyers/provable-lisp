@@ -60,6 +60,9 @@ pub struct GateOptions {
   pub steps: bool,
   /// The MM0 view of this item, for `GateResult::mm0` (`--mm0 NAME`).
   pub mm0: Option<String>,
+  /// `--suggest full`: after a theorem fails, check its suggestions
+  /// (`suggest.rs`) within this budget, before its checkpoints are printed.
+  pub suggest: Option<crate::suggest::Budget>,
 }
 
 /// How much of a proof the MM0 view renders.
@@ -78,6 +81,9 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
     }
   }
   let mut st = Stepper::new(prog, file, opts.only.as_deref(), false, opts.steps);
+  if let Some(b) = &opts.suggest {
+    st.suggest_full(b.clone());
+  }
   let mut steps = vec![];
   while let Some(o) = st.step(prog, print) {
     steps.extend(o.steps);
@@ -197,6 +203,8 @@ pub struct Stepper {
   record: bool,
   /// The `Env`'s lengths before and after each unit checked.
   ranges: Vec<((usize, usize, usize), (usize, usize, usize))>,
+  /// `--suggest full`: verify a failed theorem's suggestions after its unit.
+  full: Option<crate::suggest::Budget>,
 }
 
 /// An increment to the hash format, so that an old mark never matches.
@@ -379,7 +387,71 @@ impl Stepper {
     };
     let snap = Snap { logic, prover, session, tester: TesterState::default(), lines: vec![] };
     let marks = if incremental { vec![Mark { hash: seed, env: env.snapshot(), ctx: crate::kernel::next_ctx_id(), snap: snap.clone() }] } else { vec![] };
-    Stepper { units, next: 0, live: Some(Live { env, sprog, snap }), marks, outs: vec![], incremental, only: only.is_some(), file, record, ranges: vec![] }
+    Stepper { units, next: 0, live: Some(Live { env, sprog, snap }), marks, outs: vec![], incremental, only: only.is_some(), file, record, ranges: vec![], full: None }
+  }
+
+  /// The full suggestion mode in the state and every mark, without the
+  /// trials after each unit (the editor's checker of suggestions runs them on demand).
+  pub fn set_full_marks(&mut self) {
+    self.live.as_mut().unwrap().snap.session.suggest = crate::suggest::Mode::Full;
+    for m in &mut self.marks {
+      m.snap.session.suggest = crate::suggest::Mode::Full;
+    }
+  }
+
+  /// Check suggestions fully (`--suggest full`, `canon advise`): a failed
+  /// theorem's checkpoints give the lemmas and hints to verify too, and
+  /// [`Stepper::step`] verifies them after its unit, within `b`.
+  pub fn suggest_full(&mut self, b: crate::suggest::Budget) {
+    self.live.as_mut().unwrap().snap.session.suggest = crate::suggest::Mode::Full;
+    for m in &mut self.marks {
+      m.snap.session.suggest = crate::suggest::Mode::Full;
+    }
+    self.full = Some(b);
+  }
+
+  /// The suggestion mode of the checks to come (`suggest.rs`): `canon
+  /// advise` wants the full mode's candidates without the trials of every
+  /// failed theorem before its own.
+  pub fn set_suggest_mode(&mut self, m: crate::suggest::Mode) { self.live.as_mut().unwrap().snap.session.suggest = m; }
+
+  /// Run `f` on a session as the checker is now, on the program `prog` (a
+  /// copy of the checked one with a candidate lemma or hint, `suggest.rs`),
+  /// then put everything back: the `Env` cut back to its length before, the
+  /// context counter and every other state as they were. Nothing `f` does is
+  /// seen by the units checked after, nor by mm0-c.
+  pub fn trial<R>(&mut self, prog: &Program, f: impl FnOnce(&mut Session<'_, '_>) -> R) -> R {
+    let Live { env, sprog, snap } = self.live.take().unwrap();
+    let mark = env.snapshot();
+    let ctx = crate::kernel::next_ctx_id();
+    let Snap { logic, prover, session, .. } = snap.clone();
+    let mut lg = Logic { prog, env, st: logic };
+    let mut sess = Session::from_parts(&mut lg, prover, prog.clone(), session);
+    let r = f(&mut sess);
+    drop(sess);
+    let Logic { mut env, .. } = lg;
+    env.restore(mark);
+    crate::kernel::set_next_ctx_id(ctx);
+    self.live = Some(Live { env, sprog, snap });
+    r
+  }
+
+  /// The index of the unit whose items include `name`'s.
+  pub fn unit_named(&self, prog: &Program, name: &str) -> Option<usize> { self.units.iter().position(|u| u.items.iter().any(|&(i, _)| &*prog.items[i].name == name)) }
+
+  /// With marks on: go back to just after unit `k` (it must have been
+  /// checked), as [`Stepper::update`] goes back to a changed unit.
+  pub fn rewind(&mut self, k: usize) {
+    assert!(self.incremental && k < self.next, "Stepper::rewind needs a mark after the unit");
+    let m = &self.marks[k + 1];
+    let Live { mut env, sprog, .. } = self.live.take().unwrap();
+    env.restore(m.env);
+    crate::kernel::set_next_ctx_id(m.ctx);
+    self.live = Some(Live { env, sprog, snap: m.snap.clone() });
+    self.marks.truncate(k + 2);
+    self.outs.truncate(k + 1);
+    self.ranges.truncate(k + 1);
+    self.next = k + 1;
   }
 
   /// The unit checked so far whose form defines `name`, or has an item of that name.
@@ -440,9 +512,13 @@ impl Stepper {
     let mut sess = Session::from_parts(&mut lg, prover, sprog, session);
     let tester = Tester::with_state(prog, tester);
     let mut out = StepOutput::default();
+    // (with --suggest full, the unit's output waits for its theorems' suggestions to be checked)
+    let hold = self.full.is_some();
     let mut pr = |x: &Sexp| {
       out.printed.push(x.clone());
-      print(x);
+      if !hold {
+        print(x);
+      }
     };
     for &(i, silent) in &unit.items {
       let it = &prog.items[i];
@@ -463,12 +539,24 @@ impl Stepper {
     let Logic { env, st: logic, .. } = lg;
     self.ranges.push((before, env.snapshot()));
     let snap = Snap { logic, prover, session, tester, lines };
-    if self.incremental {
-      self.marks.push(Mark { hash: unit.hash, env: env.snapshot(), ctx: crate::kernel::next_ctx_id(), snap: snap.clone() });
-      self.outs.push(out.clone());
-    }
+    let mark = self.incremental.then(|| Mark { hash: unit.hash, env: env.snapshot(), ctx: crate::kernel::next_ctx_id(), snap: snap.clone() });
     self.live = Some(Live { env, sprog, snap });
     self.next += 1;
+    if let Some(b) = self.full.clone() {
+      // each theorem of the unit that failed: its suggestions checked, by
+      // trials on the checker as it is now, which put everything back
+      let failed: Vec<Sym> = out.status.iter().filter(|l| !l.as_list().is_some_and(|v| v[0].is_sym("proven") || v[0].is_sym("false"))).filter_map(|l| l.as_list().and_then(|v| v.get(1)).and_then(Sexp::as_sym).map(Sym::from)).collect();
+      for n in failed {
+        crate::suggest::verify(self, prog, &n, &mut out.printed, &b);
+      }
+      for x in &out.printed {
+        print(x);
+      }
+    }
+    if let Some(m) = mark {
+      self.marks.push(m);
+      self.outs.push(out.clone());
+    }
     Some(out)
   }
 
@@ -612,6 +700,10 @@ pub struct Checker {
   error: Option<(CanonError, String)>,
   /// Record proof steps (the editor's "Steps").
   record: bool,
+  /// The editor's checker of suggestions: checks in the full suggestion
+  /// mode, and the trials of one theorem in progress.
+  full: bool,
+  verifier: Option<(crate::suggest::Verifier, Vec<Sexp>)>,
 }
 
 /// The end of a check: the lines to print (a load error, the gate's line),
@@ -653,6 +745,7 @@ impl Checker {
   /// kept, their output in [`Checker::kept`]; returns how many.
   pub fn update_program(&mut self, prog: Program, file: usize) -> usize {
     self.error = None;
+    self.verifier = None;
     let k = match &mut self.st {
       Some(st) => st.update(&prog, file),
       None => {
@@ -660,8 +753,67 @@ impl Checker {
         0
       }
     };
+    if self.full {
+      self.st.as_mut().unwrap().set_full_marks();
+    }
     self.prog = Some((prog, file));
     k
+  }
+
+  /// Check in the full suggestion mode (the editor's second worker, which
+  /// checks suggestions on demand): failed theorems keep the candidates
+  /// the trials need.
+  pub fn set_full(&mut self, on: bool) {
+    self.full = on;
+    if let (true, Some(st)) = (on, self.st.as_mut()) {
+      st.set_full_marks();
+    }
+  }
+
+  /// Move to just after the form of theorem `name`: Some(true) when there,
+  /// Some(false) after checking one more form (call again), None when the
+  /// file has no such theorem. A form after it checked before is rolled back.
+  pub fn seek(&mut self, name: &str) -> Option<bool> {
+    let (prog, _) = self.prog.as_ref()?;
+    let st = self.st.as_mut()?;
+    let k = st.unit_named(prog, name)?;
+    if st.done() > k + 1 {
+      st.rewind(k);
+    }
+    if st.done() == k + 1 {
+      return Some(true);
+    }
+    st.step(prog, &mut |_| {});
+    Some(false)
+  }
+
+  /// Start the trials of theorem `name`'s suggestions (after [`Checker::seek`]):
+  /// how many there are; None when it did not fail with suggestions.
+  pub fn verify_begin(&mut self, name: &str, budget: crate::suggest::Budget) -> Option<usize> {
+    let (prog, _) = self.prog.as_ref()?;
+    let st = self.st.as_ref()?;
+    let k = st.unit_named(prog, name)?;
+    let printed = st.outputs().get(k)?.printed.clone();
+    let v = crate::suggest::Verifier::new(prog, name, &printed, budget);
+    let n = v.len();
+    self.verifier = Some((v, printed));
+    Some(n)
+  }
+
+  /// The next trial: the suggestion with what it found, or None when done.
+  pub fn verify_next(&mut self) -> Option<Sexp> {
+    let (prog, _) = self.prog.as_ref()?;
+    let st = self.st.as_mut()?;
+    let (v, _) = self.verifier.as_mut()?;
+    v.step(st, prog).map(|i| i.checked())
+  }
+
+  /// The theorem's checkpoints with what the trials found (`Verifier::finish`).
+  pub fn verify_end(&mut self) -> Vec<Sexp> {
+    let Some((v, mut printed)) = self.verifier.take() else { return vec![] };
+    v.finish(&mut printed);
+    printed.retain(|x| x.head() == Some("checkpoint"));
+    printed
   }
 
   /// The number of units of the file (0 when it did not load).

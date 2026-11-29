@@ -58,6 +58,12 @@ pub struct SessionState {
   /// Record each proved theorem's steps (`--steps`, the editor), and the records, by theorem.
   pub record_steps: bool,
   pub(crate) steps: Vec<(Sym, Sexp)>,
+  /// How much of the suggestion pipeline a failed theorem's checkpoints run
+  /// (`suggest.rs`): the fast steps, those and what the full check needs, or none (a trial).
+  pub suggest: crate::suggest::Mode,
+  /// Properties taken as proved, without a proof: the candidate lemma of a
+  /// suggestion trial (`suggest.rs`), on a session that is rolled back after it.
+  pub(crate) assume: HashSet<Sym>,
 }
 
 /// What a theorem's hints (`:use`, `:cases`) ask for.
@@ -118,6 +124,9 @@ impl<'a, 'p> Session<'a, 'p> {
   pub fn into_parts(self) -> (crate::prover::ProverState, Program, SessionState) { (self.pr.st, self.prog, self.st) }
 
   pub fn take_reports(&mut self) -> Vec<Sexp> { std::mem::take(&mut self.st.reports) }
+
+  /// Forget the result of a property, so that the next `prove_prop` proves it again (a suggestion trial).
+  pub(crate) fn forget(&mut self, name: &str) { self.st.results.remove(name); }
 
   /// The proof records made since the last call (`steps.rs`).
   pub fn take_steps(&mut self) -> Vec<(Sym, Sexp)> { std::mem::take(&mut self.st.steps) }
@@ -450,6 +459,17 @@ impl<'a, 'p> Session<'a, 'p> {
     let mut plan = Plan { prop, vars, hyps, uses: vec![], tparams, tsc, laws, law_hyps, used: HashSet::new() };
     // (a defthm by the waterfall; an impl obligation, which has no hints, too)
     let spec = self.prog.thms.get(name).cloned();
+    // (a property assumed for a suggestion trial: its statement, with no
+    // proof, and its rule; the session is rolled back after the trial)
+    if self.st.assume.contains(name) {
+      let concl = crate::proofs::holds(&self.pr.lg.env, cx, goal)?;
+      let id = self.pr.lg.env.add_assumed(&format!("t_{}", mangle(name)), cx, concl)?;
+      self.st.thm_of.insert(name.into(), id);
+      if spec.as_ref().map_or(true, |s| s.rule_classes.contains(&crate::hints::RuleClass::Rewrite)) {
+        self.add_rule(id, name);
+      }
+      return Ok(vec![]);
+    }
     let p = self.waterfall(cx, &mut plan, goal, spec.as_ref().unwrap_or(&Default::default()))?;
     // (its uses are also the theorems whose rules its proof used, oldest first)
     let mut used = HashSet::new();
@@ -620,7 +640,7 @@ impl<'a, 'p> Session<'a, 'p> {
       let site = hint_site(plan, crate::report::hint_goal(&cp.name), iv, split);
       let r = self.case_report(head, cx, plan, (&cp.hyps, &cp.goal, &cp.near), NEAR_MISSES, if under { ind } else { None }, under, &site);
       let r = match r.as_list() {
-        Some(l) if !under && !unders.is_empty() && l.last().is_some_and(|x| x.as_list().is_some_and(|v| v.is_empty())) => {
+        Some(l) if !under && !unders.is_empty() && l.iter().position(|y| y.is_sym(":suggest")).and_then(|i| l.get(i + 1)).is_some_and(|x| x.as_list().is_some_and(|v| v.is_empty())) => {
           let mut v = l.to_vec();
           v.extend([Sexp::sym(":see"), Sexp::list(unders.clone())]);
           Sexp::list(v)
@@ -648,38 +668,42 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     }
     names.template_params(&plan.tparams);
-    // the fields named as the followed def's first pattern
+    // the fields named as the followed def's patterns name them, by constructor
     let mut fields: HashMap<String, Sexp> = HashMap::new();
     if let Some((f, args)) = ind {
       if let Some((dn, _)) = self.pr.lg.st.defs.iter().find(|(_, d)| d.term == *f) {
         let d = &prog0.defs[dn];
         let nf = self.pr.lg.st.nfun.get(f).copied().unwrap_or(0);
         let pos = rp::scrut_param(prog0, dn).and_then(|sv| d.params.iter().filter(|p| !p.ty.is_template()).position(|p| p.name == sv));
-        let cl = d.body.as_ref().and_then(|b| match &b.k {
-          ExprK::Match { clauses, .. } => clauses.iter().find(|c| matches!(&c.pat, crate::elab::Pat::Ctor(_, a, _) if !a.is_empty())),
-          _ => None,
-        });
-        if let (Some(pos), Some(cl)) = (pos, cl) {
+        let cls: Vec<&crate::elab::Pat> = d.body.as_ref().map(|b| match &b.k {
+          ExprK::Match { clauses, .. } => clauses.iter().map(|c| &c.pat).filter(|p| matches!(p, crate::elab::Pat::Ctor(_, a, _) if !a.is_empty())).collect(),
+          _ => vec![],
+        }).unwrap_or_default();
+        if let Some(pos) = pos {
           if let Some(&a) = args.get(nf + pos) {
             let base = rp::tree(env, cx, a, &ren);
             // (a pattern name the theorem uses for a variable of its own is
             // not taken: `t` in `(cons h t)` for a theorem about `t`, H14)
-            fn go(prog: &Program, p: &crate::elab::Pat, path: Sexp, m: &mut HashMap<String, Sexp>, own: &HashSet<Sym>) {
-              match p {
-                crate::elab::Pat::Var(n, _) if !own.contains(n) => {
-                  m.entry(path.to_string()).or_insert(Sexp::Sym(n.clone()));
-                }
-                crate::elab::Pat::Ctor(c, ps, _) => {
-                  for (k, q) in ps.iter().enumerate() {
-                    go(prog, q, rp::field_path(prog, c, k, &path), m, own);
+            // (each name keyed by its constructor and path: a case of
+            // another constructor gets its own fields' names, H18)
+            fn go(prog: &Program, p: &crate::elab::Pat, path: Sexp, m: &mut HashMap<String, Sym>, own: &HashSet<Sym>) {
+              if let crate::elab::Pat::Ctor(c, ps, _) = p {
+                for (k, q) in ps.iter().enumerate() {
+                  let fp = rp::field_path(prog, c, k, &path);
+                  match q {
+                    crate::elab::Pat::Var(n, _) if !own.contains(n) => {
+                      m.entry(format!("{c}|{fp}")).or_insert(n.clone());
+                    }
+                    _ => go(prog, q, fp, m, own),
                   }
                 }
-                _ => {}
               }
             }
             let own: HashSet<Sym> = plan.prop.params.iter().map(|q| q.name.clone()).collect();
             if base.as_sym().is_some() {
-              go(prog0, &cl.pat, base, &mut fields, &own);
+              for p in cls {
+                go(prog0, p, base.clone(), &mut names.pat_names, &own);
+              }
             }
           }
         }
@@ -694,6 +718,9 @@ impl<'a, 'p> Session<'a, 'p> {
     nats.extend(plan.vars.iter().filter(|(_, _, t)| t.is_con("Nat")).map(|(n, _, _)| n.clone()));
     let mut hyps: Vec<Sexp> = vec![];
     for t in htrees {
+      if std::env::var_os("CANON_REPORT_DEBUG").is_some() {
+        eprintln!("[report] hyp {t} implied {:?}", rp::implied_value(t, &sh.implied));
+      }
       if rp::implied_value(t, &sh.implied) == Some(true) {
         continue;
       }
@@ -702,6 +729,9 @@ impl<'a, 'p> Session<'a, 'p> {
       if !d.is_sym("true") && !hyps.contains(&d) {
         hyps.push(d);
       }
+    }
+    if std::env::var_os("CANON_REPORT_DEBUG").is_some() {
+      eprintln!("[report] goal {gtree}");
     }
     let goal_c = rp::tidy(&rp::at_patterns(&names.decode(gtree, &fields), &sh.where_), &nats);
     let where_ = sh.where_.clone();
@@ -741,6 +771,12 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     }
     r.extend([Sexp::sym(":near-misses"), Sexp::list(near)]);
+    // (a suggestion trial wants only where the proof is stuck)
+    let mode = self.st.suggest;
+    if mode == crate::suggest::Mode::Quiet {
+      r.extend([Sexp::sym(":suggest"), Sexp::list(vec![])]);
+      return Sexp::list(r);
+    }
     let subj = rp::Subject { name: plan.prop.name.clone(), params: &plan.prop.params, body: plan.prop.src.as_list().and_then(|l| l.get(3)).cloned() };
     let hp: Vec<Sexp> = hyps.iter().map(|h| rp::at_patterns(h, &where_)).collect();
     let gp = rp::at_patterns(&goal_c, &where_);
@@ -758,8 +794,14 @@ impl<'a, 'p> Session<'a, 'p> {
     let free = |x: &Sexp| !rp::mentions_any(x, &bound);
     let hp: Vec<Sexp> = hp.into_iter().filter(|h| free(h)).collect();
     let np: Vec<Sexp> = np.into_iter().filter(|h| free(h)).collect();
-    let sug = rp::suggest(&mut self.prog, &subj, if free(&gp) { Some(&gp) } else { None }, &hp, &blocked, &np, &where_, inducting, site);
-    r.extend([Sexp::sym(":suggest"), Sexp::list(sug)]);
+    let full = mode == crate::suggest::Mode::Full;
+    let sug = rp::suggest(&mut self.prog, &subj, if free(&gp) { Some(&gp) } else { None }, &hp, &blocked, &np, &where_, inducting, site, full);
+    // (the fast steps' lemmas; for the full check, its hints to verify too,
+    // and where each lemma came from, which it takes out again)
+    r.extend([Sexp::sym(":suggest"), Sexp::list(sug.lemmas)]);
+    if full {
+      r.extend([Sexp::sym(":unchecked-hints"), Sexp::list(sug.hints)]);
+    }
     Sexp::list(r)
   }
 

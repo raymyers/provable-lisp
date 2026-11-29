@@ -1,5 +1,5 @@
 //! The `canon` command:
-//!   canon run FILE | check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED] [--steps [NAME,...]] [--mm0 NAME] | ask FILE 'QUERY' | advise FILE NAME [--candidates] [--budget N]
+//!   canon run FILE | check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED] [--steps [NAME,...]] [--mm0 NAME] [--suggest fast|full] [--suggest-budget STEPS] | ask FILE 'QUERY' | advise FILE NAME [--candidates] [--budget N]
 //!   | audit FILE | explain CODE | guide TOPIC
 
 use canon::ask::{ask, Answer};
@@ -23,11 +23,33 @@ fn check(args: &[String]) -> u8 {
   // (`--steps` takes an optional list of names: the next argument, unless it is a flag or a .canon file)
   let steps_at = args.iter().position(|a| a == "--steps");
   let steps_names = steps_at.and_then(|i| args.get(i + 1)).filter(|a| !a.starts_with('-') && !a.ends_with(".canon")).cloned();
-  let takes_value = |i: usize| ["-o", "--only", "--require", "--mm0"].contains(&args[i - 1].as_str()) || (args[i - 1] == "--steps" && steps_names.is_some());
+  let takes_value = |i: usize| ["-o", "--only", "--require", "--mm0", "--suggest", "--suggest-budget"].contains(&args[i - 1].as_str()) || (args[i - 1] == "--steps" && steps_names.is_some());
   let file = args.iter().enumerate().find(|(i, a)| !a.starts_with('-') && (*i == 0 || !takes_value(*i))).map(|(_, a)| a.clone());
   let Some(file) = file else {
-    eprintln!("usage: canon check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED.canon] [--steps [NAME,...]] [--mm0 NAME]");
+    eprintln!("usage: canon check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED.canon] [--steps [NAME,...]] [--mm0 NAME] [--suggest fast|full] [--suggest-budget STEPS]");
     return 2;
+  };
+  // (--suggest full: check a failed theorem's suggestions by trials, within --suggest-budget steps)
+  let value = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
+  let suggest = match value("--suggest").as_deref() {
+    None | Some("fast") => None,
+    Some("full") => {
+      let mut b = canon::suggest::Budget::check();
+      if let Some(n) = value("--suggest-budget") {
+        match n.parse() {
+          Ok(n) => b.total = n,
+          Err(_) => {
+            eprintln!("canon check: --suggest-budget takes a number of steps, got {n}");
+            return 2;
+          }
+        }
+      }
+      Some(b)
+    }
+    Some(m) => {
+      eprintln!("canon check: --suggest takes fast or full, got {m}");
+      return 2;
+    }
   };
   // (--require: the trial checker, which needs the kernel's verdict)
   let require = args.iter().position(|a| a == "--require").and_then(|i| args.get(i + 1)).cloned();
@@ -50,6 +72,7 @@ fn check(args: &[String]) -> u8 {
     session: false,
     steps: steps_at.is_some(),
     mm0: args.iter().position(|a| a == "--mm0").and_then(|i| args.get(i + 1)).cloned(),
+    suggest,
   };
   if require.is_some() && opts.only.is_some() {
     eprintln!("canon check: --require checks the whole file, not --only items");

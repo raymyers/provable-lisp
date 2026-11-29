@@ -542,8 +542,10 @@
 ;;   :hyps ((= (ln (rv t)) (ln t)))
 ;;   :goal (= (ln (app (rv t) (cons h nil))) (+ 1 (ln t)))
 ;;   :blocked _ :near-misses () :counterexample (none :tested 2000)
-;;   :suggest ((lemma (defthm ln-app ((ys (List A)) (h A)) (= (ln (app ys (cons h nil))) (+ 1 (ln ys)))) :tested 2000)
-;;             (hint ("Subgoal *1/1" :cases (t)))))
+;;   :suggest ((lemma (defthm ln-app ((xs (List A)) (x A)) (= (ln (app xs (cons x nil))) (+ 1 (ln xs)))) :tested 2000) ...))
+;; A normal check prints no hint: a hint is printed only when a full check
+;; (--suggest full) shows that it makes the theorem prove.
+;; expect-not: (hint ...)
 ;; The checkpoint at Goal suggests no split of xs, which the induction took apart.
 ;; expect: (checkpoint rv-ln :goal-name "Goal" ... :suggest () :see ("Subgoal *1/1'"))
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -563,17 +565,16 @@
 ;; induction's checkpoint. That one suggests the generalized lemma as a
 ;; complete defthm: named after the calls it is about, its parameters typed,
 ;; the generalized hypothesis (= (decode ys) t) put into the conclusion, and
-;; push, disabled at the theorem, enabled for its proof. The tested lemma
-;; comes before the case split, which is a hint on the induction case.
+;; push, disabled at the theorem, enabled for its proof. Its variables are
+;; renamed by their types, n for a number and xs for a list.
 ;; $ canon check main.canon
 ;; expect: (checkpoint decode-encode :goal-name "Goal" ... :suggest () :see ("Subgoal *1/1'"))
 ;; expect-not: (hint ("Goal" :cases (xs)))
 ;; expect: (checkpoint decode-encode :goal-name "Subgoal *1/1'" ...
-;;   :suggest ((lemma (defthm decode-push ((h Nat) (ys (List Run)))
-;;                      (= (decode (push h ys)) (cons h (decode ys)))
+;;   :suggest ((lemma (defthm decode-push ((n Nat) (xs (List Run)))
+;;                      (= (decode (push n xs)) (cons n (decode xs)))
 ;;                      :hints (("Goal" :in-theory (enable push))))
-;;                    :tested 2000)
-;;             (hint ("Subgoal *1/1" :cases (t)))))
+;;                    :tested 2000) ...))
 (deftype Run (run (count Nat) (item Nat)))
 (defun repeat ((n Nat) (x Nat)) (List Nat)
   (if (= n 0) nil (cons x (repeat (- n 1) x))))
@@ -623,7 +624,7 @@
 ;; feature: checkpoints
 ;; A suggested lemma's name is none the file has, even below the theorem.
 ;; $ canon check main.canon
-;; expect: (lemma (defthm decode-push-2 _ (= (decode (push h ys)) (cons h (decode ys))) ...) :tested 2000)
+;; expect: (lemma (defthm decode-push-2 _ (= (decode (push n xs)) (cons n (decode xs))) ...) :tested 2000)
 (deftype Run (run (count Nat) (item Nat)))
 (defun repeat ((n Nat) (x Nat)) (List Nat)
   (if (= n 0) nil (cons x (repeat (- n 1) x))))

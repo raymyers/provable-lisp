@@ -278,3 +278,64 @@ pub extern "C" fn canon_result_ptr(k: u32) -> *const u8 { RESULT.with(|r| if k =
 /// The length of the last check's result `k`.
 #[unsafe(no_mangle)]
 pub extern "C" fn canon_result_len(k: u32) -> usize { RESULT.with(|r| if k == 0 { r.borrow().0.len() } else { r.borrow().1.len() }) }
+
+/// The editor's checker of suggestions (its second worker): check in the
+/// full suggestion mode, so that a failed theorem keeps what its trials need.
+#[unsafe(no_mangle)]
+pub extern "C" fn canon_set_full(on: u32) { CHECKER.with(|c| c.borrow_mut().set_full(on == 1)) }
+
+/// Move the checker to just after theorem `name`'s form: 0 when there, 1
+/// after checking one more form (call again), 2 when there is no such theorem.
+///
+/// # Safety
+/// `name` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn canon_seek(name: *const u8, len: usize) -> u32 {
+  hook();
+  let n = unsafe { name_of(name, len) };
+  match CHECKER.with(|c| c.borrow_mut().seek(&n)) {
+    Some(true) => 0,
+    Some(false) => 1,
+    None => 2,
+  }
+}
+
+/// Start the trials of theorem `name`'s suggestions, within `steps`
+/// simplifier steps in all (0: the default): 1 + how many there are, or 0.
+///
+/// # Safety
+/// `name` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn canon_verify_begin(name: *const u8, len: usize, steps: u32) -> u32 {
+  hook();
+  let n = unsafe { name_of(name, len) };
+  let mut b = crate::suggest::Budget::check();
+  if steps > 0 {
+    b.total = steps as usize;
+  }
+  CHECKER.with(|c| c.borrow_mut().verify_begin(&n, b)).map_or(0, |k| 1 + k as u32)
+}
+
+/// Run the next trial: emit the suggestion with what it found, and 1; 0 when done.
+#[unsafe(no_mangle)]
+pub extern "C" fn canon_verify_next() -> u32 {
+  hook();
+  match CHECKER.with(|c| c.borrow_mut().verify_next()) {
+    Some(x) => {
+      emit(&pretty(&x));
+      1
+    }
+    None => 0,
+  }
+}
+
+/// Emit the theorem's checkpoints with what the trials found.
+#[unsafe(no_mangle)]
+pub extern "C" fn canon_verify_end() -> u32 {
+  hook();
+  let cps = CHECKER.with(|c| c.borrow_mut().verify_end());
+  for x in &cps {
+    emit(&pretty(x));
+  }
+  cps.len() as u32
+}

@@ -550,6 +550,30 @@ impl Env {
     Ok(id)
   }
 
+  /// `theorem name (vars) (hyps): concl` without a proof: a statement the
+  /// suggestion checker assumes for one trial (`suggest.rs`), on a session
+  /// that is rolled back after it. It adds no statement to the proof
+  /// (`new`), so nothing that uses it can reach mm0-c; a theorem proved from
+  /// it in the trial is rolled back with it.
+  pub fn add_assumed(&mut self, name: &str, cx: &Ctx, concl: E) -> KResult<u32> {
+    if self.has_thm(name) {
+      return kerr(format!("{name} already exists"));
+    }
+    let tmpl = |e: E| -> KResult<Tmpl> {
+      let (t, d) = cx.to_tmpl(e);
+      if !d.is_empty() {
+        return kerr(format!("{name}: the statement has dummy variables"));
+      }
+      Ok(t)
+    };
+    let concl_t = tmpl(concl)?;
+    let hyps_t = cx.hyps.iter().map(|&h| tmpl(h)).collect::<KResult<Vec<_>>>()?;
+    let id = self.thms.len() as u32;
+    self.thms.push(Thm { name: name.into(), args: Env::args_of(cx), hyps: hyps_t, concl: concl_t, var_names: cx.vars.iter().map(|v| v.name.clone()).collect() });
+    self.thm_ids.insert(name.into(), id);
+    Ok(id)
+  }
+
   /// `theorem name (vars) (hyps): concl`, with proof `pf` built in `cx`.
   pub fn add_thm(&mut self, name: &str, cx: &mut Ctx, pf: P, local: bool) -> KResult<u32> {
     if self.has_thm(name) {
