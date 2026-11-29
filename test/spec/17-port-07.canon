@@ -234,13 +234,15 @@
 ;;;; case port-stuck-report-names-fields-of-elements
 ;; feature: checkpoints
 ;; Mechanical, with :do-not-induct t. A list of records taken apart is shown
-;; as a pattern, nested, with each field by its name. The source case also
-;; checks that no car or cdr is printed; the checkpoint's :hyps still show
-;; (consp (cdr (run count item))), the record's encoding (H17 in the plan):
-;; when that is fixed, add expect-not: car and expect-not: cdr back here.
+;; as a pattern, nested, with each field by its name, and no car or cdr
+;; is printed: the :hyps (consp (cdr (run count item))) and
+;; (consp (cdr (cdr (run count item)))), the record's encoding and true of
+;; every Run, are left out (H17).
 ;; $ canon check main.canon
 ;; expect: (checkpoint p ... :where ((rs (cons (run count item) tail))) ...)
 ;; expect-not: (car _)
+;; expect-not: (cdr _)
+;; expect-not: (consp _)
 (deftype Run (run (count Nat) (item Nat)))
 (defun firsts ((rs (List Run))) (List Nat)
   (match rs (nil nil) ((cons (run n x) t) (cons n (firsts t)))))

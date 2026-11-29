@@ -468,6 +468,30 @@ impl<'a> Names<'a> {
   }
 }
 
+/// The value of a hypothesis (a logic term) that the patterns decide: its
+/// atoms are facts the patterns say (`implied`, by their text), or their
+/// negations, put together with NOT and IF. A hypothesis that is true by
+/// this is true of every value of the patterns' types, as the inner cells of
+/// a record's encoding (H17), and is not printed.
+pub fn implied_value(x: &Sexp, implied: &HashSet<String>) -> Option<bool> {
+  let k = key(x);
+  if implied.contains(&k) || x.is_sym("T") {
+    return Some(true);
+  }
+  if x.is_sym("NIL") || implied.contains(&key(&app("NOT", vec![x.clone()]))) {
+    return Some(false);
+  }
+  match x.as_list()? {
+    [h, a] if h.is_sym("NOT") => implied_value(a, implied).map(|v| !v),
+    [h, a, b, c] if h.is_sym("IF") => match implied_value(a, implied) {
+      Some(true) => implied_value(b, implied),
+      Some(false) => implied_value(c, implied),
+      None => implied_value(b, implied).filter(|&v| implied_value(c, implied) == Some(v)),
+    },
+    _ => None,
+  }
+}
+
 fn walk_sexp(x: &Sexp, f: &mut impl FnMut(&Sexp)) {
   f(x);
   if let Some(l) = x.as_list() {
@@ -608,13 +632,13 @@ fn ctor_facts(prog: &Program, c: &str, y: &Sexp, out: &mut HashSet<String>) {
       }
     }
   }
-  // (and the inner cells of a value with three or more fields)
-  if sh == Shape::NilCons {
-    let mut z = y.clone();
-    for _ in 1..n.saturating_sub(1) {
-      z = app("CDR", vec![z]);
-      add(app("CONSP", vec![z.clone()]));
-    }
+  // (and the inner cells of a value with three or more fields; of a tagged
+  // value, the cell of each field, H17)
+  let cells = if sh == Shape::NilCons { n.saturating_sub(2) } else { n };
+  let mut z = y.clone();
+  for _ in 0..cells {
+    z = app("CDR", vec![z]);
+    add(app("CONSP", vec![z.clone()]));
   }
   // (and the nil at the end of a tagged value, or of a one-field nilcons one)
   let end_at = if sh == Shape::Tagged { n + 1 } else if n == 1 { 1 } else { 0 };

@@ -603,7 +603,7 @@ impl<'a, 'p> Session<'a, 'p> {
     nats.extend(plan.vars.iter().filter(|(_, _, t)| t.is_con("Nat")).map(|(n, _, _)| n.clone()));
     let mut hyps: Vec<Sexp> = vec![];
     for t in htrees {
-      if sh.implied.contains(&t.to_string()) {
+      if rp::implied_value(t, &sh.implied) == Some(true) {
         continue;
       }
       // (a variable the case takes apart is written as its pattern, as in the goal)
