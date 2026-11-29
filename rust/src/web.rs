@@ -185,6 +185,23 @@ pub extern "C" fn canon_step() -> u32 {
   1 + out.status.len() as u32
 }
 
+/// A kept form's output, as `canon_step` gave it when it was checked: emit
+/// what form `k` printed, then its gate lines. 0 when `k` is not kept, else 1
+/// + the number of gate lines. (The editor rebuilds the kept forms' results
+/// from these after an update, rather than from what it showed before.)
+#[unsafe(no_mangle)]
+pub extern "C" fn canon_kept(k: u32) -> u32 {
+  hook();
+  CHECKER.with(|c| {
+    let c = c.borrow();
+    let Some(out) = c.kept().get(k as usize) else { return 0 };
+    for x in out.printed.iter().chain(&out.status) {
+      emit(&pretty(x));
+    }
+    1 + out.status.len() as u32
+  })
+}
+
 /// After the last step: emit the gate's line (or the load error), keep the
 /// proof for `canon_result`, and return 1 when every item is proven.
 #[unsafe(no_mangle)]

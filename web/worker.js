@@ -10,7 +10,7 @@
 //      {type: 'detail', name}                      (an item's steps and MM0, of the forms checked so far)
 //      {type: 'verify', seq, module, files, main, name, steps}  (check a failed theorem's suggestions)
 //      {type: 'cancel'}                            (stop the verification at its next step)
-// Out: {type: 'resume', seq, kept, units}          (forms kept, of all)
+// Out: {type: 'resume', seq, kept, units, outputs} (forms kept, of all; outputs: the kept forms' {printed, status})
 //      {type: 'step', seq, unit, printed, status}  (one form: what it printed, its gate lines)
 //      {type: 'proved', seq, proven, lines, size, ms}  (lines: the gate's, or a load error)
 //      {type: 'verdict', seq, ok, output, ms}      (mm0-c is done)
@@ -45,7 +45,11 @@ async function run() {
       canon ??= await loadCanon(m.module);
       const t0 = performance.now();
       const { kept, units } = canon.update(m.files, m.main);
-      postMessage({ type: 'resume', seq: m.seq, kept, units });
+      // (the kept forms' outputs, from the checker: the page rebuilds their
+      // results from these, whatever it showed in between)
+      const outputs = [];
+      for (let k = 0; k < kept; k++) outputs.push(canon.keptOutput(k));
+      postMessage({ type: 'resume', seq: m.seq, kept, units, outputs });
       let unit = kept, stale = false;
       for (;;) {
         await tick(); // (a newer edit, if one came, is in `pending` now)

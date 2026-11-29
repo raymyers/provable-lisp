@@ -405,37 +405,50 @@ function noteLine(view, items, syntax, text) {
   return syntax;
 }
 
+// One form's output (a step's, or a kept form's): its items' results.
+function applyUnit(view, items, syntax, unit, printed, status) {
+  for (const e of items) if (e.form === unit) { e.state = 'running'; e.lines = []; e.warned = false; e.at = null; }
+  for (const t of printed) syntax = noteLine(view, items, syntax, t);
+  for (const t of status) {
+    const c = parseLine(t);
+    for (const e of items.filter((x) => x.name === c.name)) { e.state = c.head === 'proven' ? 'proved' : 'failed'; e.lines.unshift(c.text); }
+  }
+  // (a form with no gate line of its own, as a defun or a deftype, is done)
+  for (const e of items) if (e.form === unit && e.state === 'running') e.state = 'proved';
+  return syntax;
+}
+
 function onMessage(view, m) {
-  // (an older edit's messages are dropped, except its steps: the worker keeps
-  // them, and the next edit may keep the forms they checked)
-  if (m.seq !== undefined && m.seq !== run.seq && m.type !== 'step') return;
+  // (an older edit's messages are dropped: a resume carries the outputs of
+  // the forms the worker kept, so nothing from an older check is needed)
+  if (m.seq !== undefined && m.seq !== run.seq) return;
   if (m.type === 'detail') {
     if (detail?.name === m.name) { detail.data = { steps: m.steps, mm0: m.mm0 }; detail.asked = false; renderDetail(view); }
     return;
   }
   if (m.type === 'resume') {
     run.kept = m.kept; run.units = m.units;
-    outs = outs.slice(0, m.kept);
+    outs = (m.outputs ?? []).map((o) => (o ? [...o.printed] : []));
     // (an item whose form is checked again is asked again when it is proved)
     if (detail) {
       const e = view.state.field(itemsField).items.find((x) => x.name === detail.name && x.head === detail.head);
       if (!e || e.form >= m.kept) { detail.data = null; detail.asked = false; }
     }
-    // (the forms from the first changed one on are checked again)
-    update(view, (items) => { for (const e of items) if (e.form >= m.kept) { e.state = 'running'; e.lines = []; e.warned = false; e.at = null; } });
+    // (every item's result is rebuilt: the kept forms' from the checker's own
+    // outputs, and the forms from the first changed one on are checked again)
+    update(view, (items, syntax) => {
+      const before = new Map(items.map((e) => [`${e.form} ${e.head} ${e.name}`, e.state]));
+      for (const e of items) { e.state = 'running'; e.lines = []; e.warned = false; e.at = null; }
+      (m.outputs ?? []).forEach((o, k) => { if (o) syntax = applyUnit(view, items, syntax, k, o.printed, o.status); });
+      // (a kept form that was accepted stays accepted: mm0-c accepted the
+      // proof it is part of, and it is unchanged; the new verdict follows)
+      for (const e of items) if (e.form < m.kept && e.state === 'proved' && before.get(`${e.form} ${e.head} ${e.name}`) === 'accepted') e.state = 'accepted';
+      return syntax;
+    });
     showOut();
   } else if (m.type === 'step') {
     outs[m.unit] = [...m.printed];
-    update(view, (items, syntax) => {
-      for (const t of m.printed) syntax = noteLine(view, items, syntax, t);
-      for (const t of m.status) {
-        const c = parseLine(t);
-        for (const e of items.filter((x) => x.name === c.name)) { e.state = c.head === 'proven' ? 'proved' : 'failed'; e.lines.unshift(c.text); }
-      }
-      // (a form with no gate line of its own, as a defun or a deftype, is done)
-      for (const e of items) if (e.form === m.unit && e.state === 'running') e.state = 'proved';
-      return syntax;
-    });
+    update(view, (items, syntax) => applyUnit(view, items, syntax, m.unit, m.printed, m.status));
     showOut();
   } else if (m.type === 'proved') {
     run.proveMs = m.ms; run.size = m.size; run.finished = m.lines;
@@ -447,6 +460,11 @@ function onMessage(view, m) {
       }
       // (a file that does not load lists no items: what it names failed, the rest is unchecked)
       for (const e of items) if (e.state === 'running') e.state = m.size ? 'proved' : 'pending';
+      // (the check is complete: an underline stays only on an item this
+      // check's output reports an error for; one left by an older check,
+      // or by a step that arrived after an edit, is cleared)
+      const errs = new Set([...outs.flat(), ...m.lines].map(parseLine).filter((l) => l.head === 'error').map((l) => l.name));
+      for (const e of items) if (e.at && !errs.has(e.name)) e.at = null;
       return syntax;
     });
     showOut();

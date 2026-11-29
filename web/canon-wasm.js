@@ -6,6 +6,7 @@
 // The incremental check (one instance kept across edits):
 //   canon.update(files, main) -> {kept, units}   (top-level forms kept, of all)
 //   canon.step() -> null | {printed: [line], status: [line]}   (one form)
+//   canon.keptOutput(k) -> the same, for a kept form k < kept
 //   canon.finish() -> {proven, lines, mmb, mm0}
 //   canon.steps(name), canon.mm0(name) -> text | null   (an item of a form checked so far)
 // The proof is checked by mm0-c's own wasm build (check.js), not here.
@@ -67,6 +68,15 @@ export async function loadCanon(src) {
       if (r === 0) return null;
       const k = lines.length - (r - 1);
       return { printed: lines.slice(0, k), status: lines.slice(k) };
+    },
+    // the output of kept form k, as step() gave it when it was checked
+    keptOutput(k) {
+      const lines = [];
+      sink = (l) => lines.push(l);
+      const r = x.canon_kept(k);
+      if (r === 0) return null;
+      const j = lines.length - (r - 1);
+      return { printed: lines.slice(0, j), status: lines.slice(j) };
     },
     finish() {
       const lines = [];

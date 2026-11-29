@@ -96,6 +96,18 @@ try {
   await page.waitForFunction(() => window.canonEditor.items().items.some((e) => e.name === 'total' && e.state === 'accepted'), null, { timeout: 300_000 });
   eq(await underlined(), [], 'fixed: nothing underlined');
 
+  // 3b. edits faster than checks (good, broken, good, .. ending good):
+  // whatever order the checks' messages arrive in, no underline is left
+  const fixedOp = applyOp.replace('((some b2) (op a2 b2))', '((some b2) (some (op a2 b2)))');
+  for (let i = 0; i < 12; i++) {
+    await setText(i % 2 ? fixedOp : applyOp);
+    await page.waitForTimeout([40, 250, 700][i % 3]);
+  }
+  await setText(fixedOp);
+  await page.waitForFunction(() => window.canonEditor.items().items.some((e) => e.name === 'apply-op' && e.state === 'accepted'), null, { timeout: 300_000 });
+  await page.waitForTimeout(1500);
+  eq(await underlined(), [], 'after edits faster than checks, ending fixed: nothing underlined');
+
   // 4. a reading error: from its position to the end of the line
   await setText(reading);
   await page.waitForFunction(() => window.canonEditor.items().syntax, null, { timeout: 300_000 });
