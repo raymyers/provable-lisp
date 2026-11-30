@@ -119,12 +119,15 @@ enum Want {
   /// are its constructors, decoded by its shape whatever their names in the
   /// logic (`(CONS n NIL)` is `(succ n)` for a `MyNat`, `(some n)` for a `Maybe`).
   Val(Ty),
+  /// A number or a string: NIL is none of its values.
+  Num,
 }
 
 fn want_of(t: Option<&Ty>) -> Want {
   match t {
     Some(Ty::Con(n, _)) if &**n == "Bool" => Want::Bool,
     Some(t @ Ty::Con(n, _)) if !["Nat", "Int", "String", "Unit"].contains(&&**n) => Want::Val(t.clone()),
+    Some(Ty::Con(n, _)) if &**n != "Unit" => Want::Num,
     _ => Want::Any,
   }
 }
@@ -258,6 +261,11 @@ impl<'a> Names<'a> {
           "T" => sym("true"),
           "NIL" => match &want {
             Want::Val(Ty::Con(n, _)) if &**n == "List" => sym("nil"),
+            // (NIL where a number or string is wanted is no value of its
+            // type: the clause has an ill-typed term, as the field of a call
+            // of another constructor, `(CAR none)` simplified; shown as the
+            // logic's NIL, not as a value it is not)
+            Want::Num => sym("NIL"),
             Want::Val(Ty::Con(n, _)) => self.nil_of(n).unwrap_or_else(|| sym("false")),
             _ => sym("false"),
           },
@@ -289,6 +297,7 @@ impl<'a> Names<'a> {
             Want::Val(v) if self.is_data(&v) => Want::Val(v),
             _ => Want::Val(list_ty()),
           },
+          Some(Ty::Con(n, _)) if &*n == "Nat" || &*n == "Int" => Want::Num,
           _ => Want::Any,
         };
         let (mut wp, mut wq) = (w(q), w(p));
@@ -942,6 +951,14 @@ fn expand(names: &Names<'_>, y: &Sexp, t: &Ty, depth: usize, keys: &HashSet<Stri
   }
   let with_fields: Vec<&Sym> = td.ctors.iter().filter(|c| !prog.ctors[*c].fields.is_empty()).collect();
   let c: Sym = if with_fields.len() == 1 {
+    // (a call of a type with a constant constructor, as `none`: only where
+    // the clause tests its shape, `(CONSP y)` or `(EQUAL y NIL)`, as a fact
+    // or a branch's test; its fields alone, which a clause could keep after
+    // the shape fact is gone, say nothing of its constructor)
+    let tested = ["(CONSP {})", "(EQUAL {} NIL)", "(EQUAL NIL {})"].iter().any(|f| keys.contains(&f.replace("{}", &ky)));
+    if with_fields.len() < td.ctors.len() && depth == 0 && y.as_sym().is_none() && !tested {
+      return None;
+    }
     with_fields[0].clone()
   } else {
     // tagged: a hypothesis (EQUAL (CAR y) tag)
@@ -1848,5 +1865,41 @@ pub fn counterexample(prog: &mut Program, s: &Subject<'_>, goal: &Sexp, hyps: &[
     Some(r) if !r.ok => list(r.counterexample.iter().map(|(n, v)| list(vec![Sexp::Sym(n.clone()), v.clone()])).collect()),
     Some(r) => list(vec![sym("none"), sym(":tested"), Sexp::num(r.tested as u64)]),
     None => list(vec![sym("none"), sym(":tested"), Sexp::num(TESTS as u64)]),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::elab::Source;
+  use crate::types::con;
+  use std::path::{Path, PathBuf};
+
+  struct Mem(String);
+  impl Source for Mem {
+    fn read(&self, _: &Path) -> Option<String> { Some(self.0.clone()) }
+  }
+
+  /// NIL is false where a Bool is wanted, the empty list or the constant
+  /// constructor where a datatype is, and itself where a number is: a clause
+  /// with NIL at a Nat is ill-typed (a field of a call of the other
+  /// constructor, `(CAR none)` simplified) and is not shown as `false`.
+  #[test]
+  fn nil_decodes_by_the_type_wanted() {
+    let mut prog = Program::new();
+    prog.load_base().unwrap();
+    prog.load_file(&PathBuf::from("/t/main.canon"), &Mem("(defun f ((n Nat)) Nat n)".into())).unwrap();
+    let lg = Logic::new(&prog).unwrap();
+    let mut names = Names::new(&prog, &lg);
+    names.var("v_ns", "ns".into(), con("List", vec![con("Nat", vec![])]));
+    names.var("v_bs", "bs".into(), con("List", vec![con("Bool", vec![])]));
+    names.var("v_m", "m".into(), con("Maybe", vec![con("Nat", vec![])]));
+    names.var("v_n", "n".into(), con("Nat", vec![]));
+    let dec = |s: &str| names.decode(&crate::syntax::read(s, "t").unwrap()[0], &HashMap::new()).to_string();
+    assert_eq!(dec("(EQUAL v_ns (CONS NIL NIL))"), "(= ns (cons NIL nil))");
+    assert_eq!(dec("(EQUAL v_bs (CONS NIL NIL))"), "(= bs (cons false nil))");
+    assert_eq!(dec("(EQUAL v_m (CONS NIL NIL))"), "(= m (some NIL))");
+    assert_eq!(dec("(EQUAL v_n NIL)"), "(= n NIL)");
+    assert_eq!(dec("(EQUAL v_m NIL)"), "(= m none)");
   }
 }

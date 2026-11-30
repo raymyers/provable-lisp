@@ -3921,6 +3921,91 @@ impl Prover<'_, '_> {
     Ok(())
   }
 
+  /// The calls of recursive defs in the facts of `c` whose opening the
+  /// test `t` on the constructor of a call of a recursive def `h` may decide: a
+  /// call `(g ..)` of a def whose body calls `h` (`g` is `h`, or calls it), on every
+  /// variable of the subject (`(f st (plus a b))` for the subject `(f st a)`).
+  fn guarded_calls(&self, cx: &Ctx, c: &Context, t: E) -> Vec<E> {
+    fn tmpl_has(t: &crate::kernel::Tmpl, h: u32) -> bool {
+      match t {
+        crate::kernel::Tmpl::App(g, xs) => *g == h || xs.iter().any(|x| tmpl_has(x, h)),
+        _ => false,
+      }
+    }
+    fn leaves(cx: &Ctx, e: E, out: &mut Vec<E>) {
+      match cx.node(e) {
+        Node::App(_, xs) => xs.iter().for_each(|&a| leaves(cx, a, out)),
+        _ => {
+          if !out.contains(&e) {
+            out.push(e)
+          }
+        }
+      }
+    }
+    // (the call whose constructor the test is about, a call of a recursive
+    // def: `(f st a)` in `(CONSP (f st a))`, `(NOT (CONSP (f st a)))` or
+    // `(EQUAL (CAR (f st a)) tag)`, as a match on its value tests it; the
+    // tests a def's opening waits on, `undecided_guard`; not arithmetic)
+    let (not_t, consp_t, equal_t, car_t, nil_t) = (self.tid("NOT"), self.tid("CONSP"), self.tid("EQUAL"), self.tid("CAR"), self.tid("NIL"));
+    let constant = |cx: &Ctx, y: E| matches!(cx.node(y), Node::App(g, zs) if zs.is_empty() && (*g == nil_t || self.lg.env.terms[*g as usize].name.starts_with("Q_")));
+    let mut y = t;
+    while let Node::App(h, xs) = cx.node(y) {
+      if *h != not_t || xs.len() != 1 {
+        break;
+      }
+      y = xs[0];
+    }
+    let mut subject = match cx.node(y) {
+      Node::App(h, xs) if *h == consp_t && xs.len() == 1 => Some(xs[0]),
+      Node::App(h, xs) if *h == equal_t && xs.len() == 2 && constant(cx, xs[1]) => Some(xs[0]),
+      Node::App(h, xs) if *h == equal_t && xs.len() == 2 && constant(cx, xs[0]) => Some(xs[1]),
+      _ => None,
+    };
+    if let Some(z) = subject {
+      if let Node::App(h, xs) = cx.node(z) {
+        if *h == car_t && xs.len() == 1 {
+          subject = Some(xs[0]);
+        }
+      }
+    }
+    let mut subs: Vec<(u32, Vec<E>, E)> = vec![];
+    if let Some(y) = subject {
+      if let Node::App(h, _) = cx.node(y) {
+        if self.st.rec_defs.contains_key(h) {
+          let mut vs = vec![];
+          leaves(cx, y, &mut vs);
+          if !vs.is_empty() {
+            subs.push((*h, vs, y));
+          }
+        }
+      }
+    }
+    if subs.is_empty() {
+      return vec![];
+    }
+    let env = &self.lg.env;
+    let calls_h = |g: u32, h: u32| g == h || self.st.rec_defs.get(&g).is_some_and(|&d| tmpl_has(&env.thms[d as usize].concl, h));
+    let mut out: Vec<E> = vec![];
+    let mut seen = std::collections::HashSet::new();
+    let mut stack: Vec<E> = c.facts.iter().map(|&(f, _)| f).collect();
+    while let Some(e) = stack.pop() {
+      if !seen.insert(e) {
+        continue;
+      }
+      let Node::App(g, xs) = cx.node(e) else { continue };
+      stack.extend(xs.iter().copied());
+      if !self.st.rec_defs.contains_key(g) || out.contains(&e) {
+        continue;
+      }
+      let mut vs = vec![];
+      leaves(cx, e, &mut vs);
+      if subs.iter().any(|(h, hv, y)| *y != e && calls_h(*g, *h) && hv.iter().all(|v| vs.contains(v))) {
+        out.push(e);
+      }
+    }
+    out
+  }
+
   /// After splitting on `t`: the facts of `old` that contain `t`, simplified again in `c2`.
   fn resimplify_with(&mut self, cx: &mut Ctx, old: &Context, c2: &mut Context, t: E) -> KResult<()> {
     let env = &self.lg.env;
@@ -3930,7 +4015,13 @@ impl Prover<'_, '_> {
     if let Node::App(_, ys) = cx.node(t) {
       subj.extend(ys.iter().copied().filter(|&y| matches!(cx.node(y), Node::Var(_) | Node::Dummy(..)) || matches!(cx.node(y), Node::App(_, zs) if !zs.is_empty())));
     }
-    let about = |cx: &Ctx, a: E| a != t && subj.iter().any(|&y| pf::contains(cx, a, y));
+    // (and facts about a call the test guards the opening of: a split on
+    // `(CONSP (f st a))` decides `(f st (plus a b))`, whose def matches on
+    // `(f st a)`, though the call does not contain the subject; without this
+    // a fact `(CONSP (f st (plus a b)))`, assumed before the split, stays and
+    // the field `(CAR (f st (plus a b)))` simplifies under the split against it)
+    let guarded = self.guarded_calls(cx, old, t);
+    let about = |cx: &Ctx, a: E| a != t && (subj.iter().any(|&y| pf::contains(cx, a, y)) || guarded.iter().any(|&g| pf::contains(cx, a, g)));
     let mut todo = vec![];
     for &(f, _) in &old.facts {
       let Node::App(h, xs) = cx.node(f).clone() else { continue };

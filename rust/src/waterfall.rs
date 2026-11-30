@@ -1502,8 +1502,25 @@ impl<'a, 'p> Prover<'a, 'p> {
       }
       _ => None,
     }).collect();
+    // (a constructor fact `(CONSP x)` whose fields `(CAR x)`, `(CDR x)` the
+    // clause has elsewhere is kept: without it the fields are of a value of
+    // unknown shape, `(CAR none)` NIL where a number is meant)
+    let (consp_t, car_t, cdr_t) = (self.tid("CONSP"), self.tid("CAR"), self.tid("CDR"));
+    let fielded = |i: usize| -> bool {
+      let x = match cx.node(kept[i].0 .0) {
+        Node::App(h, xs) if *h == consp_t && xs.len() == 1 => xs[0],
+        _ => return false,
+      };
+      fn has_field(cx: &Ctx, e: E, x: E, car: u32, cdr: u32) -> bool {
+        match cx.node(e) {
+          Node::App(h, xs) => ((*h == car || *h == cdr) && xs.len() == 1 && xs[0] == x) || xs.iter().any(|&a| has_field(cx, a, x, car, cdr)),
+          _ => false,
+        }
+      }
+      has_field(cx, g, x, car_t, cdr_t) || (0..kept.len()).any(|j| j != i && has_field(cx, kept[j].0 .0, x, car_t, cdr_t))
+    };
     let keep: Vec<bool> = (0..kept.len()).map(|i| {
-      if vs[i].len() != 1 {
+      if vs[i].len() != 1 || fielded(i) {
         return true;
       }
       let v = vs[i][0];

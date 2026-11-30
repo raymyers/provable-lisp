@@ -70,6 +70,7 @@ bench store-types file bench/store/types.canon
 bench generalize file bench/generalize/rev.canon
 bench compiler-01 file bench/compiler/01-remove-one-armed-if.canon
 bench stack file bench/stack/compile.canon
+bench stack-nested file bench/stack/compile-nested.canon
 # the suggestion benchmark's subset (bench/suggest/README.md): a ratchet on the
 # cases whose top suggestion, or three rounds of them, made the file prove
 sb=$(node bench/suggest/run.mjs --gate $([ "$MODE" = --bless ] && echo --bless) 2>/dev/null) || { echo "FAIL: bench/suggest (run: node bench/suggest/run.mjs --gate)"; fail=1; }; echo "$sb" | tail -1

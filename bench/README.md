@@ -66,6 +66,8 @@ All 25 theorems prove with mm0-c's verdict, in about 5 s. The one hint is ACL2's
 
 A user's file (`compile.canon`): arithmetic expressions evaluated through `Maybe` by a higher-order `lift-maybe` with `plus-op`, `minus-op` and `multiply-op`, a stack machine `eval-stack-inst` (its `s-plus` adds in the order opposite to `plus-op`'s), `compile`, an induction scheme `compile-ind`, and the theorems `compile-append` (with `:induct (compile-ind st e s p)`) and `compile-correct` (no hints). Every theorem proves with mm0-c's verdict, in about half a second; baseline `all`. They needed the type of a call's fields (the value of `(eval-aexp st a)` is a Nat), the type lemma of a def built on a higher-order one (`eval-aexp` through `lift-maybe`'s body), a product of Nats being a Nat, and sums and products in one order inside constructor arguments. The file's command evaluator `eval-com` is left out: it does not terminate as written, and with fuel its `seq` case (a recursive call in the test of a match that governs another call) is not admitted by a Nat measure yet.
 
+`compile-nested.canon` is the same file with `eval-aexp` written with nested matches on the operands' values instead of `lift-maybe`; the same lemmas prove `compile-correct`; baseline `all` (`stack-nested`).
+
 ## Generalization (`generalize/`)
 
 Theorems ACL2 proves with no helper lemma, by destructor elimination, cross-fertilization with the induction hypothesis and generalization in a nested induction (plan 0003, M5): `(rev (rev xs)) = xs`, and `len`, `sum`, `count`, `elem` of `(rev xs)` without the lemma about `append`. `rev.canon` states them in Canon, each `:rule-classes nil` so that none helps another; `acl2.lisp` in ACL2, and `acl2.out` is ACL2 8.7's transcript (all five proven). M5 is done when all five prove here; baseline `baseline/generalize.tsv`.
@@ -77,7 +79,7 @@ What the committed waterfall proves with no hints, each proof checked by mm0-c. 
 ```sh
 bench/defthm.sh iso  bench/isaplanner                 # each property alone in its file: no other theorem is a rule
 bench/defthm.sh cum  bench/isaplanner                 # all in one file, in order: earlier theorems are rules (NORULE=p04,p52,p53 get :rule-classes nil: as rules they loop, their right side holding an instance of the left)
-bench/defthm.sh file bench/isaplanner/lemmas/A.canon  # one file of defthms (also lemmas/B.canon, store/types.canon, generalize/rev.canon, compiler/01-remove-one-armed-if.canon, stack/compile.canon)
+bench/defthm.sh file bench/isaplanner/lemmas/A.canon  # one file of defthms (also lemmas/B.canon, store/types.canon, generalize/rev.canon, compiler/01-remove-one-armed-if.canon, stack/compile.canon, stack/compile-nested.canon)
 CANON_WF_DEBUG=1 bench/defthm.sh iso bench/isaplanner # the third column says how each was proved
 ```
 

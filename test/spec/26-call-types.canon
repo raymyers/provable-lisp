@@ -80,3 +80,79 @@
 (defthm eval-plus ((e Ex) (k Nat))
   (match (eval e) (none true) ((some v) (>= (+ v k) k)))
   :hints (("Goal" :do-not-induct t)))
+
+;;;; case call-shape-fact-decided-by-a-later-split
+;; feature: call types
+;; The theorem's match gives the fact `(f t)` is a `some` before the
+;; induction; in the case `(node l r)`, `f` opens only once `(f l)` and
+;; `(f r)` are decided, by splits on them. The fact about `(f (node l r))`
+;; does not contain `(f l)`, so it was not simplified again after the
+;; splits. In the case where both are `none` it stayed, while its field
+;; `(car (f (node l r)))` in the goal simplified to NIL (printed `false`),
+;; and a contradictory case was pushed and failed. A split on a call of a
+;; recursive def now simplifies again the facts about the calls whose
+;; opening it decides. Only the true case remains, which needs a lemma.
+;; $ canon check main.canon
+;; expect: (checkpoint run-code :goal-name "Subgoal *1/2'" :where _
+;;   :hyps ((= (run nil (code l)) _) (= (run nil (code r)) _))
+;;   :goal (= _ (cons (+ value value2) nil)) ...)
+;; expect-not: (cons false nil)
+(deftype Tr (leaf (n Nat)) (node (l Tr) (r Tr)))
+(defun f ((t Tr)) (Maybe Nat)
+  (match t
+    ((leaf n) (if (= n 0) none (some n)))
+    ((node l r) (match (f l) (none none) ((some x) (match (f r) (none none) ((some y) (some (+ x y)))))))))
+(defun code ((t Tr)) (List Nat)
+  (match t ((leaf n) (list n)) ((node l r) (append (code l) (append (code r) (list 0))))))
+(defun run ((s (List Nat)) (p (List Nat))) (List Nat)
+  (match p
+    (nil s)
+    ((cons i rest) (if (= i 0) (match s ((cons x (cons y r)) (run (cons (+ y x) r) rest)) (_ nil)) (run (cons i s) rest)))))
+(defthm run-code ((t Tr))
+  (= (run nil (code t)) (match (f t) (none nil) ((some n) (list n)))))
+
+;;;; case compiler-with-nested-match-evaluator
+;; feature: call types
+;; Lesson 6's compiler with its evaluator written with nested matches, not
+;; a higher-order lift: without the lemmas, compile-correct's checkpoint is
+;; the case both operands evaluate, not one where they are `none` while the
+;; sum's value is a `some` (whose field was printed `false`).
+;; $ canon check main.canon
+;; expect: (checkpoint compile-correct :goal-name "Subgoal *1/3'" :where _
+;;   :hyps ((= (eval-stack-inst st nil (compile a)) _) (= (eval-stack-inst st nil (compile b)) _))
+;;   :goal (= _ (cons (+ value value2) nil)) ...)
+;; expect-not: (cons false nil)
+(deftype (Entry K V) (entry (key K) (val V)))
+(defun lookup ((k K) (m (List (Entry K V)))) (Maybe V)
+  (match m (nil none) ((cons (entry k2 v) rest) (if (= k k2) (some v) (lookup k rest)))))
+(defalias State (List (Entry String Nat)))
+(deftype AExp (num (n Nat)) (id (name String)) (plus (a AExp) (b AExp)) (minus (a AExp) (b AExp)))
+(defun eval-aexp ((st State) (e AExp)) (Maybe Nat)
+  (match e
+    ((num n) (some n))
+    ((id x) (lookup x st))
+    ((plus a b) (match (eval-aexp st a)
+                  (none none)
+                  ((some x) (match (eval-aexp st b) (none none) ((some y) (some (+ x y)))))))
+    ((minus a b) (match (eval-aexp st a)
+                   (none none)
+                   ((some x) (match (eval-aexp st b) (none none) ((some y) (some (- x y)))))))))
+(deftype StackInst (s-push (n Nat)) (s-load (name String)) s-plus s-minus)
+(defun eval-stack-inst ((st State) (stack (List Nat)) (prog (List StackInst))) (List Nat)
+  (match prog
+    (nil stack)
+    ((cons inst rest)
+     (match inst
+       ((s-push n) (eval-stack-inst st (cons n stack) rest))
+       ((s-load x) (match (lookup x st) (none nil) ((some n) (eval-stack-inst st (cons n stack) rest))))
+       (s-plus (match stack ((cons x (cons y r)) (eval-stack-inst st (cons (+ y x) r) rest)) (_ nil)))
+       (s-minus (match stack ((cons x (cons y r)) (eval-stack-inst st (cons (- y x) r) rest)) (_ nil)))))))
+(defun compile ((e AExp)) (List StackInst)
+  (match e
+    ((num n) (list (s-push n)))
+    ((id x) (list (s-load x)))
+    ((plus a b) (append (compile a) (append (compile b) (list s-plus))))
+    ((minus a b) (append (compile a) (append (compile b) (list s-minus))))))
+(defthm compile-correct ((st State) (e AExp))
+  (= (eval-stack-inst st nil (compile e))
+     (match (eval-aexp st e) (none nil) ((some n) (list n)))))
