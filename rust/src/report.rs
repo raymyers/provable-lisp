@@ -1608,9 +1608,17 @@ pub fn suggest(prog: &mut Program, s: &Subject<'_>, goal: Option<&Sexp>, hyps: &
   }
   let mut lemmas: Vec<Sexp> = vec![];
   let shown = if full { crate::suggest::FULL_SHOWN } else { crate::suggest::SHOWN };
+  // (a full check also gets step 2b's lemmas past the others, which have
+  // trials of their own)
+  let mut more = 0;
   for c in crate::suggest::lemma_candidates(prog, s, goal, hyps, blocked, near, where_, inducting) {
-    if lemmas.len() >= shown {
-      break;
+    if full && crate::suggest::is_more(c.by) && lemmas.len() >= shown {
+      if more >= crate::suggest::MORE_SHOWN {
+        break;
+      }
+      more += 1;
+    } else if lemmas.len() >= shown {
+      continue;
     }
     if let Some(mut x) = lemma_form(prog, s, &c.stmt) {
       if full {

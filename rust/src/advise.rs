@@ -762,6 +762,7 @@ pub fn advise(file: &str, name: &str, opts: &AdviseOptions, print: &mut dyn FnMu
   };
   let mut budget = Budget::advise();
   budget.lemmas = opts.budget;
+  budget.more_lemmas = budget.more_lemmas.min(opts.budget);
   // (breadth one: a lemma that proves and clears its checkpoint but leaves
   // the theorem open is kept, and the next round's checkpoints give the next)
   let mut stack: Vec<Sexp> = vec![];

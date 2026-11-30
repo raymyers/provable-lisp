@@ -523,8 +523,11 @@ With them it proves, and `compile-correct` follows with no hint, as here.
 Neither prover finds the generalization by itself. Canon (like ACL2)
 generalizes a goal by replacing a **term** that occurs in it by a variable,
 but `nil` here is a constant that stands for two different things, the empty
-stack and the end of the program. Deciding which constants to free, and
-what the theorem should then say, is the part that is up to you.
+stack and the end of the program. Canon's suggestions for `compile-correct`
+do propose `compile-append`: they free a constant argument, and test which
+results of the right side then run the rest of the code. But the induction
+it needs, `compile-ind`, is not suggested, and deciding what the stronger
+theorem should say is still your part.
 
 ---
 
@@ -602,8 +605,8 @@ is `(list 2 1 9)`.
 
 No hint this time. `rev-acc` itself changes `acc` in its recursive call, so
 the induction the prover takes from it already gives the hypothesis for
-`(cons h acc)`. (The checkpoint's suggestions list this lemma too, written
-the other way round, as `append-rev`.)
+`(cons h acc)`. (The checkpoint's suggestions list this lemma too: the
+first checkpoint's frees the constant `nil`, as you did.)
 :::
 
 ---
