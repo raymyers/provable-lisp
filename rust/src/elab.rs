@@ -306,6 +306,17 @@ pub struct TypeDef {
   pub file: Option<FileId>,
 }
 
+/// A type alias, `(defalias (Map K V) (List (Entry K V)))`: a name for its
+/// expansion, which every type written in source gets in its place.
+#[derive(Clone, Debug)]
+pub struct Alias {
+  pub name: Sym,
+  pub params: Vec<Sym>,
+  /// The expansion, with the aliases in it expanded.
+  pub body: Ty,
+  pub file: FileId,
+}
+
 #[derive(Clone, Debug)]
 pub struct Param {
   pub name: Sym,
@@ -425,6 +436,7 @@ impl Source for FsSource {
 #[derive(Default, Clone)]
 pub struct Program {
   pub types: HashMap<Sym, TypeDef>,
+  pub aliases: HashMap<Sym, Alias>,
   pub ctors: HashMap<Sym, Ctor>,
   pub defs: HashMap<Sym, Def>,
   pub ifaces: HashMap<Sym, Iface>,
@@ -451,6 +463,10 @@ pub struct Program {
   /// Every name defined anywhere in the files being loaded, for "used before
   /// its definition".
   all_names: HashSet<Sym>,
+  /// The names of the types and aliases defined anywhere in the files being
+  /// loaded, and each alias's form (to find an alias that refers to itself).
+  type_names: HashSet<Sym>,
+  alias_forms: HashMap<Sym, Sexp>,
   pub metas: Metas,
   /// The names of the lemmas a failed theorem's `:suggest` offers, by
   /// statement (`report::suggest`; cleared for each theorem).
@@ -463,6 +479,8 @@ pub struct Program {
 impl TypeScope for Program {
   fn type_arity(&self, name: &str) -> Option<usize> { self.types.get(name).map(|t| t.params.len()) }
   fn iface_arity(&self, name: &str) -> Option<usize> { self.ifaces.get(name).map(|i| i.tparams.len()) }
+  fn alias(&self, name: &str) -> Option<(&[Sym], &Ty)> { self.aliases.get(name).map(|a| (&a.params[..], &a.body)) }
+  fn later(&self, name: &str) -> bool { self.type_names.contains(name) }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -652,6 +670,7 @@ impl Program {
       e
     })?;
     for f in &forms {
+      self.note_type_name(f);
       if let Some(l) = f.as_list() {
         if let Some(n) = l.get(1).and_then(Sexp::as_sym) {
           self.all_names.insert(n.into());
@@ -715,12 +734,23 @@ impl Program {
     if let Some(n) = f.as_list().and_then(|l| l.get(1)).and_then(Sexp::as_sym) {
       self.all_names.insert(n.into());
     }
+    self.note_type_name(f);
     let n = self.items.len();
     self.top_form(f, file)?;
     for it in &mut self.items[n..] {
       it.form = usize::MAX;
     }
     Ok(())
+  }
+
+  /// Note the name of a `deftype` or `defalias` form (and the alias's form).
+  fn note_type_name(&mut self, f: &Sexp) {
+    let (Some(h @ ("deftype" | "defalias")), Some(l)) = (f.head(), f.as_list()) else { return };
+    let Some(n) = l.get(1).and_then(|x| x.as_sym().or_else(|| x.head())) else { return };
+    self.type_names.insert(n.into());
+    if h == "defalias" {
+      self.alias_forms.insert(n.into(), f.clone());
+    }
   }
 
   fn top_form(&mut self, f: &Sexp, file: FileId) -> Result<()> {
@@ -740,6 +770,7 @@ impl Program {
         Ok(())
       }
       "deftype" => self.deftype(l, file),
+      "defalias" => self.defalias(l, file),
       "defun" => self.defun(l, file),
       "mutual" => self.mutual(l, file),
       // (M8: a file is a file; there is no signature without a definition)
@@ -773,10 +804,97 @@ impl Program {
     if self.defs.contains_key(n) {
       return Err(err(n, "E011", format!("{n} is already defined")).about(name));
     }
-    if self.ctors.contains_key(n) || self.types.contains_key(n) || self.props.contains_key(n) || self.ifaces.contains_key(n) || self.impls.contains_key(n) {
+    if self.ctors.contains_key(n) || self.types.contains_key(n) || self.aliases.contains_key(n) || self.props.contains_key(n) || self.ifaces.contains_key(n) || self.impls.contains_key(n) {
       return Err(err(n, "E011", format!("{n} is already defined")).about(name));
     }
     Ok(n.into())
+  }
+
+  /// What `n` is defined as, if it is: "a type", "a def", ..
+  fn defined_as(&self, n: &str) -> Option<&'static str> {
+    if self.aliases.contains_key(n) {
+      Some("an alias")
+    } else if self.types.contains_key(n) {
+      Some("a type")
+    } else if self.ctors.contains_key(n) {
+      Some("a constructor")
+    } else if self.defs.contains_key(n) {
+      Some("a def")
+    } else if self.props.contains_key(n) {
+      Some("a theorem")
+    } else if self.ifaces.contains_key(n) {
+      Some("an interface")
+    } else if self.impls.contains_key(n) {
+      Some("an impl")
+    } else {
+      None
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // defalias
+
+  /// `(defalias Name Type)`, `(defalias (Name P ..) Type)`: a name for a type.
+  fn defalias(&mut self, f: &[Sexp], file: FileId) -> Result<()> {
+    let missing = Sexp::sym("?");
+    let head = f.get(1).unwrap_or(&missing);
+    let (name_s, params_s): (&Sexp, &[Sexp]) = match head.as_list() {
+      Some(l) if !l.is_empty() => (&l[0], &l[1..]),
+      _ => (head, &[]),
+    };
+    let Some(name) = name_s.as_sym().map(Sym::from) else { return Err(err("defalias", "E001", format!("defalias takes a name and a type, as (defalias Env (List Nat)); got {}", short(head))).about(head)) };
+    let [_, _, body_s] = f else { return Err(err(&name, "E001", format!("defalias {name} takes one type, as (defalias {} (List Nat))", show(head)))) };
+    if let Some(what) = self.defined_as(&name) {
+      return Err(err(&name, "E011", format!("{name} is already defined ({what})")).about(name_s));
+    }
+    if is_type_var_name(&name) {
+      return Err(err(&name, "E003", format!("an alias can't be named {name}: a single capital letter is a type variable")).about(name_s));
+    }
+    let mut params: Vec<Sym> = vec![];
+    for p in params_s {
+      match p.as_sym() {
+        Some(s) if is_type_var_name(s) && !params.iter().any(|q| &**q == s) => params.push(s.into()),
+        Some(s) if is_type_var_name(s) => return Err(err(&name, "E011", format!("parameter {s} of {name} appears twice")).about(p)),
+        _ => return Err(err(&name, "E003", format!("type parameter {p} must be a single capital letter")).about(p)),
+      }
+    }
+    if let Some((path, at)) = self.alias_cycle(&name, body_s, &mut vec![name.clone()]) {
+      let path: Vec<&str> = path.iter().map(|s| &**s).collect();
+      return Err(err(&name, "E003", format!("alias {name} refers to itself ({}); for a recursive type write a deftype", path.join(" -> "))).about(at));
+    }
+    let body = self.ptype(body_s, &name)?;
+    let mut vs = BTreeSet::new();
+    type_vars(&body, &mut vs);
+    if let Some(v) = vs.iter().find(|v| !params.contains(v)) {
+      return Err(err(&name, "E003", format!("type variable {v} is not a parameter of {name}: write (defalias ({name}{}) ..)", params.iter().chain([v]).map(|p| format!(" {p}")).collect::<String>())).about(body_s));
+    }
+    if let Some(p) = params.iter().find(|p| !vs.contains(*p)) {
+      let at = params_s.iter().find(|x| x.as_sym() == Some(&**p)).unwrap();
+      return Err(err(&name, "E003", format!("parameter {p} of {name} is not used in {}", short(body_s))).about(at));
+    }
+    self.aliases.insert(name.clone(), Alias { name, params, body, file });
+    Ok(())
+  }
+
+  /// A path of aliases from the body `x` back to `path[0]` (the alias being
+  /// defined), through aliases not defined yet, with the symbol that closes it.
+  fn alias_cycle<'a>(&self, start: &Sym, x: &'a Sexp, path: &mut Vec<Sym>) -> Option<(Vec<Sym>, &'a Sexp)> {
+    match x {
+      Sexp::Sym(s) if s == start => {
+        let mut p = path.clone();
+        p.push(s.clone());
+        Some((p, x))
+      }
+      Sexp::Sym(s) if !self.aliases.contains_key(s) && !path.contains(s) => {
+        let f = self.alias_forms.get(s)?.as_list()?.get(2)?.clone();
+        path.push(s.clone());
+        let r = self.alias_cycle(start, &f, path).map(|(p, _)| (p, x));
+        path.pop();
+        r
+      }
+      Sexp::List(l) => l.iter().find_map(|y| self.alias_cycle(start, y, path)),
+      _ => None,
+    }
   }
 
   fn ptype(&self, x: &Sexp, where_: &str) -> Result<Ty> { parse_type(x, self, where_) }
@@ -815,6 +933,12 @@ impl Program {
           Some(l) if !l.is_empty() => (l[0].clone(), &l[1..]),
           _ => (c.clone(), &[]),
         };
+        // ((deftype Env (List Nat)) is a misread alias: List is a type, not a constructor)
+        if let Some(what @ ("a type" | "an alias")) = cn_s.as_sym().filter(|c| **c != *name).and_then(|c| self.defined_as(c)) {
+          let ty = if f.len() == 3 { short(c) } else { format!("({cn_s} ...)") };
+          let at = c.as_list().and_then(|l| l.first()).unwrap_or(c);
+          return Err(err(&name, "E011", format!("a constructor can't be named {cn_s} ({what}); for a type alias write (defalias {} {ty})", show(&f[1]))).about(at));
+        }
         let cn = self.check_fresh(&cn_s, &name)?;
         if ctors.iter().any(|x: &Ctor| x.name == cn) {
           return Err(err(&cn, "E011", format!("{cn} is already defined")));
@@ -2236,5 +2360,20 @@ mod tests {
     assert_eq!(e.code, "E006");
     let e = load("(deftype T (mk (x T)))").err().unwrap();
     assert_eq!(e.code, "E005");
+  }
+
+  #[test]
+  fn aliases_expand_where_types_are_written() {
+    let p = load(
+      "(deftype (Entry K V) (entry (key K) (val V)))
+       (defalias (Map K V) (List (Entry K V)))
+       (defalias (Flip A B) (Map B A))
+       (defun f ((m (Map Nat Bool)) (g (-> (Flip K V) Nat))) (Flip K V) nil)",
+    )
+    .unwrap();
+    let f = &p.defs["f"];
+    let shown: Vec<String> = f.params.iter().map(|q| p.metas.show(&q.ty)).chain([p.metas.show(&f.ret)]).collect();
+    assert_eq!(shown, ["(List (Entry Nat Bool))", "(-> (List (Entry V K)) Nat)", "(List (Entry V K))"]);
+    assert!(!p.types.contains_key("Map") && p.aliases.contains_key("Flip"));
   }
 }

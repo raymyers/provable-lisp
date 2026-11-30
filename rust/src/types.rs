@@ -204,12 +204,40 @@ pub trait TypeScope {
   fn type_arity(&self, name: &str) -> Option<usize>;
   /// The number of type parameters of an interface, if `name` is one.
   fn iface_arity(&self, name: &str) -> Option<usize>;
+  /// The parameters and expansion of a type alias, if `name` is one (the
+  /// expansion has its own aliases expanded already).
+  fn alias(&self, _name: &str) -> Option<(&[Sym], &Ty)> { None }
+  /// Whether `name` is defined later in the files being loaded (for "used before its definition").
+  fn later(&self, _name: &str) -> bool { false }
+}
+
+/// An alias applied to `args`: its expansion with its parameters replaced.
+fn expand(params: &[Sym], body: &Ty, args: Vec<Ty>) -> Ty {
+  let m: HashMap<Sym, Ty> = params.iter().cloned().zip(args).collect();
+  subst(body, &m)
+}
+
+fn arity_error(head: &str, n: usize, x: &Sexp, got: usize, where_: &str) -> CanonError {
+  CanonError::new(where_, "E003", format!("{head} takes {n} type argument{}, but {x} gives it {got}", if n == 1 { "" } else { "s" })).about(x)
+}
+
+fn unknown(s: &str, sc: &impl TypeScope, where_: &str, x: &Sexp) -> CanonError {
+  if sc.later(s) {
+    return CanonError::new(where_, "E006", format!("{s} is used before its definition (definitions come before use)")).about(x);
+  }
+  CanonError::new(where_, "E002", format!("unknown type {s}")).about(x)
 }
 
 /// Parse a type written in source.
 pub fn parse_type(x: &Sexp, sc: &impl TypeScope, where_: &str) -> Result<Ty> {
   let bad = || CanonError::new(where_, "E003", format!("bad type {x}")).about(x);
   if let Some(s) = x.as_sym() {
+    if let Some((ps, body)) = sc.alias(s) {
+      if !ps.is_empty() {
+        return Err(arity_error(s, ps.len(), x, 0, where_));
+      }
+      return Ok(body.clone());
+    }
     if let Some(n) = sc.type_arity(s) {
       if n > 0 {
         return Err(bad());
@@ -219,7 +247,7 @@ pub fn parse_type(x: &Sexp, sc: &impl TypeScope, where_: &str) -> Result<Ty> {
     if is_type_var_name(s) {
       return Ok(tv(s));
     }
-    return Err(CanonError::new(where_, "E002", format!("unknown type {s}")).about(x));
+    return Err(unknown(s, sc, where_, x));
   }
   let items = x.as_list().filter(|l| !l.is_empty()).ok_or_else(bad)?;
   let head = items[0].as_sym().ok_or_else(bad)?;
@@ -232,6 +260,12 @@ pub fn parse_type(x: &Sexp, sc: &impl TypeScope, where_: &str) -> Result<Ty> {
     return Ok(Ty::Fn(args.into(), Rc::new(ret.clone())));
   }
   let args = items[1..].iter().map(|y| parse_type(y, sc, where_)).collect::<Result<Vec<_>>>()?;
+  if let Some((ps, body)) = sc.alias(head) {
+    if ps.len() != args.len() {
+      return Err(arity_error(head, ps.len(), x, args.len(), where_));
+    }
+    return Ok(expand(ps, body, args));
+  }
   if let Some(n) = sc.iface_arity(head) {
     if n != args.len() {
       return Err(bad());
@@ -239,8 +273,8 @@ pub fn parse_type(x: &Sexp, sc: &impl TypeScope, where_: &str) -> Result<Ty> {
     return Ok(Ty::Iface(head.into(), args.into()));
   }
   match sc.type_arity(head) {
-    None => Err(CanonError::new(where_, "E002", format!("unknown type {head}")).about(&items[0])),
-    Some(n) if n != args.len() => Err(CanonError::new(where_, "E003", format!("{head} takes {n} type argument{}, but {x} gives it {}", if n == 1 { "" } else { "s" }, args.len())).about(x)),
+    None => Err(unknown(head, sc, where_, &items[0])),
+    Some(n) if n != args.len() => Err(arity_error(head, n, x, args.len(), where_)),
     Some(_) => Ok(Ty::Con(head.into(), args.into())),
   }
 }

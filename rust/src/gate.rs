@@ -229,7 +229,7 @@ fn defined_by(f: &Sexp, out: &mut Vec<Sym>) {
   };
   match f.head() {
     Some("mutual") => l[1..].iter().for_each(|m| defined_by(m, out)),
-    Some("defun") | Some("defthm") => out.extend(name(l.get(1))),
+    Some("defun") | Some("defthm") | Some("defalias") => out.extend(name(l.get(1))),
     Some("deftype") => {
       out.extend(name(l.get(1)));
       out.extend(l.iter().skip(2).filter_map(|c| name(Some(c))));
@@ -962,6 +962,24 @@ mod tests {
     // a load error: nothing to show
     resumed(&mut c, "(defthm oops");
     assert!(c.steps_of("app-nil").is_none() && c.mm0_of("app-nil", MM0_PROOF_CAP).is_none());
+  }
+
+  #[test]
+  fn an_edit_of_an_alias_checks_the_forms_that_use_it_again() {
+    let t1 = "(defthm first ((x Nat)) (= (+ x 0) x))\n(defalias Num Nat)\n(defalias Nums (List Num))\n(defun total ((xs Nums)) Num\n  (match xs (nil 0) ((cons h t) (+ h (total t)))))\n(defthm total-nonneg ((xs Nums)) (>= (total xs) 0))\n";
+    let mut c = Checker::new();
+    let (o, kept, steps) = resumed(&mut c, t1);
+    assert_eq!((o.clone(), kept, steps), (fresh(t1), 0, 5));
+    assert!(o.last().unwrap().contains("(proven total-nonneg)") && o.last().unwrap().contains("PROVEN"), "{o:?}");
+    // a comment on the alias: nothing is checked again
+    let t2 = t1.replace("(defalias Num Nat)", ";; numbers\n(defalias Num\n  Nat)");
+    let (o, kept, steps) = resumed(&mut c, &t2);
+    assert_eq!((o, kept, steps), (fresh(t1), 5, 0));
+    // the alias changed: the forms from it on are checked again, and the theorem is now false
+    let t3 = t1.replace("(defalias Num Nat)", "(defalias Num Int)");
+    let (o, kept, steps) = resumed(&mut c, &t3);
+    assert_eq!((o.clone(), kept, steps), (fresh(&t3), 1, 4));
+    assert!(o.last().unwrap().contains("(false total-nonneg"), "{o:?}");
   }
 
   #[test]

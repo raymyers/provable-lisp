@@ -56,7 +56,7 @@ export function fileItems(text) {
     const head = atom(f.items?.[0]);
     if (head === 'mutual') { f.items.slice(1).forEach((m) => add(m, form)); return; }
     let name = atom(f.items?.[1]);
-    // (deftype (Bind E) ..): the type's name is the head of its pattern
+    // (deftype (Bind E) ..), (defalias (Map K V) ..): the name is the head of its pattern
     if (!name && f.items?.[1]?.kind === 'list') name = atom(f.items[1].items[0]);
     if (head) items.push({ name, head, from: f.start, to: f.end, form });
   };

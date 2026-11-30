@@ -7,7 +7,7 @@
 //   node web/errors-test.mjs                  the reading only
 //   node web/serve.js 8794 &
 //   PLAYWRIGHT=.../playwright/index.mjs CHROMIUM=.../Chromium node web/errors-test.mjs http://127.0.0.1:8794/web/
-import { errorAt, extentAt } from './forms.js';
+import { errorAt, extentAt, fileItems } from './forms.js';
 
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
@@ -23,6 +23,12 @@ const src = '(defun f ((x Nat)) Nat\n  (+ (g x) 1))';
 eq(extentAt(src, src.indexOf('(g x)')), src.indexOf('(g x)') + 5, 'the extent of a list');
 eq(extentAt(src, src.indexOf('g x')), src.indexOf('g x') + 1, 'the extent of a token');
 eq(extentAt('(a "b c" d)', 3), 8, 'the extent of a string');
+
+// ---------------------------------------------------------------------------
+// Items (each gets a gutter marker): a defalias is one, as a deftype is
+
+const items = fileItems('(deftype (Entry K V) (entry (key K) (val V)))\n(defalias (Map K V) (List (Entry K V)))\n(defalias Env (Map Nat Nat))').items;
+eq(items.map((e) => [e.head, e.name, e.form]), [['deftype', 'Entry', 0], ['defalias', 'Map', 1], ['defalias', 'Env', 2]], 'deftype and defalias items');
 
 // ---------------------------------------------------------------------------
 // The page

@@ -119,7 +119,7 @@ function typedLessons() {
 
 // The top-level forms of a cell: [{text, head, event, name}].
 function topForms(src) {
-  const EVENTS = new Set(['defun', 'defthm', 'defprop', 'defproof', 'deftype', 'definterface', 'defimpl', 'in-theory', 'import']);
+  const EVENTS = new Set(['defun', 'defthm', 'defprop', 'defproof', 'deftype', 'defalias', 'definterface', 'defimpl', 'in-theory', 'import']);
   const out = [];
   let i = 0, depth = 0, start = -1;
   for (; i < src.length; i++) {

@@ -10,7 +10,7 @@
 //!   whose statement is exactly the required one: the same parameters (names
 //!   and types) and the same body, both elaborated in FILE's scope, so a
 //!   difference of layout or comments does not count and one of meaning does;
-//! - each other definition of REQUIRED (`deftype`, `defun`, `definterface`,
+//! - each other definition of REQUIRED (`deftype`, `defalias`, `defun`, `definterface`,
 //!   `defimpl`) is in FILE's closure as the same form (compared as read, so
 //!   up to layout and comments): a theorem about `mget` means FILE's `mget`.
 //!
@@ -53,7 +53,7 @@ fn def_name(f: &Sexp) -> Option<String> {
   x.as_sym().or_else(|| x.as_list()?.first()?.as_sym()).map(str::to_string)
 }
 
-const DEFS: &[&str] = &["deftype", "defun", "definterface", "defimpl"];
+const DEFS: &[&str] = &["deftype", "defalias", "defun", "definterface", "defimpl"];
 
 /// A theorem's statement in a form two of them compare by: the parameters
 /// sorted by name, with their types, and the elaborated body.

@@ -1,7 +1,7 @@
 // The Canon editor: a CodeMirror document, checked by canon (wasm) in a
 // worker after each pause in typing, then re-checked by mm0-c. The worker
 // keeps what it checked above the first changed top-level form. Each
-// item (defun, deftype, defthm, ..) gets a gutter marker; hover it for what
+// item (defun, deftype, defalias, defthm, ..) gets a gutter marker; hover it for what
 // canon printed about it (checkpoints, counterexamples, warnings). An error's
 // :at underlines the expression it is about; hover it for the error. Click a
 // failed theorem's marker for its suggestions, each with a button that adds

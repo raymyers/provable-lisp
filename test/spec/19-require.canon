@@ -148,3 +148,31 @@
 ;;; file main.canon
 (import "lib.canon")
 (defthm dbl-plus ((x Nat)) (= (dbl (+ x 1)) (+ (dbl x) 2)))
+
+;;;; case require-alias-is-its-expansion
+;; feature: require
+;; A defalias is a definition, compared as read; a statement written with
+;; the alias is the statement written with its expansion.
+;; $ canon check main.canon --require REQUIRED.canon
+;; expect: (verdict main.canon PROVEN)
+;; expect: (require REQUIRED.canon main.canon PROVEN)
+;;; file REQUIRED.canon
+(defalias Stack (List Nat))
+(defthm len-push ((s Stack) (x Nat)) (= (len (cons x s)) (+ 1 (len s))))
+;;; file main.canon
+(defalias Stack (List Nat))
+(defthm len-push ((s (List Nat)) (x Nat)) (= (len (cons x s)) (+ 1 (len s))))
+
+;;;; case require-alias-differs
+;; feature: require
+;; $ canon check main.canon --require REQUIRED.canon
+;; expect: (verdict main.canon PROVEN)
+;; expect: (require REQUIRED.canon main.canon (definition-differs Stack) OPEN)
+;;; file REQUIRED.canon
+(defalias Stack (List Nat))
+(defthm len-app ((s Stack) (t Stack)) (= (len (app s t)) (+ (len s) (len t))))
+;;; file main.canon
+(defalias Stack (List Int))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defthm len-app ((s Stack) (t Stack)) (= (len (app s t)) (+ (len s) (len t))))
