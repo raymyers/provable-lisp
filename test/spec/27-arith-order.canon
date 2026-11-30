@@ -127,3 +127,24 @@
 (defthm compile-correct ((st State) (e AExp))
   (= (eval-stack-inst st nil (compile e))
      (match (eval-aexp st e) (none nil) ((some n) (list n)))))
+
+;;;; case fix-of-a-nat-call
+;; feature: arithmetic order
+;; Opening `(pluses (plus (const a) y))` gives `(+ 1 (+ 0 (pluses y)))`, the
+;; `0` dropped as `(FIX (pluses y))`. `pluses` returns a Nat by its type
+;; lemma, so the FIX goes, and the induction hypothesis about `(pluses y)`
+;; is about the same atom (ADR 0006, 3.7).
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven pluses-small-step) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(deftype Tm (const (n Nat)) (plus (a Tm) (b Tm)))
+(defun tm-small-step ((s Tm)) Tm
+  (match s
+    ((const n) (const n))
+    ((plus (const a) (const b)) (const (+ a b)))
+    ((plus (const a) bexpr) (plus (const a) (tm-small-step bexpr)))
+    ((plus aexpr bexpr) (plus (tm-small-step aexpr) bexpr))))
+(defun is-const ((s Tm)) Bool (match s ((const n) true) (_ false)))
+(defun pluses ((s Tm)) Nat (match s ((const n) 0) ((plus a b) (+ 1 (+ (pluses a) (pluses b))))))
+(defthm pluses-small-step ((s Tm))
+  (implies (not (is-const s)) (= (+ 1 (pluses (tm-small-step s))) (pluses s))))

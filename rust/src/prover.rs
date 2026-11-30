@@ -1588,6 +1588,15 @@ impl<'a, 'p> Prover<'a, 'p> {
       let r = env.use_thm(cx, "int_rat", &[p], &[], None)?;
       return Ok(Some(env.use_thm(cx, "rat_num", &[r], &[], None)?));
     }
+    // a call of a def whose type lemma makes it an integer (a Nat or an
+    // Int), so `(FIX (pluses ..))` is `(pluses ..)` (ADR 0006, 3.7)
+    if self.tname(cx, t).starts_with("c_") {
+      let mut k = Known { env, type_rules: &self.st.type_rules, rules: &[], missed: Default::default(), laws: &self.st.law_hyps };
+      if let Some(p) = int_proof(&mut k, cx, c, t, 0)? {
+        let r = env.use_thm(cx, "int_rat", &[p], &[], None)?;
+        return Ok(Some(env.use_thm(cx, "rat_num", &[r], &[], None)?));
+      }
+    }
     Ok(None)
   }
 

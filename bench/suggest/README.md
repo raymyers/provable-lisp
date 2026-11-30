@@ -21,8 +21,9 @@ most two cases a lemma. The sources:
 - two spec ports, `ports/` (from `test/spec/1[5-8]-port-*.canon`).
 
 `textbook/tm-fuel.canon` is not in the corpus: its step-count lemma
-`pluses-small-step` is true but does not prove (E021), so the file never
-proves. `textbook/plus.canon` (a recursive `plus` on the built-in `Nat`) is
+`pluses-small-step` proves (since ADR 0006, 3.7), but `tm-small-big-eq`
+proves only with that lemma as `:rule-classes (:rewrite :linear)`, so the
+file as written does not prove. `textbook/plus.canon` (a recursive `plus` on the built-in `Nat`) is
 not either: `plus-comm` and `plus-assoc` stay open even with their lemmas.
 
 **The measures** (`run.mjs`), per case:

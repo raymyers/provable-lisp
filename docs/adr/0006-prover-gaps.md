@@ -176,6 +176,16 @@ Each is safe today: the proof stops, with a checkpoint.
    returns a Nat. This blocks the step-count lemma of the `Tm` evaluator with
    fuel (`bench/suggest/textbook/`). A cheap fix: drop `FIX` on calls whose
    type lemma says they return Nat.
+   **Done.** `FIX`'s built-in rule (`FIX_num`) wants its argument a number;
+   for a def's call, that now also holds by the call's type lemma (an
+   integer: Nat or Int, `num_fact` in `prover.rs`), so `(FIX (pluses ..))`
+   is `(pluses ..)` and the proof cites the type lemma. `pluses-small-step`
+   of `bench/suggest/textbook/tm-fuel.canon` proves. The file's last theorem,
+   `tm-small-big-eq`, still needs the lemma as `:rule-classes (:rewrite
+   :linear)`: as a rewrite rule its left side `(+ 1 (pluses (tm-small-step
+   s)))` never matches the hypotheses' `(pluses (tm-small-step ..))`. With
+   that, the whole file proves under mm0-c. Spec case `fix-of-a-nat-call`
+   (`27-arith-order.canon`). Every benchmark at baseline.
 8. **Suggestions miss needed lemmas when the checkpoint does not show them.**
    About 15 of the 40 cases in `bench/suggest/` still fail. Most are
    IsaPlanner `take`/`drop`/`len` theorems. Nor can the engine propose a
