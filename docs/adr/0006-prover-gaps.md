@@ -161,6 +161,17 @@ Each is safe today: the proof stops, with a checkpoint.
 6. **No type lemma at an instance for recursive higher-order defs.** Example:
    `map` with a function argument. Non-recursive ones are typed through their
    body at the call.
+   **Done** (2026-11-30): a call of a recursive def with function parameters
+   at known functions (closed lambdas, lambdas capturing a theorem's
+   variables, defs), met in a def's body or a theorem's statement, gets a
+   type lemma at those functions (`typing::Typing::fun_lemma`): the function
+   terms are in the statement, a captured value is a variable with its type
+   as a hypothesis, and the induction following the def is closed by the
+   typing walk, which types the function's result at the lambda by the
+   closing step (calls inside a lambda get their lemmas first). The lemma is
+   a type rule, and the walk uses it for a def built on such a call
+   (`inc-all` over `map`). Spec cases `recursive-higher-order-at-a-lambda`
+   and `recursive-higher-order-capture-and-nesting` (26-call-types).
 7. **Coercions in linear arithmetic.** A goal holding `(FIX (pluses ..))` and a
    hypothesis holding `(pluses ..)` are different atoms, although `pluses`
    returns a Nat. This blocks the step-count lemma of the `Tm` evaluator with

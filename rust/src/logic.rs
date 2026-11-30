@@ -153,6 +153,21 @@ pub struct LogicState {
   group_call: Option<GroupCall>,
   /// The members of each mutual group (by MM0 term): each member to all of them, in order.
   pub groups: HashMap<u32, Vec<u32>>,
+  /// Calls of recursive defs with function parameters at known functions
+  /// (defs or lambdas) met while building terms, for their type lemmas at
+  /// that instance (`typing::fun_instance_rules`); each once, by key.
+  pub fun_calls: Vec<FunCall>,
+  pub fun_calls_seen: std::collections::HashSet<String>,
+}
+
+/// A call of a recursive def with function parameters at known functions:
+/// the def, its template arguments, its value arguments' types and its type.
+#[derive(Clone)]
+pub struct FunCall {
+  pub name: Sym,
+  pub targs: Vec<crate::elab::Targ>,
+  pub arg_tys: Vec<Ty>,
+  pub ty: Ty,
 }
 
 /// A call of a member of a mutual group, inside the group's flag function
@@ -547,6 +562,12 @@ impl<'p> Logic<'p> {
         for (k, ta) in targs.iter().enumerate() {
           let pty = d.params.iter().find(|p| Some(&p.name) == d.templates.get(k)).map(|p| p.ty.clone()).ok_or_else(|| KernelError(format!("{name}: template argument {k}")))?;
           funs.extend(self.targ_funs(cx, ta, &pty, sc)?);
+        }
+        if info.recursive && !targs.is_empty() && d.group.is_empty() && targs.iter().all(|t| matches!(t, crate::elab::Targ::Def(_) | crate::elab::Targ::Lam { .. })) {
+          let key = format!("{name}|{targs:?}|{:?}|{:?}", args.iter().map(|a| &a.ty).collect::<Vec<_>>(), e.ty);
+          if self.st.fun_calls_seen.insert(key) {
+            self.st.fun_calls.push(FunCall { name: name.clone(), targs: targs.clone(), arg_tys: args.iter().map(|a| a.ty.clone()).collect(), ty: e.ty.clone() });
+          }
         }
         let all: Vec<E> = funs.into_iter().chain(xs).collect();
         cx.app(&self.env, info.term, &all)

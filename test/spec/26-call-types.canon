@@ -6,7 +6,10 @@
 ; destructor-eliminated variable's parts are. A product of Nats is a Nat
 ; (`STAR_nonneg`), and a higher-order def called with known functions is
 ; typed through its body at the call, so a def built on one has a type
-; lemma. Each file checks under --verdict, so mm0-c accepts the proofs.
+; lemma. A recursive higher-order def called with known functions (a
+; lambda, which may capture a theorem's variables, or a def) has its type
+; lemma at those functions, by induction (ADR 0006, 3.6). Each file checks
+; under --verdict, so mm0-c accepts the proofs.
 
 ;;;; case call-field-is-a-nat
 ;; feature: call types
@@ -156,3 +159,48 @@
 (defthm compile-correct ((st State) (e AExp))
   (= (eval-stack-inst st nil (compile e))
      (match (eval-aexp st e) (none nil) ((some n) (list n)))))
+
+;;;; case recursive-higher-order-at-a-lambda
+;; feature: call types
+;; `sumacc-sum` holds for a list of Nats, so its use needs `(mymap .. xs)` to
+;; be one: mymap's own lemma says only a list of something, as `f` could
+;; return anything; its lemma at the lambda, or at `dbl`, says a list of Nats.
+;; A def built on such a call (`inc-all`) has a type lemma too.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven sumacc-sum) (proven sumacc-map ...) (proven sumacc-dbl ...) (proven sumacc-inc ...) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(defun mymap ((f (-> A B)) (xs (List A))) (List B)
+  (match xs (nil nil) ((cons h t) (cons (f h) (mymap f t)))))
+(defun sum ((xs (List Nat))) Nat (match xs (nil 0) ((cons h t) (+ h (sum t)))))
+(defun sumacc ((xs (List Nat)) (a Nat)) Nat
+  (match xs (nil a) ((cons h t) (sumacc t (+ h a)))))
+(defthm sumacc-sum ((xs (List Nat)) (a Nat)) (= (sumacc xs a) (+ (sum xs) a)))
+(defthm sumacc-map ((xs (List Nat)))
+  (= (sumacc (mymap (fn (x) (+ x 1)) xs) 0) (sum (mymap (fn (x) (+ x 1)) xs))))
+(defun dbl ((x Nat)) Nat (* 2 x))
+(defthm sumacc-dbl ((xs (List Nat))) (= (sumacc (mymap dbl xs) 0) (sum (mymap dbl xs))))
+(defun inc-all ((xs (List Nat))) (List Nat) (mymap (fn (x) (+ x 1)) xs))
+(defthm sumacc-inc ((xs (List Nat))) (= (sumacc (inc-all xs) 0) (sum (inc-all xs))))
+
+;;;; case recursive-higher-order-capture-and-nesting
+;; feature: call types
+;; A lambda of a theorem's statement that captures the theorem's `k`: the
+;; lemma at it has `k` as a variable, with its type as a hypothesis. A
+;; lambda that calls mymap itself: the inner call's lemma types the outer
+;; lambda's result.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven sumacc-sum) (proven sumacc-addk ...) (proven sumacc-nest ...) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(defun mymap ((f (-> A B)) (xs (List A))) (List B)
+  (match xs (nil nil) ((cons h t) (cons (f h) (mymap f t)))))
+(defun sum ((xs (List Nat))) Nat (match xs (nil 0) ((cons h t) (+ h (sum t)))))
+(defun sumacc ((xs (List Nat)) (a Nat)) Nat
+  (match xs (nil a) ((cons h t) (sumacc t (+ h a)))))
+(defthm sumacc-sum ((xs (List Nat)) (a Nat)) (= (sumacc xs a) (+ (sum xs) a)))
+(defthm sumacc-addk ((k Nat) (xs (List Nat)))
+  (= (sumacc (mymap (fn (x) (+ x k)) xs) 0) (sum (mymap (fn (x) (+ x k)) xs))))
+(defun flat ((xss (List (List Nat)))) (List Nat)
+  (match xss (nil nil) ((cons h t) (append h (flat t)))))
+(defthm sumacc-nest ((k Nat) (xss (List (List Nat))))
+  (= (sumacc (flat (mymap (fn (ys) (mymap (fn (y) (+ y k)) ys)) xss)) 0)
+     (sum (flat (mymap (fn (ys) (mymap (fn (y) (+ y k)) ys)) xss)))))

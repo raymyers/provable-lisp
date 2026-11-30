@@ -200,6 +200,14 @@ pub fn walk<'a>(e: &'a Expr, f: &mut impl FnMut(&'a Expr)) {
   }
 }
 
+/// The variables of values a lambda's body mentions that it does not bind
+/// (those it captures), in order of appearance.
+pub fn lam_free_vals(params: &[Sym], body: &Expr) -> Vec<Sym> {
+  let mut out = vec![];
+  free_vals(body, &mut params.to_vec(), &mut out);
+  out
+}
+
 /// The variables of values a term mentions that it does not bind (`bound`
 /// at the start), in order of appearance.
 fn free_vals(e: &Expr, bound: &mut Vec<Sym>, out: &mut Vec<Sym>) {

@@ -51,7 +51,9 @@ pub fn by_walk(p: &mut Prover<'_, '_>, name: &str, m: &Inst) -> KResult<u32> {
   let snap = p.lg.env.snapshot();
   let saved = p.isolate();
   let mut ty = std::mem::take(&mut p.st.walk);
+  WALKING.with(|w| w.set(w.get() + 1));
   let r = ty.type_lemma_at(p, name, m);
+  WALKING.with(|w| w.set(w.get() - 1));
   p.st.walk = ty;
   p.unisolate(saved);
   if r.is_err() {
@@ -121,6 +123,97 @@ pub fn instance_rule(p: &mut Prover<'_, '_>, f: u32, pred: u32) -> Option<u32> {
   let (id, rule) = walk_rule(p, &name, &m)?;
   p.st.type_rules.push(rule);
   Some(id)
+}
+
+thread_local! {
+  /// Walks in progress ([`by_walk`]), and whether [`fun_instance_rules`] is
+  /// running: a lemma proved inside a walk is undone with it if the walk
+  /// fails, so the instances wait for the walks to end.
+  static WALKING: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+  static FUN_BUSY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// For each call of a recursive def with function parameters at known
+/// functions (closed lambdas or defs) met in a term (`LogicState::fun_calls`:
+/// a def's body, a theorem's statement), its type lemma at that instance
+/// ([`Typing::fun_lemma`]) as a type rule: `(p_List_Nat (map (lam w (+ w 1))
+/// xs))` from `(p_List_Nat xs)`, where the generic lemma says nothing of the
+/// function's results (ADR 0006, 3.6).
+pub fn fun_instance_rules(p: &mut Prover<'_, '_>) {
+  if p.lg.st.fun_calls.is_empty() || FUN_BUSY.with(|b| b.get()) || WALKING.with(|w| w.get()) > 0 || RUNNING.with(|r| !r.borrow().is_empty()) {
+    return;
+  }
+  FUN_BUSY.with(|b| b.set(true));
+  // (in the order met: a call inside a lambda before the call it is passed to)
+  while !p.lg.st.fun_calls.is_empty() {
+    let fc = p.lg.st.fun_calls.remove(0);
+    let prog = p.lg.prog;
+    let Some(d) = prog.defs.get(&fc.name) else { continue };
+    let has_meta = |t: &Ty| format!("{t:?}").contains("Meta(");
+    if has_meta(&fc.ty) || fc.arg_tys.iter().any(has_meta) || !typed_ret(p, &d.ret) {
+      continue;
+    }
+    let mut m = Inst::new();
+    if !d.value_params().zip(&fc.arg_tys).all(|(q, t)| match_ty(&q.ty, t, &mut m)) || !match_ty(&d.ret, &fc.ty, &mut m) {
+      continue;
+    }
+    let snap = p.lg.env.snapshot();
+    let saved = p.isolate();
+    let mut ty = std::mem::take(&mut p.st.walk);
+    let r = ty.fun_lemma(p, &fc.name, &fc.targs, &m);
+    p.st.walk = ty;
+    p.unisolate(saved);
+    match r {
+      Ok(id) => {
+        if std::env::var("CANON_DEBUG").is_ok() {
+          eprintln!("[walk] {} at known functions: proved {}", inst_key(&fc.name, &m), p.lg.env.thms[id as usize].name);
+        }
+        if !p.st.type_rules.iter().any(|r| r.thm == id) {
+          if let Some(rule) = crate::rules::rule_of(&p.lg.env, id, &format!("{}-type", fc.name)) {
+            p.st.type_rules.push(rule);
+          }
+        }
+      }
+      Err(e) => {
+        if std::env::var("CANON_DEBUG").is_ok() {
+          eprintln!("[walk] {} at known functions: {}", inst_key(&fc.name, &m), e.0);
+        }
+        p.restore_env(snap);
+      }
+    }
+  }
+  FUN_BUSY.with(|b| b.set(false));
+}
+
+/// A stable name part for a key (FNV-1a).
+fn key_hash(s: &str) -> u64 {
+  let mut h: u64 = 0xcbf29ce484222325;
+  for b in s.bytes() {
+    h ^= b as u64;
+    h = h.wrapping_mul(0x100000001b3);
+  }
+  h
+}
+
+/// `G -> holds c` from a closed lemma `holds (IMPLIES h1 .. c)` whose
+/// statement matches `goal` (its bound variables, the function terms'
+/// binders, matched too) and the proofs of `G -> holds hi`.
+fn apply_matched(p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, thm: u32, goal: E, hps: &[P]) -> KResult<P> {
+  let env = &p.lg.env;
+  let th = &env.thms[thm as usize];
+  let crate::kernel::Tmpl::App(_, xs) = &th.concl else { return kerr("internal: a type lemma's statement") };
+  let mut sub = vec![None; th.args.len()];
+  if !cx.match_tmpl(&xs[0], goal, &mut sub) {
+    return kerr(format!("internal: the lemma {} does not match its call", th.name));
+  }
+  crate::prover::fill_bound(env, cx, thm, &mut sub);
+  let names = th.var_names.clone();
+  let name = th.name.clone();
+  let sub: Vec<E> = sub.into_iter().map(|e| e.unwrap()).collect();
+  let pairs: Vec<(&str, E)> = names.iter().map(|n| n.as_str()).zip(sub.iter().copied()).collect();
+  let q = env.use_thm(cx, &name, &[], &pairs, None)?;
+  let q = pf::a1i(env, cx, q, c.g)?;
+  mp_chain(p, cx, q, hps)
 }
 
 /// The walk's type lemma of a def at an instance, and its type rule.
@@ -230,6 +323,9 @@ struct Spec<'p> {
   /// The defs of the mutual group whose lemmas are proved together, by one
   /// induction (their calls have induction hypotheses); empty otherwise.
   group: Vec<Sym>,
+  /// The type hypotheses of the values its lambdas capture, before the
+  /// parameters' ([`Typing::fun_lemma`]); empty otherwise.
+  caps: Vec<E>,
 }
 
 /// The type lemmas whose induction is running, innermost last: the def's term
@@ -239,6 +335,7 @@ struct Running {
   fs: Vec<(u32, Sym)>,
   m: Inst,
   hyps: bool,
+  caps: Vec<E>,
   ty: Option<Typing>,
 }
 
@@ -251,16 +348,16 @@ thread_local! {
 /// the walk (`goal` is the lemma at the case's arguments, the context has the
 /// case's tests and induction hypotheses). None otherwise.
 pub fn leaf_hook(p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, f: u32, goal: E) -> Option<KResult<Result<P, E>>> {
-  let (name, m, hyps, mut ty) = RUNNING.with(|r| {
+  let (name, m, hyps, caps, mut ty) = RUNNING.with(|r| {
     let mut r = r.borrow_mut();
     let top = r.last_mut()?;
     let name = top.fs.iter().find(|(g, _)| *g == f)?.1.clone();
     let ty = top.ty.take()?;
-    Some((name, top.m.clone(), top.hyps, ty))
+    Some((name, top.m.clone(), top.hyps, top.caps.clone(), ty))
   })?;
   let prog = p.lg.prog;
   let group = RUNNING.with(|r| r.borrow().last().map(|t| if t.fs.len() > 1 { t.fs.iter().map(|(_, n)| n.clone()).collect() } else { vec![] }).unwrap_or_default());
-  let sp = Spec { def: &prog.defs[&name], f, m, hyps, group };
+  let sp = Spec { def: &prog.defs[&name], f, m, hyps, group, caps };
   let r = ty.close(p, cx, c, goal, &sp);
   RUNNING.with(|r| r.borrow_mut().last_mut().unwrap().ty = Some(ty));
   Some(r.map(Ok))
@@ -353,14 +450,14 @@ impl Typing {
     // (a predicate the statement built is a def the prover learns first: one
     // a failed walk admitted was undone with it, and is admitted again here)
     p.refresh_defs();
-    let sp = Spec { def: d, f, m: m.clone(), hyps, group: vec![] };
+    let sp = Spec { def: d, f, m: m.clone(), hyps, group: vec![], caps: vec![] };
     let r = if !info.recursive {
       let tru = cx.app_n(&p.lg.env, "tru", &[])?;
       let c0 = Context::of(&p.lg.env, &mut cx, tru)?;
       self.close(p, &mut cx, &c0, goal, &sp).and_then(|pr| p.lg.env.use_thm(&mut cx, "trud", &[pr], &[], None))
     } else {
       // the induction following the def; its cases come back through leaf_hook
-      RUNNING.with(|r| r.borrow_mut().push(Running { fs: vec![(f, name.into())], m: m.clone(), hyps, ty: Some(std::mem::take(self)) }));
+      RUNNING.with(|r| r.borrow_mut().push(Running { fs: vec![(f, name.into())], m: m.clone(), hyps, caps: vec![], ty: Some(std::mem::take(self)) }));
       let r = p.induct_def(&mut cx, goal, f, &all);
       let top = RUNNING.with(|r| r.borrow_mut().pop().unwrap());
       *self = top.ty.ok_or_else(|| KernelError("internal: the walk's state was not given back".into()))?;
@@ -381,6 +478,146 @@ impl Typing {
     let id = p.lg.env.add_thm(&thm, &mut cx, pr, false)?;
     self.lemmas.insert(if hyps { key } else { format!("{key}/u") }, id);
     Ok(Some(id))
+  }
+
+  /// The type lemma of a recursive def with function parameters at known
+  /// functions `targs` (closed lambdas or defs) and an instance `m` of its
+  /// type variables: `(IMPLIES (p1 x1) .. (p (f L1 .. x1 ..)))`, the
+  /// functions' terms in the statement (their binders its bound variables
+  /// `w` ..), by the induction following `f`, whose cases the walk closes:
+  /// a function's result is typed where it is called, by the closing step
+  /// at the lambda (ADR 0006, 3.6).
+  pub fn fun_lemma(&mut self, p: &mut Prover<'_, '_>, name: &str, targs: &[crate::elab::Targ], m: &Inst) -> KResult<u32> {
+    use crate::elab::Targ;
+    let info = p.admit(name)?;
+    let prog = p.lg.prog;
+    let d: &Def = &prog.defs[name];
+    let f = info.term;
+    if !info.recursive || !d.group.is_empty() {
+      return kerr(format!("{name}: not a recursive def of its own"));
+    }
+    let nf = p.lg.st.nfun.get(&f).copied().unwrap_or(0);
+    let tn = p.lg.env.terms[f as usize].name.clone();
+    let th = &p.lg.env.thms[p.lg.env.thm_id(&format!("{tn}_def")) as usize];
+    let vals: Vec<VarInfo> = th.var_names[nf..th.nfree()].iter().zip(&th.args[nf..]).map(|(n, a)| VarInfo { name: n.clone(), sort: a.sort, bound: false }).collect();
+    if vals.len() != d.value_params().count() {
+      return kerr(format!("{name}: internal: the def's variables"));
+    }
+    let depth = targs.iter().map(|t| if let Targ::Lam { body, .. } = t { 1 + crate::elab::lam_depth(body) } else { 1 }).max().unwrap_or(1);
+    // the values the lambdas capture (a theorem's variables), with their
+    // types: variables of the lemma, their type hypotheses first
+    let mut caps: Vec<(Sym, Ty)> = vec![];
+    for ta in targs {
+      let Targ::Lam { params, body, .. } = ta else { continue };
+      for v in crate::elab::lam_free_vals(params, body) {
+        let mut tys = vec![];
+        crate::elab::walk(body, &mut |x| {
+          if matches!(&x.k, ExprK::Var(n) if *n == v) {
+            tys.push(x.ty.clone());
+          }
+        });
+        let Some(t) = tys.first().cloned() else { return kerr(format!("{name}: a captured value with no type")) };
+        if tys.iter().any(|u| *u != t) || matches!(t, Ty::Fn(..) | Ty::Iface(..)) || format!("{t:?}").contains("Meta(") {
+          return kerr(format!("{name}: a captured value of no single type"));
+        }
+        if !caps.iter().any(|(n, _)| *n == v) {
+          caps.push((v, t));
+        }
+      }
+    }
+    let obj = p.lg.obj();
+    let mut vars = vals.clone();
+    vars.extend(caps.iter().map(|(n, _)| VarInfo { name: format!("k_{}", mangle(n)), sort: obj, bound: false }));
+    if vars.iter().enumerate().any(|(i, v)| vars[..i].iter().any(|w| w.name == v.name)) {
+      return kerr(format!("{name}: a captured value's name"));
+    }
+    vars.extend(Logic::lam_var_infos(depth, obj));
+    let mut cx = Ctx::new(&p.lg.env, vars);
+    let sc: Scope = caps.iter().enumerate().map(|(i, (n, _))| (n.clone(), cx.var(vals.len() + i))).collect();
+    // the functions' terms
+    let saved_lam = p.lg.set_lam(&cx, depth);
+    let funs = (|| -> KResult<Vec<E>> {
+      let mut funs = vec![];
+      for (k, ta) in targs.iter().enumerate() {
+        let pty = d.params.iter().find(|q| Some(&q.name) == d.templates.get(k)).map(|q| q.ty.clone()).ok_or_else(|| KernelError(format!("{name}: template argument {k}")))?;
+        funs.extend(p.lg.targ_funs(&mut cx, ta, &pty, &sc)?);
+      }
+      Ok(funs)
+    })();
+    p.lg.restore_lam(saved_lam);
+    let funs = funs?;
+    if funs.len() != nf {
+      return kerr(format!("{name}: internal: the function arguments"));
+    }
+    let xs: Vec<E> = (0..vals.len()).map(|i| cx.var(i)).collect();
+    let (_, _, mut goal) = statement(p, &mut cx, f, d, m, &funs, &xs, true)?;
+    let mut caps_h = vec![];
+    for (i, (_, t)) in caps.iter().enumerate() {
+      let v = cx.var(vals.len() + i);
+      if let Some(h) = p.lg.type_hyp(&mut cx, t, v)? {
+        caps_h.push(h);
+      }
+    }
+    for &h in caps_h.iter().rev() {
+      goal = cx.app_n(&p.lg.env, "IMPLIES", &[h, goal])?;
+    }
+    let caps = caps_h;
+    let key = format!("{}#{}", inst_key(name, m), p.lg.env.show(&cx, goal));
+    let thm = format!("{tn}_tywf_{:016x}", key_hash(&key));
+    if p.lg.env.has_thm(&thm) {
+      return Ok(p.lg.env.thm_id(&thm));
+    }
+    let failed = format!("{thm}/failed");
+    if self.fixed.contains_key(&failed) {
+      return kerr(format!("{name}: its type lemma at these functions could not be proved"));
+    }
+    p.refresh_defs();
+    // the lemmas of such calls inside the lambdas, as type rules: the walk
+    // types a lambda's result by the closing step
+    for ta in targs {
+      let Targ::Lam { body, .. } = ta else { continue };
+      let mut inner = vec![];
+      crate::elab::walk(body, &mut |x| {
+        if let ExprK::Call { name: n, targs: ts, args } = &x.k {
+          if !ts.is_empty() && ts.iter().all(|t| matches!(t, Targ::Def(_) | Targ::Lam { .. })) {
+            inner.push((n.clone(), ts.clone(), args.iter().map(|a| a.ty.clone()).collect::<Vec<_>>(), x.ty.clone()));
+          }
+        }
+      });
+      for (n, ts, atys, ty) in inner {
+        let g: &Def = &prog.defs[&n];
+        let mut m2 = Inst::new();
+        if !g.group.is_empty() || !p.lg.st.defs.get(&n).is_some_and(|i| i.recursive) || !g.value_params().zip(&atys).all(|(q, t)| match_ty(&q.ty, t, &mut m2)) || !match_ty(&g.ret, &ty, &mut m2) {
+          continue;
+        }
+        if let Ok(id) = self.fun_lemma(p, &n, &ts, &m2) {
+          if !p.st.type_rules.iter().any(|r| r.thm == id) {
+            if let Some(rule) = crate::rules::rule_of(&p.lg.env, id, &format!("{n}-type")) {
+              p.st.type_rules.push(rule);
+            }
+          }
+        }
+      }
+    }
+    let all: Vec<E> = funs.iter().chain(&xs).copied().collect();
+    RUNNING.with(|r| r.borrow_mut().push(Running { fs: vec![(f, name.into())], m: m.clone(), hyps: true, caps: caps.clone(), ty: Some(std::mem::take(self)) }));
+    let r = p.induct_def(&mut cx, goal, f, &all);
+    let top = RUNNING.with(|r| r.borrow_mut().pop().unwrap());
+    *self = top.ty.ok_or_else(|| KernelError("internal: the walk's state was not given back".into()))?;
+    let pr = match r {
+      Ok(Ok(pr)) => pr,
+      Ok(Err(st)) => {
+        self.fixed.insert(failed, 0);
+        return kerr(format!("{name}: the induction is stuck at {}", p.lg.env.show(&cx, st)));
+      }
+      Err(e) => {
+        self.fixed.insert(failed, 0);
+        return Err(e);
+      }
+    };
+    let id = p.lg.env.add_thm(&thm, &mut cx, pr, false)?;
+    self.lemmas.insert(key, id);
+    Ok(id)
   }
 
   /// The type lemmas of the defs of a mutual group (those whose result type
@@ -425,7 +662,7 @@ impl Typing {
         let (_, _, goal) = statement(p, &mut cx, *f, &prog.defs[g], &Inst::new(), &[], &args, true)?;
         members.push((goal, *f, args));
       }
-      RUNNING.with(|r| r.borrow_mut().push(Running { fs: ms.iter().map(|(g, f, _, _)| (*f, g.clone())).collect(), m: Inst::new(), hyps: true, ty: Some(std::mem::take(self)) }));
+      RUNNING.with(|r| r.borrow_mut().push(Running { fs: ms.iter().map(|(g, f, _, _)| (*f, g.clone())).collect(), m: Inst::new(), hyps: true, caps: vec![], ty: Some(std::mem::take(self)) }));
       let r = p.induct_group(&mut cx, &members, &[]);
       let top = RUNNING.with(|r| r.borrow_mut().pop().unwrap());
       *self = top.ty.ok_or_else(|| KernelError("internal: the walk's state was not given back".into()))?;
@@ -471,7 +708,7 @@ impl Typing {
           n += 1;
         }
       }
-      n
+      n + sp.caps.len()
     };
     let mut stack = vec![];
     let mut c = c.clone();
@@ -1042,9 +1279,32 @@ impl Walk<'_, '_> {
               c2.facts.push((hh, *q));
             }
           }
-          let sp2 = Spec { def: g, f: gterm, m: m2, hyps: true, group: vec![] };
+          let sp2 = Spec { def: g, f: gterm, m: m2, hyps: true, group: vec![], caps: vec![] };
           let q = self.ty.body(p, cx, &c2, &sp2, call, &all)?;
           return Ok((call, Some(q)));
+        }
+        // a recursive higher-order def called with known functions: its
+        // lemma at them (the generic one says nothing of their results)
+        if known_funs && *name != self.sp.def.name && !self.sp.group.contains(name) && g.group.is_empty() && p.admit(name)?.recursive {
+          let mut m2 = Inst::new();
+          for (q, a) in g.value_params().zip(args) {
+            if !match_ty(&q.ty, &subst(&a.ty, &self.sp.m), &mut m2) {
+              return kerr(format!("{}: the call of {name} is not at an instance of its type", self.sp.def.name));
+            }
+          }
+          let _ = match_ty(&g.ret, &subst(&e.ty, &self.sp.m), &mut m2);
+          let id = self.ty.fun_lemma(p, name, targs, &m2).map_err(|e| KernelError(format!("no lemma for the callee {}: {}", inst_key(name, &m2), e.0)))?;
+          let gterm = p.lg.st.defs[name].term;
+          let (hyps, _, goal) = statement(p, cx, gterm, g, &m2, &funs, &xs, true)?;
+          let mut hps = vec![];
+          for (k, h) in hyps.iter().enumerate() {
+            if h.is_some() {
+              hps.push(pfs[k].ok_or_else(|| KernelError(format!("{}: no type fact for argument {} of {name}", self.sp.def.name, k + 1)))?);
+            }
+          }
+          let all: Vec<E> = funs.iter().chain(&xs).copied().collect();
+          let t = cx.app(&p.lg.env, gterm, &all)?;
+          return Ok((t, Some(apply_matched(p, cx, c, id, goal, &hps)?)));
         }
         let (thm_or_ih, m2, gterm, with_hyps) = if *name == self.sp.def.name {
           (None, self.sp.m.clone(), self.sp.f, self.sp.hyps)
@@ -1075,9 +1335,18 @@ impl Walk<'_, '_> {
           Some(id) => apply(p, cx, c, id, &all, &hps)?,
           None => {
             // the induction hypothesis at this call
+            let mut goal = goal;
+            let mut cps = vec![];
+            for &h in self.sp.caps.iter().rev() {
+              goal = cx.app_n(&p.lg.env, "IMPLIES", &[h, goal])?;
+            }
+            for &h in &self.sp.caps {
+              cps.push(self.fact(p, cx, c, h)?.ok_or_else(|| KernelError(format!("{}: no fact for a captured value", self.sp.def.name)))?);
+            }
+            cps.extend(hps);
             let hg = pf::holds(&p.lg.env, cx, goal)?;
             let ih = c.find(hg).ok_or_else(|| KernelError(format!("{}: no induction hypothesis at the recursive call {}", self.sp.def.name, p.lg.env.show(cx, t))))?;
-            mp_chain(p, cx, ih, &hps)?
+            mp_chain(p, cx, ih, &cps)?
           }
         };
         Ok((t, Some(q)))
@@ -1174,6 +1443,13 @@ impl Walk<'_, '_> {
       ExprK::TCall { param, args } if sc.iter().rev().find(|(m, _)| m == param).map(|(_, f)| *f).is_some_and(|f| matches!(cx.node(f), Node::App(l, _) if *l == p.lg.env.term_id("lam"))) => {
         let t = p.lg.term(cx, e, sc, known)?;
         let mut c2 = c.clone();
+        // (the type facts of the values the lambda captures, split as the arguments')
+        for &h in &self.sp.caps {
+          if let Some(q) = self.fact(p, cx, c, h)? {
+            let hh = pf::holds(&p.lg.env, cx, h)?;
+            p.add_fact_saturated(cx, &mut c2, hh, q)?;
+          }
+        }
         for a in args {
           let (x, q) = self.expr(p, cx, c, a, sc, known)?;
           if let Some(q) = q {
@@ -1722,11 +1998,11 @@ mod tests {
     }
     p.refresh_defs();
     let nat: Inst = [(Sym::from("B"), crate::types::nat())].into();
-    for (n, m) in [("mp", nat), ("inc-all", Inst::new())] {
-      let e = by_walk(&mut p, n, &m).expect_err(n);
-      assert!(absent(&p, n, &e.0), "{n}: {}", e.0);
-      assert!(e.0.contains(AT), "{n}: {}", e.0);
-    }
+    let e = by_walk(&mut p, "mp", &nat).expect_err("mp");
+    assert!(absent(&p, "mp", &e.0), "mp: {}", e.0);
+    assert!(e.0.contains(AT), "mp: {}", e.0);
+    // (inc-all: by mp's lemma at its lambda, ADR 0006 3.6)
+    assert!(by_walk(&mut p, "inc-all", &Inst::new()).is_ok());
     // (mp at A=B, a list of anything: its lemma exists)
     assert!(by_walk(&mut p, "mp", &Inst::new()).is_ok());
     assert!(by_walk(&mut p, "sq", &Inst::new()).is_ok());
