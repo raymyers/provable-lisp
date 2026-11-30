@@ -170,3 +170,50 @@
 ;; expect: (error Env :code E011 "Env is already defined" :at (2 1))
 (defalias Env (List Nat))
 (deftype Env (env (x Nat)))
+
+;;;; case alias-recursion-through-a-deftype
+;; feature: defalias
+;; A type recursive through an alias defined after it: the deftype defines
+;; the alias ahead of its form (ADR 0006, 3.9). Tree is a nested type, as
+;; if its field were written (List Tree).
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven fsum-cons) (proven tsum-node) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(deftype Tree (leaf (v Nat)) (node (kids Forest)))
+(defalias Forest (List Tree))
+(mutual
+  (defun tsum ((t Tree)) Nat (match t ((leaf v) v) ((node ks) (fsum ks))))
+  (defun fsum ((f Forest)) Nat (match f (nil 0) ((cons t r) (+ (tsum t) (fsum r))))))
+(defthm fsum-cons ((t Tree) (f Forest)) (= (fsum (cons t f)) (+ (fsum f) (tsum t))))
+(defthm tsum-node ((f Forest)) (= (tsum (node f)) (fsum f)))
+
+;;;; case alias-recursion-alias-first
+;; feature: defalias
+;; The other order, with parameters: the alias waits for the deftype it is
+;; recursive through, which defines it.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven tsize-pos) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(defalias (Forest A) (List (Tree A)))
+(deftype (Tree A) (leaf (v A)) (node (kids (Forest A))))
+(defun tsize ((t (Tree Nat))) Nat (match t ((leaf _) 1) ((node ks) (+ 1 (len ks)))))
+(defthm tsize-pos ((t (Tree Nat))) (> (tsize t) 0))
+
+;;;; case alias-recursion-used-before-the-deftype
+;; feature: defalias
+;; Between the alias and the deftype it waits for, the alias is not defined yet.
+;; $ canon check main.canon
+;; expect: (error f :code E006 "Forest is used before its definition (definitions come before use)" :at (2 14))
+(defalias Forest (List Tree))
+(defun f ((x Forest)) Nat 0)
+(deftype Tree leaf (node (kids Forest)))
+
+;;;; case alias-recursion-through-another-type-is-refused
+;; feature: defalias
+;; Only an alias and the deftype it names may be recursive through each
+;; other; a deftype defined later is still used before its definition.
+;; $ canon check main.canon
+;; expect: (error Tree :code E006 "Forest is used before its definition (definitions come before use)" :at (1 27))
+(deftype Tree (node (kids Forest)))
+(defalias Forest (Pair Tree Tree))
+(deftype Pair (pair (a Tree) (b Tree)))

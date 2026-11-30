@@ -710,6 +710,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     let new = self.learn_defs();
     self.subtype_lemmas();
     crate::typing::nonrec_rules(self);
+    crate::typing::fun_instance_rules(self);
     if new.is_empty() {
       return;
     }

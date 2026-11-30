@@ -171,6 +171,17 @@ Each is safe today: the proof stops, with a checkpoint.
 6. **No type lemma at an instance for recursive higher-order defs.** Example:
    `map` with a function argument. Non-recursive ones are typed through their
    body at the call.
+   **Done** (2026-11-30): a call of a recursive def with function parameters
+   at known functions (closed lambdas, lambdas capturing a theorem's
+   variables, defs), met in a def's body or a theorem's statement, gets a
+   type lemma at those functions (`typing::Typing::fun_lemma`): the function
+   terms are in the statement, a captured value is a variable with its type
+   as a hypothesis, and the induction following the def is closed by the
+   typing walk, which types the function's result at the lambda by the
+   closing step (calls inside a lambda get their lemmas first). The lemma is
+   a type rule, and the walk uses it for a def built on such a call
+   (`inc-all` over `map`). Spec cases `recursive-higher-order-at-a-lambda`
+   and `recursive-higher-order-capture-and-nesting` (26-call-types).
 7. **Coercions in linear arithmetic.** A goal holding `(FIX (pluses ..))` and a
    hypothesis holding `(pluses ..)` are different atoms, although `pluses`
    returns a Nat. This blocks the step-count lemma of the `Tm` evaluator with
@@ -195,6 +206,18 @@ Each is safe today: the proof stops, with a checkpoint.
 9. **Recursion through an alias cannot be written.** Example:
    `(deftype Tree leaf (node (kids Forest)))` with
    `(defalias Forest (List Tree))`. Each would be used before its definition.
+   **Done** (2026-11-30): a deftype defines, ahead of their forms, the
+   aliases of its file that its fields mention and that are not defined yet
+   (and those they mention), once the type itself is registered; the
+   alias's own form then has nothing to do. An alias whose expansion
+   mentions a later deftype of its file whose fields mention the alias
+   waits for that deftype, which defines it. So both orders work, with
+   parameters too. An alias is its expansion, so the logic sees only the
+   nested type (`(node (kids (List Tree)))`) and nothing new is trusted.
+   Anything else is as before: an alias used between its form and the
+   deftype is used before its definition (E006), and a recursion through
+   a third deftype is still refused. Spec cases `alias-recursion-*`
+   (25-aliases).
 
 ## 4. Editor gaps (work, no decision needed)
 
