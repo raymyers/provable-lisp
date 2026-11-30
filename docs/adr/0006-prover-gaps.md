@@ -2,7 +2,8 @@
 
 - Status: in progress (proposed 2026-11-30). Sections marked **Decision:
   pending** have not been decided. The others record gaps whose fix needs no
-  decision, only work.
+  decision, only work; as of 2026-11-30 those are done, except the parts
+  noted as still open in 3.4, 3.5 and 3.8.
 - Date: 2026-11-30
 
 ## Context
@@ -136,7 +137,7 @@ Each is safe today: the proof stops, with a checkpoint.
    remaining constructor. A theorem can be left with both
    `(not (= (f ..) none))` and `(= (f ..) none)` among its hypotheses.
    Example: `(implies (not (= (find k m) none)) (> (find-or-zero k m) 0))`.
-   **Done.** A fact that decides a constructor test of a call's value
+   **Done** (d972f1c0). A fact that decides a constructor test of a call's value
    (`(CONSP (f ..))`, `(EQUAL (CAR (f ..)) 'tag)` or `(EQUAL (f ..) 'tag)`,
    either way) unfolds the predicate of the call's type, from its type
    lemma, at the call, and decides its cases by the facts
@@ -158,7 +159,7 @@ Each is safe today: the proof stops, with a checkpoint.
      are not rewritten against each other, as ACL2 rewrites each literal
      against all the others.
 
-   **Done** (2026-11-30). What `merge-ordered` lacked was not the arithmetic
+   **Done** (2026-11-30, 8c71c170). What `merge-ordered` lacked was not the arithmetic
    split but the split before it: in the case `xs = (cons a s)` the fact
    `(ordered xs)` was assumed while `s` was unknown, and `ordered` matches on
    `(cons a (cons b t))`, so it waits on `(CDR xs)`; the split on
@@ -189,7 +190,7 @@ Each is safe today: the proof stops, with a checkpoint.
    `hypotheses-rewritten-against-each-other` (12-hardening); the H23 case
    `pushed-clause-with-false-goal-keeps-its-literals` now uses
    `nodup-collect-once`, as merge-ordered proves.
-3. **Group induction does not generalize.** **Done** (2026-11-30). In a
+3. **Group induction does not generalize.** **Done** (2026-11-30, 06fa0fa1). In a
    mutual group's induction, arguments the recursion does not recurse on
    stayed fixed in the hypotheses. ACL2's flag induction substitutes all of
    a call's arguments. A compiler pass whose recursion changes an
@@ -205,7 +206,7 @@ Each is safe today: the proof stops, with a checkpoint.
      `mutual-theorems-generalize-a-changing-argument` (a pass that extends
      an environment under a binder).
 4. **Mutual members cannot take `:measure`, and hints on a group's subgoals
-   are E016.** `canon advise` does not know about groups. **Done**
+   are E016.** `canon advise` does not know about groups. **Done** (3723f1c5)
    (2026-11-30), but for an induction following a group admitted by measures.
    - **`:measure` on members:** every member takes one or none (E001). The
      flag function is admitted with `Measure::Group`, `ACL2_COUNT (nfix (IF
@@ -233,7 +234,7 @@ Each is safe today: the proof stops, with a checkpoint.
      `-no-group-induction`), `mutual-theorems-subgoal-hints`,
      `mutual-theorems-advise`.
 5. **Admission: a recursive call in a test that governs another recursive
-   call is rejected.** **Done** (2026-11-30). Example: an evaluator with fuel whose `seq` case
+   call is rejected.** **Done** (2026-11-30, a6b32288). Example: an evaluator with fuel whose `seq` case
    matches on `(eval st c1 fuel)` to guard `(eval st1 c2 fuel)`. The
    workaround was a helper def that takes the first call's result as an
    argument.
@@ -258,7 +259,7 @@ Each is safe today: the proof stops, with a checkpoint.
 6. **No type lemma at an instance for recursive higher-order defs.** Example:
    `map` with a function argument. Non-recursive ones are typed through their
    body at the call.
-   **Done** (2026-11-30): a call of a recursive def with function parameters
+   **Done** (2026-11-30, 7d8bb528): a call of a recursive def with function parameters
    at known functions (closed lambdas, lambdas capturing a theorem's
    variables, defs), met in a def's body or a theorem's statement, gets a
    type lemma at those functions (`typing::Typing::fun_lemma`): the function
@@ -274,7 +275,7 @@ Each is safe today: the proof stops, with a checkpoint.
    returns a Nat. This blocks the step-count lemma of the `Tm` evaluator with
    fuel (`bench/suggest/textbook/`). A cheap fix: drop `FIX` on calls whose
    type lemma says they return Nat.
-   **Done.** `FIX`'s built-in rule (`FIX_num`) wants its argument a number;
+   **Done** (e2e9ea26). `FIX`'s built-in rule (`FIX_num`) wants its argument a number;
    for a def's call, that now also holds by the call's type lemma (an
    integer: Nat or Int, `num_fact` in `prover.rs`), so `(FIX (pluses ..))`
    is `(pluses ..)` and the proof cites the type lemma. `pluses-small-step`
@@ -290,7 +291,7 @@ Each is safe today: the proof stops, with a checkpoint.
    theorem generalization, such as `compile-correct` to `compile-append`, or
    an induction function such as `compile-ind`. Lesson 6 teaches both
    techniques by hand.
-   - **Mostly done (2026-11-30).** The suggestions now add, after the
+   - **Mostly done (2026-11-30, 20882c47).** The suggestions now add, after the
      others and with tests of their own, lemmas about terms the checkpoint
      does not show (`suggest.rs`, step 2b; cannon-lisp-core.md,
      Suggestions): the goal of a case generalized, its Nat arguments too,
@@ -316,7 +317,7 @@ Each is safe today: the proof stops, with a checkpoint.
 9. **Recursion through an alias cannot be written.** Example:
    `(deftype Tree leaf (node (kids Forest)))` with
    `(defalias Forest (List Tree))`. Each would be used before its definition.
-   **Done** (2026-11-30): a deftype defines, ahead of their forms, the
+   **Done** (2026-11-30, 9e05a029): a deftype defines, ahead of their forms, the
    aliases of its file that its fields mention and that are not defined yet
    (and those they mention), once the type itself is registered; the
    alias's own form then has nothing to do. An alias whose expansion
@@ -334,7 +335,7 @@ Each is safe today: the proof stops, with a checkpoint.
 - A kept form's error underline can shift when lines above it change only in
   comments or layout. Its `:at` is from the earlier text. Fix: positions
   relative to the form's start.
-  **Done.** The worker (`web/worker.js`) keeps the text each form was
+  **Done** (614f5387). The worker (`web/worker.js`) keeps the text each form was
   checked in, and moves a kept form's `:at` to the text now
   (`forms.js` `moveAt`): the same expression, found by its path of item
   indices from the top-level form, so that comments and layout inside the
@@ -345,7 +346,7 @@ Each is safe today: the proof stops, with a checkpoint.
 - Errors found while proving (E020 from hints at proof time, E021, E030), and
   errors in `canon ask` queries, carry no `:at`. Errors in imported files are
   not underlined in the editor.
-  **Done.** An `(error ...)` found while checking an item now has an `:at`
+  **Done** (614f5387). An `(error ...)` found while checking an item now has an `:at`
   (`Program::place`, from the file's `Spans`, which the loaded file keeps):
   the hint's expression when it is known (a list is found by its items, so
   a copy of a hint kept with its theorem finds it), else the theorem's
@@ -368,7 +369,7 @@ Each is safe today: the proof stops, with a checkpoint.
   end in `:at` were updated.
 - The lessons page does not show a level's earlier output when it is
   revisited.
-  **Done.** A level keeps its last run (the file checked, what canon
+  **Done** (9caa8b76). A level keeps its last run (the file checked, what canon
   printed, the values, the verdict) in memory and in localStorage (when
   under 200 KB), and shows it again when the level is revisited with its
   code unchanged, also after a reload; it is marked stale when the
@@ -377,7 +378,7 @@ Each is safe today: the proof stops, with a checkpoint.
   checks it.
 - The browser tests (`web/*-test.mjs` with a URL) are not in the gate. They
   need Playwright and a Chromium.
-  **Done.** `test/browser-tests.sh` runs the five (errors, suggest, steps,
+  **Done** (e00d816f). `test/browser-tests.sh` runs the five (errors, suggest, steps,
   page, lessons) against `web/serve.js` on a free port (`serve.js 0`),
   with Playwright found from `PLAYWRIGHT`/`PLAYWRIGHT_NODE`/`CHROMIUM` or
   a `playwright` launcher on PATH or in the Nix store (its Node, 20 or

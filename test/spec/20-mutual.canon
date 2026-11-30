@@ -442,9 +442,10 @@
 
 ;;;; case mutual-theorems-advise
 ;; feature: mutual
-;; The advisor runs on a theorem of a group: its trials prove the group.
+;; The advisor runs on a theorem of a group: its trials prove the group, so
+;; the lemma it proposes (`len` of an `append`) is checked to make the group prove.
 ;; $ canon advise main.canon len-vs
-;; expect: (advise len-vs :tried _)
+;; expect: (advise len-vs (lemma (defthm _ _ (= (len (append _ _)) (+ (len _) (len _)))) :checked (proves makes-theorem-prove)))
 (deftype Expr (var (n Nat)) (call (f Expr) (args (List Expr))))
 
 (mutual
