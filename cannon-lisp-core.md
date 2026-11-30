@@ -329,7 +329,7 @@ Each theorem is about a call of one of the group's defs with a variable where th
 - **Hints.** A theorem's other hints on `"Goal"` (`:in-theory`, `:expand`, `:use`, `:cases`, `:do-not`, `:do-not-induct`) are in force while its own cases are proved. Hints on other goal names are E016 in a group.
 - **Rules.** Each theorem is a rule afterwards, as any `defthm`. None is a rule for the others while the group is proved.
 - **Failure.** Every theorem of the group is open, and the checkpoints are those of the theorem whose case failed, by its goal name.
-- **Difference from ACL2:** the variables a theorem's call does not recurse on stay the same in the induction hypotheses. ACL2's flag induction substitutes the call's arguments for all of them, so a group whose calls change another argument (an environment that grows) needs the lemma stated so that the argument is not one of the call's, or is beyond Canon for now.
+- **Changing arguments.** An argument the group's calls change, as an environment a compiler pass extends (`(comp (cons x env) b)`), is generalized, as ACL2's flag induction substitutes all of a call's arguments: each call's hypothesis is the theorem at the call's arguments, here at `(cons x env)`. An argument passed on unchanged (a parameter of the caller) stays the same in the hypotheses.
 
 ### What the waterfall does
 

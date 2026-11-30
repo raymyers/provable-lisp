@@ -147,10 +147,21 @@ Each is safe today: the proof stops, with a checkpoint.
    - **Related:** the hypotheses of a pushed clause are assumed in order, and
      are not rewritten against each other, as ACL2 rewrites each literal
      against all the others.
-3. **Group induction does not generalize.** In a mutual group's induction,
-   arguments the recursion does not recurse on stay fixed in the hypotheses.
-   ACL2's flag induction substitutes all of a call's arguments. A compiler
-   pass whose recursion changes an environment will need this.
+3. **Group induction does not generalize.** **Done** (2026-11-30). In a
+   mutual group's induction, arguments the recursion does not recurse on
+   stayed fixed in the hypotheses. ACL2's flag induction substitutes all of
+   a call's arguments. A compiler pass whose recursion changes an
+   environment needs this.
+   - **Fix:** `Prover::induct_group` generalizes the variables of the
+     theorems' calls at the positions some call of the group changes (an
+     argument that is not a parameter of the caller, or in a def's call of
+     itself not the same parameter: `Prover::group_changing`). Each
+     theorem's conjunct is `A. T1 .. Tn holds p_i[u := T]`, its cases are
+     proved at generic values, and each call's hypothesis is instantiated
+     at the call's arguments, as the single-def induction already did
+     (`gen_case`, `gen_inst`, shared with it). Spec:
+     `mutual-theorems-generalize-a-changing-argument` (a pass that extends
+     an environment under a binder).
 4. **Mutual members cannot take `:measure`, and hints on a group's subgoals
    are E016.** `canon advise` does not know about groups.
 5. **Admission: a recursive call in a test that governs another recursive

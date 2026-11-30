@@ -314,3 +314,43 @@
 (mutual
   (defthm rsum-dbl ((t Rose)) (= (rsum (dbl t)) (* 2 (rsum t))))
   (defthm rsums-dbls ((ts (List Rose))) (= (rsums (dbls ts)) (* 2 (rsums ts)))))
+
+;;;; case mutual-theorems-generalize-a-changing-argument
+;; feature: mutual
+;; A compiler pass whose recursion extends an environment (ADR 0006 3.3):
+;; the group induction generalizes env, as ACL2's flag induction substitutes
+;; all of a call's arguments, so the case of tlam has the hypothesis at
+;; (cons x env); mm0-c checks it.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven comp-size) (proven comps-size) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(deftype Tm (tv (name Nat)) (tlam (x Nat) (body Tm)) (tapp (f Tm) (args (List Tm))))
+(deftype Ix (ix (i Nat)) (ilam (body Ix)) (iapp (f Ix) (args (List Ix))))
+
+(defun index ((x Nat) (env (List Nat))) Nat
+  (match env (nil 0) ((cons h t) (if (= h x) 0 (+ 1 (index x t))))))
+
+(mutual
+  (defun comp ((env (List Nat)) (e Tm)) Ix
+    (match e
+      ((tv x) (ix (index x env)))
+      ((tlam x b) (ilam (comp (cons x env) b)))
+      ((tapp f as) (iapp (comp env f) (comps env as)))))
+  (defun comps ((env (List Nat)) (es (List Tm))) (List Ix)
+    (match es (nil nil) ((cons h t) (cons (comp env h) (comps env t))))))
+
+(mutual
+  (defun tsz ((e Tm)) Nat
+    (match e ((tv x) 1) ((tlam x b) (+ 1 (tsz b))) ((tapp f as) (+ (tsz f) (tszs as)))))
+  (defun tszs ((es (List Tm))) Nat
+    (match es (nil 0) ((cons h t) (+ (tsz h) (tszs t))))))
+
+(mutual
+  (defun isz ((e Ix)) Nat
+    (match e ((ix i) 1) ((ilam b) (+ 1 (isz b))) ((iapp f as) (+ (isz f) (iszs as)))))
+  (defun iszs ((es (List Ix))) Nat
+    (match es (nil 0) ((cons h t) (+ (isz h) (iszs t))))))
+
+(mutual
+  (defthm comp-size ((env (List Nat)) (e Tm)) (= (isz (comp env e)) (tsz e)))
+  (defthm comps-size ((env (List Nat)) (es (List Tm))) (= (iszs (comps env es)) (tszs es))))
