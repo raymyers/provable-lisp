@@ -290,6 +290,29 @@ Each is safe today: the proof stops, with a checkpoint.
    theorem generalization, such as `compile-correct` to `compile-append`, or
    an induction function such as `compile-ind`. Lesson 6 teaches both
    techniques by hand.
+   - **Mostly done (2026-11-30).** The suggestions now add, after the
+     others and with tests of their own, lemmas about terms the checkpoint
+     does not show (`suggest.rs`, step 2b; cannon-lisp-core.md,
+     Suggestions): the goal of a case generalized, its Nat arguments too,
+     under a side condition against a measure (`take-all`, `drop-all`,
+     `take-append-short`); the usual shapes of a lemma about two of the
+     case's defs (`len-rev`, `len-drop`, `drop-append-short`,
+     `zip-append-eq`, associativity); and, at the first checkpoint, the
+     theorem with a constant argument freed, which gives `compile-append`
+     from `compile-correct` and `rev-acc-append` from `rev-acc-rev`. A full
+     check and `canon advise` try them with steps of their own. In full
+     mode, 35 of the 40 cases' first suggestion now proves the theorem (was
+     20) and 37 files prove (was 25); the advisor, 37 and 36 (was 22, 22).
+     A normal check prints them after the others, so its numbers barely
+     move (20 and 23).
+   - **Still open:** `tm--tm-small-big-eq--step-shrinks` (what fails is a
+     measure obligation, E030, which gets no suggestions); `types--keys-bal--app-assoc` (`append-assoc` is suggested
+     and proves, but the theorem does not prove with it within a trial's
+     50,000 steps); the port of `decode-encode`, whose first suggestion
+     proves the theorem but not the file; the first suggestion of
+     `filter-append`, `le-flip` and `count-insert` (their files prove in 2
+     or 3 rounds). An induction function such as `compile-ind` is not
+     suggested: `compile-append` comes `needs-proof`.
 9. **Recursion through an alias cannot be written.** Example:
    `(deftype Tree leaf (node (kids Forest)))` with
    `(defalias Forest (List Tree))`. Each would be used before its definition.

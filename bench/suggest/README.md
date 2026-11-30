@@ -48,17 +48,32 @@ node bench/suggest/run.mjs --gate             # the gate's subset (gate.txt), fu
 success there may not stop being one. The whole corpus takes longer; run
 `run-all.sh` for it.
 
-**Results** (`results-*.tsv`, 2026-11-29, 40 cases). "Before" is the
-binary of `waterfall` at e6045b83, before the display fix and the pipeline.
+**Results** (`results-*.tsv`, 40 cases). "Before" is the binary of
+`waterfall` at e6045b83, before the display fix and the pipeline; "11-29" the
+pipeline (as of 2026-11-29); "now" (2026-11-30) adds the lemmas about terms
+the checkpoint does not show (cannon-lisp-core.md, Suggestions, step 2: the
+side condition, the shapes of two defs, a constant freed). The "now" runs
+ran side by side, so their times are longer than alone; alone, a
+normal check of a failed theorem takes about 5% longer than at 11-29, and a
+full one the same.
 
 | | lemma suggested (first) | top proves the theorem | file proves in 3 rounds | time |
 | --- | --- | --- | --- | --- |
 | before, `canon check` | 6 (6) | 8 | 10 | 668 s |
 | before, `canon advise` | 3 (3) | 9 | 10 | 541 s |
-| now, `canon check` | 18 (18) | 19 | 23 | 614 s |
-| now, `canon check --suggest full` | 18 (18) | 20 | 25 | 845 s |
-| now, `canon advise` | 18 (18) | 22 | 22 | 565 s |
+| 11-29, `canon check` | 18 (18) | 19 | 23 | 614 s |
+| 11-29, `canon check --suggest full` | 18 (18) | 20 | 25 | 845 s |
+| 11-29, `canon advise` | 18 (18) | 22 | 22 | 565 s |
+| now, `canon check` | 24 (16) | 20 | 23 | 971 s |
+| now, `canon check --suggest full` | 27 (24) | 35 | 37 | 371 s |
+| now, `canon advise` | 24 (24) | 37 | 36 | 722 s |
 
-Most of what is left open is about `take`, `drop` and `len` (IsaPlanner A's
-`rev-drop`, `rev-take`, `p72`, `p74`): the lemma they need is about a term
-that the stuck checkpoint does not show.
+A normal check prints the new lemmas after the others, so its first
+suggestion seldom changes; the full check and the advisor try them (with
+steps of their own) and rank them by what they did. Still open in full
+mode: `tm--tm-small-big-eq--step-shrinks` (what fails is a def's measure
+obligation, E030, which gets no suggestions), `types--keys-bal--app-assoc` (`append-assoc` is suggested and
+proves, but the theorem needs more steps than a trial gives), and the
+port of `decode-encode`, whose first suggestion proves the theorem but not
+the file. `top` still fails for `filter-append`, `le-flip` and
+`count-insert`, whose files prove in 2 or 3 rounds.

@@ -224,3 +224,130 @@
 (defun add ((a MyNat) (b MyNat)) MyNat
   (match a (zero b) ((succ a-prev) (succ (add a-prev b)))))
 (defthm add-comm ((a MyNat) (b MyNat)) (= (add a b) (add b a)))
+
+;;;; case suggest-shape-of-two-defs
+;; feature: suggest
+;; A lemma about a term the checkpoint does not show: the usual shapes of a
+;; lemma about two of its defs, each tested, after the other candidates.
+;; `len` of `rev` is the same as `len`: the lemma the case needs to relieve
+;; a rule's condition, which no checkpoint prints.
+;; $ canon check main.canon
+;; expect: (checkpoint len-zip-rev :goal-name "Subgoal *1/1'" ... :suggest (... (lemma (defthm len-rev ((xs (List A))) (= (len (rev xs)) (len xs))) :tested 2000) ...) ...)
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(deftype (Pr A B) (pr (fst A) (snd B)))
+(defun zip ((xs (List A)) (ys (List B))) (List (Pr A B))
+  (match xs
+    (nil nil)
+    ((cons x xt) (match ys (nil nil) ((cons y yt) (cons (pr x y) (zip xt yt)))))))
+(defthm len-append ((xs (List A)) (ys (List A)))
+  (= (len (append xs ys)) (+ (len xs) (len ys))))
+(defthm len-zip-rev ((xs (List A)) (ys (List A)))
+  (implies (= (len xs) (len ys)) (= (len (zip (rev xs) (rev ys))) (len xs))))
+
+;;;; case suggest-side-condition
+;; feature: suggest
+;; A case's goal generalized, its Nat argument too, under a side condition
+;; that compares it with a measure of a list and holds of the terms it
+;; stands for. From `(take (len xs) (rev xs))` comes `take-lemma`, which
+;; proves and makes the theorem prove.
+;; $ canon check main.canon --suggest full
+;; expect: (checkpoint take-len-rev :goal-name "Subgoal *1/1'" ... :suggest ((lemma (defthm take-lemma ((xs (List A)) (n Nat)) (implies (<= (len xs) n) (= (take n xs) xs))) :tested 2000 :checked (proves makes-theorem-prove)) ...) ...)
+(defun take ((n Nat) (xs (List A))) (List A)
+  (if (= n 0)
+      nil
+      (match xs
+        (nil nil)
+        ((cons h t) (cons h (take (- n 1) t))))))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defthm len-append ((xs (List A)) (ys (List A)))
+  (= (len (append xs ys)) (+ (len xs) (len ys))))
+(defthm len-rev ((xs (List A)))
+  (= (len (rev xs)) (len xs)))
+(defthm take-len-rev ((xs (List A)))
+  (= (take (len xs) (rev xs)) (rev xs)))
+
+;;;; case suggest-free-constant-accumulator
+;; feature: suggest
+;; A theorem whose call has a constant argument, an accumulator, is too weak
+;; for its induction: the suggestion frees the constant, and the right side
+;; takes the accumulator.
+;; $ canon check main.canon
+;; expect: (checkpoint rev-acc-rev :goal-name "Goal" ... :suggest ((lemma (defthm _ ((x (List A)) (xs (List A))) (= (rev-acc x xs) (append (rev x) xs))) :tested 2000)) ...)
+(defun rev ((x (List A))) (List A)
+  (match x
+    (nil nil)
+    ((cons h t) (append (rev t) (list h)))))
+(defun rev-acc ((x (List A)) (acc (List A))) (List A)
+  (match x
+    (nil acc)
+    ((cons h t) (rev-acc t (cons h acc)))))
+(defthm rev-acc-rev ((x (List A)))
+  (= (rev-acc x nil) (rev x)))
+
+;;;; case suggest-free-constant-compiler
+;; feature: suggest
+;; Lesson 6's compiler: the stack, `nil`, freed, and the code to run after
+;; the compiled code a variable too; each result of the right side is the
+;; rest run on it, or stays when testing says so (`none` stops the machine).
+;; With it as a rule the theorem proves; it needs a proof of its own (an
+;; induction of its own and `append-assoc`, as the lesson shows).
+;; $ canon check main.canon --suggest full
+;; expect: (checkpoint compile-correct ... :suggest ((lemma (defthm eval-stack-inst-append _ (= (eval-stack-inst st xs (append (compile e) ys)) (match (eval-aexp st e) (none nil) ((some n) (eval-stack-inst st (cons n xs) ys))))) :tested 2000 :checked (needs-proof makes-theorem-prove))) ...)
+(deftype (Entry K V) (entry (key K) (val V)))
+(defun lookup ((k K) (m (List (Entry K V)))) (Maybe V)
+  (match m
+    (nil none)
+    ((cons (entry k2 v) rest) (if (= k k2) (some v) (lookup k rest)))))
+(defalias State (List (Entry String Nat)))
+(deftype AExp
+  (num (n Nat))
+  (id (name String))
+  (plus (a AExp) (b AExp))
+  (minus (a AExp) (b AExp)))
+(defun lift-maybe ((op (-> A B C)) (a (Maybe A)) (b (Maybe B))) (Maybe C)
+  (match a
+    (none none)
+    ((some x) (match b
+                (none none)
+                ((some y) (some (op x y)))))))
+(defun plus-op ((a Nat) (b Nat)) Nat (+ a b))
+(defun minus-op ((a Nat) (b Nat)) Nat (- a b))
+(defun eval-aexp ((st State) (e AExp)) (Maybe Nat)
+  (match e
+    ((num n) (some n))
+    ((id x) (lookup x st))
+    ((plus a b) (lift-maybe plus-op (eval-aexp st a) (eval-aexp st b)))
+    ((minus a b) (lift-maybe minus-op (eval-aexp st a) (eval-aexp st b)))))
+(deftype StackInst
+  (s-push (n Nat))
+  (s-load (name String))
+  s-plus
+  s-minus)
+(defun eval-stack-inst ((st State) (stack (List Nat)) (prog (List StackInst))) (List Nat)
+  (match prog
+    (nil stack)
+    ((cons inst rest)
+     (match inst
+       ((s-push n) (eval-stack-inst st (cons n stack) rest))
+       ((s-load x) (match (lookup x st)
+                     (none nil)
+                     ((some n) (eval-stack-inst st (cons n stack) rest))))
+       (s-plus (match stack
+                 ((cons y (cons x s2)) (eval-stack-inst st (cons (+ x y) s2) rest))
+                 (_ nil)))
+       (s-minus (match stack
+                  ((cons y (cons x s2)) (eval-stack-inst st (cons (- x y) s2) rest))
+                  (_ nil)))))))
+(defun compile ((e AExp)) (List StackInst)
+  (match e
+    ((num n) (list (s-push n)))
+    ((id x) (list (s-load x)))
+    ((plus a b) (append (compile a) (append (compile b) (list s-plus))))
+    ((minus a b) (append (compile a) (append (compile b) (list s-minus))))))
+(defthm compile-correct ((st State) (e AExp))
+  (= (eval-stack-inst st nil (compile e))
+     (match (eval-aexp st e)
+       (none nil)
+       ((some n) (list n)))))

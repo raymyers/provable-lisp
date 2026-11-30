@@ -202,7 +202,7 @@ for (const c of cases) {
       writeFileSync(file, t1);
       const r = run(['check', basename(file)], file);
       ms += r.ms;
-      if (new RegExp(`\\(proven ${c.theorem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[ )]`).test(r.out)) top = 'yes';
+      if (new RegExp(`\\(proven ${c.theorem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s)]`).test(r.out)) top = 'yes';
     }
   }
   // file: up to 3 rounds of accepting the first open theorem's first suggestion

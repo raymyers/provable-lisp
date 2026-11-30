@@ -10,6 +10,12 @@
 //!    that occurs twice or more, or the stuck call, replaced by a variable;
 //!    then the facts that near-misses and stuck calls suggest. Every
 //!    candidate must pass 2,000 tests.
+//!    Then (step 2b) **about terms the checkpoint does not show**, after
+//!    all of those, with tests of their own ([`freed`], [`shapes`], [`side_conditioned`]):
+//!    the theorem with a constant argument freed (an accumulator, a stack),
+//!    the usual shapes of a lemma about two of the case's defs, and the goal
+//!    generalized under a side condition against a measure. The full steps
+//!    try them with steps of their own ([`Budget::more`]).
 //! 3. **Oriented as a rewrite rule**: the left side a call (the call the
 //!    simplifier could not open first), the right side without an instance of
 //!    it and with no variable the left side and hypotheses lack. A candidate
@@ -52,6 +58,8 @@ pub enum Mode {
 /// The lemmas a checkpoint prints in a normal check, and how many a full check verifies.
 pub const SHOWN: usize = 3;
 pub const FULL_SHOWN: usize = 6;
+/// And how many of step 2b's a full check verifies past those.
+pub const MORE_SHOWN: usize = 3;
 /// How many candidates a checkpoint tests (2,000 cases each), at most.
 const MAX_TESTS: usize = 24;
 
@@ -65,16 +73,19 @@ pub struct Budget {
   pub thm_steps: usize,
   /// All the trials of one theorem together.
   pub total: usize,
-  /// How many lemmas and how many hints are tried.
+  /// The trials of step 2b's lemmas together, apart from `total`.
+  pub more: usize,
+  /// How many lemmas and how many hints are tried (and of step 2b's lemmas, apart).
   pub lemmas: usize,
+  pub more_lemmas: usize,
   pub hints: usize,
 }
 
 impl Budget {
   /// `canon check --suggest full` and the editor: a few seconds a theorem.
-  pub fn check() -> Budget { Budget { lemma_steps: 20_000, thm_steps: 50_000, total: 150_000, lemmas: FULL_SHOWN, hints: 4 } }
+  pub fn check() -> Budget { Budget { lemma_steps: 20_000, thm_steps: 50_000, total: 150_000, more: 75_000, lemmas: FULL_SHOWN, more_lemmas: MORE_SHOWN, hints: 4 } }
   /// `canon advise`: the same pipeline, with more of everything.
-  pub fn advise() -> Budget { Budget { lemma_steps: crate::waterfall::BUDGET, thm_steps: crate::waterfall::BUDGET, total: 3_000_000, lemmas: 12, hints: 12 } }
+  pub fn advise() -> Budget { Budget { lemma_steps: crate::waterfall::BUDGET, thm_steps: crate::waterfall::BUDGET, total: 3_000_000, more: 1_000_000, lemmas: 12, more_lemmas: 6, hints: 12 } }
 }
 
 /// A candidate lemma's statement, and where it came from (`canon advise --candidates` prints it).
@@ -268,6 +279,11 @@ fn fresh(prog: &Program, t: &Sexp, taken: &mut BTreeSet<String>) -> Sexp {
     Some("Bool") => &["b", "c"],
     _ => &["y", "z", "w"],
   };
+  fresh_in(prog, names, taken)
+}
+
+/// A fresh variable named from `names`, then numbered.
+fn fresh_in(prog: &Program, names: &[&str], taken: &mut BTreeSet<String>) -> Sexp {
   let mut i = 0;
   loop {
     let n = if i < names.len() { names[i].to_string() } else { format!("{}{}", names[0], i - names.len() + 1) };
@@ -456,20 +472,622 @@ pub fn lemma_candidates(prog: &mut Program, s: &Subject<'_>, goal: Option<&Sexp>
       push(&mut raw, l, "near-miss");
     }
   }
-  // 3. each as a rule, once, and not the theorem itself
-  let mut out: Vec<(usize, usize, usize, Cand)> = vec![];
+  // 2b. lemmas about terms the checkpoint does not show (after the rest,
+  // with their own tests): at the first checkpoint, the theorem with a
+  // constant freed; at the cases of the induction, the usual shapes of a
+  // lemma about two of the case's defs that need no condition, the goal
+  // generalized under a side condition, then the shapes under one
+  let first = raw.len();
+  let mut more_tests = 0usize;
+  if !inducting {
+    for st in freed(prog, s, &mut more_tests) {
+      push(&mut raw, st, "free-constant");
+    }
+  }
+  if let (Some(goal), true) = (goal, inducting) {
+    let side = side_conditioned(prog, s, goal, hyps, &mut more_tests);
+    let mut terms: Vec<Sexp> = std::iter::once(goal.clone()).chain(hyps.iter().cloned()).chain(near.iter().cloned()).collect();
+    terms.extend(s.body.iter().cloned());
+    let (plain, cond): (Vec<Sexp>, Vec<Sexp>) = shapes(prog, s, &terms, hyps, &mut more_tests).into_iter().partition(|st| split(st).0.is_empty());
+    for st in plain {
+      push(&mut raw, st, "shape");
+    }
+    for st in side {
+      push(&mut raw, st, "side-condition");
+    }
+    for st in cond {
+      push(&mut raw, st, "shape");
+    }
+  }
+  // 3. each as a rule, once, and not the theorem itself nor one the file has
+  let mut out: Vec<(bool, usize, usize, usize, Cand)> = vec![];
   for (i, c) in raw.into_iter().enumerate() {
-    let Some(st) = orient_rule(prog, &c.stmt, &stuck) else { continue };
-    if s.body.as_ref().is_some_and(|b| same(prog, b, &st)) || out.iter().any(|(_, _, _, d)| same(prog, &d.stmt, &st)) {
+    // (a theorem generalized keeps its left side)
+    let own = match split(&c.stmt).1.as_list() {
+      Some([_, l, _]) if c.by == "free-constant" || c.by == "shape" => vec![l.clone()],
+      _ => vec![],
+    };
+    let Some(st) = orient_rule(prog, &c.stmt, if own.is_empty() { &stuck } else { &own }) else { continue };
+    if s.body.as_ref().is_some_and(|b| same(prog, b, &st)) || out.iter().any(|(_, _, _, _, d)| same(prog, &d.stmt, &st)) {
+      continue;
+    }
+    if i >= first && known_theorem(prog, &st) {
       continue;
     }
     // (fewer defs first, then smaller: the likelier to prove on its own)
     let mut ds = BTreeSet::new();
     defs_of(prog, &st, &mut ds);
-    out.push((ds.len(), size(&st), i, Cand { stmt: st, by: c.by }));
+    // (step 2b's in the order made: the side condition, then the shapes
+    // whose call the checkpoint shows)
+    let (d, n) = if i >= first { (0, 0) } else { (ds.len(), size(&st)) };
+    out.push((i >= first, d, n, i, Cand { stmt: st, by: c.by }));
   }
-  out.sort_by_key(|(d, n, i, _)| (*d, *n, *i));
-  out.into_iter().map(|(_, _, _, c)| c).collect()
+  out.sort_by_key(|(t, d, n, i, _)| (*t, *d, *n, *i));
+  if std::env::var_os("CANON_SUGGEST_DEBUG").is_some() {
+    for (_, _, _, _, c) in &out {
+      eprintln!("[suggest] candidate {} by {}", crate::syntax::show(&c.stmt), c.by);
+    }
+  }
+  out.into_iter().map(|(_, _, _, _, c)| c).collect()
+}
+
+/// How many candidates step 2b tests, at most (apart from [`MAX_TESTS`]).
+const MAX_MORE_TESTS: usize = 48;
+
+/// [`passes`], within step 2b's own count.
+fn passes_more(prog: &mut Program, s: &Subject<'_>, stmt: &Sexp, tests: &mut usize) -> bool {
+  if *tests >= MAX_MORE_TESTS {
+    return false;
+  }
+  // (a candidate of the wrong types is no test)
+  let known: Vec<(Sym, crate::types::Ty)> = s.params.iter().map(|q| (q.name.clone(), q.ty.clone())).collect();
+  if prog.term_typed(stmt, &known, &s.name).is_err() {
+    return false;
+  }
+  let mut t = 0;
+  let ok = passes(prog, s, stmt, &mut t);
+  *tests += t;
+  ok
+}
+
+/// Is the statement one of the file's theorems already, up to names?
+fn known_theorem(prog: &Program, st: &Sexp) -> bool {
+  let (hs, c) = split(st);
+  let norm = |x: &Sexp| cmp_norm(x);
+  let (hs, c) = (hs.iter().map(norm).collect::<Vec<_>>(), norm(&c));
+  prog.props.values().any(|p| {
+    let Some(b) = p.src.as_list().and_then(|l| l.get(3)) else { return false };
+    let (ph, pc) = split(b);
+    let (ph, pc) = (ph.iter().map(norm).collect::<Vec<_>>(), norm(&pc));
+    ph.len() == hs.len() && same(prog, &statement(&ph, &pc), &statement(&hs, &c))
+  })
+}
+
+/// A comparison as `<` or `<=`: `(>= a b)` and `(not (< a b))` are `(<= b a)`.
+fn cmp_norm(x: &Sexp) -> Sexp {
+  match x.as_list() {
+    Some([o, a, b]) if o.is_sym(">=") => app("<=", vec![b.clone(), a.clone()]),
+    Some([o, a, b]) if o.is_sym(">") => app("<", vec![b.clone(), a.clone()]),
+    Some([n, y]) if n.is_sym("not") => match y.as_list() {
+      Some([o, a, b]) if o.is_sym("<") => app("<=", vec![b.clone(), a.clone()]),
+      Some([o, a, b]) if o.is_sym("<=") => app("<", vec![b.clone(), a.clone()]),
+      _ => x.clone(),
+    },
+    _ => x.clone(),
+  }
+}
+
+/// The defs a term calls, in order of first occurrence.
+fn defs_in_order(prog: &Program, x: &Sexp, out: &mut Vec<Sym>) {
+  if let Some(l) = x.as_list() {
+    if let Some(h) = l.first().and_then(Sexp::as_sym).filter(|h| prog.defs.contains_key(*h)) {
+      if !out.iter().any(|d| &**d == h) {
+        out.push(h.into());
+      }
+    }
+    l.iter().for_each(|y| defs_in_order(prog, y, out));
+  }
+}
+
+/// The defs among `ds` that measure a value: one parameter, not a Nat, and a Nat result (`len`).
+fn measures(prog: &Program, ds: &[Sym]) -> Vec<Sym> {
+  ds.iter().filter(|d| {
+    let def = &prog.defs[*d];
+    def.params.len() == 1 && def.ret.is_con("Nat") && def.params[0].ty.con_name().is_some_and(|n| n != "Nat")
+  }).cloned().collect()
+}
+
+/// The arguments of the def calls of `x` at a Nat parameter that are
+/// compound terms with a variable, outermost first.
+fn nat_args(prog: &Program, x: &Sexp, out: &mut Vec<Sexp>) {
+  let Some(l) = x.as_list() else { return };
+  let def = l.first().and_then(Sexp::as_sym).and_then(|h| prog.defs.get(h));
+  for (k, a) in l.iter().enumerate().skip(1) {
+    let at_nat = def.and_then(|d| d.params.get(k - 1)).is_some_and(|p| p.ty.is_con("Nat"));
+    if at_nat && a.as_list().is_some() && !prog.free_names(a).is_empty() {
+      if !out.contains(a) {
+        out.push(a.clone());
+      }
+    } else {
+      nat_args(prog, a, out);
+    }
+  }
+}
+
+/// The goal generalized, as in step 2, with the Nat arguments of its calls
+/// also variables, under a side condition that compares such a variable
+/// with a measure of a list (`(<= (len ys) k)`), which holds of the terms
+/// it replaced under the checkpoint's hypotheses (tested). From
+/// `(= (rev xs) (take (len xs) (rev xs)))`, `(implies (<= (len ys) k) (= ys (take k ys)))`.
+fn side_conditioned(prog: &mut Program, s: &Subject<'_>, goal: &Sexp, hyps: &[Sexp], tests: &mut usize) -> Vec<Sexp> {
+  let mut out = vec![];
+  let mut ds = vec![];
+  defs_in_order(prog, goal, &mut ds);
+  hyps.iter().for_each(|h| defs_in_order(prog, h, &mut ds));
+  let ms = measures(prog, &ds);
+  if ms.is_empty() {
+    return out;
+  }
+  let mut nats = vec![];
+  nat_args(prog, goal, &mut nats);
+  if nats.is_empty() {
+    return out;
+  }
+  let mut taken: BTreeSet<String> = BTreeSet::new();
+  for x in hyps.iter().chain(std::iter::once(goal)) {
+    prog.free_names(x).iter().for_each(|v| {
+      taken.insert(v.to_string());
+    });
+  }
+  taken.extend(s.params.iter().map(|q| q.name.to_string()));
+  // (the Nat arguments, then the repeated terms that are left)
+  let mut subst: Vec<(Sexp, Sexp)> = vec![];
+  let mut g = goal.clone();
+  let mut nat_vars = vec![];
+  for t in &nats {
+    if !rp::contains_term(&g, t) {
+      continue;
+    }
+    let v = fresh_in(prog, &["k", "j", "m", "i"], &mut taken);
+    g = rp::replace(&g, t, &v);
+    nat_vars.push(v.clone());
+    subst.push((v, t.clone()));
+  }
+  let rep = repeated(prog, std::slice::from_ref(&g));
+  for t in rep.iter().filter(|t| !rep.iter().any(|u| u != *t && rp::contains_term(u, t))) {
+    let mut tk = taken.clone();
+    let v = fresh(prog, t, &mut tk);
+    taken.insert(v.to_string());
+    g = rp::replace(&g, t, &v);
+    subst.push((v, t.clone()));
+  }
+  // (first with the calls left in the arguments of the goal's calls
+  // variables too: `(drop k (rev xs))` as `(drop k ys)`; else without)
+  let mut calls = vec![];
+  call_args(prog, &g, &mut calls);
+  if !calls.is_empty() {
+    let (mut g2, mut subst2, mut tk) = (g.clone(), subst.clone(), taken.clone());
+    for t in &calls {
+      let mut tk2 = tk.clone();
+      let v = fresh(prog, t, &mut tk2);
+      tk.insert(v.to_string());
+      g2 = rp::replace(&g2, t, &v);
+      subst2.push((v, t.clone()));
+    }
+    if let Some(st) = under_condition(prog, s, &g2, &subst2, &nat_vars, &ms, hyps, tests) {
+      out.push(st);
+      return out;
+    }
+  }
+  out.extend(under_condition(prog, s, &g, &subst, &nat_vars, &ms, hyps, tests));
+  out
+}
+
+/// The maximal arguments of `x`'s def calls that are def calls themselves.
+fn call_args(prog: &Program, x: &Sexp, out: &mut Vec<Sexp>) {
+  let Some(l) = x.as_list() else { return };
+  let is_def = l.first().and_then(Sexp::as_sym).is_some_and(|h| prog.defs.contains_key(h));
+  for a in &l[1..] {
+    if is_def && a.head().is_some_and(|h| prog.defs.contains_key(h)) {
+      if !out.contains(a) {
+        out.push(a.clone());
+      }
+    } else {
+      call_args(prog, a, out);
+    }
+  }
+}
+
+/// The generalized goal `g` (`subst` gives the terms its variables stand
+/// for) under the first side condition, a Nat variable against a measure
+/// of another, that holds of those terms under the hypotheses and makes it pass.
+#[allow(clippy::too_many_arguments)]
+fn under_condition(prog: &mut Program, s: &Subject<'_>, g: &Sexp, subst: &[(Sexp, Sexp)], nat_vars: &[Sexp], ms: &[Sym], hyps: &[Sexp], tests: &mut usize) -> Option<Sexp> {
+  if passes_more(prog, s, g, tests) {
+    return None;
+  }
+  let back = |x: &Sexp| subst.iter().rev().fold(x.clone(), |y, (v, t)| rp::replace(&y, v, t));
+  let others: Vec<Sexp> = prog.free_names(g).into_iter().map(Sexp::Sym).filter(|v| !nat_vars.contains(v)).collect();
+  for n in nat_vars {
+    for v in &others {
+      for m in ms {
+        let mv = app(m, vec![v.clone()]);
+        for cond in [app("<=", vec![mv.clone(), n.clone()]), app("<=", vec![n.clone(), mv.clone()])] {
+          let inst = back(&cond);
+          let holds = if hyps.is_empty() { inst } else { app("implies", vec![rp::conj(hyps), inst]) };
+          if !passes_more(prog, s, &holds, tests) {
+            continue;
+          }
+          let st = statement(&[cond], g);
+          if passes_more(prog, s, &st, tests) {
+            return Some(st);
+          }
+        }
+      }
+    }
+  }
+  None
+}
+
+/// A constant: a number, or a constructor without fields (`nil`, `zero`).
+fn is_constant(prog: &Program, x: &Sexp) -> bool {
+  matches!(x, Sexp::Num(_)) || x.as_sym().is_some_and(|c| c == "nil" || prog.ctors.get(c).is_some_and(|k| k.fields.is_empty()))
+}
+
+/// `(list a b)` as `(cons a (cons b nil))`.
+fn unlist(x: &Sexp) -> Sexp {
+  match x.as_list() {
+    Some(l) if x.head() == Some("list") => l[1..].iter().rev().fold(sym("nil"), |acc, y| app("cons", vec![unlist(y), acc])),
+    Some(l) => Sexp::list(l.iter().map(unlist).collect()),
+    None => x.clone(),
+  }
+}
+
+/// The results of a term: the branches of its `if`s and `match`es (the
+/// path to each, as indices), else itself.
+fn leaves(x: &Sexp, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+  match x.as_list() {
+    Some(l) if x.head() == Some("if") && l.len() == 4 => {
+      for i in [2, 3] {
+        path.push(i);
+        leaves(&l[i], path, out);
+        path.pop();
+      }
+    }
+    Some(l) if x.head() == Some("match") && l.len() > 2 => {
+      for i in 2..l.len() {
+        if let Some([_, b]) = l[i].as_list() {
+          path.extend([i, 1]);
+          leaves(b, path, out);
+          path.truncate(path.len() - 2);
+        }
+      }
+    }
+    _ => out.push(path.clone()),
+  }
+}
+
+fn at_path(x: &Sexp, path: &[usize], f: &dyn Fn(&Sexp) -> Sexp) -> Sexp {
+  match path.split_first() {
+    None => f(x),
+    Some((&i, rest)) => {
+      let mut l = x.as_list().unwrap().to_vec();
+      l[i] = at_path(&l[i], rest, f);
+      Sexp::list(l)
+    }
+  }
+}
+
+/// The theorem generalized: a constant argument of a call on its left side
+/// freed, as an accumulator or a stack is (cannon-lisp-core.md, Suggestions).
+/// `(= (f .. c .. x) r)`, with `c` a constant, becomes
+/// - `(= (f .. a .. (append x k)) r')`, when `f` also takes the list `x`
+///   (the code still to run): each result `v` of `r` becomes
+///   `(f .. v[a/c] .. k)`, or stays, as testing agrees: `compile-correct`'s
+///   `(eval-stack-inst st nil (compile e))` gives `compile-append`;
+/// - else `(= (f .. a ..) r')`, each result `v` of `r` becomes `(append v a)`
+///   (or `(+ v a)` for a number), or stays: `(= (rev-acc x nil) (rev x))`
+///   gives `(= (rev-acc x a) (append (rev x) a))`.
+fn freed(prog: &mut Program, s: &Subject<'_>, tests: &mut usize) -> Vec<Sexp> {
+  let mut out = vec![];
+  let Some(body) = s.body.clone() else { return out };
+  let (hs, c) = split(&body);
+  let Some([e, lhs, rhs]) = c.as_list() else { return out };
+  if !e.is_sym("=") {
+    return out;
+  }
+  let Some(ll) = lhs.as_list() else { return out };
+  let Some(fd) = ll.first().and_then(Sexp::as_sym).and_then(|h| prog.defs.get(h)).cloned() else { return out };
+  if fd.params.len() + 1 != ll.len() {
+    return out;
+  }
+  let rhs = unlist(rhs);
+  let mut ls = vec![];
+  leaves(&rhs, &mut vec![], &mut ls);
+  if ls.len() > 3 {
+    return out;
+  }
+  let mut taken: BTreeSet<String> = s.params.iter().map(|q| q.name.to_string()).collect();
+  prog.free_names(&body).iter().for_each(|v| {
+    taken.insert(v.to_string());
+  });
+  for p in 1..ll.len() {
+    if !is_constant(prog, &ll[p]) || fd.params[p - 1].ty.is_template() {
+      continue;
+    }
+    let cst = ll[p].clone();
+    let pty = fd.params[p - 1].ty.con_name().unwrap_or("").to_string();
+    let a = fresh_in(prog, if pty == "List" { &["acc", "s"] } else { &["acc", "a"] }, &mut taken.clone());
+    // (the list the call runs on, when there is one besides)
+    let code = (1..ll.len()).find(|&r| r != p && fd.params[r - 1].ty.con_name() == Some("List") && !is_constant(prog, &ll[r]) && ll[r].as_list().is_some());
+    let mut tries: Vec<(Sexp, Box<dyn Fn(&Sexp) -> Sexp>)> = vec![];
+    if let Some(r) = code {
+      let k = fresh_in(prog, &["k", "rest"], &mut { let mut t = taken.clone(); t.insert(a.to_string()); t });
+      let mut l2 = ll.to_vec();
+      l2[p] = a.clone();
+      l2[r] = app("append", vec![ll[r].clone(), k.clone()]);
+      let (ll2, a2, c2) = (ll.to_vec(), a.clone(), cst.clone());
+      tries.push((Sexp::list(l2), Box::new(move |v: &Sexp| {
+        let mut l3 = ll2.clone();
+        l3[p] = rp::replace(v, &c2, &a2);
+        l3[r] = k.clone();
+        Sexp::list(l3)
+      })));
+    }
+    let mut l2 = ll.to_vec();
+    l2[p] = a.clone();
+    let a2 = a.clone();
+    let join = if pty == "Nat" { "+" } else { "append" };
+    if pty == "Nat" || pty == "List" {
+      tries.push((Sexp::list(l2), Box::new(move |v: &Sexp| app(join, vec![v.clone(), a2.clone()]))));
+    }
+    for (l2, wrap) in &tries {
+      // (each result wrapped or not, all wrapped first)
+      let n = ls.len();
+      let mut found = false;
+      for mask in (1..(1u32 << n)).rev() {
+        let mut r2 = rhs.clone();
+        for (i, path) in ls.iter().enumerate() {
+          if mask & (1 << i) != 0 {
+            r2 = at_path(&r2, path, &|v| wrap(v));
+          }
+        }
+        let st = statement(&hs, &app("=", vec![l2.clone(), r2]));
+        if passes_more(prog, s, &st, tests) {
+          out.push(st);
+          found = true;
+          break;
+        }
+      }
+      if found {
+        break;
+      }
+    }
+  }
+  out
+}
+
+/// The bindings of the pattern `l`'s variables at its instances among the subterms of `terms`.
+fn instances(prog: &Program, terms: &[Sexp], l: &Sexp) -> Vec<HashMap<Sym, Sexp>> {
+  let vars = prog.free_names(l);
+  fn go(x: &Sexp, l: &Sexp, vars: &[Sym], out: &mut Vec<HashMap<Sym, Sexp>>) {
+    let mut b = HashMap::new();
+    if pmatch(l, x, vars, &mut b) && !out.contains(&b) {
+      out.push(b);
+    }
+    if let Some(xs) = x.as_list() {
+      xs.iter().for_each(|y| go(y, l, vars, out));
+    }
+  }
+  let mut out = vec![];
+  terms.iter().for_each(|t| go(t, l, &vars, &mut out));
+  out
+}
+
+/// The usual shapes of a lemma about a def `f` applied to a call of a def
+/// `g`, both called in the checkpoint (or the theorem), with variables for
+/// their arguments, each tested: `f` the same on `g`'s argument
+/// (`(= (len (rev xs)) (len xs))`), a sum or difference of measures
+/// (`(= (len (append xs ys)) (+ (len xs) (len ys)))`,
+/// `(= (len (drop n xs)) (- (len xs) n))`), `f` pushed into `g`'s arguments
+/// (`(= (filter p (append xs ys)) (append (filter p xs) (filter p ys)))`,
+/// `(= (drop n (append xs ys)) (append (drop n xs) ys))`); each also under
+/// a side condition on a Nat argument and a measure, or on two measures
+/// (`(implies (<= n (len xs)) (= (take n (append xs ys)) (take n xs)))`).
+/// Those whose call occurs in the checkpoint come first.
+fn shapes(prog: &mut Program, s: &Subject<'_>, terms: &[Sexp], hyps: &[Sexp], tests: &mut usize) -> Vec<Sexp> {
+  let mut ds: Vec<Sym> = vec![];
+  terms.iter().for_each(|t| defs_in_order(prog, t, &mut ds));
+  let ms = measures(prog, &ds);
+  let mut taken: BTreeSet<String> = s.params.iter().map(|q| q.name.to_string()).collect();
+  terms.iter().for_each(|t| {
+    prog.free_names(t).iter().for_each(|v| {
+      taken.insert(v.to_string());
+    })
+  });
+  let mut k = 0usize;
+  let mut var = |taken: &BTreeSet<String>| loop {
+    k += 1;
+    let n = format!("sg{k}");
+    if !taken.contains(&n) && !prog.name_taken(&n) {
+      return sym(&n);
+    }
+  };
+  // (each candidate left side: f's arguments and g's)
+  struct Lhs {
+    f: Sym,
+    fargs: Vec<Sexp>,
+    at: Vec<usize>,
+    g: Sym,
+    gargs: Vec<Vec<Sexp>>,
+    shown: bool,
+  }
+  let mut lhss: Vec<Lhs> = vec![];
+  let con = |t: &crate::types::Ty| t.con_name().map(str::to_string);
+  for f in &ds {
+    let fd = prog.defs[f].clone();
+    for g in &ds {
+      let gd = prog.defs[g].clone();
+      let Some(gt) = con(&gd.ret) else { continue };
+      if gd.params.iter().any(|p| p.ty.is_template()) && fd.params.iter().any(|p| p.ty.is_template()) {
+        continue;
+      }
+      let pos: Vec<usize> = (0..fd.params.len()).filter(|&i| con(&fd.params[i].ty).as_deref() == Some(&gt)).collect();
+      if pos.is_empty() || gt == "Nat" || gt == "Bool" {
+        continue;
+      }
+      // (g at one argument of f; and at two, when f takes two such)
+      let mut ats: Vec<Vec<usize>> = pos.iter().map(|&i| vec![i]).collect();
+      if pos.len() == 2 && f != g {
+        ats.push(pos.clone());
+      }
+      for at in ats {
+        let mut fargs: Vec<Sexp> = fd.params.iter().map(|_| var(&taken)).collect();
+        let mut gargs = vec![];
+        for &i in &at {
+          let ga: Vec<Sexp> = gd.params.iter().map(|_| var(&taken)).collect();
+          fargs[i] = Sexp::list(std::iter::once(Sexp::Sym(g.clone())).chain(ga.iter().cloned()).collect());
+          gargs.push(ga);
+        }
+        let lhs = Sexp::list(std::iter::once(Sexp::Sym(f.clone())).chain(fargs.iter().cloned()).collect());
+        let shown = !instances(prog, terms, &lhs).is_empty();
+        lhss.push(Lhs { f: f.clone(), fargs, at, g: g.clone(), gargs, shown });
+      }
+    }
+  }
+  // (shown first; then a Nat-valued f, a measure: `len` of anything)
+  lhss.sort_by_key(|l| (!l.shown, !prog.defs[&l.f].ret.is_con("Nat")));
+  let mut out = vec![];
+  for l in &lhss {
+    if *tests >= MAX_MORE_TESTS {
+      break;
+    }
+    let fd = prog.defs[&l.f].clone();
+    let gd = prog.defs[&l.g].clone();
+    let gt = con(&gd.ret);
+    let lhs = Sexp::list(std::iter::once(Sexp::Sym(l.f.clone())).chain(l.fargs.iter().cloned()).collect());
+    // f with its argument `at[0]` given
+    let f_at = |args: &[Sexp]| {
+      let mut a = l.fargs.clone();
+      for (&i, x) in l.at.iter().zip(args) {
+        a[i] = x.clone();
+      }
+      Sexp::list(std::iter::once(Sexp::Sym(l.f.clone())).chain(a).collect())
+    };
+    // g's arguments of its own result type, and its Nat ones
+    let same_ty: Vec<usize> = (0..gd.params.len()).filter(|&j| con(&gd.params[j].ty) == gt).collect();
+    let nat_ty: Vec<usize> = (0..gd.params.len()).filter(|&j| gd.params[j].ty.is_con("Nat")).collect();
+    let mut rhss: Vec<Sexp> = vec![];
+    if l.at.len() == 1 {
+      let ga = &l.gargs[0];
+      for &j in &same_ty {
+        rhss.push(f_at(&[ga[j].clone()]));
+      }
+      if fd.ret.is_con("Nat") {
+        for &j in &same_ty {
+          for &k in &nat_ty {
+            rhss.push(app("-", vec![f_at(&[ga[j].clone()]), ga[k].clone()]));
+            rhss.push(app("+", vec![f_at(&[ga[j].clone()]), ga[k].clone()]));
+          }
+          rhss.push(app("+", vec![sym("1"), f_at(&[ga[j].clone()])]));
+        }
+        if let [a, b] = same_ty[..] {
+          rhss.push(app("+", vec![f_at(&[ga[a].clone()]), f_at(&[ga[b].clone()])]));
+        }
+      } else if con(&fd.ret) == gt {
+        // (f pushed into g's arguments of that type: each, the first, and
+        // both with them swapped)
+        let into = |js: &[usize], swap: bool| {
+          let mut a = ga.clone();
+          for &j in js {
+            a[j] = f_at(&[ga[j].clone()]);
+          }
+          if swap {
+            if let [x, y] = same_ty[..] {
+              a.swap(x, y);
+            }
+          }
+          Sexp::list(std::iter::once(Sexp::Sym(l.g.clone())).chain(a).collect())
+        };
+        if l.f == l.g {
+          // (f of f: associative, the nested call first)
+          if let [a, b] = same_ty[..] {
+            if l.at == [a] {
+              let mut outer = ga.clone();
+              outer[b] = f_at(&[ga[b].clone()]);
+              rhss.push(Sexp::list(std::iter::once(Sexp::Sym(l.f.clone())).chain(outer).collect()));
+            }
+          }
+        } else {
+          rhss.push(into(&same_ty, false));
+          if same_ty.len() == 2 {
+            rhss.push(into(&same_ty[..1], false));
+            rhss.push(into(&same_ty, true));
+          }
+        }
+      }
+    } else if l.at.len() == 2 && con(&fd.ret) == gt {
+      // (f of g's at two arguments: g of f's, pointwise)
+      let (a, b) = (&l.gargs[0], &l.gargs[1]);
+      if let [x, y] = same_ty[..] {
+        let mut gargs = a.clone();
+        gargs[x] = f_at(&[a[x].clone(), b[x].clone()]);
+        gargs[y] = f_at(&[a[y].clone(), b[y].clone()]);
+        rhss.push(Sexp::list(std::iter::once(Sexp::Sym(l.g.clone())).chain(gargs).collect()));
+      }
+    }
+    // (the side conditions: a Nat argument of f against a measure of a
+    // g argument, or two measures equal)
+    let mut conds: Vec<Sexp> = vec![];
+    for m in &ms {
+      for (i, p) in fd.params.iter().enumerate() {
+        if p.ty.is_con("Nat") && !l.at.contains(&i) {
+          for &j in &same_ty {
+            let mv = app(m, vec![l.gargs[0][j].clone()]);
+            conds.push(app("<=", vec![l.fargs[i].clone(), mv.clone()]));
+            conds.push(app("<=", vec![mv, l.fargs[i].clone()]));
+          }
+        }
+      }
+      if l.at.len() == 2 {
+        for &j in same_ty.iter().take(1) {
+          conds.push(app("=", vec![app(m, vec![l.gargs[0][j].clone()]), app(m, vec![l.gargs[1][j].clone()])]));
+        }
+      }
+    }
+    let mut hit = false;
+    for r in &rhss {
+      let eq = app("=", vec![lhs.clone(), r.clone()]);
+      if passes_more(prog, s, &eq, tests) {
+        out.push(eq);
+        hit = true;
+        break;
+      }
+    }
+    if hit {
+      continue;
+    }
+    // (a condition must hold of a call the checkpoint shows, under its hypotheses)
+    let insts = instances(prog, terms, &lhs);
+    'c: for c in &conds {
+      let holds = insts.iter().take(2).any(|b| {
+        let ci = rename(c, b);
+        let t = if hyps.is_empty() { ci } else { app("implies", vec![rp::conj(hyps), ci]) };
+        passes_more(prog, s, &t, tests)
+      });
+      if !holds {
+        continue;
+      }
+      for r in &rhss {
+        let st = statement(std::slice::from_ref(c), &app("=", vec![lhs.clone(), r.clone()]));
+        if passes_more(prog, s, &st, tests) {
+          out.push(st);
+          break 'c;
+        }
+      }
+    }
+  }
+  out
 }
 
 /// The goal of a case of the induction with its value refolded (see
@@ -551,7 +1169,12 @@ fn nat_sub(x: &Sexp) -> Sexp {
     [p, a, b] if p.is_sym("+") => match (neg(a), neg(b)) {
       (Some(k), _) => app("-", vec![b.clone(), k]),
       (_, Some(k)) => app("-", vec![a.clone(), k]),
-      _ => Sexp::list(l),
+      // (`(+ 1 (- a i))`, a difference that may be -1, as `(- (+ 1 a) i)`:
+      // the checkpoint's arithmetic is the integers')
+      _ => match (a, b.as_list()) {
+        (Sexp::Num(n), Some([m, x, y])) if n.sign() == num_bigint::Sign::Plus && m.is_sym("-") => app("-", vec![app("+", vec![a.clone(), x.clone()]), y.clone()]),
+        _ => Sexp::list(l),
+      },
     },
     _ => Sexp::list(l),
   }
@@ -695,10 +1318,14 @@ pub struct Verifier {
   pub items: Vec<Item>,
   next: usize,
   spent: usize,
+  spent_more: usize,
   budget: Budget,
   /// The trials run.
   pub tried: usize,
 }
+
+/// Is this `:by` one of step 2b's?
+pub(crate) fn is_more(by: &str) -> bool { ["shape", "side-condition", "free-constant"].contains(&by) }
 
 /// The value after key `k` in a report.
 fn get<'a>(l: &'a [Sexp], k: &str) -> Option<&'a Sexp> { l.iter().position(|y| y.is_sym(k)).and_then(|i| l.get(i + 1)) }
@@ -733,7 +1360,7 @@ impl Verifier {
         let Some(sl) = s.as_list() else { continue };
         let by = get(sl, ":by").and_then(Sexp::as_sym).map(Sym::from);
         let sug = Sexp::list(without(sl, ":by"));
-        if s.head() == Some("lemma") && !items.iter().any(|i| i.defthm() == sug.as_list().and_then(|v| v.get(1))) && items.len() < budget.lemmas {
+        if s.head() == Some("lemma") && !items.iter().any(|i| i.defthm() == sug.as_list().and_then(|v| v.get(1))) {
           items.push(Item { sug, by, from: from.clone(), goal: goal.clone(), hint: None, out: None });
         }
       }
@@ -745,6 +1372,10 @@ impl Verifier {
         }
       }
     }
+    // (step 2b's lemmas after the others of every checkpoint)
+    let (mut items, more): (Vec<Item>, Vec<Item>) = items.into_iter().partition(|i| !i.by.as_deref().is_some_and(is_more));
+    items.truncate(budget.lemmas);
+    items.extend(more.into_iter().take(budget.more_lemmas));
     if reports.iter().any(|x| is_cp(x, name)) {
       let cps = crate::advise::checkpoints(reports, name);
       for e in crate::advise::hint_candidates(prog, name, &cps) {
@@ -755,7 +1386,7 @@ impl Verifier {
       }
     }
     items.extend(hints.into_iter().take(budget.hints));
-    Verifier { name: name.into(), items, next: 0, spent: 0, budget, tried: 0 }
+    Verifier { name: name.into(), items, next: 0, spent: 0, spent_more: 0, budget, tried: 0 }
   }
 
   /// The suggestions to try, and those tried.
@@ -769,14 +1400,24 @@ impl Verifier {
     while self.next < self.items.len() {
       let i = self.next;
       self.next += 1;
-      let left = self.budget.total.saturating_sub(self.spent);
+      // (step 2b's lemmas have their own steps)
+      let more = self.items[i].is_lemma() && self.items[i].by.as_deref().is_some_and(is_more);
+      let left = if more { self.budget.more.saturating_sub(self.spent_more) } else { self.budget.total.saturating_sub(self.spent) };
+      // (nor are they tried once a lemma that proves made the theorem prove)
+      let won = self.items.iter().any(|x| x.out.as_ref().is_some_and(|o| o.thm_proves && o.lemma_proves == Some(true)));
+      if more && won {
+        continue;
+      }
       if left < 1000 {
-        self.next = self.items.len();
-        return None;
+        continue;
       }
       let Some(p2) = self.trial_program(prog, &self.items[i]) else { continue };
       let (out, steps) = self.run(st, &p2, &self.items[i], left);
-      self.spent += steps;
+      if more {
+        self.spent_more += steps;
+      } else {
+        self.spent += steps;
+      }
       self.tried += 1;
       if std::env::var_os("CANON_SUGGEST_DEBUG").is_some() {
         eprintln!("[suggest] {} {} steps {steps} (spent {}): {:?}", self.name, crate::syntax::show(&self.items[i].sug), self.spent, out);
