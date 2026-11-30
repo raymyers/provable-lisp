@@ -29,6 +29,7 @@ import { Checker } from '../src/incremental.js';
 import { readEvents } from '../src/sexp.js';
 import { nodeLoader } from '../src/books.js';
 import { parseLesson, markdown, eventName, sameValue } from '../src/lesson-format.js';
+import { topForms, cellFile, eventsAccepted, valueAccepted, cellPasses, nextSession, readSexps } from '../src/lesson-session.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const verbose = process.argv.includes('-v');
@@ -40,7 +41,8 @@ if (process.argv.includes('--typed')) process.exit(typedLessons());
 // ---- typed lessons, on the Rust canon ----
 //
 // A typed lesson has the same format (src/lesson-format.js), with Canon in its
-// cells. The steps run in order as one session, kept as a file:
+// cells. The steps run in order as one session, kept as a file (the rules are
+// src/lesson-session.js, shared with the lessons page, web/lessons.js):
 //   - a cell's events (defun, defthm, in-theory, ...) are appended to the file
 //     and checked with `canon check FILE --only` the cell's theorems (which
 //     proves the earlier ones silently, H5); its other forms are expressions,
@@ -87,11 +89,7 @@ function typedLessons() {
       }
       const forms = topForms(c.kind === 'exercise' ? s.answer : c.code);
       const r = runForms(CANON, tmp, session, forms);
-      const all = r.results.length > 0 && r.results.every((x) => x.ok);
-      let ok;
-      if (c.expect === 'fail') ok = !all;
-      else if (c.kind === 'exercise' && c.goal) ok = r.results.some((x) => x.ok && x.name === c.goal);
-      else ok = all;
+      const ok = cellPasses(c, r.results);
       const show = () => r.results.map((x) => `      ${x.text.split('\n')[0]}\n        ${x.ok ? 'accepted' : 'failed'}`).join('\n') + `\n${r.out.trim().split('\n').map((l) => `        | ${l}`).join('\n')}`;
       if (!ok) bad(`step ${n} (${c.kind}${c.expect ? ', expect=' + c.expect : ''}${c.goal ? ', goal=' + c.goal : ''}):\n${show()}`);
       else if (verbose) console.log(`  ok    step ${n} (${c.kind})\n${show()}`);
@@ -104,11 +102,7 @@ function typedLessons() {
         for (const p of pats) if (!found(p, printed)) bad(`step ${n}: the output block's ${showSexp(p).slice(0, 160)} is not in what canon printed:\n${r.out.trim().split('\n').map((l) => `        | ${l}`).join('\n')}`);
       }
       // accepted events join the session, replacing earlier ones of the same name
-      for (const x of r.results) {
-        if (!x.ok || !x.event) continue;
-        if (x.name) session = session.filter((e) => e.name !== x.name);
-        session.push({ name: x.name, text: x.text });
-      }
+      session = nextSession(session, r.results);
     });
     console.log(`  ${cells} cells checked in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   }
@@ -117,34 +111,11 @@ function typedLessons() {
   return failures ? 1 : 0;
 }
 
-// The top-level forms of a cell: [{text, head, event, name}].
-function topForms(src) {
-  const EVENTS = new Set(['defun', 'defthm', 'defprop', 'defproof', 'deftype', 'defalias', 'definterface', 'defimpl', 'in-theory', 'import']);
-  const out = [];
-  let i = 0, depth = 0, start = -1;
-  for (; i < src.length; i++) {
-    const ch = src[i];
-    if (ch === ';') { while (i < src.length && src[i] !== '\n') i++; continue; }
-    if (ch === '"') { for (i++; i < src.length && src[i] !== '"'; i++) if (src[i] === '\\') i++; continue; }
-    if (ch === '(') { if (depth++ === 0) start = i; }
-    else if (ch === ')') { if (--depth === 0) out.push(src.slice(start, i + 1)); }
-    else if (depth === 0 && !/\s/.test(ch)) { let j = i; while (j < src.length && !/[\s()]/.test(src[j])) j++; out.push(src.slice(i, j)); i = j - 1; }
-  }
-  return out.map((text) => {
-    const m = /^\(\s*([^\s()]+)\s*\(?\s*([^\s()]+)?/.exec(text);
-    const head = m ? m[1] : null;
-    const event = EVENTS.has(head);
-    return { text, head, event, name: event && head !== 'in-theory' ? m[2] : null };
-  });
-}
-
 // Check a cell's forms after the session: {results: [{text, name, event, ok}], out}.
 function runForms(CANON, tmp, session, forms) {
-  const names = new Set(forms.filter((f) => f.name).map((f) => f.name));
-  const kept = session.filter((e) => !names.has(e.name)).map((e) => e.text);
-  const events = forms.filter((f) => f.event);
+  const { text, events } = cellFile(session, forms);
   const path = join(tmp, 'lesson.canon');
-  writeFileSync(path, [...kept, ...events.map((f) => f.text)].join('\n\n') + '\n');
+  writeFileSync(path, text);
   let out = '';
   const results = [];
   if (events.length) {
@@ -153,19 +124,14 @@ function runForms(CANON, tmp, session, forms) {
     out += r.stdout + (r.error ? `\n(error canon ${JSON.stringify(String(r.error))})` : '');
     let printed = [];
     try { printed = readSexps(r.stdout); } catch { /* reported by the caller */ }
-    const gate = printed.find((f) => Array.isArray(f) && f[0] === 'gate') ?? [];
-    const error = printed.some((f) => Array.isArray(f) && f[0] === 'error') || !!r.error;
-    for (const f of events) {
-      const ok = f.head === 'defthm' || f.head === 'defprop'
-        ? gate.some((it) => Array.isArray(it) && it[0] === 'proven' && it[1] === f.name)
-        : !error;
-      results.push({ ...f, ok });
-    }
+    if (r.error) printed.push(['error']);
+    eventsAccepted(events, printed).forEach((ok, k) => results.push({ ...events[k], ok }));
   }
+  // (expressions are evaluated in the same file: after the session and the cell's events)
   for (const f of forms.filter((f) => !f.event)) {
     const r = spawnSync(CANON, ['ask', path, `(eval ${f.text})`], { encoding: 'utf8', cwd: tmp, timeout: 120000 });
     out += r.stdout;
-    results.push({ ...f, ok: !r.error && !/^\s*\(error\b/.test(r.stdout) && r.stdout.trim() !== '' });
+    results.push({ ...f, ok: !r.error && valueAccepted(r.stdout) });
   }
   return { results, out };
 }
@@ -178,45 +144,7 @@ function outputBlocks(md) {
   return out;
 }
 
-// s-expressions and patterns, as in test/spec.mjs
-function readSexps(text) {
-  const out = [];
-  let i = 0;
-  const skip = () => {
-    for (;;) {
-      while (i < text.length && /\s/.test(text[i])) i++;
-      if (text[i] === ';') { while (i < text.length && text[i] !== '\n') i++; continue; }
-      return;
-    }
-  };
-  const one = () => {
-    skip();
-    const c = text[i];
-    if (c === '(') {
-      i++;
-      const items = [];
-      for (;;) {
-        skip();
-        if (i >= text.length) throw new Error('unclosed (');
-        if (text[i] === ')') { i++; return items; }
-        items.push(one());
-      }
-    }
-    if (c === ')') throw new Error('unexpected )');
-    if (c === '"') {
-      let j = i + 1, s = '';
-      while (j < text.length && text[j] !== '"') { if (text[j] === '\\') j++; s += text[j++]; }
-      i = j + 1;
-      return { str: s };
-    }
-    let j = i;
-    while (j < text.length && !/[\s()";]/.test(text[j])) j++;
-    const atom = text.slice(i, j);
-    i = j;
-    return atom;
-  };
-  for (;;) { skip(); if (i >= text.length) return out; out.push(one()); }
-}
+// patterns, as in test/spec.mjs
 function showSexp(x) {
   if (Array.isArray(x)) return `(${x.map(showSexp).join(' ')})`;
   if (typeof x === 'object') return JSON.stringify(x.str);

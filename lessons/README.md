@@ -1,10 +1,22 @@
 # ACL2 lessons
 
-A short course on using an ACL2-style prover, run in this REPL. It starts from
-the tutorial pages of the ACL2 documentation.
+A short course on using an ACL2-style prover. It starts from the tutorial
+pages of the ACL2 documentation.
 
-- The lessons are the numbered Markdown files here, listed in `index.json`.
-  In this copy they are run only as tests (see "Lessons" in `../README.md`).
+**The current lessons are the typed ones, in `typed/`** (listed in
+`typed/index.json`), for Canon and its Rust prover. They are what the lessons
+page of the Canon editor runs (`../web/lessons.html`, on canon's wasm build;
+see "The editor" in `../README.md`), and what the gate checks
+(`node test/lessons.mjs --typed`). `typed/` also has a sixth lesson,
+`06-compilers.md` (a compiler proved correct: generalizing a theorem, and an
+induction function), with no untyped version.
+
+The untyped lessons below, for the older JavaScript prover in `../src/`, are
+kept for reference; only the untyped page in `../../nqthm-repl` runs them.
+
+- The untyped lessons are the numbered Markdown files here, listed in
+  `index.json`. In this copy they are run only as tests (`node
+  test/lessons.mjs`, not part of the gate).
 - `notes/` holds reading notes on the source pages: what each lesson should
   cover and what the REPL can and cannot do for it today.
 
@@ -24,6 +36,17 @@ They keep the steps and questions; where Canon prints something other than
 ACL2 they say so, and the outputs they quote are checked against `canon`'s
 (blocks marked ```` ```lisp output ````). The differences are listed under P3
 in `../docs/plans/0003-waterfall-plan.md`.
+
+Every untyped lesson has a typed version. These steps of the untyped ones
+were changed or dropped there:
+
+| Untyped step | Typed version | Why |
+| --- | --- | --- |
+| 01 "Not lists at all": `(app 7 27)` returns `27` | dropped; "Not a list" (`(app (list 1 2 3) 27)`) says it instead | Canon is typed: `7` is not a `(List A)`, so the call is a type error (E003), not a value. The step that remains shows the error and explains ACL2's untyped, total `app`. |
+| 03 "tlp-rev": a true-list lemma that fails at first | replaced by "allz-rev" (a list of zeros stays one when reversed) | Every `(List A)` is a true list, so `app-nil` needs no `tlp` hypothesis and there is nothing to relieve. The section's point, a rule whose hypothesis cannot be relieved, needed another hypothesis: `sum-allz` with `(allz x)`. |
+| 03 "A rule that can never fire": `len-rot` never fires, because `rot` is opened first | kept as "A rule about a non-recursive function", with "Why not, in ACL2?" | Canon tries `len-rot` on a call of `rot` written in the goal before opening `rot`, so the rule fires and the theorem proves (W002 still warns that a call produced by rewriting opens first). The question is asked about ACL2. |
+| 04 "Where did they go?": the `:use`d instance of `rev-rev` is rewritten away | "Where did they go, in ACL2?" | In Canon the `:use` hint works without `:in-theory (disable rev-rev)`: the instance is not rewritten to `true` first. The question is asked about ACL2. |
+| 05 "Why not?" (problem 2): `dupsp-append` does not fire, its hypothesis about `member` not relieved | dropped; `dupsp-app` is stated with no hypothesis, and `mem-rev` follows directly | In Canon a rule's hypothesis is relieved without other rules (no backchaining), so the tutorial's conditional lemmas do not help; a lemma that says what the term is goes further. `mem` returns a `Bool`, so `mem-rev` is an `=`, not an `iff`. |
 
 Not yet a lesson: the database (topic 5), and the second part of challenge
 problem 4 (the loop with an accumulator, about a dozen lemmas).

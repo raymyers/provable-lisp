@@ -102,6 +102,25 @@ work for every top-level form above the first changed one and checks the
 rest one form at a time. Comments and layout do not count as changes. mm0-c
 still checks the whole proof at the end.
 
+**Lessons.** `web/lessons.html` (linked as "Lessons" from the editor's
+header) runs the typed lessons, `lessons/typed/*.md`, on the same wasm
+`canon`: a map of the six lessons, then each lesson one level at a time,
+with its sections and levels in the header, the Markdown text, and a side
+panel of the theorems and definitions so far. Run and exercise cells are
+editable CodeMirror editors with the editor's gutter markers, `:at`
+underlines and hovers (`web/marks.js`, shared with the editor); an exercise
+has "Check", "Hint" and "Show answer", a prediction is compared with the
+value, as on the untyped page in `../nqthm-repl`. Clicking a marker opens a
+proved item's steps and MM0, or a failed theorem's suggestions. The cells
+run in order, by the rules the lesson checker uses
+(`src/lesson-session.js`, shared with `test/lessons.mjs --typed`): a cell is
+checked in the file of the session before it (the accepted events of the
+earlier cells, the reader's code where they ran their own) followed by its
+own events. One worker keeps one incremental checker, so a check redoes only
+the cell; what the earlier levels contribute is taken from the lesson where
+the gate's checker settles it, and checked level by level after a reader's
+own code.
+
 ```sh
 web/build.sh                # web/canon.wasm, and web/vendor/ from ../nqthm-repl
 node web/serve.js 8000      # http://127.0.0.1:8000/web/
@@ -109,6 +128,7 @@ node web/cli.mjs FILE       # the wasm build in Node, like canon check FILE --ve
 node web/incremental-test.mjs   # resumed checks against fresh ones, after edits
 node web/suggest-test.mjs URL    # accepting suggestions on the page (headless Chromium)
 node web/steps-test.mjs URL      # proof steps and MM0 on the page, after incremental checks too
+node web/lessons-test.mjs URL    # the lessons page: each lesson loads, cells and exercises check
 ```
 
 The wasm build prints what the CLI prints. It runs about 1.5 times slower:
@@ -142,8 +162,9 @@ test/waterfall-gate.sh --bless  # also rewrite the benchmark baselines when more
 | Agents' IsaPlanner lemma files (`isaplanner/lemmas/A`, `B`) | 20 of 22, 8 of 10 |
 | A compiler pass over a mutual expression family (`compiler/01-remove-one-armed-if.canon`, one `:expand` hint) | 25 of 25 |
 
-`lessons/typed/` has the ACL2 tutorial lessons in typed Canon, checked by
-`node test/lessons.mjs --typed`.
+`lessons/typed/` has the ACL2 tutorial lessons in typed Canon, and a sixth
+on proving a compiler correct, checked by `node test/lessons.mjs --typed`
+(and run in the browser by `web/lessons.html`).
 
 **Store trial** (`docs/trials/2026-11-28-store-defthm/`): a fresh agent with
 only the guide and the binary wrote and proved an AVL store against 12
@@ -191,4 +212,4 @@ run `build.sh` (or copy it) in a fresh checkout.
 
 The untyped lessons (`lessons/*.md`, `node test/lessons.mjs`) and the
 transcripts (`test/transcripts/`, `node test/transcript.mjs`) still run on
-it. It is no longer developed. Its documentation is in `../nqthm-repl`.
+it, outside the gate; the current lessons are the typed ones. It is no longer developed. Its documentation is in `../nqthm-repl`.

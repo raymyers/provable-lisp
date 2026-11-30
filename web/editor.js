@@ -8,13 +8,10 @@
 // it to the file (web/suggest.js); click a proved item's marker for its
 // proof steps and the MM0 it added (web/steps.js).
 
-import {
-  basicSetup, EditorState, StateField, StateEffect, RangeSet, Prec,
-  EditorView, Decoration, GutterMarker, gutter, hoverTooltip, keymap,
-  StreamLanguage, commonLisp,
-} from './vendor/codemirror.js';
+import { basicSetup, EditorState, Prec, EditorView, keymap, StreamLanguage, commonLisp } from './vendor/codemirror.js';
 import { highlight } from './highlight.js';
-import { fileItems, parseLine, errorAt, extentAt } from './forms.js';
+import { fileItems, parseLine } from './forms.js';
+import { setItems, itemsField, statusGutter as gutterOf, decorations, details as hoverOf, markTheme, PROVED, LABEL, applyUnit as applyUnitIn, noteLine as noteLineIn } from './marks.js';
 import { suggestions, addLemma, addHint, checkedText, checkedRank } from './suggest.js';
 import { renderSteps } from './steps.js';
 
@@ -34,109 +31,27 @@ const SAVED = 'canon-editor-text';
 // ---------------------------------------------------------------------------
 // Editor state: the items (ranges mapped through edits) and their results.
 
-const setItems = StateEffect.define(); // {items, syntax}
-const itemsField = StateField.define({
-  create: () => ({ items: [], syntax: null }),
-  update(v, tr) {
-    let { items, syntax } = v;
-    if (tr.docChanged) {
-      items = items.map((e) => ({ ...e, from: tr.changes.mapPos(e.from, 1), to: tr.changes.mapPos(e.to, -1), at: e.at && { from: tr.changes.mapPos(e.at.from, 1), to: tr.changes.mapPos(e.at.to, -1) } }));
-      if (syntax) syntax = { ...syntax, from: tr.changes.mapPos(syntax.from, 1), to: tr.changes.mapPos(syntax.to, -1) };
-    }
-    for (const ef of tr.effects) if (ef.is(setItems)) ({ items, syntax } = ef.value);
-    return { items, syntax };
-  },
+// (the gutter, the underlines and the hover are web/marks.js's)
+const statusGutter = gutterOf((view, e) => {
+  // (a click on a failed theorem's marker opens its suggestions; on a
+  // proved item's, its proof steps and MM0)
+  if (PROVED.includes(e.state) && e.name) { openDetail(view, e); return true; }
+  if (e.head !== 'defthm') return false;
+  openSuggestions(view, e.name);
+  return true;
 });
 
-class StatusMarker extends GutterMarker {
-  constructor(state, title) { super(); this.state = state; this.title = title; }
-  eq(o) { return o.state === this.state && o.title === this.title; }
-  toDOM() {
-    const d = document.createElement('span');
-    d.className = `dot s-${this.state}`;
-    d.title = this.title;
-    return d;
-  }
-}
-
-const PROVED = ['proved', 'accepted'];
-const LABEL = { pending: 'not checked', running: 'checking', proved: 'proved; mm0-c is checking the proof', accepted: 'proved, and accepted by mm0-c', failed: 'not proved', rejected: 'rejected by mm0-c' };
-
-const statusGutter = gutter({
-  class: 'cm-status-gutter',
-  markers(view) {
-    const { items, syntax } = view.state.field(itemsField);
-    const doc = view.state.doc;
-    const ms = items.map((e) => new StatusMarker(e.state + (e.warned ? ' s-warn' : ''), LABEL[e.state]).range(doc.lineAt(Math.min(e.from, doc.length)).from));
-    if (syntax) ms.push(new StatusMarker('syntax', syntax.message).range(doc.lineAt(Math.min(syntax.from, doc.length)).from));
-    ms.sort((a, b) => a.from - b.from);
-    return RangeSet.of(ms.filter((m, i) => i === 0 || m.from !== ms[i - 1].from));
-  },
-  initialSpacer: () => new StatusMarker('pending', ''),
-  domEventHandlers: {
-    // (a click on a failed theorem's marker opens its suggestions; on a
-    // proved item's, its proof steps and MM0)
-    click(view, line) {
-      const e = view.state.field(itemsField).items.find((x) => view.state.doc.lineAt(Math.min(x.from, view.state.doc.length)).from === line.from);
-      if (!e) return false;
-      if (PROVED.includes(e.state) && e.name) { openDetail(view, e); return true; }
-      if (e.head !== 'defthm') return false;
-      openSuggestions(view, e.name);
-      return true;
-    },
-  },
-});
-
-const errMark = Decoration.mark({ class: 'cm-ev-error' });
-
-// (the gutter markers carry the status; a reading error, and the expression
-// an error is about, are marked in the text)
-const decorations = EditorView.decorations.compute([itemsField], (state) => {
-  const { items, syntax } = state.field(itemsField);
-  const doc = state.doc, ds = [];
-  if (syntax && syntax.to > syntax.from) ds.push(errMark.range(syntax.from, Math.min(syntax.to, doc.length)));
-  for (const e of items) if (e.at && e.at.to > e.at.from && e.at.to <= doc.length) ds.push(errMark.range(e.at.from, e.at.to));
-  return Decoration.set(ds, true);
-});
-
-const details = hoverTooltip((view, pos) => {
-  const { items, syntax } = view.state.field(itemsField);
-  if (syntax && pos >= syntax.from && pos <= syntax.to) return tip(syntax.from, 'syntax', syntax.message);
-  // (an underlined expression: its item's report; else only near the item's
-  // first line, so that hovering inside a long body stays quiet)
-  const under = items.find((x) => x.at && pos >= x.at.from && pos <= x.at.to);
-  if (under) return tip(under.at.from, under.state, [`${under.head} ${under.name ?? ''}: ${LABEL[under.state]}`, ...under.lines].join('\n\n'));
-  const e = items.find((x) => pos >= x.from && pos <= x.to && view.state.doc.lineAt(pos).number === view.state.doc.lineAt(x.from).number);
-  if (!e) return null;
+const details = hoverOf((e) => {
   const n = suggestionsOf(e).reduce((k, c) => k + c.list.length, 0);
-  const more = n ? [`Click the marker for ${n === 1 ? 'the suggestion' : `the ${n} suggestions`}, with buttons that add ${n === 1 ? 'it' : 'them'} to the file.`]
+  return n ? [`Click the marker for ${n === 1 ? 'the suggestion' : `the ${n} suggestions`}, with buttons that add ${n === 1 ? 'it' : 'them'} to the file.`]
     : PROVED.includes(e.state) && e.name ? [`Click the marker for ${e.head === 'defthm' ? 'its proof steps and ' : ''}the MM0 it added.`] : [];
-  const text = [`${e.head} ${e.name ?? ''}: ${LABEL[e.state]}`, ...e.lines, ...more].join('\n\n');
-  return tip(e.from, e.state, text);
 });
-function tip(pos, state, text) {
-  return {
-    pos, above: true,
-    create() {
-      const d = document.createElement('div');
-      d.className = `cm-ev-tip tip-${state}`;
-      d.textContent = text;
-      return { dom: d };
-    },
-  };
-}
 
 const theme = EditorView.theme({
   '&': { backgroundColor: 'var(--code)', color: 'var(--fg)', fontSize: '13px', height: '100%' },
   '.cm-content': { fontFamily: 'ui-monospace, Menlo, monospace', caretColor: 'var(--fg)' },
   '.cm-gutters': { backgroundColor: 'var(--panel)', color: 'var(--muted)', borderRight: '1px solid var(--line)' },
-  '.cm-status-gutter .cm-gutterElement': { padding: '0 4px 0 6px', display: 'flex', alignItems: 'center' },
-  '.cm-ev-error': { textDecoration: 'underline wavy var(--err)' },
   '.cm-activeLine': { backgroundColor: 'transparent' },
-  '.cm-tooltip': { border: '1px solid var(--line)', backgroundColor: 'var(--panel)', color: 'var(--fg)' },
-  '.cm-ev-tip': { whiteSpace: 'pre-wrap', fontFamily: 'ui-monospace, Menlo, monospace', fontSize: '12px', padding: '6px 10px', maxWidth: '680px', maxHeight: '420px', overflow: 'auto' },
-  '.tip-accepted': { borderLeft: '3px solid var(--ok)' },
-  '.tip-failed, .tip-rejected, .tip-syntax': { borderLeft: '3px solid var(--err)' },
 });
 
 // ---------------------------------------------------------------------------
@@ -374,49 +289,9 @@ function showOut() {
   $('out').textContent = lines.map((l) => l + '\n').join('');
 }
 
-// Where in the document an error's :at points (in this file, not in one it
-// imports): the extent of the expression there, {from, to}, or null.
-function atRange(view, text) {
-  const at = errorAt(text);
-  if (!at || (at.file && at.file !== MAIN)) return null;
-  const doc = view.state.doc;
-  if (at.line < 1 || at.line > doc.lines) return null;
-  const line = doc.line(at.line);
-  const from = Math.min(line.from + at.col - 1, line.to);
-  return { from, to: extentAt(doc.toString(), from) };
-}
-
-// A line canon printed about an item (a report, an error, a warning).
-function noteLine(view, items, syntax, text) {
-  const l = parseLine(text);
-  if (l.head === 'error' && l.name === MAIN) {
-    // (E001: a reading error, at :at; marked to the end of its line)
-    const r = atRange(view, l.text);
-    if (r) return { from: r.from, to: Math.max(view.state.doc.lineAt(r.from).to, r.from + 1), message: l.text };
-    return syntax;
-  }
-  const at = l.head === 'error' ? atRange(view, l.text) : null;
-  for (const e of items.filter((x) => x.name === l.name)) {
-    e.lines.push(l.text);
-    if (l.head === 'warning') e.warned = true;
-    if (l.head === 'error') e.state = 'failed';
-    if (at) e.at = at;
-  }
-  return syntax;
-}
-
-// One form's output (a step's, or a kept form's): its items' results.
-function applyUnit(view, items, syntax, unit, printed, status) {
-  for (const e of items) if (e.form === unit) { e.state = 'running'; e.lines = []; e.warned = false; e.at = null; }
-  for (const t of printed) syntax = noteLine(view, items, syntax, t);
-  for (const t of status) {
-    const c = parseLine(t);
-    for (const e of items.filter((x) => x.name === c.name)) { e.state = c.head === 'proven' ? 'proved' : 'failed'; e.lines.unshift(c.text); }
-  }
-  // (a form with no gate line of its own, as a defun or a deftype, is done)
-  for (const e of items) if (e.form === unit && e.state === 'running') e.state = 'proved';
-  return syntax;
-}
+// (a line canon printed, and one form's output, noted on the items: web/marks.js)
+const noteLine = (view, items, syntax, text) => noteLineIn(view, items, syntax, text, MAIN);
+const applyUnit = (view, items, syntax, unit, printed, status) => applyUnitIn(view, items, syntax, unit, printed, status, MAIN);
 
 function onMessage(view, m) {
   // (an older edit's messages are dropped: a resume carries the outputs of
@@ -517,7 +392,7 @@ const view = new EditorView({
     extensions: [
       Prec.high(keymap.of([{ key: 'Mod-Enter', run: (v) => { clearTimeout(timer); check(v); return true; } }])),
       basicSetup, lisp, highlight,
-      itemsField, statusGutter, decorations, details, theme,
+      itemsField, statusGutter, decorations, details, markTheme, theme,
       EditorView.updateListener.of((u) => {
         if (!u.docChanged) return;
         $('status').textContent = 'Edited; checking shortly (Ctrl/Cmd-Enter to check now)…';

@@ -4,7 +4,8 @@
 // own wasm build) checks the whole proof at the end. A newer edit takes
 // effect at the next form boundary. A query runs in a worker of its own.
 //
-// In:  {type: 'edit', seq, module, files, main}   (module: a WebAssembly.Module)
+// In:  {type: 'edit', seq, module, files, main, verdict?}   (module: a WebAssembly.Module;
+//                                                  verdict: false skips mm0-c)
 //      {type: 'ask', module, files, main, query}
 //      {type: 'session'}                           (the last check's proof)
 //      {type: 'detail', name}                      (an item's steps and MM0, of the forms checked so far)
@@ -62,7 +63,7 @@ async function run() {
       const r = canon.finish();
       last = r;
       postMessage({ type: 'proved', seq: m.seq, proven: r.proven, lines: r.lines, size: r.mmb.length, ms: performance.now() - t0 });
-      if (!r.mmb.length) continue;
+      if (!r.mmb.length || m.verdict === false) continue;
       const t1 = performance.now();
       const v = await checkMMB(r.mmb, r.mm0);
       postMessage({ type: 'verdict', seq: m.seq, ok: v.ok, output: v.output, ms: performance.now() - t1 });

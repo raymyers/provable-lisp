@@ -1,0 +1,166 @@
+// The marks a checked document gets in a code editor: the items of its text
+// (defun, deftype, defalias, defthm, ..) each with a gutter marker for its
+// state, the expression an error's :at is about underlined, and a hover that
+// shows what canon printed about an item. Used by the editor (editor.js), on
+// the whole file, and by the lessons page (lessons.js), on each cell, whose
+// forms are part of a larger file.
+//
+// An item is {name, head, from, to, form, state, lines, warned, at}: `form`
+// the index of its top-level form in the checked file, `state` one of
+// LABEL's, `lines` what canon printed about it, `at` the range its error is
+// about.
+
+import {
+  StateField, StateEffect, RangeSet, EditorView, Decoration, GutterMarker, gutter, hoverTooltip,
+} from './vendor/codemirror.js';
+import { parseLine, errorAt, extentAt } from './forms.js';
+
+export const setItems = StateEffect.define(); // {items, syntax}
+export const itemsField = StateField.define({
+  create: () => ({ items: [], syntax: null }),
+  update(v, tr) {
+    let { items, syntax } = v;
+    if (tr.docChanged) {
+      items = items.map((e) => ({ ...e, from: tr.changes.mapPos(e.from, 1), to: tr.changes.mapPos(e.to, -1), at: e.at && { from: tr.changes.mapPos(e.at.from, 1), to: tr.changes.mapPos(e.at.to, -1) } }));
+      if (syntax) syntax = { ...syntax, from: tr.changes.mapPos(syntax.from, 1), to: tr.changes.mapPos(syntax.to, -1) };
+    }
+    for (const ef of tr.effects) if (ef.is(setItems)) ({ items, syntax } = ef.value);
+    return { items, syntax };
+  },
+});
+
+class StatusMarker extends GutterMarker {
+  constructor(state, title) { super(); this.state = state; this.title = title; }
+  eq(o) { return o.state === this.state && o.title === this.title; }
+  toDOM() {
+    const d = document.createElement('span');
+    d.className = `dot s-${this.state}`;
+    d.title = this.title;
+    return d;
+  }
+}
+
+export const PROVED = ['proved', 'accepted'];
+export const LABEL = { pending: 'not checked', running: 'checking', proved: 'proved; mm0-c is checking the proof', accepted: 'proved, and accepted by mm0-c', failed: 'not proved', rejected: 'rejected by mm0-c' };
+
+/** The gutter of markers; `click(view, item)` is called on a click on an item's marker (true: handled). */
+export function statusGutter(click) {
+  return gutter({
+    class: 'cm-status-gutter',
+    markers(view) {
+      const { items, syntax } = view.state.field(itemsField);
+      const doc = view.state.doc;
+      const ms = items.map((e) => new StatusMarker(e.state + (e.warned ? ' s-warn' : ''), LABEL[e.state]).range(doc.lineAt(Math.min(e.from, doc.length)).from));
+      if (syntax) ms.push(new StatusMarker('syntax', syntax.message).range(doc.lineAt(Math.min(syntax.from, doc.length)).from));
+      ms.sort((a, b) => a.from - b.from);
+      return RangeSet.of(ms.filter((m, i) => i === 0 || m.from !== ms[i - 1].from));
+    },
+    initialSpacer: () => new StatusMarker('pending', ''),
+    domEventHandlers: {
+      click(view, line) {
+        const e = view.state.field(itemsField).items.find((x) => view.state.doc.lineAt(Math.min(x.from, view.state.doc.length)).from === line.from);
+        return e ? !!click(view, e) : false;
+      },
+    },
+  });
+}
+
+const errMark = Decoration.mark({ class: 'cm-ev-error' });
+
+// (the gutter markers carry the status; a reading error, and the expression
+// an error is about, are marked in the text)
+export const decorations = EditorView.decorations.compute([itemsField], (state) => {
+  const { items, syntax } = state.field(itemsField);
+  const doc = state.doc, ds = [];
+  if (syntax && syntax.to > syntax.from) ds.push(errMark.range(syntax.from, Math.min(syntax.to, doc.length)));
+  for (const e of items) if (e.at && e.at.to > e.at.from && e.at.to <= doc.length) ds.push(errMark.range(e.at.from, e.at.to));
+  return Decoration.set(ds, true);
+});
+
+/** The hover: an item's report near its first line or on its underline; `more(item)` adds lines. */
+export function details(more = () => []) {
+  return hoverTooltip((view, pos) => {
+    const { items, syntax } = view.state.field(itemsField);
+    if (syntax && pos >= syntax.from && pos <= syntax.to) return tip(syntax.from, 'syntax', syntax.message);
+    // (an underlined expression: its item's report; else only near the item's
+    // first line, so that hovering inside a long body stays quiet)
+    const under = items.find((x) => x.at && pos >= x.at.from && pos <= x.at.to);
+    if (under) return tip(under.at.from, under.state, [`${under.head} ${under.name ?? ''}: ${LABEL[under.state]}`, ...under.lines].join('\n\n'));
+    const e = items.find((x) => pos >= x.from && pos <= x.to && view.state.doc.lineAt(pos).number === view.state.doc.lineAt(x.from).number);
+    if (!e) return null;
+    return tip(e.from, e.state, [`${e.head} ${e.name ?? ''}: ${LABEL[e.state]}`, ...e.lines, ...more(e)].join('\n\n'));
+  });
+}
+function tip(pos, state, text) {
+  return {
+    pos, above: true,
+    create() {
+      const d = document.createElement('div');
+      d.className = `cm-ev-tip tip-${state}`;
+      d.textContent = text;
+      return { dom: d };
+    },
+  };
+}
+
+export const markTheme = EditorView.theme({
+  '.cm-status-gutter .cm-gutterElement': { padding: '0 4px 0 6px', display: 'flex', alignItems: 'center' },
+  '.cm-ev-error': { textDecoration: 'underline wavy var(--err)' },
+  '.cm-tooltip': { border: '1px solid var(--line)', backgroundColor: 'var(--panel)', color: 'var(--fg)' },
+  '.cm-ev-tip': { whiteSpace: 'pre-wrap', fontFamily: 'ui-monospace, Menlo, monospace', fontSize: '12px', padding: '6px 10px', maxWidth: '680px', maxHeight: '420px', overflow: 'auto' },
+  '.tip-accepted': { borderLeft: '3px solid var(--ok)' },
+  '.tip-failed, .tip-rejected, .tip-syntax': { borderLeft: '3px solid var(--err)' },
+});
+
+/**
+ * Where an error's :at points in `view`'s document: the extent of the
+ * expression there, {from, to}, or null. The :at is in the checked file
+ * `main`; `toDoc(line, col)` maps it to an offset in the document (by default
+ * the document is the file), or null when it is outside it.
+ */
+export function atRange(view, text, main, toDoc) {
+  const at = errorAt(text);
+  if (!at || (at.file && at.file !== main)) return null;
+  const doc = view.state.doc;
+  let from;
+  if (toDoc) from = toDoc(at.line, at.col);
+  else {
+    if (at.line < 1 || at.line > doc.lines) return null;
+    const line = doc.line(at.line);
+    from = Math.min(line.from + at.col - 1, line.to);
+  }
+  if (from == null || from < 0 || from > doc.length) return null;
+  return { from, to: extentAt(doc.toString(), from) };
+}
+
+/** A line canon printed about an item (a report, an error, a warning): noted on the items it names. */
+export function noteLine(view, items, syntax, text, main, toDoc) {
+  const l = parseLine(text);
+  if (l.head === 'error' && l.name === main) {
+    // (E001: a reading error, at :at; marked to the end of its line)
+    const r = atRange(view, l.text, main, toDoc);
+    if (r) return { from: r.from, to: Math.max(view.state.doc.lineAt(r.from).to, r.from + 1), message: l.text };
+    return syntax;
+  }
+  const at = l.head === 'error' ? atRange(view, l.text, main, toDoc) : null;
+  for (const e of items.filter((x) => x.name === l.name)) {
+    e.lines.push(l.text);
+    if (l.head === 'warning') e.warned = true;
+    if (l.head === 'error') e.state = 'failed';
+    if (at) e.at = at;
+  }
+  return syntax;
+}
+
+/** One form's output (a step's, or a kept form's): its items' results. */
+export function applyUnit(view, items, syntax, unit, printed, status, main, toDoc) {
+  for (const e of items) if (e.form === unit) { e.state = 'running'; e.lines = []; e.warned = false; e.at = null; }
+  for (const t of printed) syntax = noteLine(view, items, syntax, t, main, toDoc);
+  for (const t of status) {
+    const c = parseLine(t);
+    for (const e of items.filter((x) => x.name === c.name)) { e.state = c.head === 'proven' ? 'proved' : 'failed'; e.lines.unshift(c.text); }
+  }
+  // (a form with no gate line of its own, as a defun or a deftype, is done)
+  for (const e of items) if (e.form === unit && e.state === 'running') e.state = 'proved';
+  return syntax;
+}
