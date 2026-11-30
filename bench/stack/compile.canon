@@ -1,0 +1,194 @@
+; A user's file: arithmetic and Boolean expressions, commands, a stack
+; machine and a compiler of arithmetic expressions to it, and the compiler's
+; correctness (`compile-append`, by the induction `compile-ind`, then
+; `compile-correct`). Its expression evaluator lifts the operators through `Maybe` with
+; a higher-order `lift-maybe`; `s-plus` adds `(+ x y)` with `x` the top of
+; the stack, the order opposite to `plus-op`'s.
+
+(deftype AExp
+  (num (n Nat))
+  (id (name String))
+  (plus (a AExp) (b AExp))
+  (minus (a AExp) (b AExp))
+  (multiply (a AExp) (b AExp)))
+
+(deftype BExp
+  (bool (b Bool))
+  (eq (a AExp) (b AExp))
+  (neq (a AExp) (b AExp))
+  (lt (a AExp) (b AExp))
+  (gt (a AExp) (b AExp))
+  (_not (a BExp))
+ ; (and (a BExp) (b BExp))
+ ; (or (a BExp) (b BExp))
+  )
+
+(deftype Com
+  skip
+  (assign (name String) (e AExp))
+  (seq (a Com) (a Com))
+  (if-com (c BExp) (tb Com) (eb Com))
+  (while-com (c BExp) (body Com)))
+
+(deftype (Entry K V) (entry (key K) (val V)))
+
+(defun lookup ((k K) (m (List (Entry K V)))) (Maybe V)
+  (match m
+    (nil none)
+    ((cons (entry k2 v) rest) (if (= k k2) (some v) (lookup k rest)))))
+
+(defun put ((k K) (v V) (m (List (Entry K V)))) (List (Entry K V))
+  (cons (entry k v) m))
+
+(defthm lookup-put-same ((k K) (v V) (m (List (Entry K V))))
+  (= (lookup k (put k v m)) (some v)))
+
+(defthm lookup-put-other ((k K) (j K) (v V) (m (List (Entry K V))))
+  (implies (not (= j k)) (= (lookup j (put k v m)) (lookup j m))))
+
+(defalias State (List (Entry String Nat)))
+
+(defun lift-maybe (
+                 (op (-> A B C))
+                 (a (Maybe A)) (b (Maybe B))) (Maybe C)
+  (match a
+         (none none)
+         ((some a2) (match b
+                           (none none)
+                           ((some b2) (some (op a2 b2)))))))
+
+(defun plus-op ((a Nat) (b Nat)) Nat
+  (+ a b))
+
+(defun minus-op ((a Nat) (b Nat)) Nat
+  (- a b))
+
+(defun multiply-op ((a Nat) (b Nat)) Nat
+  (* a b))
+
+(defun eq-op ((a Nat) (b Nat)) Bool
+  (= a b))
+
+(defun lt-op ((a Nat) (b Nat)) Bool
+  (< a b))
+
+(defun gt-op ((a Nat) (b Nat)) Bool
+  (> a b))
+
+(defun neq-op ((a Nat) (b Nat)) Bool
+  (not (= a b)))
+
+(defun eval-aexp ((st State) (e AExp)) (Maybe Nat)
+  (match e
+         ((num n) (some n))
+         ((id name) (lookup name st))
+         ((plus a b) (lift-maybe plus-op (eval-aexp st a) (eval-aexp st b)))
+         ((minus a b) (lift-maybe minus-op (eval-aexp st a) (eval-aexp st b)))
+         ((multiply a b) (lift-maybe multiply-op (eval-aexp st a) (eval-aexp st b)))))
+
+(defun eval-bexp ((st (List (Entry String Nat))) (e BExp)) (Maybe Bool)
+  (match e
+         ((bool b) (some b))
+         ((eq a b) (lift-maybe eq-op (eval-aexp st a) (eval-aexp st b)))
+         ((neq a b) (lift-maybe neq-op (eval-aexp st a) (eval-aexp st b)))
+         ((lt a b) (lift-maybe lt-op (eval-aexp st a) (eval-aexp st b)))
+         ((gt a b) (lift-maybe gt-op (eval-aexp st a) (eval-aexp st b)))
+         ((_not b)
+          (match (eval-bexp st b)
+                 (none none)
+                 ((some b2) (some (not b2))))
+         )))
+
+; (The file's `eval-com`, the evaluator of commands, is left out: its
+; `while-com` case recurses on a larger command, so it does not terminate.
+; With fuel it would, but a recursive call in the test of a `match` that
+; governs another call, as in its `seq` case, is not admitted by a Nat
+; measure yet.)
+
+(deftype StackInst
+  (s-push (n Nat))
+  (s-load (name String))
+  s-plus
+  s-minus
+  s-multiply)
+
+(defun eval-stack-inst ((st State)
+                        (stack (List Nat))
+                        (prog (List StackInst))) (List Nat)
+  (match prog
+         (nil stack)
+         ((cons inst inst-rest)
+          (match inst
+                 ((s-push n) (eval-stack-inst st (cons n stack) inst-rest))
+                 ((s-load name)
+                  (match (lookup name st)
+                         (none nil) ; Error
+                         ((some n)
+                          (eval-stack-inst st (cons n stack) inst-rest))))
+                 (s-plus (match stack
+                                ((cons x (cons y stack-rest))
+                                 (eval-stack-inst st (cons (+ x y) stack-rest) inst-rest))
+                                (_ nil)))
+                 (s-minus (match stack
+                                ((cons x (cons y stack-rest))
+                                 (eval-stack-inst st (cons (- y x) stack-rest) inst-rest))
+                                (_ nil)))
+                 (s-multiply (match stack
+                                ((cons x (cons y stack-rest))
+                                 (eval-stack-inst st (cons (* x y) stack-rest) inst-rest))
+                                (_ nil)))))))
+
+(defthm eval-stack-inst-test-1 ()
+  (= (eval-stack-inst nil nil (list (s-push 2) (s-push 1) s-minus))
+     (list 1)))
+
+(defun compile ((exp AExp)) (List StackInst)
+  (match exp
+         ((num n) (list (s-push n)))
+         ((id name) (list (s-load name)))
+         ((plus a b) (append (compile a) (append (compile b) (list s-plus))))
+         ((minus a b) (append (compile a) (append (compile b) (list s-minus))))
+         ((multiply a b) (append (compile a) (append (compile b) (list s-multiply))))))
+
+(defthm compile-test-1 ((x String) (y (String)))
+  (= (compile (minus (id x) (multiply (num 2) (id y))))
+     (list (s-load x) (s-push 2) (s-load y) s-multiply s-minus)))
+
+;(defthm eval-stack-append ((st State)
+;                        (stack (List Nat))
+;                        (prog1 (List StackInst))
+;                        (prog2 (List StackInst)))
+;  (= (eval-stack-inst st stack (append prog1 prog2))
+;     (eval-stack-inst st (eval-stack-inst st stack prog1) prog2)))
+
+
+
+(defthm append-assoc ((x (List A)) (y (List A)) (z (List A)))
+  (= (append (append x y) z) (append x (append y z))))
+
+; The induction for compile-append: on e, with the stack and the rest of the
+; program changing as the compiled code runs (a's code runs before b's and the
+; operator; b's runs with a's value pushed).
+(defun compile-ind ((st State) (e AExp) (s (List Nat)) (p (List StackInst))) Bool
+  (match e
+    ((num n) true)
+    ((id x) true)
+    ((plus a b) (and (compile-ind st a s (append (compile b) (cons s-plus p)))
+                     (compile-ind st b (cons (?? (eval-aexp st a) 0) s) (cons s-plus p))))
+    ((minus a b) (and (compile-ind st a s (append (compile b) (cons s-minus p)))
+                      (compile-ind st b (cons (?? (eval-aexp st a) 0) s) (cons s-minus p))))
+    ((multiply a b) (and (compile-ind st a s (append (compile b) (cons s-multiply p)))
+                         (compile-ind st b (cons (?? (eval-aexp st a) 0) s) (cons s-multiply p))))))
+
+(defthm compile-append ((st State) (s (List Nat)) (e AExp) (p (List StackInst)))
+  (= (eval-stack-inst st s (append (compile e) p))
+     (match (eval-aexp st e)
+       (none nil)
+       ((some n) (eval-stack-inst st (cons n s) p))))
+  :hints (("Goal" :induct (compile-ind st e s p))))
+
+(defthm compile-correct ((st State) (exp AExp))
+  (= (eval-stack-inst st (list) (compile exp))
+     (match (eval-aexp st exp)
+           (none nil)
+           ((some n) (list n)))))

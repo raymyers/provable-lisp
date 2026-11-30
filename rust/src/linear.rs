@@ -878,3 +878,147 @@ impl<'e> Lin<'e> {
     Ok(Some((to, self.eqtr(cx, fix, q)?)))
   }
 }
+
+// ---------------------------------------------------------------------------
+// ordered sums and products (ACL2's commutativity rules under the loop-stopper)
+
+impl<'e> Lin<'e> {
+  /// A numeral, `ONE` or `(+ 1 numeral)`: one summand (its ones are not sorted apart).
+  fn numeral(&self, cx: &Ctx, e: E) -> bool {
+    match self.n(cx, e) {
+      "ONE" => true,
+      "BINARY_PLUS" => {
+        let xs = args(cx, e);
+        self.n(cx, xs[0]) == "ONE" && self.numeral(cx, xs[1])
+      }
+      _ => false,
+    }
+  }
+
+  /// The order of the summands of a sorted sum (or the factors of a sorted
+  /// product): numerals first; in a sum, positive summands before negated
+  /// ones; otherwise the loop-stopper's term order (`rules::term_cmp`), of
+  /// the negated term for a negation.
+  fn before(&self, cx: &Ctx, sum: bool, a: E, b: E) -> bool {
+    let (na, nb) = (self.numeral(cx, a), self.numeral(cx, b));
+    if na != nb {
+      return na;
+    }
+    if na {
+      return false;
+    }
+    if sum {
+      let neg = |t: E| self.n(cx, t) == "UNARY_MINUS";
+      let (ma, mb) = (neg(a), neg(b));
+      if ma != mb {
+        return !ma;
+      }
+      if ma {
+        return crate::rules::term_lt(cx, args(cx, a)[0], args(cx, b)[0]);
+      }
+    }
+    crate::rules::term_lt(cx, a, b)
+  }
+
+  /// `(h a b) = (h a b')` from `pb: b = b'` (closed), h the sum or the product.
+  fn cong_r(&self, cx: &mut Ctx, sum: bool, a: E, pb: P) -> KResult<P> {
+    let pa = self.eqid(cx, a)?;
+    if sum {
+      return self.plus_eq(cx, pa, pb);
+    }
+    let (b, d) = self.sides(cx, pb);
+    let t = self.env.use_thm(cx, "BINARY_STAReq", &[], &[("a", a), ("b", a), ("c", b), ("d", d)], None)?;
+    let t = self.mp(cx, t, pa)?;
+    self.mp(cx, t, pb)
+  }
+
+  fn opt_tr(&self, cx: &mut Ctx, p: Option<P>, q: Option<P>) -> KResult<Option<P>> {
+    Ok(match (p, q) {
+      (Some(p), Some(q)) => Some(self.eqtr(cx, p, q)?),
+      (p, None) => p,
+      (None, q) => q,
+    })
+  }
+
+  /// `(h a r) = e'` (closed) for a sorted `r`: `a` moved to its place.
+  fn insert(&self, cx: &mut Ctx, sum: bool, a: E, r: E) -> KResult<(E, Option<P>)> {
+    let h = if sum { "BINARY_PLUS" } else { "BINARY_STAR" };
+    let here = cx.app_n(self.env, h, &[a, r])?;
+    if self.n(cx, r) == h && !(sum && self.numeral(cx, r)) {
+      let ys = args(cx, r);
+      let (b, rest) = (ys[0], ys[1]);
+      if !self.before(cx, sum, b, a) {
+        return Ok((here, None));
+      }
+      // (h a (h b rest)) = (h b (h a rest)) = (h b rest')
+      let swap = self.env.use_thm(cx, if sum { "PLUS_swap" } else { "STAR_swap" }, &[], &[("a", a), ("b", b), ("c", rest)], None)?;
+      let (r2, pr) = self.insert(cx, sum, a, rest)?;
+      let q = match pr {
+        Some(pr) => Some(self.cong_r(cx, sum, b, pr)?),
+        None => None,
+      };
+      let to = cx.app_n(self.env, h, &[b, r2])?;
+      return Ok((to, self.opt_tr(cx, Some(swap), q)?));
+    }
+    if !self.before(cx, sum, r, a) {
+      return Ok((here, None));
+    }
+    let comm = if sum { "PLUS_comme" } else { "STAR_comme" };
+    let p = self.env.use_thm(cx, comm, &[], &[("a", a), ("b", r)], None)?;
+    Ok((cx.app_n(self.env, h, &[r, a])?, Some(p)))
+  }
+
+  /// `e = e'` (closed) for a sum (or product) `e` whose right-nested
+  /// summands (factors) are out of order: `e'` has them sorted, by
+  /// commutativity, so that terms differing only in the order of a sum's
+  /// summands have one form wherever they occur. None when `e` is sorted, or
+  /// is not a right-nested chain (the built-in rules reassociate it first).
+  /// A permutation only, so it cannot loop: its result is sorted.
+  pub fn sort_chain(&self, cx: &mut Ctx, sum: bool, e: E) -> KResult<Option<(E, P)>> {
+    let h = if sum { "BINARY_PLUS" } else { "BINARY_STAR" };
+    if self.n(cx, e) != h || (sum && self.numeral(cx, e)) {
+      return Ok(None);
+    }
+    let xs = args(cx, e);
+    let (a, r) = (xs[0], xs[1]);
+    if self.n(cx, a) == h && !(sum && self.numeral(cx, a)) {
+      return Ok(None);
+    }
+    let (r2, p1) = match self.sort_chain(cx, sum, r)? {
+      Some((r2, p)) => (r2, Some(self.cong_r(cx, sum, a, p)?)),
+      None => (r, None),
+    };
+    let (to, p2) = self.insert(cx, sum, a, r2)?;
+    Ok(self.opt_tr(cx, p1, p2)?.map(|p| (to, p)))
+  }
+
+  /// `e` with every sum and product in it reassociated to the right and
+  /// sorted, as the simplifier leaves them (`sort_chain`): the form a term
+  /// written in a hint has in the goal (an `:expand` term).
+  pub fn arith_form(&self, cx: &mut Ctx, e: E) -> KResult<E> {
+    let Node::App(h, xs) = cx.node(e).clone() else { return Ok(e) };
+    let mut ys = Vec::with_capacity(xs.len());
+    for &x in xs.iter() {
+      ys.push(self.arith_form(cx, x)?);
+    }
+    let e = cx.app(self.env, h, &ys)?;
+    let hn = self.n(cx, e);
+    let sum = match hn {
+      "BINARY_PLUS" => true,
+      "BINARY_STAR" => false,
+      _ => return Ok(e),
+    };
+    // ((a + b) + c) is (a + (b + c))
+    if self.n(cx, ys[0]) == hn && !(sum && self.numeral(cx, ys[0])) {
+      let zs = args(cx, ys[0]);
+      let inner = cx.app_n(self.env, hn, &[zs[1], ys[1]])?;
+      let inner = self.arith_form(cx, inner)?;
+      let e2 = cx.app_n(self.env, hn, &[zs[0], inner])?;
+      return self.arith_form(cx, e2);
+    }
+    Ok(match self.sort_chain(cx, sum, e)? {
+      Some((to, _)) => to,
+      None => e,
+    })
+  }
+}

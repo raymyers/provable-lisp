@@ -1,0 +1,129 @@
+; Sums and products in one order wherever they occur. The simplifier keeps
+; a sum's summands and a product's factors sorted (numerals first, a sum's
+; negated summands last, otherwise the loop-stopper's term order), by
+; commutativity, so `(+ a b)` and `(+ b a)` are one term inside a
+; constructor's or a call's arguments too, and an equality between terms
+; that differ only in that order matches. Nat `-` is not commutative and
+; keeps its order. Each file checks under --verdict, so mm0-c accepts the
+; proofs.
+
+;;;; case sum-order-inside-a-constructor
+;; feature: arithmetic order
+;; The hypothesis is the goal with the sum's summands (the product's
+;; factors) the other way round, inside a `cons` that a blocked call takes.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven run-sum) (proven run-product) (proven run-sum3) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(defun run ((s (List Nat)) (p (List Nat))) (List Nat)
+  (match p (nil s) ((cons h t) (run (cons h s) t))))
+(defthm run-sum ((x Nat) (y Nat) (s (List Nat)) (p (List Nat)) (q (List Nat)))
+  (implies (= (run (cons (+ y x) s) p) q) (= (run (cons (+ x y) s) p) q))
+  :hints (("Goal" :do-not-induct t)))
+(defthm run-product ((x Nat) (y Nat) (s (List Nat)) (p (List Nat)) (q (List Nat)))
+  (implies (= (run (cons (* y x) s) p) q) (= (run (cons (* x y) s) p) q))
+  :hints (("Goal" :do-not-induct t)))
+(defthm run-sum3 ((x Nat) (y Nat) (z Nat) (s (List Nat)) (p (List Nat)))
+  (= (run (cons (+ (+ z x) y) s) p) (run (cons (+ x (+ y z)) s) p))
+  :hints (("Goal" :do-not-induct t)))
+
+;;;; case nat-minus-keeps-its-order
+;; feature: arithmetic order
+;; $ canon check main.canon
+;; expect: (gate main.canon (false run-minus-order :counterexample _) OPEN)
+(defun run ((s (List Nat)) (p (List Nat))) (List Nat)
+  (match p (nil s) ((cons h t) (run (cons h s) t))))
+(defthm run-minus-order ((x Nat) (y Nat) (s (List Nat)) (p (List Nat)))
+  (= (run (cons (- x y) s) p) (run (cons (- y x) s) p))
+  :hints (("Goal" :do-not-induct t)))
+
+;;;; case expand-hint-in-sorted-form
+;; feature: arithmetic order
+;; An :expand term written `(ok (+ k 1) e)` is the goal's `(ok (+ 1 k) e)`.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven ok-up) PROVEN)
+(deftype Ex (var (n Nat)) (pair (a Ex) (b Ex)))
+(defun ok ((k Nat) (e Ex)) Bool
+  (match e ((var n) (< n k)) ((pair a b) (and (ok k a) (ok k b)))))
+(defthm ok-up ((k Nat) (e Ex))
+  (implies (ok k e) (ok (+ k 1) e))
+  :hints (("Goal" :in-theory (disable ok) :expand ((ok k e) (ok (+ k 1) e)))))
+
+;;;; case compiler-for-a-stack-machine
+;; feature: arithmetic order
+;; A worked example: expressions evaluated through `Maybe` by a higher-order
+;; `lift-maybe`, compiled to a stack machine whose `s-plus` adds in the
+;; order opposite to `plus-op`'s. `compile-append` proves by its induction
+;; scheme. In the `plus` case the field of `(eval-aexp st a)` is a Nat (an
+;; impossible `(< value 0)` case closes), and the hypothesis's `(+ value2
+;; value)` is the goal's `(+ value value2)`. `compile-correct` follows.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven append-assoc) (proven compile-append :uses (append-assoc)) (proven compile-correct :uses (compile-append)) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(deftype AExp (num (n Nat)) (id (name String)) (plus (a AExp) (b AExp)) (minus (a AExp) (b AExp)))
+(deftype (Entry K V) (entry (key K) (val V)))
+(defalias State (List (Entry String Nat)))
+
+(defun lookup ((k K) (m (List (Entry K V)))) (Maybe V)
+  (match m (nil none) ((cons (entry k2 v) rest) (if (= k k2) (some v) (lookup k rest)))))
+
+(defun lift-maybe ((op (-> A B C)) (a (Maybe A)) (b (Maybe B))) (Maybe C)
+  (match a (none none) ((some a2) (match b (none none) ((some b2) (some (op a2 b2)))))))
+(defun plus-op ((a Nat) (b Nat)) Nat (+ a b))
+(defun minus-op ((a Nat) (b Nat)) Nat (- a b))
+
+(defun eval-aexp ((st State) (e AExp)) (Maybe Nat)
+  (match e
+    ((num n) (some n))
+    ((id name) (lookup name st))
+    ((plus a b) (lift-maybe plus-op (eval-aexp st a) (eval-aexp st b)))
+    ((minus a b) (lift-maybe minus-op (eval-aexp st a) (eval-aexp st b)))))
+
+(deftype StackInst (s-push (n Nat)) (s-load (name String)) s-plus s-minus)
+
+(defun eval-stack-inst ((st State) (stack (List Nat)) (prog (List StackInst))) (List Nat)
+  (match prog
+    (nil stack)
+    ((cons inst rest)
+     (match inst
+       ((s-push n) (eval-stack-inst st (cons n stack) rest))
+       ((s-load name) (match (lookup name st)
+                        (none nil)
+                        ((some n) (eval-stack-inst st (cons n stack) rest))))
+       (s-plus (match stack
+                 ((cons x (cons y more)) (eval-stack-inst st (cons (+ x y) more) rest))
+                 (_ nil)))
+       (s-minus (match stack
+                  ((cons x (cons y more)) (eval-stack-inst st (cons (- y x) more) rest))
+                  (_ nil)))))))
+
+(defun compile ((e AExp)) (List StackInst)
+  (match e
+    ((num n) (list (s-push n)))
+    ((id name) (list (s-load name)))
+    ((plus a b) (append (compile a) (append (compile b) (list s-plus))))
+    ((minus a b) (append (compile a) (append (compile b) (list s-minus))))))
+
+(defthm append-assoc ((x (List A)) (y (List A)) (z (List A)))
+  (= (append (append x y) z) (append x (append y z))))
+
+; the induction: on e, with the stack and the rest of the program as the
+; compiled code runs (a's code before b's; b's with a's value pushed)
+(defun compile-ind ((st State) (e AExp) (s (List Nat)) (p (List StackInst))) Bool
+  (match e
+    ((num n) true)
+    ((id x) true)
+    ((plus a b) (and (compile-ind st a s (append (compile b) (cons s-plus p)))
+                     (compile-ind st b (cons (?? (eval-aexp st a) 0) s) (cons s-plus p))))
+    ((minus a b) (and (compile-ind st a s (append (compile b) (cons s-minus p)))
+                      (compile-ind st b (cons (?? (eval-aexp st a) 0) s) (cons s-minus p))))))
+
+(defthm compile-append ((st State) (s (List Nat)) (e AExp) (p (List StackInst)))
+  (= (eval-stack-inst st s (append (compile e) p))
+     (match (eval-aexp st e)
+       (none nil)
+       ((some n) (eval-stack-inst st (cons n s) p))))
+  :hints (("Goal" :induct (compile-ind st e s p))))
+
+(defthm compile-correct ((st State) (e AExp))
+  (= (eval-stack-inst st nil (compile e))
+     (match (eval-aexp st e) (none nil) ((some n) (list n)))))

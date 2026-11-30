@@ -41,7 +41,7 @@ fn closed_term(cx: &Ctx, e: E) -> bool {
 /// match. A new built-in simplification is a theorem added here, not code.
 const SHELL_RULES: &[&str] = &[
   "CAR_CONSe", "CDR_CONSe", "CONSP_CONSe", "CAR_NIL", "CDR_NIL", "CONSP_NIL", "EQUAL_id", "IF_T", "IF_NIL", "IF_same", "INTEGERP_0e",
-  "INTEGERP_1e", "PLUS_assoce", "PLUS_0e", "PLUS_0re",
+  "INTEGERP_1e", "PLUS_assoce", "STAR_assoce", "PLUS_0e", "PLUS_0re",
   // (so sums negated differently are one term, also inside a call's arguments)
   "neg_sum", "neg_neg_fix",
   // (conditional: a cons is the cons of its parts; a number is fixed and a
@@ -2844,10 +2844,25 @@ impl<'a, 'p> Prover<'a, 'p> {
           None => Ok(None),
         }
       }
-      "BINARY_STAR" => self.star_numeral(cx, c, xs[0], xs[1]),
+      // (a sum's summands and a product's factors in order, wherever the
+      // term occurs: `Lin::sort_chain`)
+      "BINARY_STAR" => {
+        if let Some(r) = self.star_numeral(cx, c, xs[0], xs[1])? {
+          return Ok(Some(r));
+        }
+        let lin = Lin { env: &self.lg.env };
+        match lin.sort_chain(cx, false, e)? {
+          Some((to, p)) => Ok(Some((to, pf::a1i(&self.lg.env, cx, p, c.g)?))),
+          None => Ok(None),
+        }
+      }
       "BINARY_PLUS" => {
         let lin = Lin { env: &self.lg.env };
-        match lin.sum_cancel(cx, e)? {
+        let r = match lin.sum_cancel(cx, e)? {
+          Some(r) => Some(r),
+          None => lin.sort_chain(cx, true, e)?,
+        };
+        match r {
           Some((to, p)) => Ok(Some((to, pf::a1i(&self.lg.env, cx, p, c.g)?))),
           None => Ok(None),
         }
@@ -3278,7 +3293,9 @@ impl<'a, 'p> Prover<'a, 'p> {
   /// Is `e` one of the `:expand` terms, at the current case?
   fn expanded(&mut self, cx: &mut Ctx, e: E) -> KResult<bool> {
     for x in self.st.expand.clone() {
-      if self.here(cx, x)? == e {
+      let x = self.here(cx, x)?;
+      // (its sums and products as the simplifier orders them)
+      if x == e || (Lin { env: &self.lg.env }).arith_form(cx, x)? == e {
         return Ok(true);
       }
     }
