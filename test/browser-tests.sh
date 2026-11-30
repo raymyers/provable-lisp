@@ -10,10 +10,10 @@
 # Without them it prints "browser tests: skipped (...)" and exits 0.
 # The last line is "browser tests: N passed" or "browser tests: FAILED: ...".
 #
-#   test/browser-tests.sh [TEST ...]    (default: errors suggest steps page lessons)
+#   test/browser-tests.sh [TEST ...]    (default: errors suggest steps page lessons panel)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
-TESTS=${*:-errors suggest steps page lessons}
+TESTS=${*:-errors suggest steps page lessons panel}
 skip() { echo "browser tests: skipped ($1)"; exit 0; }
 
 # --- find Playwright, its Node and its browsers

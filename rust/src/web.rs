@@ -352,3 +352,23 @@ pub extern "C" fn canon_verify_end() -> u32 {
   }
   cps.len() as u32
 }
+
+/// Base's source (`src/canon/base.canon`), emitted, for the editor's browser
+/// of definitions.
+#[unsafe(no_mangle)]
+pub extern "C" fn canon_base() -> u32 {
+  hook();
+  emit(crate::elab::BASE_SOURCE);
+  1
+}
+
+/// The error codes, one emitted line each: `CODE\tTITLE\tWHAT` (what
+/// `canon explain CODE` prints first), for the editor's error chips.
+#[unsafe(no_mangle)]
+pub extern "C" fn canon_codes() -> u32 {
+  hook();
+  for (code, title, what, _, _) in crate::docs::CODES {
+    emit(&format!("{code}\t{title}\t{what}"));
+  }
+  crate::docs::CODES.len() as u32
+}

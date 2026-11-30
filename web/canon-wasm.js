@@ -9,6 +9,7 @@
 //   canon.keptOutput(k) -> the same, for a kept form k < kept
 //   canon.finish() -> {proven, lines, mmb, mm0}
 //   canon.steps(name), canon.mm0(name) -> text | null   (an item of a form checked so far)
+//   canon.base() -> Base's source; canon.codes() -> [{code, title, what}]   (for the editor's browser)
 // The proof is checked by mm0-c's own wasm build (check.js), not here.
 
 // `src` is the module's bytes or a compiled WebAssembly.Module.
@@ -114,6 +115,20 @@ export async function loadCanon(src) {
       sink = (l) => lines.push(l);
       x.canon_verify_end();
       return lines;
+    },
+    /** Base's source (src/canon/base.canon), the library every file sees. */
+    base() {
+      let out = '';
+      sink = (l) => { out += l; };
+      x.canon_base();
+      return out;
+    },
+    /** The error codes: [{code, title, what}], as `canon explain` gives them. */
+    codes() {
+      const out = [];
+      sink = (l) => { const [code, title, what] = l.split('\t'); out.push({ code, title, what }); };
+      x.canon_codes();
+      return out;
     },
     /** The instance's memory in bytes (it grows, and never shrinks). */
     memory: () => mem.buffer.byteLength,

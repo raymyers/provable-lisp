@@ -6,61 +6,149 @@
 <title>Canon</title>
 <style>
   :root {
-    --bg: #fbfaf7; --fg: #1d1d1f; --muted: #6b6b70; --line: #dddad2; --panel: #f3f1ec; --code: #ffffff;
-    --ok: #1f7a3a; --ok-bg: rgba(31, 122, 58, 0.07); --warn: #a15c00; --err: #b42318; --err-bg: rgba(180, 35, 24, 0.08);
-    --tok-kw: #7a3e9d; --tok-num: #1c6b48; --tok-str: #a4441c; --run: #2f5fb3; --pending: #a8a6a0;
+    --bg: #fbfaf7; --fg: #1d1d1f; --muted: #6b6b70; --line: #dddad2; --panel: #f3f1ec; --code: #ffffff; --hover: rgba(0, 0, 0, 0.04); --sel: rgba(47, 95, 179, 0.1);
+    --ok: #1f7a3a; --ok-bg: rgba(31, 122, 58, 0.07); --warn: #a15c00; --err: #b42318; --err-bg: rgba(180, 35, 24, 0.07);
+    --tok-kw: #7a3e9d; --tok-num: #1c6b48; --tok-str: #a4441c; --tok-key: #2f5fb3; --run: #2f5fb3; --pending: #a8a6a0;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #17171a; --fg: #e8e6e1; --muted: #9a9890; --line: #33322f; --panel: #1f1f23; --code: #1b1b1e;
-      --ok: #5cc27e; --ok-bg: rgba(92, 194, 126, 0.08); --warn: #e0a24a; --err: #f2735f; --err-bg: rgba(242, 115, 95, 0.1);
-      --tok-kw: #c792ea; --tok-num: #7fd1a8; --tok-str: #e6a27a; --run: #7aa2f7; --pending: #5c5b57;
+      --bg: #17171a; --fg: #e8e6e1; --muted: #9a9890; --line: #33322f; --panel: #1f1f23; --code: #1b1b1e; --hover: rgba(255, 255, 255, 0.04); --sel: rgba(122, 162, 247, 0.12);
+      --ok: #5cc27e; --ok-bg: rgba(92, 194, 126, 0.08); --warn: #e0a24a; --err: #f2735f; --err-bg: rgba(242, 115, 95, 0.09);
+      --tok-kw: #c792ea; --tok-num: #7fd1a8; --tok-str: #e6a27a; --tok-key: #7aa2f7; --run: #7aa2f7; --pending: #5c5b57;
     }
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; display: flex; flex-direction: column; }
-  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
-  header .sub { color: var(--muted); font-size: 13px; }
+  button, select, input, textarea { font: inherit; color: inherit; }
+  button, select { font-size: 13px; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; }
+  button:hover { border-color: var(--muted); }
+  button.link { border: 0; background: none; padding: 0; color: var(--run); font-size: 12px; }
+  button.link:hover { text-decoration: underline; }
+  button.quiet { border-color: transparent; background: none; color: var(--muted); }
+  button.quiet:hover { color: var(--fg); background: var(--hover); }
+  :focus-visible { outline: 2px solid var(--run); outline-offset: 1px; }
+  kbd { font: 11px var(--mono); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--code); }
+  .muted { color: var(--muted); }
+
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 650; letter-spacing: 0.2px; }
+  header .sub { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   header .spacer { flex: 1; }
-  select, button { font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); cursor: pointer; }
+  header a { font-size: 13px; color: var(--run); text-decoration: none; }
+  header a:hover { text-decoration: underline; }
+
   main { flex: 1; display: flex; min-height: 0; }
   #editor { flex: 1; min-width: 0; overflow: hidden; }
   #editor .cm-editor { height: 100%; }
-  aside { width: 40%; max-width: 640px; border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-width: 0; }
-  aside.closed { display: none; }
-  aside input { font: 12px ui-monospace, Menlo, monospace; margin: 8px 12px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--code); color: var(--fg); }
-  aside #answer { flex: 0 0 auto; max-height: 30%; border-bottom: 1px solid var(--line); }
-  aside h2 { font-size: 13px; margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--line); font-weight: 600; }
-  aside pre { margin: 0; padding: 12px; overflow: auto; flex: 1; font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
-  #suggest { border-bottom: 1px solid var(--line); max-height: 55%; overflow: auto; flex: 0 0 auto; }
-  #suggest[hidden] { display: none; }
-  #suggest h2 { display: flex; align-items: center; gap: 8px; }
-  #suggest h2 .spacer { flex: 1; }
-  #suggest h2 button { padding: 0 8px; font-size: 12px; }
-  #suggest .body { padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
-  #suggest .note { color: var(--muted); font-size: 12px; margin: 0; }
-  #suggest .applied { color: var(--ok); background: var(--ok-bg); border-radius: 6px; padding: 4px 8px; font-size: 12px; margin: 0; }
-  #suggest h3 { font-size: 12px; font-weight: 600; margin: 4px 0 0; font-family: ui-monospace, Menlo, monospace; }
-  #suggest .card { border: 1px solid var(--line); border-radius: 6px; background: var(--code); padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; }
-  #suggest .card pre { padding: 0; flex: none; overflow: visible; }
-  #suggest .card .row { display: flex; align-items: center; gap: 8px; }
-  #suggest .card .row .what { color: var(--muted); font-size: 12px; flex: 1; }
-  #suggest .card .tested { color: var(--warn); }
-  #suggest .card button { font-size: 12px; padding: 2px 10px; }
-  #suggest .card.done { opacity: 0.6; }
-  #detail { border-bottom: 1px solid var(--line); max-height: 70%; overflow: auto; flex: 0 0 auto; }
-  #detail[hidden] { display: none; }
-  #detail h2 { display: flex; align-items: center; gap: 6px; position: sticky; top: 0; background: var(--panel); z-index: 1; }
-  #detail h2 .spacer { flex: 1; }
-  #detail h2 button { padding: 0 8px; font-size: 12px; }
-  #detail h2 button.tab.on { background: var(--code); border-color: var(--fg); }
-  #detail h2 button[hidden] { display: none; }
-  #detail .body { padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
-  #detail .note { color: var(--muted); font-size: 12px; margin: 0; }
-  #detail pre.mm0 { padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--code); flex: none; overflow: auto; max-height: 60vh; white-space: pre; word-break: normal; }
-  .steps { font: 12px/1.5 ui-monospace, Menlo, monospace; }
+  #resize { width: 5px; margin: 0 -2px; cursor: col-resize; z-index: 2; flex: none; }
+  #resize:hover, #resize.on { background: var(--run); opacity: 0.4; }
+  aside { width: var(--side, 44%); min-width: 300px; max-width: 75%; border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; }
+  body.side-closed aside, body.side-closed #resize { display: none; }
+  #open-side { display: none; }
+  body.side-closed #open-side { display: inline-block; }
+
+  /* tabs */
+  .tabs { display: flex; align-items: stretch; gap: 2px; padding: 0 6px; border-bottom: 1px solid var(--line); flex: none; }
+  .tabs [role=tab] { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 10px 6px; color: var(--muted); font-weight: 550; display: flex; align-items: center; gap: 6px; }
+  .tabs [role=tab]:hover { color: var(--fg); }
+  .tabs [role=tab][aria-selected=true] { color: var(--fg); border-bottom-color: var(--fg); }
+  .tabs .spacer { flex: 1; }
+  .tabs .quiet { align-self: center; }
+  .badge { font-size: 11px; line-height: 16px; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--line); color: var(--fg); font-weight: 600; text-align: center; }
+  .badge.bad { background: var(--err); color: #fff; }
+  .badge:empty { display: none; }
+  .pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .pane[hidden] { display: none; }
+  .scroll { flex: 1; min-height: 0; overflow: auto; }
+
+  /* code */
+  code.canon, pre.canon { font: 12px/1.5 var(--mono); }
+  pre.canon { margin: 0; white-space: pre-wrap; word-break: break-word; }
+  .tk-kw { color: var(--tok-kw); } .tk-num { color: var(--tok-num); } .tk-str { color: var(--tok-str); }
+  .tk-key { color: var(--tok-key); } .tk-par { color: var(--muted); } .tk-com { color: var(--muted); font-style: italic; }
+  .chip { font: 11px/18px var(--mono); padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); background: var(--code); white-space: nowrap; }
+  .chip.code { cursor: help; }
+
+  /* status dots (gutter, lists) */
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; vertical-align: middle; flex: none; }
+  .s-pending { background: transparent; border: 1.5px solid var(--pending); }
+  .s-running { background: var(--run); animation: pulse 0.9s ease-in-out infinite alternate; }
+  .s-proved { background: transparent; border: 1.5px solid var(--warn); }
+  .s-accepted { background: var(--ok); }
+  .s-failed, .s-rejected, .s-syntax { background: var(--err); border-radius: 2px; }
+  .s-warn { box-shadow: 0 0 0 2px var(--warn); }
+  .s-none { background: transparent; }
+  @keyframes pulse { from { opacity: 0.35; } to { opacity: 1; } }
+  .cm-status-gutter .cm-gutterElement { cursor: pointer; }
+
+  /* Problems */
+  .summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 13px; flex: none; }
+  .summary .big { font-weight: 600; }
+  .summary .ok { color: var(--ok); } .summary .bad { color: var(--err); }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin-left: auto; }
+  .seg button { border: 0; border-radius: 0; padding: 1px 9px; font-size: 12px; background: none; color: var(--muted); }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed=true] { background: var(--code); color: var(--fg); }
+  .items { list-style: none; margin: 0; padding: 4px 0; }
+  .item { display: grid; grid-template-columns: 14px auto 1fr; align-items: baseline; column-gap: 8px; padding: 4px 12px; cursor: pointer; }
+  .item:hover { background: var(--hover); }
+  .item.here { box-shadow: inset 2px 0 0 var(--run); }
+  .item .dot { align-self: center; }
+  .item .name { font: 12.5px var(--mono); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item .head { font-size: 11px; color: var(--muted); }
+  .item .why { grid-column: 2 / 4; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item.bad .why { color: var(--err); }
+  .empty { padding: 24px 16px; color: var(--muted); font-size: 13px; text-align: center; }
+  #raw { border-top: 1px solid var(--line); flex: none; max-height: 40%; display: flex; flex-direction: column; }
+  #raw > summary { padding: 6px 12px; font-size: 12px; color: var(--muted); cursor: pointer; }
+  #raw[open] { flex: 0 1 40%; }
+  #out { margin: 0; padding: 4px 12px 10px; overflow: auto; font: 11.5px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; }
+
+  /* the inspector of one item */
+  #inspector { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+  #inspector[hidden] { display: none; }
+  .ihead { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); flex: none; }
+  .ihead .title { font: 600 13px var(--mono); }
+  .ihead .state { font-size: 12px; color: var(--muted); }
+  .ihead .spacer { flex: 1; }
+  .ibody { padding: 10px 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .report { border: 1px solid var(--line); border-radius: 8px; background: var(--code); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+  .report.r-error, .report.r-false, .report.r-open { border-left: 3px solid var(--err); }
+  .report.r-warning { border-left: 3px solid var(--warn); }
+  .report.r-proven { border-left: 3px solid var(--ok); }
+  .rtitle { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .rkind { font-weight: 650; } .rkind.bad { color: var(--err); } .rkind.ok { color: var(--ok); }
+  .rgoal { font: 12px var(--mono); color: var(--muted); }
+  .rrow { display: grid; grid-template-columns: 92px 1fr; gap: 8px; align-items: baseline; }
+  .rlabel { font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--muted); }
+  .rlist { display: flex; flex-direction: column; gap: 2px; }
+  .rblocked { margin: 0; padding-left: 16px; font-size: 12px; }
+  .rmsg { margin: 0; }
+  table.bindings { border-collapse: collapse; font-size: 12px; }
+  table.bindings td { padding: 1px 12px 1px 0; vertical-align: top; }
+  details.raw > summary { font-size: 11px; color: var(--muted); cursor: pointer; width: max-content; }
+  pre.rawtext { margin: 4px 0 0; font: 11px/1.4 var(--mono); white-space: pre-wrap; word-break: break-word; color: var(--muted); }
+  .section h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--muted); margin: 6px 0; display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  .section h3 .spacer { flex: 1; }
+  .section h3 button { text-transform: none; letter-spacing: 0; }
+  .section[hidden] { display: none; }
+  #suggest .body, #detail .body { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+  .note { color: var(--muted); font-size: 12px; margin: 0; }
+  .applied { color: var(--ok); background: var(--ok-bg); border-radius: 6px; padding: 4px 8px; font-size: 12px; margin: 0; }
+  #suggest h4 { font: 600 12px var(--mono); margin: 4px 0 0; }
+  .card { border: 1px solid var(--line); border-radius: 8px; background: var(--code); padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; }
+  .card .row { display: flex; align-items: center; gap: 8px; }
+  .card .row .what { color: var(--muted); font-size: 12px; flex: 1; }
+  .card .tested { color: var(--warn); }
+  .card button { font-size: 12px; padding: 2px 10px; }
+  .tab.on { background: var(--code); border-color: var(--fg); }
+  #detail .tabs2 { display: inline-flex; gap: 4px; }
+  #detail .tabs2 button { padding: 0 8px; font-size: 12px; }
+  #detail .tabs2 button[hidden] { display: none; }
+  #detail pre.mm0 { margin: 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--code); overflow: auto; max-height: 60vh; font: 11.5px/1.45 var(--mono); }
+  .steps { font: 12px/1.5 var(--mono); }
   .steps .step { margin: 1px 0; }
   .steps .step > .kids { margin-left: 8px; padding-left: 10px; border-left: 1px solid var(--line); }
   .steps .head { font-weight: 600; color: var(--tok-kw); }
@@ -68,62 +156,155 @@
   .steps .key { color: var(--muted); }
   .steps .qed { color: var(--ok); }
   .steps .arg { display: block; margin-left: 16px; white-space: pre-wrap; word-break: break-word; }
-  .cm-status-gutter .cm-gutterElement { cursor: pointer; }
-  footer { display: flex; gap: 16px; align-items: center; padding: 6px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; flex-wrap: wrap; }
-  .legend { display: flex; gap: 12px; flex-wrap: wrap; }
-  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; vertical-align: middle; margin-right: 4px; }
-  .s-pending { background: transparent; border: 1.5px solid var(--pending); }
-  .s-running { background: var(--run); animation: pulse 0.9s ease-in-out infinite alternate; }
-  .s-proved { background: transparent; border: 1.5px solid var(--warn); }
-  .s-accepted { background: var(--ok); }
-  .s-failed, .s-rejected, .s-syntax { background: var(--err); border-radius: 2px; }
-  .s-warn { box-shadow: 0 0 0 2px var(--warn); }
-  @keyframes pulse { from { opacity: 0.35; } to { opacity: 1; } }
-  @media (max-width: 720px) { aside { position: fixed; inset: auto 0 0 0; width: 100%; max-width: none; height: 45%; border-left: 0; border-top: 1px solid var(--line); } }
+
+  /* Browse */
+  .searchbar { padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; border-bottom: 1px solid var(--line); flex: none; }
+  .searchbar input { width: 100%; padding: 5px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--code); font: 13px var(--mono); }
+  .kinds { display: flex; gap: 4px; flex-wrap: wrap; }
+  .kinds button { font-size: 12px; padding: 0 9px; border-radius: 12px; background: none; color: var(--muted); }
+  .kinds button[aria-pressed=true] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  .group > summary { padding: 6px 12px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--muted); font-weight: 600; cursor: pointer; position: sticky; top: 0; background: var(--panel); z-index: 1; }
+  .defs { list-style: none; margin: 0; padding: 0 0 6px; }
+  .def > .line { display: grid; grid-template-columns: 14px 44px auto 1fr; align-items: baseline; column-gap: 8px; padding: 3px 12px; cursor: pointer; }
+  .def > .line:hover { background: var(--hover); }
+  .def.open > .line { background: var(--sel); }
+  .def .dot { align-self: center; }
+  .kind { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.3px; }
+  .def .name { font: 600 12.5px var(--mono); white-space: nowrap; }
+  .def .sig { font: 12px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .def .more { padding: 4px 12px 10px 34px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+  .def .more p { margin: 0; white-space: pre-wrap; }
+  .def .more pre.canon { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--code); overflow: auto; max-height: 40vh; }
+  .def .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .def .actions button { font-size: 12px; padding: 1px 9px; }
+  .def .rules { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .def .rules .chip { cursor: pointer; }
+
+  /* Console */
+  #console-log { padding: 8px 0; }
+  .entry { padding: 6px 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+  .entry .q { display: flex; align-items: baseline; gap: 6px; }
+  .entry .q .prompt { color: var(--muted); font: 12px var(--mono); }
+  .entry .q .spacer { flex: 1; }
+  .entry .q .acts { visibility: hidden; display: flex; gap: 6px; }
+  .entry:hover .q .acts { visibility: visible; }
+  .entry .a pre.canon { padding-left: 14px; }
+  .entry .a .report { margin-left: 14px; }
+  .entry .err { text-decoration: underline wavy var(--err); text-underline-offset: 3px; }
+  .answer { margin-left: 14px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+  .chip.link { cursor: pointer; } .chip.link:hover { border-color: var(--run); color: var(--run); }
+  .entry .time { font-size: 11px; color: var(--muted); }
+  .entry.running .a { color: var(--muted); font-size: 12px; padding-left: 14px; }
+  .console-in { border-top: 1px solid var(--line); padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; flex: none; background: var(--panel); }
+  .console-in .modes { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+  .console-in .modes .seg { flex: none; }
+  .console-in .modes .help { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .console-in .box { display: flex; gap: 6px; align-items: flex-end; }
+  #query { flex: 1; resize: none; min-height: 32px; max-height: 160px; padding: 6px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--code); font: 13px/1.45 var(--mono); }
+  #query.bad { border-color: var(--err); }
+  .console-in .hint { font-size: 11px; color: var(--muted); }
+
+  footer { display: flex; gap: 14px; align-items: center; padding: 4px 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; min-height: 28px; }
+  footer #status { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  footer details { position: relative; }
+  footer details summary { cursor: pointer; list-style: none; }
+  footer details .legend { position: absolute; bottom: 24px; right: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; white-space: nowrap; box-shadow: 0 4px 16px rgba(0,0,0,.12); z-index: 5; }
+  footer .legend .dot { margin-right: 6px; }
+  @media (max-width: 760px) {
+    main { flex-direction: column; }
+    aside { width: 100%; max-width: none; min-width: 0; height: 48%; border-left: 0; border-top: 1px solid var(--line); }
+    #resize { display: none; }
+    header .sub { display: none; }
+  }
 </style>
 </head>
 <body>
 <header>
   <h1>Canon</h1>
-  <span class="sub">a typed Lisp with an ACL2-style prover; every proof is re-checked by <code>mm0-c</code> (both run here, in WebAssembly)</span>
+  <span class="sub">a typed Lisp with an ACL2-style prover; every proof is re-checked by <code>mm0-c</code>, both in WebAssembly, here</span>
   <span class="spacer"></span>
-  <a href="lessons.html" style="font-size: 13px; color: var(--run)">Lessons</a>
   <select id="examples" aria-label="Load an example"><option value="">Load example…</option></select>
-  <button id="toggle-side">Output</button>
-  <button id="download">Download proof</button>
+  <a href="lessons.html">Lessons</a>
+  <button id="download" title="The proof of the last check: session.mmb and session.mm0">Download proof</button>
+  <button id="open-side" title="Show the panel (Alt-0)">Panel</button>
 </header>
 <main>
   <div id="editor"></div>
+  <div id="resize" role="separator" aria-orientation="vertical" aria-label="Resize the panel" tabindex="0"></div>
   <aside id="side">
-    <section id="suggest" hidden aria-live="polite">
-      <h2><span id="suggest-title">Suggestions</span><span class="spacer"></span><button id="suggest-close" aria-label="Close suggestions">Close</button></h2>
-      <div class="body" id="suggest-body"></div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" id="tab-problems" aria-controls="pane-problems" aria-selected="true" title="Alt-1">Problems <span class="badge" id="problems-count"></span></button>
+      <button role="tab" id="tab-browse" aria-controls="pane-browse" aria-selected="false" title="Alt-2">Browse</button>
+      <button role="tab" id="tab-console" aria-controls="pane-console" aria-selected="false" title="Alt-3">Console</button>
+      <span class="spacer"></span>
+      <button class="quiet" id="toggle-side" title="Hide the panel (Alt-0)" aria-label="Hide the panel">⟩</button>
+    </nav>
+
+    <section class="pane" id="pane-problems" role="tabpanel" aria-labelledby="tab-problems">
+      <div class="summary" id="summary"></div>
+      <div id="inspector" hidden>
+        <div class="ihead">
+          <button class="quiet" id="inspector-back" title="All items (Esc)">← All</button>
+          <span class="dot" id="inspector-dot"></span>
+          <span class="title" id="inspector-title"></span>
+          <span class="state" id="inspector-state"></span>
+          <span class="spacer"></span>
+          <button class="link" id="inspector-goto">Show in code</button>
+        </div>
+        <div class="scroll"><div class="ibody">
+          <div id="inspector-report" class="rlist" style="gap: 8px"></div>
+          <section class="section" id="suggest" hidden aria-live="polite">
+            <h3><span id="suggest-title">Suggestions</span><span class="spacer"></span><button class="quiet" id="suggest-close" aria-label="Hide the suggestions">Hide</button></h3>
+            <div class="body" id="suggest-body"></div>
+          </section>
+          <section class="section" id="detail" hidden aria-live="polite">
+            <h3><span id="detail-title"></span>
+              <span class="tabs2"><button id="detail-tab-steps" class="tab">Steps</button><button id="detail-tab-mm0" class="tab">MM0</button></span>
+              <span class="spacer"></span><button class="quiet" id="detail-close" aria-label="Hide the details">Hide</button></h3>
+            <div class="body" id="detail-body"></div>
+          </section>
+        </div></div>
+      </div>
+      <div class="scroll" id="items-scroll"><ul class="items" id="items-list"></ul></div>
+      <details id="raw"><summary>Output of <code>canon check</code></summary><pre id="out"></pre></details>
     </section>
-    <section id="detail" hidden aria-live="polite">
-      <h2><span id="detail-title"></span>
-        <button id="detail-tab-steps" class="tab">Steps</button><button id="detail-tab-mm0" class="tab">MM0</button>
-        <span class="spacer"></span><button id="detail-close" aria-label="Close the details">Close</button></h2>
-      <div class="body" id="detail-body"></div>
+
+    <section class="pane" id="pane-browse" role="tabpanel" aria-labelledby="tab-browse" hidden>
+      <div class="searchbar">
+        <input id="browse-q" type="search" spellcheck="false" placeholder="Search names, signatures, docs…" aria-label="Search definitions">
+        <div class="kinds" id="browse-kinds"></div>
+      </div>
+      <div class="scroll" id="browse-list"></div>
     </section>
-    <h2>Query <span style="font-weight:400;color:var(--muted)">· (eval (rev (list 1 2 3))), (test ..), (simp ..), (rules f); Enter runs it</span></h2>
-    <input id="query" spellcheck="false" placeholder="(eval ..)">
-    <pre id="answer"></pre>
-    <h2>Output of <code>canon check</code></h2>
-    <pre id="out"></pre>
+
+    <section class="pane" id="pane-console" role="tabpanel" aria-labelledby="tab-console" hidden>
+      <div class="scroll" id="console-scroll"><div id="console-log"></div></div>
+      <div class="console-in">
+        <div class="modes"><span class="seg" id="console-modes" style="margin-left: 0"></span><span class="help" id="console-help"></span></div>
+        <div class="box">
+          <textarea id="query" rows="1" spellcheck="false" aria-label="Query" placeholder="(rev (list 1 2 3))"></textarea>
+          <button id="console-run">Run</button>
+        </div>
+        <div class="hint"><kbd>Enter</kbd> runs · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line · <kbd>↑</kbd> <kbd>↓</kbd> history · in the code, <kbd>Ctrl/⌘</kbd>+<kbd>E</kbd> runs the selection</div>
+      </div>
+    </section>
   </aside>
 </main>
 <footer>
   <span id="status">Loading…</span>
-  <span class="legend">
-    <span><span class="dot s-accepted"></span>accepted by mm0-c</span>
-    <span><span class="dot s-proved"></span>proved, mm0-c checking</span>
-    <span><span class="dot s-running"></span>checking</span>
-    <span><span class="dot s-pending"></span>not checked</span>
-    <span><span class="dot s-failed"></span>not proved</span>
-    <span><span class="dot s-accepted s-warn"></span>with warnings</span>
-  </span>
+  <details>
+    <summary title="What the markers mean">Legend</summary>
+    <div class="legend">
+      <span><span class="dot s-accepted"></span>accepted by mm0-c</span>
+      <span><span class="dot s-proved"></span>proved, mm0-c checking</span>
+      <span><span class="dot s-running"></span>checking</span>
+      <span><span class="dot s-pending"></span>not checked</span>
+      <span><span class="dot s-failed"></span>not proved, or an error</span>
+      <span><span class="dot s-accepted s-warn"></span>with warnings</span>
+      <span class="muted">F12 or Ctrl/⌘-click a name: its definition</span>
+    </div>
+  </details>
 </footer>
 <script type="module" src="editor.js"></script>
-<script>document.getElementById('toggle-side').onclick = () => document.getElementById('side').classList.toggle('closed');</script>
 </body>
 </html>

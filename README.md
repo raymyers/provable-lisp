@@ -77,25 +77,57 @@ the path). The binary is `rust/target/release/canon`.
 `web/` is a CodeMirror editor that runs `canon` in the browser. It is built
 for `wasm32-unknown-unknown` (`rust/src/web.rs`; 2.5 MB, 0.8 MB gzipped). The
 proof is then re-checked by mm0-c's own wasm build. Each item gets a gutter
-marker, and hovering it shows what `canon check` printed about it:
-checkpoints, counterexamples and warnings. A query box runs `(eval ..)`,
-`(test ..)`, `(simp ..)` and `(rules f)`.
+marker, and hovering it shows what `canon check` printed about it. Beside
+the code is a panel with three tabs, one shown at a time (Alt-1, Alt-2,
+Alt-3; Alt-0 or ⟩ hides it; its edge drags to resize it):
 
-Clicking a failed theorem's marker lists its checkpoints' suggestions in the
-side panel. "Add lemma" puts the suggested `defthm` before the theorem, and
-"Add hint" adds the hint to its `:hints`, merged with an entry for the same
-goal. Opening the panel also checks the suggestions, in a second worker:
-each lemma is proved, then the theorem with it (`canon check --suggest
-full`). The panel shows the progress, then ranks the suggestions and says
-what each did: "proves, and makes add-comm prove". Until then a lemma shows
-how many tests it passed. A hint is shown only once it is checked to make
-the theorem prove. The main check and mm0-c never wait for this, and an
-edit cancels it. Each edit is one undo step, and is checked like any edit.
-
-Clicking a proved item's marker opens its details in the side panel. The
-"Steps" tab shows how the waterfall proved a theorem, and the "MM0" tab the
-statements and proof the item added (`canon check --steps` and `--mm0`, the
-guide's Feedback).
+- **Problems** lists every item with its marker and, in one line, why it
+  failed: "false: xs = (list 0), ys = (list 1)", "stuck at Subgoal *1/1': ..",
+  "E002 · unknown function lenn". The tab counts the problems, and "All" /
+  "Problems" filters the list. Clicking an item's row or its marker opens
+  the item's inspector (`web/report.js`):
+  - **Cards.** What canon printed about the item is shown as cards: a
+    checkpoint's `:where`, hypotheses, goal and blocked calls; a
+    counterexample as a table; an error's code (hover it for `canon
+    explain`) and a link to its place in the code. Each card keeps the line
+    as printed, one click away. The raw `canon check` output is at the foot
+    of the tab.
+  - **A failed theorem's suggestions.** "Add lemma" puts the suggested
+    `defthm` before the theorem, and "Add hint" adds the hint to its
+    `:hints`, merged with an entry for the same goal. Opening the item also
+    checks the suggestions, in a second worker: each lemma is proved, then
+    the theorem with it (`canon check --suggest full`). The panel shows the
+    progress, then ranks the suggestions and says what each did: "proves,
+    and makes add-comm prove". Until then a lemma shows how many tests it
+    passed. A hint is shown only once it is checked to make the theorem
+    prove. The main check and mm0-c never wait for this, and an edit cancels
+    it. Each edit is one undo step, and is checked like any edit.
+  - **A proved item's details.** "Steps" shows how the waterfall proved a
+    theorem, and "MM0" the statements and proof the item added (`canon
+    check --steps` and `--mm0`, the guide's Feedback).
+- **Browse** lists every definition the file sees (`web/library.js`):
+  - **The groups.** The file's own (with their markers), Base's
+    (`src/canon/base.canon`), and the built-in types, constructors,
+    operators and forms.
+  - **Search and filter.** A search box matches names, signatures and doc
+    comments (the comment lines just above a form), and chips filter by
+    kind.
+  - **An opened entry** shows its signature, its doc and the theorems that
+    rewrite its calls. It has buttons to go to it in the code, try it in
+    the Console or list its rules there, and insert its name.
+  - **From the code.** F12, or Ctrl/Cmd-click on a name, goes to the
+    name's definition in the file, or opens it here.
+- **Console** runs queries on the current text and keeps them, with their
+  answers, above the input (and across reloads):
+  - **Modes.** An expression runs in the chosen mode: `eval` by default, or
+    `test`, `simp`, `rules`. So `(rev (list 1 2 3))` is
+    `(eval (rev (list 1 2 3)))`. A query written out runs as written.
+  - **Answers.** A test shows passed, or its counterexample as a table.
+    `simp` and `rules` answers name their rules as links into Browse. An
+    error underlines the expression it is about in the query as typed.
+  - **Keys.** Enter runs a complete query; in an open list it is a new
+    line. ↑ and ↓ walk the history. In the code, Ctrl/Cmd-E runs the
+    selection (or the list around the cursor).
 
 The check is incremental (ADR 0005). After an edit, the worker keeps the
 work for every top-level form above the first changed one and checks the

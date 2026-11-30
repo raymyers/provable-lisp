@@ -16,6 +16,9 @@
 #      page; with a URL it tests the page in headless Chromium).
 #      web/errors-test.mjs: the reading of an error's :at for the editor's
 #      underline (likewise).
+#      web/panel-test.mjs: the editor panel's pieces: layout of printed
+#      forms, the definitions Browse lists, one-line reasons, queries
+#      (likewise).
 #   6. web/incremental-test.mjs --quick: the editor's incremental checker (the
 #      wasm build, web/build.sh) prints what fresh checks print after edits.
 #   7. test/browser-tests.sh: the pages in headless Chromium (web/errors-test,
@@ -81,6 +84,7 @@ sb=$(node bench/suggest/run.mjs --gate $([ "$MODE" = --bless ] && echo --bless) 
 td=$(node test/to-defthm.test.mjs) || { echo "FAIL: test/to-defthm.test.mjs"; fail=1; }; echo "$td" | head -1
 sg=$(node web/suggest-test.mjs) || { echo "FAIL: web/suggest-test.mjs"; fail=1; }; echo "suggest: $(echo "$sg" | tail -1)"
 er=$(node web/errors-test.mjs) || { echo "FAIL: web/errors-test.mjs"; fail=1; }; echo "errors: $(echo "$er" | tail -1)"
+pn=$(node web/panel-test.mjs) || { echo "FAIL: web/panel-test.mjs"; fail=1; }; echo "panel: $(echo "$pn" | tail -1)"
 rq=$(node test/require-store.test.mjs) || { echo "FAIL: test/require-store.test.mjs"; fail=1; }; echo "$rq" | tail -1
 # the store trial's proven file (M7.3) against its requirements (M8.2)
 rq=$(cd docs/trials/2026-11-28-store-defthm && "$CANON" check store.canon --require REQUIRED.canon 2>&1 | tail -1)

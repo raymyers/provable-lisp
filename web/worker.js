@@ -11,6 +11,7 @@
 //      {type: 'detail', name}                      (an item's steps and MM0, of the forms checked so far)
 //      {type: 'verify', seq, module, files, main, name, steps}  (check a failed theorem's suggestions)
 //      {type: 'cancel'}                            (stop the verification at its next step)
+//      {type: 'library', module}                   (Base's source and the error codes)
 // Out: {type: 'resume', seq, kept, units, outputs} (forms kept, of all; outputs: the kept forms' {printed, status})
 //      {type: 'step', seq, unit, printed, status}  (one form: what it printed, its gate lines)
 //      {type: 'proved', seq, proven, lines, size, ms}  (lines: the gate's, or a load error)
@@ -18,6 +19,7 @@
 //      {type: 'answered', ok}, {type: 'line', text}  (a query)
 //      {type: 'session', mm0, mmb}
 //      {type: 'detail', name, steps, mm0}          (each text, or null: not proved, or not checked yet)
+//      {type: 'library', base, codes}
 //      {type: 'error', seq, message}
 //      {type: 'seeking', seq, name}                (checking the forms up to the theorem)
 //      {type: 'trials', seq, name, n}              (how many suggestions it tries)
@@ -35,7 +37,7 @@ import { loadCanon } from './canon-wasm.js';
 import { checkMMB } from './check.js';
 import { moveAt } from './forms.js';
 
-let canon = null, last = null, pending = null, running = false;
+let canon = null, asker = null, last = null, pending = null, running = false;
 // The main file's text when each form was checked: a kept form's output
 // is what it printed then, and its :at is moved to the text now (the form
 // reads the same, but comments and layout above it or in it may differ).
@@ -140,9 +142,16 @@ onmessage = async (e) => {
       pending = m;
       if (!running) run();
     } else if (m.type === 'ask') {
+      // (a query worker keeps its instance between queries; a trap starts a new one)
+      asker ??= await loadCanon(m.module);
+      const t0 = performance.now();
+      let ok;
+      try { ok = asker.ask(m.files, m.main, m.query, (text) => postMessage({ type: 'line', id: m.id, text })); }
+      catch (err) { asker = null; throw err; }
+      postMessage({ type: 'answered', id: m.id, ok, ms: performance.now() - t0 });
+    } else if (m.type === 'library') {
       const c = await loadCanon(m.module);
-      const ok = c.ask(m.files, m.main, m.query, (text) => postMessage({ type: 'line', text }));
-      postMessage({ type: 'answered', ok });
+      postMessage({ type: 'library', base: c.base(), codes: c.codes() });
     } else if (m.type === 'detail') {
       // (between two steps of a check: the forms kept and checked so far)
       postMessage({ type: 'detail', name: m.name, steps: canon?.steps(m.name) ?? null, mm0: canon?.mm0(m.name) ?? null });

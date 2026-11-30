@@ -1,0 +1,198 @@
+// The editor's side panel: Problems, Browse and Console.
+//
+// Without a URL, in Node: the pieces that need no page (web/render.js's
+// layout, web/library.js's definitions and search, web/report.js's one-line
+// reasons, web/query.js's queries). With the page's URL, in headless
+// Chromium: the tabs, the items and an item's inspector, the browser of
+// definitions and going to a definition from the code, and the console.
+//
+//   node web/panel-test.mjs
+//   node web/serve.js 8795 &
+//   PLAYWRIGHT=.../playwright/index.mjs CHROMIUM=.../Chromium node web/panel-test.mjs http://127.0.0.1:8795/web/
+
+import { readFileSync } from 'node:fs';
+import { pretty } from './render.js';
+import { declarations, library, search, rulesAbout, wordAt } from './library.js';
+import { summary, bindings } from './report.js';
+import { queryOf, complete, atInInput, remember } from './query.js';
+
+let failed = 0;
+const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
+const eq = (a, b, what) => check(JSON.stringify(a) === JSON.stringify(b), `${what}${JSON.stringify(a) === JSON.stringify(b) ? '' : `: ${JSON.stringify(a)} is not ${JSON.stringify(b)}`}`);
+
+// ---------------------------------------------------------------------------
+// Layout of printed forms
+
+eq(pretty('(checkpoint t :goal (= (f x) (g x)) :hyps ((p x)))', 80), '(checkpoint t :goal (= (f x) (g x)) :hyps ((p x)))', 'a form that fits stays on its line');
+eq(pretty('(checkpoint thm :goal (= (length (rv t (cons head nil))) (+ 1 (length t))) :hyps ((= (length (rv t nil)) (length t))))', 60),
+  '(checkpoint thm\n  :goal (= (length (rv t (cons head nil))) (+ 1 (length t)))\n  :hyps ((= (length (rv t nil)) (length t))))', 'a keyword and its value on a line each');
+eq(pretty('(((length (rv t (cons head nil))) :waits-on (rv t (cons head nil)) :because (variable t)))', 40),
+  '(((length (rv t (cons head nil)))\n  :waits-on (rv t (cons head nil))\n  :because (variable t)))', 'a list of lists is broken too');
+
+// ---------------------------------------------------------------------------
+// Definitions
+
+const file = `; Append two lists.
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+
+(deftype Tree leaf (node (l Tree) (r Tree)))
+(defalias Trees (List Tree))
+(mutual
+  (defun ev ((n Nat)) Bool (if (= n 0) true (od (- n 1))))
+  (defun od ((n Nat)) Bool (if (= n 0) false (ev (- n 1)))))
+(defthm app-nil ((xs (List A))) (= (app xs nil) xs))
+(defthm app-len ((xs (List A)) (ys (List A))) (implies (= ys nil) (= (len (app xs ys)) (len xs))))`;
+const ds = declarations(file);
+eq(ds.map((d) => [d.kind, d.name]), [['function', 'app'], ['type', 'Tree'], ['constructor', 'leaf'], ['constructor', 'node'], ['alias', 'Trees'], ['function', 'ev'], ['function', 'od'], ['theorem', 'app-nil'], ['theorem', 'app-len']], "a file's declarations, a mutual group's members each on their own");
+eq(ds[0].sig, '(app (xs (List A)) (ys (List A))) → (List A)', "a def's signature");
+eq(ds[0].doc, 'Append two lists.', 'the comment above a form is its doc');
+eq(ds[1].sig, 'Tree = leaf | (node (l Tree) (r Tree))', "a type's constructors");
+eq(ds[3].sig, '(node (l Tree) (r Tree)) : Tree', "a constructor's fields");
+eq([ds[7].of, ds[8].of], ['app', 'len'], 'the def a theorem is about: the head of its conclusion, under implies');
+const base = readFileSync(new URL('../src/canon/base.canon', import.meta.url), 'utf8');
+const all = library(file, base);
+check(['len', 'append', 'nth', 'Order', 'NatOrder'].every((n) => all.some((d) => d.group === 'base' && d.name === n)), "Base's defs, interface and impl are listed");
+check(['Nat', 'List', 'cons', '+', 'match'].every((n) => all.some((d) => d.group === 'builtin' && d.name === n)), 'the built-in types, constructors, operators and forms are listed');
+eq(search(all, 'app').map((d) => d.name).slice(0, 3), ['app', 'app-nil', 'app-len'], 'a search puts the exact name first, then names that start with it');
+eq(search(all, 'List', new Set(['type'])).map((d) => d.name), ['List'], 'a search of one kind');
+eq(rulesAbout(all, 'len').map((d) => d.name), ['app-len'], 'the theorems about a def');
+eq([wordAt('(app xs ys)', 3), wordAt('(app xs ys)', 0), wordAt('(app  ys)', 5)], ['app', null, null], 'the name at a position');
+
+// ---------------------------------------------------------------------------
+// One-line reasons
+
+eq(summary({ lines: ['(false p :counterexample ((xs (list 0)) (ys (list 1))))'] }), 'false: xs = (list 0), ys = (list 1)', 'a counterexample');
+eq(summary({ lines: ['(open p :code E021)', '(checkpoint p :goal-name "Goal" :goal (= (f x) x))', '(checkpoint p :goal-name "Subgoal *1/2\'" :goal (= (f (g x)) x))'] }), "stuck at Subgoal *1/2': (= (f (g x)) x)", 'a stuck theorem: its last key checkpoint');
+eq(summary({ lines: ['(error f :code E002 "unknown function lenn" :at (3 4))'] }), 'E002 · unknown function lenn', 'an error');
+eq(summary({ lines: ['(proven p :uses (a b))'] }), 'proved, using a, b', 'the rules a proof used');
+eq(bindings('((xs (list 0 1)) (n 3))'), [['xs', '(list 0 1)'], ['n', '3']], "a counterexample's values");
+
+// ---------------------------------------------------------------------------
+// Queries
+
+eq(queryOf('(rev (list 1 2))'), { query: '(eval (rev (list 1 2)))', mode: 'eval' }, 'an expression runs in the mode, eval');
+eq(queryOf('(test (= (rev (rev xs)) xs))', 'eval'), { query: '(test (= (rev (rev xs)) xs))', mode: 'test' }, 'a query written out runs as written');
+eq(queryOf('app', 'rules'), { query: '(rules app)', mode: 'rules' }, 'a name in rules mode');
+eq(queryOf('(rev').incomplete, true, 'an unclosed list is incomplete');
+eq([complete('(rev (list 1'), complete('(rev (list 1))')], [false, true], 'Enter runs only a complete query');
+eq(atInInput({ line: 1, col: 12 }, '(rev 1)', '(eval (rev 1))'), { line: 1, col: 6 }, "an error's position in what was typed");
+eq(remember(['a', 'b', 'c'], 'a'), ['b', 'c', 'a'], 'the history keeps an input once, newest last');
+
+const url = process.argv[2];
+if (!url) {
+  console.log(failed ? `${failed} check(s) FAILED` : 'the panel\'s pieces work (no page URL given)');
+  process.exit(failed ? 1 : 0);
+}
+
+// ---------------------------------------------------------------------------
+// The page
+
+const { chromium } = await import(process.env.PLAYWRIGHT ?? 'playwright');
+const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
+try {
+  const page = await browser.newPage({ viewport: { width: 1300, height: 860 } });
+  page.on('pageerror', (e) => { console.log('page error:', e.message); failed++; });
+  await page.goto(url);
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await page.waitForFunction(() => window.canonEditor);
+  const settled = () => page.waitForFunction(() => !/Edited|checking|Checking/.test(document.getElementById('status').textContent)
+    && window.canonEditor.items().items.length && !window.canonEditor.items().items.some((e) => e.state === 'running' || e.state === 'proved'), null, { timeout: 300_000 });
+  await page.selectOption('#examples', 'examples/broken.canon');
+  await settled();
+
+  // Problems: every item, with why the failed ones failed; a click opens the inspector
+  const rows = await page.$$eval('#items-list .item', (rs) => rs.map((r) => r.textContent));
+  check(rows.length === 5, `the Problems tab lists the file's 5 items (${rows.length})`);
+  check(rows.some((r) => /app-comm.*false: xs = \(list 0\), ys = \(list 1\)/.test(r)), 'a false theorem says its counterexample');
+  check(rows.some((r) => /length-rv-nil.*stuck at Subgoal \*1\/1'/.test(r)), 'a stuck theorem says where it stopped');
+  check((await page.textContent('#problems-count')) === '2', 'the tab counts the 2 problems');
+  await page.click('#items-list .item:has-text("length-rv-nil")');
+  await page.waitForSelector('#inspector:not([hidden]) .report.r-checkpoint');
+  check((await page.$$('#inspector .report.r-checkpoint')).length === 2, "the inspector shows the theorem's 2 checkpoints as cards");
+  check(/waits on/.test(await page.textContent('#inspector-report')), 'a checkpoint lists its blocked calls');
+  const sel = await page.evaluate(() => { const { view } = window.canonEditor; return view.state.doc.lineAt(view.state.selection.main.head).text; });
+  check(/defthm length-rv-nil/.test(sel), 'the code shows the item opened');
+  await page.waitForSelector('#suggest:not([hidden]) .card button', { timeout: 300_000 });
+  check((await page.$$('#suggest .card')).length > 0, 'its suggestions are in the inspector');
+  await page.click('#inspector-back');
+  check(await page.isVisible('#items-list'), 'back to the list');
+  await page.click('.summary .seg button:has-text("Problems")');
+  check((await page.$$('#items-list .item')).length === 2, 'the list filtered to the problems');
+  await page.click('.summary .seg button:has-text("All")');
+
+  // Browse: search, a def's rules, going to it
+  await page.keyboard.press('Alt+Digit2');
+  check(await page.isVisible('#pane-browse') && !(await page.isVisible('#pane-problems')), 'Alt-2 shows Browse in place of Problems');
+  const groups = await page.$$eval('#browse-list .group > summary', (s) => s.map((x) => x.textContent));
+  check(groups.length === 3 && /This file/.test(groups[0]) && /Base/.test(groups[1]) && /Built in/.test(groups[2]), `the file's, Base's and the built-in definitions (${groups.join('; ')})`);
+  await page.fill('#browse-q', 'length');
+  await page.waitForTimeout(100);
+  const names = await page.$$eval('#browse-list .def .name', (ns) => ns.map((n) => n.textContent));
+  check(names[0] === 'length' && names.includes('length-rv-nil'), `a search finds length first (${names.join(' ')})`);
+  await page.click('#browse-list .def .line >> nth=0');
+  check(/rules about it:\s*length-rv-nil/.test(await page.textContent('#browse-list .def.open')), "an open def lists the theorems about it");
+  await page.click('#browse-list .def.open button:has-text("Go to")');
+  const at = await page.evaluate(() => { const { view } = window.canonEditor; return view.state.doc.lineAt(view.state.selection.main.head).text; });
+  check(/defun length/.test(at), 'Go to puts the cursor on the def');
+
+  // F12 on a name in the code: Base's `len` opens in Browse; a file def is gone to
+  await page.evaluate(() => {
+    const { view } = window.canonEditor;
+    const t = view.state.doc.toString();
+    view.dispatch({ changes: { from: t.length, insert: '\n(defun two ((xs (List Nat))) Nat (+ (len xs) (length xs)))\n' } });
+  });
+  await settled();
+  const put = (word) => page.evaluate((w) => { const { view } = window.canonEditor; const p = view.state.doc.toString().lastIndexOf(w) + 1; view.dispatch({ selection: { anchor: p } }); view.focus(); }, word);
+  await put('(len xs)');
+  await page.keyboard.press('F12');
+  await page.waitForSelector('#browse-list .def.open');
+  check(/len/.test(await page.textContent('#browse-list .def.open .name')) && (await page.inputValue('#browse-q')) === 'len', "F12 on Base's len opens it in Browse");
+  await put('(length xs)))');
+  await page.keyboard.press('F12');
+  const at2 = await page.evaluate(() => { const { view } = window.canonEditor; return view.state.doc.lineAt(view.state.selection.main.head).text; });
+  check(/defun length/.test(at2), "F12 on the file's length goes to its def");
+
+  // Console: an expression, an error with its place, a test, the history, Ctrl/Cmd-E
+  await page.keyboard.press('Alt+Digit3');
+  await page.fill('#query', '(rv (list 1 2 3) nil)');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.canonEditor.console().length === 1 && window.canonEditor.console()[0].ok !== null);
+  check(/\(list 3 2 1\)/.test(await page.textContent('#console-log .entry >> nth=0')), 'an expression is evaluated: (list 3 2 1)');
+  await page.fill('#query', '(length 1)');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.canonEditor.console().length === 2 && window.canonEditor.console()[1].ok !== null);
+  check(/E003/.test(await page.textContent('#console-log .entry >> nth=1')) && (await page.textContent('#console-log .entry >> nth=1 >> .err')) === '1', "an error names its code and underlines the 1 in what was typed");
+  await page.click('#console-modes button:has-text("test")');
+  await page.fill('#query', '(= (app xs ys) (app ys xs))');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.canonEditor.console().length === 3 && window.canonEditor.console()[2].ok !== null);
+  check(/Fails.*counterexample/s.test(await page.textContent('#console-log .entry >> nth=2')), 'a test in test mode shows its counterexample');
+  await page.click('#query');
+  await page.keyboard.press('ArrowUp');
+  check((await page.inputValue('#query')) === '(= (app xs ys) (app ys xs))', '↑ recalls the last query');
+  await page.fill('#query', '(rv (list 1');
+  await page.keyboard.press('Enter');
+  check((await page.inputValue('#query')).includes('\n') && (await page.evaluate(() => window.canonEditor.console().length)) === 3, 'Enter in an open list is a new line');
+  await page.fill('#query', '');
+  await page.click('#console-modes button:has-text("eval")');
+  await page.evaluate(() => { const { view } = window.canonEditor; const t = view.state.doc.toString(); const p = t.indexOf('(rv xs nil)'); view.dispatch({ selection: { anchor: p, head: p + '(rv xs nil)'.length } }); view.focus(); });
+  await page.keyboard.press('ControlOrMeta+e');
+  await page.waitForFunction(() => window.canonEditor.console().length === 4 && window.canonEditor.console()[3].ok !== null);
+  const last = await page.evaluate(() => window.canonEditor.console()[3]);
+  check(last.input === '(rv xs nil)' && last.query === '(eval (rv xs nil))', 'Ctrl/Cmd-E runs the selection from the code');
+
+  // the panel hides and comes back; the tab is kept across a reload
+  await page.click('#toggle-side');
+  check(!(await page.isVisible('#side')), 'the panel hides');
+  await page.keyboard.press('Alt+Digit0');
+  check(await page.isVisible('#side'), 'Alt-0 shows it again');
+  await page.reload();
+  await page.waitForFunction(() => window.canonEditor);
+  check(await page.isVisible('#pane-console') && (await page.$$('#console-log .entry')).length === 4, 'after a reload: the Console tab, with its entries');
+} finally {
+  await browser.close();
+}
+console.log(failed ? `${failed} check(s) FAILED` : 'the panel works');
+process.exit(failed ? 1 : 0);
