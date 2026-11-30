@@ -11,7 +11,7 @@ Base is the standard library. Every Canon file sees it without an import. Its so
 | `Nat` | `0`, `1`, ... | Unbounded. Subtraction truncates at 0. |
 | `Int` | `-3`, `0`, `7`, ... | Unbounded. |
 | `Bool` | `true`, `false` | |
-| `String` | `"text"` | Literals and `=` only, for now. |
+| `String` | `"text"` | Literals and `=` only, for now. Proofs can use literals of characters with codes 0 to 255. |
 | `Unit` | `unit` | |
 | `(List A)` | `nil`, `(cons head tail)` | `(list 1 2 3)` builds one. |
 | `(Maybe A)` | `none`, `(some value)` | What partial operations return. |

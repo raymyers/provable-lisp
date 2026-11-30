@@ -2344,6 +2344,16 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
       }
     }
+    // a string literal is a string, not a cons: (STRINGP S_x) is T, (CONSP S_x) NIL
+    if tn == "STRINGP" || tn == "CONSP" {
+      let Node::App(_, xs) = cx.node(e).clone() else { unreachable!() };
+      if let Some(sp) = self.lit_stringp(cx, xs[0])? {
+        let env = &self.lg.env;
+        let (to, q) = if tn == "STRINGP" { ("T", sp) } else { ("NIL", env.use_thm(cx, "STRINGP_CONSPe", &[sp], &[], None)?) };
+        let q = pf::a1i(env, cx, q, c.g)?;
+        return Ok(Some((cx.app_n(env, to, &[])?, q)));
+      }
+    }
     // arithmetic: LT by linear arithmetic, EQUAL of sums by their normal forms, INTEGERP of integers
     if let Some(r) = self.arith(cx, c, e, &tn)? {
       return Ok(Some(r));
@@ -2637,6 +2647,15 @@ impl<'a, 'p> Prover<'a, 'p> {
       "EQUAL" => {
         if let Some(p) = self.tags_differ(cx, c, xs[0], xs[1])? {
           return Ok(Some((cx.app_n(&self.lg.env, "NIL", &[])?, p)));
+        }
+        // two different values built of constructors, literals and numerals
+        if xs[0] != xs[1] && is_value(&self.lg.env, cx, xs[0]) && is_value(&self.lg.env, cx, xs[1]) {
+          if let Some(ne) = self.tag_ne(cx, xs[0], xs[1])? {
+            let env = &self.lg.env;
+            let q = env.use_mp(cx, "EQUAL_f", &[ne])?;
+            let q = pf::a1i(env, cx, q, c.g)?;
+            return Ok(Some((cx.app_n(env, "NIL", &[])?, q)));
+          }
         }
         if let Some(r) = self.equal_cons_eta(cx, c, e, xs[0], xs[1])? {
           return Ok(Some(r));
@@ -4821,6 +4840,35 @@ impl Ctx {
 // ---------------------------------------------------------------------------
 // distinct ground values (constructor tags), as the JS `diff`
 
+/// Is `e` a value built of conses, constants (tags, literals, `NIL`, `T`)
+/// and numerals, with one constant at least (numerals alone are arithmetic's)?
+fn is_value(env: &crate::kernel::Env, cx: &Ctx, e: E) -> bool {
+  fn walk(env: &crate::kernel::Env, cx: &Ctx, e: E, k: &mut bool) -> bool {
+    let Node::App(t, xs) = cx.node(e) else { return false };
+    let n = env.terms[*t as usize].name.as_str();
+    match n {
+      "CONS" => xs.iter().all(|&a| walk(env, cx, a, k)),
+      "ZERO" | "ONE" => true,
+      "BINARY_PLUS" => xs.iter().all(|&a| walk(env, cx, a, k)),
+      "NIL" | "T" => {
+        *k = true;
+        true
+      }
+      _ if xs.is_empty() && is_const_name(n) => {
+        *k = true;
+        true
+      }
+      _ => false,
+    }
+  }
+  let mut k = false;
+  walk(env, cx, e, &mut k) && k
+}
+
+/// A constant the logic builds as a named definition: a constructor tag
+/// (`Q_..`) or a string literal (`S_..`).
+fn is_const_name(n: &str) -> bool { n.starts_with("Q_") || crate::logic::is_lit_name(n) }
+
 impl Prover<'_, '_> {
   fn tname<'e>(&'e self, cx: &Ctx, e: E) -> &'e str {
     match cx.node(e) {
@@ -4900,30 +4948,95 @@ impl Prover<'_, '_> {
     if m < n { Ok(p) } else { self.lg.env.use_mp(cx, "necom", &[p]) }
   }
 
-  /// `CHAR_CODE (CODE_CHAR n) = n` for a numeral below 256.
+  /// `CHAR_CODE (CODE_CHAR n) = n` for a numeral below 256: the theorem
+  /// `chc_<n>`, proved once per program (a numeral's facts take a step per unit).
   fn char_code(&mut self, cx: &mut Ctx, n: E) -> KResult<Option<P>> {
+    let Some(k) = self.nat_of(cx, n).filter(|&k| k < 256) else { return Ok(None) };
+    let name = format!("chc_{k}");
+    if !self.lg.env.has_thm(&name) {
+      let mut c0 = Ctx::new(&self.lg.env, vec![]);
+      let n0 = self.lg.num(&mut c0, &num_bigint::BigInt::from(k))?;
+      let Some(p) = self.char_code_proof(&mut c0, n0)? else { return Ok(None) };
+      self.lg.env.add_thm(&name, &mut c0, p, false)?;
+    }
+    Ok(Some(self.lg.env.use_thm(cx, &name, &[], &[], None)?))
+  }
+
+  fn char_code_proof(&mut self, cx: &mut Ctx, n: E) -> KResult<Option<P>> {
     let (i, nn) = self.nat_facts(cx, n)?;
-    // n < 256, the base theory's 256 being (B0 .. (B0 1)): by arithmetic on its unfolding
+    // n < 256, the base theory's 256 being (B0 .. (B0 1)): n is below the
+    // numeral 256 (counting down), which is (B0 .. (B0 1)) (`num_256`)
+    self.num_256()?;
+    let m = self.lg.num(cx, &num_bigint::BigInt::from(256))?;
+    let lt = self.lt_num(cx, n, m)?;
     let env = &self.lg.env;
-    let mut tree = cx.app_n(env, "ONE", &[])?;
-    let mut bin = tree;
-    for _ in 0..8 {
-      tree = cx.app_n(env, "BINARY_PLUS", &[tree, tree])?;
+    let u = env.use_thm(cx, "num_256", &[], &[], None)?;
+    let idn = env.use_thm(cx, "eqid", &[], &[("a", n)], None)?;
+    let e = env.use_mp(cx, "LTeq", &[idn, u])?;
+    let e = env.use_thm(cx, "eqcomi", &[e], &[], None)?;
+    let p = env.use_mp(cx, "eqtr", &[e, lt])?;
+    Ok(Some(env.use_thm(cx, "CHAR_CODE_CODE_CHARe", &[i, nn, p], &[], None)?))
+  }
+
+  /// The theorem `num_256`: the numeral 256 is the base theory's
+  /// `(B0 (B0 (B0 (B0 (B0 (B0 (B0 (B0 1))))))))`, proved once per program:
+  /// `(B0 x)` is `(+ x x)`, and a sum of numerals is a numeral by associativity.
+  fn num_256(&mut self) -> KResult<()> {
+    if self.lg.env.has_thm("num_256") {
+      return Ok(());
+    }
+    let mut c0 = Ctx::new(&self.lg.env, vec![]);
+    let cx = &mut c0;
+    let lg = &*self.lg;
+    let env = &lg.env;
+    let one = cx.app_n(env, "ONE", &[])?;
+    // `(+ 'm 'n) = 'm+n`, for m, n >= 1
+    let sum = |cx: &mut Ctx, m: u64, n: u64| -> KResult<P> {
+      let un = lg.num(cx, &num_bigint::BigInt::from(n))?;
+      let s1 = cx.app_n(env, "BINARY_PLUS", &[one, un])?;
+      let mut p = env.use_thm(cx, "eqid", &[], &[("a", s1)], None)?;
+      for j in 2..=m {
+        // (+ (+ 1 'j-1) 'n) = (+ 1 (+ 'j-1 'n)) = (+ 1 'j-1+n)
+        let uj = lg.num(cx, &num_bigint::BigInt::from(j - 1))?;
+        let a = env.use_thm(cx, "PLUS_assoce", &[], &[("a", one), ("b", uj), ("c", un)], None)?;
+        let id1 = env.use_thm(cx, "eqid", &[], &[("a", one)], None)?;
+        let b = env.use_mp(cx, "BINARY_PLUSeq", &[id1, p])?;
+        p = env.use_mp(cx, "eqtr", &[a, b])?;
+      }
+      Ok(p)
+    };
+    // the tree (+ (+ ..) (+ ..)) of 2^j ones, which is (B0 .. (B0 1)) by
+    // definition, is the numeral 2^j
+    let mut bin = one;
+    let mut p = env.use_thm(cx, "eqid", &[], &[("a", one)], None)?;
+    for j in 0..8 {
+      let h = 1u64 << j;
+      let q = env.use_mp(cx, "BINARY_PLUSeq", &[p, p])?;
+      let s = sum(cx, h, h)?;
+      p = env.use_mp(cx, "eqtr", &[q, s])?;
       bin = cx.app_n(env, "B0", &[bin])?;
     }
-    let lt = cx.app_n(env, "LT", &[n, tree])?;
-    let tru = cx.app_n(env, "tru", &[])?;
-    let c0 = Context::of(env, cx, tru)?;
-    let lin = Lin { env };
-    let mut k = Known { env, type_rules: &[], rules: &[], missed: Default::default(), laws: &[] };
-    let Some(p) = lin.prove_lt(cx, &c0, lt, true, &mut k, true)? else { return Ok(None) };
-    let ltb = cx.app_n(env, "LT", &[n, bin])?;
-    let t = cx.app_n(env, "T", &[])?;
-    let eq = pf::eq(env, cx, ltb, t)?;
-    let target = pf::im(env, cx, tru, eq)?;
+    let p = env.use_thm(cx, "eqcomi", &[p], &[], None)?;
+    let m = lg.num(cx, &num_bigint::BigInt::from(256))?;
+    let target = pf::eq(env, cx, m, bin)?;
     let p = env.conv(cx, target, p);
-    let p = env.use_thm(cx, "trud", &[p], &[], None)?;
-    Ok(Some(env.use_thm(cx, "CHAR_CODE_CODE_CHARe", &[i, nn, p], &[], None)?))
+    self.lg.env.add_thm("num_256", &mut c0, p, false)?;
+    Ok(())
+  }
+
+  /// `STRINGP x = T` for a string literal `x` (its definition `S_..`, the `STR` of its characters).
+  fn lit_stringp(&mut self, cx: &mut Ctx, x: E) -> KResult<Option<P>> {
+    let Node::App(t, xs) = cx.node(x).clone() else { return Ok(None) };
+    if !xs.is_empty() || !crate::logic::is_lit_name(&self.lg.env.terms[t as usize].name) {
+      return Ok(None);
+    }
+    let env = &self.lg.env;
+    let u = env.unfold(cx, x, None)?;
+    let p = env.use_thm(cx, "STRINGP_STRe", &[], &[("a", Self::arg(cx, u, 0))], None)?;
+    let sp = cx.app_n(env, "STRINGP", &[x])?;
+    let tru = cx.app_n(env, "T", &[])?;
+    let target = pf::eq(env, cx, sp, tru)?;
+    Ok(Some(env.conv(cx, target, p)))
   }
 
   /// `holds (CHARACTER_LISTP l)` for a list of characters.
@@ -4950,7 +5063,7 @@ impl Prover<'_, '_> {
     let (na, nb) = (self.tname(cx, a).to_string(), self.tname(cx, b).to_string());
     // a tag: its definition, the interned symbol
     for (x, n, first) in [(a, &na, true), (b, &nb, false)] {
-      if n.starts_with("Q_") {
+      if n.starts_with("Q_") || crate::logic::is_lit_name(n) {
         let env = &self.lg.env;
         let u = env.unfold(cx, x, None)?;
         let (a2, b2) = if first { (u, b) } else { (a, u) };
@@ -5004,12 +5117,35 @@ impl Prover<'_, '_> {
         let d = self.ne_num(cx, m, n)?;
         Ok(Some(self.lg.env.use_thm(cx, "code_char_ne2", &[cm, cn, d], &[], None)?))
       }
+      // a string and a symbol (a tag, NIL, T) or a cons
+      ("STR", "INTERN_IN_PACKAGE_OF_SYMBOL" | "NIL" | "T" | "CONS") | ("INTERN_IN_PACKAGE_OF_SYMBOL" | "NIL" | "T" | "CONS", "STR") => {
+        let (s, o, on) = if na == "STR" { (a, b, nb.as_str()) } else { (b, a, na.as_str()) };
+        let env = &self.lg.env;
+        let sp = env.use_thm(cx, "STRINGP_STRe", &[], &[("a", Self::arg(cx, s, 0))], None)?;
+        let other = match on {
+          "CONS" => {
+            let h = env.use_thm(cx, "CONSP_CONSe", &[], &[("a", Self::arg(cx, o, 0)), ("b", Self::arg(cx, o, 1))], None)?;
+            env.use_thm(cx, "CONSP_STRINGPe", &[h], &[], None)?
+          }
+          _ => {
+            let h = match on {
+              "NIL" => env.use_thm(cx, "SYMBOLP_NILe", &[], &[], None)?,
+              "T" => env.use_thm(cx, "SYMBOLP_Te", &[], &[], None)?,
+              _ => env.use_thm(cx, "SYMBOLP_INTERNe", &[], &[("a", Self::arg(cx, o, 0)), ("b", Self::arg(cx, o, 1))], None)?,
+            };
+            env.use_thm(cx, "SYMBOLP_STRINGPe", &[h], &[], None)?
+          }
+        };
+        let p = env.use_thm(cx, "ne_STRINGP", &[sp, other], &[], None)?;
+        if na == "STR" { Ok(Some(p)) } else { Ok(Some(env.use_mp(cx, "necom", &[p])?)) }
+      }
       ("CONS", "CONS") => {
         let (a1, b1, a2, b2) = (Self::arg(cx, a, 0), Self::arg(cx, a, 1), Self::arg(cx, b, 0), Self::arg(cx, b, 1));
-        if let Some(d) = self.ground_ne(cx, a1, a2)? {
+        // (each part as a pair of tags or literals, by their theorem proved once)
+        if let Some(d) = self.tag_ne(cx, a1, a2)? {
           return Ok(Some(self.lg.env.use_thm(cx, "CONS_ne1", &[d], &[("b", b1), ("d", b2)], None)?));
         }
-        let Some(d) = self.ground_ne(cx, b1, b2)? else { return Ok(None) };
+        let Some(d) = self.tag_ne(cx, b1, b2)? else { return Ok(None) };
         Ok(Some(self.lg.env.use_thm(cx, "CONS_ne2", &[d], &[("a", a1), ("c", a2)], None)?))
       }
       ("CONS", "NIL") | ("NIL", "CONS") => {
@@ -5028,7 +5164,7 @@ impl Prover<'_, '_> {
   /// differ, proved once (`ground_ne` proves it again each time).
   pub(crate) fn tag_ne(&mut self, cx: &mut Ctx, a: E, b: E) -> KResult<Option<P>> {
     let (Node::App(ta, xa), Node::App(tb, xb)) = (cx.node(a).clone(), cx.node(b).clone()) else { return Ok(None) };
-    let tag = |t: u32| self.lg.env.terms[t as usize].name.starts_with("Q_");
+    let tag = |t: u32| is_const_name(&self.lg.env.terms[t as usize].name);
     if !xa.is_empty() || !xb.is_empty() || ta == tb || !tag(ta) || !tag(tb) {
       return self.ground_ne(cx, a, b);
     }
@@ -5049,7 +5185,7 @@ impl Prover<'_, '_> {
     if !xa.is_empty() || !xb.is_empty() || ta == tb {
       return Ok(None);
     }
-    let tag = |t: u32| self.lg.env.terms[t as usize].name.starts_with("Q_");
+    let tag = |t: u32| is_const_name(&self.lg.env.terms[t as usize].name);
     if !tag(ta) || !tag(tb) {
       return Ok(None);
     }

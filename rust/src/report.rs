@@ -268,6 +268,8 @@ impl<'a> Names<'a> {
               Sexp::Sym(k.clone())
             } else if let Some(c) = self.tags.get(&**s) {
               Sexp::Sym(c.clone())
+            } else if let Some(t) = crate::logic::lit_of_name(s) {
+              Sexp::Str(t.into())
             } else {
               sym(s.strip_prefix("v_").unwrap_or(s).to_lowercase().as_str())
             }
@@ -382,7 +384,7 @@ impl<'a> Names<'a> {
       ("LT", [p, q]) => return app("<", vec![d(p, Want::Any), d(q, Want::Any)]),
       ("ACL2_COUNT", [p]) => return app("size", vec![d(p, Want::Any)]),
       ("NFIX" | "IFIX" | "FIX", [p]) => return d(p, want),
-      ("INTEGERP" | "BOOLEANP" | "natp" | "ACL2_NUMBERP", _) => return sym("true"),
+      ("INTEGERP" | "BOOLEANP" | "natp" | "ACL2_NUMBERP" | "STRINGP", _) => return sym("true"),
       ("app", [fv, tup]) => {
         if let Some((k, n)) = fv.as_sym().and_then(|s| self.keys.get(s)) {
           let mut out = vec![Sexp::Sym(k.clone())];

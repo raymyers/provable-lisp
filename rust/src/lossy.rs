@@ -307,7 +307,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         Node::Dummy(..) => *bad = Some("a bound variable".into()),
         Node::App(t, xs) => {
           let n = env.terms[*t as usize].name.as_str();
-          let known = EXACT.contains(&n) || n.starts_with("p_") || defs.contains(t) || (xs.is_empty() && ["T", "NIL", "ZERO", "ONE"].contains(&n)) || (xs.is_empty() && n.starts_with("Q_")) || n == "CONSP";
+          let known = EXACT.contains(&n) || n.starts_with("p_") || defs.contains(t) || (xs.is_empty() && ["T", "NIL", "ZERO", "ONE"].contains(&n)) || (xs.is_empty() && (n.starts_with("Q_") || crate::logic::is_lit_name(n))) || n == "CONSP";
           if !known && bad.is_none() {
             *bad = Some(format!("no Canon form for {n}"));
           }

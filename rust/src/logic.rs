@@ -40,6 +40,41 @@ pub fn mangle(s: &str) -> String {
   out
 }
 
+/// The MM0 name of a string literal's definition: `S_` and the string,
+/// letters and digits as they are, any other character as `_xx_` (its code
+/// in hex), so that different strings have different names.
+pub fn lit_name(s: &str) -> String {
+  let mut out = String::from("S_");
+  for c in s.chars() {
+    if c.is_ascii_alphanumeric() {
+      out.push(c);
+    } else {
+      out.push_str(&format!("_{:x}_", c as u32));
+    }
+  }
+  out
+}
+
+/// The string whose literal's definition has this MM0 name ([`lit_name`]).
+pub fn lit_of_name(n: &str) -> Option<String> {
+  let mut rest = n.strip_prefix("S_")?;
+  let mut out = String::new();
+  while let Some(c) = rest.chars().next() {
+    if c == '_' {
+      let end = rest[1..].find('_')? + 1;
+      out.push(char::from_u32(u32::from_str_radix(&rest[1..end], 16).ok()?)?);
+      rest = &rest[end + 1..];
+    } else {
+      out.push(c);
+      rest = &rest[c.len_utf8()..];
+    }
+  }
+  Some(out)
+}
+
+/// Is this MM0 name a string literal's definition ([`lit_name`])?
+pub fn is_lit_name(n: &str) -> bool { n.starts_with("S_") }
+
 /// How a datatype's values are represented.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Shape {
@@ -72,6 +107,8 @@ pub struct Logic<'p> {
 #[derive(Clone, Default)]
 pub struct LogicState {
   tags: HashMap<String, u32>,
+  /// String literals, each a definition `S_<name>` (by the string).
+  lits: HashMap<String, u32>,
   pub defs: HashMap<Sym, DefInfo>,
   /// The measured argument of each recursive def (by MM0 term).
   pub measured: HashMap<u32, usize>,
@@ -264,6 +301,37 @@ impl<'p> Logic<'p> {
     cx.app(&self.env, id, &[])
   }
 
+  /// A string literal: its definition `S_<name>`, the string `STR` of its
+  /// characters, each `CODE_CHAR` of its code (as the base theory's `s_STRING`,
+  /// with Canon's numerals). Built once per program. Only codes 0 to 255 are
+  /// characters in the logic.
+  pub fn str_lit(&mut self, cx: &mut Ctx, s: &str) -> KResult<E> {
+    let id = match self.st.lits.get(s) {
+      Some(&id) => id,
+      None => {
+        if let Some(ch) = s.chars().find(|&c| c as u32 > 255) {
+          return kerr(format!(
+            "the string {}: its character {ch:?} (code {}) is not in the logic, whose characters have codes 0 to 255",
+            crate::syntax::json_string(s),
+            ch as u32
+          ));
+        }
+        let mut c0 = Ctx::new(&self.env, vec![]);
+        let mut chars = c0.app_n(&self.env, "NIL", &[])?;
+        for ch in s.chars().rev() {
+          let n = self.num(&mut c0, &BigInt::from(ch as u32))?;
+          let cc = c0.app_n(&self.env, "CODE_CHAR", &[n])?;
+          chars = c0.app_n(&self.env, "CONS", &[cc, chars])?;
+        }
+        let v = c0.app_n(&self.env, "STR", &[chars])?;
+        let id = self.env.add_def(&lit_name(s), &mut c0, v, false)?;
+        self.st.lits.insert(s.to_string(), id);
+        id
+      }
+    };
+    cx.app(&self.env, id, &[])
+  }
+
   // -------------------------------------------------------------------------
   // constructors and patterns
 
@@ -387,7 +455,7 @@ impl<'p> Logic<'p> {
     match &e.k {
       ExprK::Num(n) => self.num(cx, n),
       ExprK::Bool(b) => self.bool(cx, *b),
-      ExprK::Str(_) => kerr("strings are not in the logic yet"),
+      ExprK::Str(s) => self.str_lit(cx, s),
       ExprK::Var(n) => lookup(sc, n).ok_or_else(|| KernelError(format!("unbound variable {n}"))),
       ExprK::Ctor { name, args } => {
         let mut xs = vec![];
@@ -2415,5 +2483,22 @@ mod pred_tests {
     let v = crate::verify::check(&lg.env.mmb_bytes(), &lg.env.mm0_text(), &dir).unwrap();
     assert!(v.ok, "mm0-c rejected: {}", v.output);
     assert!(lg.env.mm0_text().contains("theorem p_List_Nat_def"));
+  }
+}
+
+#[cfg(test)]
+mod lit_tests {
+  use super::{lit_name, lit_of_name};
+
+  /// Different strings have different literal names, and a name gives its string back.
+  #[test]
+  fn lit_names_round_trip() {
+    let all = ["", "x", "a-b", "a_b", "a b", "_2d_", "\u{e9}t\u{e9}", "A1"];
+    for s in all {
+      assert_eq!(lit_of_name(&lit_name(s)).as_deref(), Some(s));
+    }
+    let names: std::collections::HashSet<String> = all.iter().map(|s| lit_name(s)).collect();
+    assert_eq!(names.len(), all.len());
+    assert_eq!(lit_name("a-b"), "S_a_2d_b");
   }
 }

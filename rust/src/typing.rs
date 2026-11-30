@@ -212,11 +212,11 @@ fn form(e: &Expr) -> String {
 ///   (`map` at `B=Nat`: `(f h)` is a `Nat` only if `f` returns one);
 /// - a primitive's fixed lemma the closing step cannot prove: `(* x y)` of
 ///   Nats is a Nat, but the closing step's arithmetic is linear;
-/// - strings and the like, which are not in the logic;
+/// - a string with a character the logic lacks (a code above 255);
 /// - a callee's lemma absent for one of these reasons.
 fn absent(p: &Prover<'_, '_>, name: &str, why: &str) -> bool {
   let has_funs = p.lg.prog.defs.get(name).is_some_and(|d| d.params.iter().any(|q| q.ty.is_template()) || !d.templates.is_empty());
-  (has_funs && why.contains("no type fact")) || why.starts_with("the fixed lemma prim/") || why.starts_with("strings are not in the logic") || why.contains("not in the Rust logic yet") || why.contains("no lemma for the callee")
+  (has_funs && why.contains("no type fact")) || why.starts_with("the fixed lemma prim/") || why.starts_with("the string ") || why.contains("not in the Rust logic yet") || why.contains("no lemma for the callee")
 }
 
 /// A walk in progress: the def whose lemma is proved, at an instance.
@@ -909,7 +909,7 @@ impl Walk<'_, '_> {
         // hypotheses has none for its parameters)
         Ok((t, None))
       }
-      ExprK::Num(_) | ExprK::Bool(_) => {
+      ExprK::Num(_) | ExprK::Bool(_) | ExprK::Str(_) => {
         let t = p.lg.term(cx, e, sc, known)?;
         let ty = subst(&e.ty, &self.sp.m);
         let key = format!("lit/{}/{}", Logic::type_key(&ty), p.lg.env.show(cx, t));
@@ -920,7 +920,6 @@ impl Walk<'_, '_> {
         })?;
         Ok((t, Some(apply(p, cx, c, id, &[], &[])?)))
       }
-      ExprK::Str(_) => kerr("strings are not in the logic yet"),
       ExprK::Ctor { name, args } => {
         let mut xs = vec![];
         let mut pfs = vec![];
