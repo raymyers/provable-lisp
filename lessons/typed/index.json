@@ -29,6 +29,12 @@
       "file": "05-challenges.md",
       "title": "Three challenges",
       "kind": "challenges"
+    },
+    {
+      "id": "compilers",
+      "file": "06-compilers.md",
+      "title": "Compilers and accumulators",
+      "blurb": "Prove a compiler correct: generalize the theorem, and write its induction."
     }
   ]
 }
