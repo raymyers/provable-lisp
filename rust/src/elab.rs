@@ -200,6 +200,59 @@ pub fn walk<'a>(e: &'a Expr, f: &mut impl FnMut(&'a Expr)) {
   }
 }
 
+/// The variables of values a term mentions that it does not bind (`bound`
+/// at the start), in order of appearance.
+fn free_vals(e: &Expr, bound: &mut Vec<Sym>, out: &mut Vec<Sym>) {
+  match &e.k {
+    ExprK::Var(n) => {
+      if !bound.contains(n) && !out.contains(n) {
+        out.push(n.clone());
+      }
+    }
+    ExprK::Ctor { args, .. } | ExprK::Prim { args, .. } | ExprK::TCall { args, .. } | ExprK::ICall { args, .. } => args.iter().for_each(|y| free_vals(y, bound, out)),
+    ExprK::Call { args, targs, .. } => {
+      args.iter().for_each(|y| free_vals(y, bound, out));
+      for t in targs {
+        if let Targ::Lam { params, body, .. } = t {
+          let n = bound.len();
+          bound.extend(params.iter().cloned());
+          free_vals(body, bound, out);
+          bound.truncate(n);
+        }
+      }
+    }
+    ExprK::If(c, a, b) => {
+      free_vals(c, bound, out);
+      free_vals(a, bound, out);
+      free_vals(b, bound, out);
+    }
+    ExprK::Let { name, value, body } => {
+      free_vals(value, bound, out);
+      bound.push(name.clone());
+      free_vals(body, bound, out);
+      bound.pop();
+    }
+    ExprK::Match { scrut, clauses } => {
+      free_vals(scrut, bound, out);
+      for c in clauses {
+        let n = bound.len();
+        pat_names(&c.pat, bound);
+        free_vals(&c.body, bound, out);
+        bound.truncate(n);
+      }
+    }
+    ExprK::Num(_) | ExprK::Bool(_) | ExprK::Str(_) => {}
+  }
+}
+
+fn pat_names(p: &Pat, out: &mut Vec<Sym>) {
+  match p {
+    Pat::Var(n, _) => out.push(n.clone()),
+    Pat::Ctor(_, ps, _) => ps.iter().for_each(|q| pat_names(q, out)),
+    Pat::Wild(_) => {}
+  }
+}
+
 /// How deeply `(fn ..)` lambdas nest in a term: 0 without one, 1 for a
 /// lambda with none inside, and so on.
 pub fn lam_depth(e: &Expr) -> usize {
@@ -208,6 +261,21 @@ pub fn lam_depth(e: &Expr) -> usize {
     if let Targ::Lam { body, .. } = t {
       d = d.max(1 + lam_depth(body));
     }
+  });
+  d
+}
+
+/// How deeply the function terms of a term nest in the logic: as
+/// [`lam_depth`], with a def or impl passed as a function one level (it is a
+/// function term `(lam w (f ..))` there too).
+pub fn fun_depth(e: &Expr) -> usize {
+  let mut d = 0;
+  walk_shallow(e, &mut |t| {
+    d = d.max(match t {
+      Targ::Lam { body, .. } => 1 + fun_depth(body),
+      Targ::Def(_) | Targ::Impl(_) => 1,
+      Targ::TParam(_) | Targ::IParam(_) => 0,
+    });
   });
   d
 }
@@ -447,6 +515,10 @@ pub struct Program {
   /// The `defthm`s whose options are in error (E020): each is open with its
   /// error, and the rest of the file is checked.
   pub thm_errors: HashMap<Sym, CanonError>,
+  /// The defs with a lambda that captures a value of the def (a parameter, or
+  /// a variable bound from one): the error a proof that needs the def's
+  /// equation is open with (E016, at the first such lambda). The def runs.
+  pub capture_errors: HashMap<Sym, CanonError>,
   /// The names disabled by the `in-theory` events so far (each `defthm`
   /// keeps a copy in its `ThmSpec`).
   pub theory: std::collections::BTreeSet<String>,
@@ -530,6 +602,8 @@ struct Cx {
   in_prop: bool,
   /// The defs of the `(mutual ..)` group being defined (their calls are recursive).
   group: Vec<Sym>,
+  /// The parameters of the lambdas the expression is inside.
+  lams: Vec<Sym>,
 }
 
 const SPECIAL: &[&str] = &[
@@ -721,12 +795,18 @@ impl Program {
     for (i, f) in forms.iter().enumerate() {
       let n = self.items.len();
       let thm_errors = self.thm_errors.len();
+      let capture_errors = self.capture_errors.len();
       if let Err(mut e) = self.top_form(f, id) {
         locate(&mut e, &spans, f, shown.as_deref());
         return Err(e);
       }
       if self.thm_errors.len() != thm_errors {
         for e in self.thm_errors.values_mut() {
+          locate(e, &spans, f, shown.as_deref());
+        }
+      }
+      if self.capture_errors.len() != capture_errors {
+        for e in self.capture_errors.values_mut() {
           locate(e, &spans, f, shown.as_deref());
         }
       }
@@ -1209,7 +1289,7 @@ impl Program {
       scope = scope.with(p.name.clone(), local_of(&p.ty));
     }
     def.templates = def.params.iter().filter(|p| p.ty.is_template()).map(|p| p.name.clone()).collect();
-    let cx = Cx { where_: def.name.clone(), self_: Some((def.name.clone(), def.templates.clone())), io: def.io, iface: None, in_prop: false, group: def.group.clone() };
+    let cx = Cx { where_: def.name.clone(), self_: Some((def.name.clone(), def.templates.clone())), io: def.io, iface: None, in_prop: false, group: def.group.clone(), lams: vec![] };
     // visible for recursion while its body is checked
     let prev = self.defs.insert(def.name.clone(), def.clone());
     let res = (|| -> Result<Def> {
@@ -1279,7 +1359,7 @@ impl Program {
     for p in &params {
       scope = scope.with(p.name.clone(), local_of(&p.ty));
     }
-    let cx = Cx { where_: name.clone(), self_: None, io: false, iface: iface.map(|i| i.name.clone()), in_prop: true, group: vec![] };
+    let cx = Cx { where_: name.clone(), self_: None, io: false, iface: iface.map(|i| i.name.clone()), in_prop: true, group: vec![], lams: vec![] };
     self.matches.clear();
     // (an interface's own methods are visible inside its properties)
     let mut body = self.ex_in_iface(body_s, &scope, &cx, iface)?;
@@ -1939,7 +2019,27 @@ impl Program {
           names.push(n);
         }
         let w = Want { ty: (**pret).clone(), why: format!("the result type of {what}") };
-        let b = self.ex_want(&l[2], &sc, cx, Some(&w))?;
+        let mut cx2 = cx.clone();
+        cx2.lams.extend(names.iter().cloned());
+        let b = self.ex_want(&l[2], &sc, &cx2, Some(&w))?;
+        // (a lambda in a def's body that captures a value of the def: the def
+        // runs, but the logic cannot state its equation yet)
+        if cx.self_.is_some() && !cx.in_prop && !self.capture_errors.contains_key(&where_) {
+          let mut free = vec![];
+          free_vals(&b, &mut cx2.lams.clone(), &mut free);
+          let captured: Vec<Sym> = free.into_iter().filter(|n| scope.get(n).is_some_and(|l| l.kind == LocalKind::Val)).collect();
+          if let Some(k) = captured.first() {
+            let e = err(
+              &where_,
+              "E016",
+              format!(
+                "{what}: the lambda captures {k} from {where_}, and proofs about a def whose lambda captures a parameter are not supported yet ({where_} still runs and tests). Either prove the generic theorem, with the function as a parameter of the theorem ((f (-> ..))), or write the step as a named def that takes {k} as an argument and recurses itself, in place of the lambda"
+              ),
+            )
+            .about(x);
+            self.capture_errors.insert(where_.clone(), e);
+          }
+        }
         self.expect_at(cx, &l[2], &b.ty, pret, &format!("the lambda's body for {what} must return"), None)?;
         if mentions_call(&b, &where_) {
           return Err(err(&where_, "E008", format!("{what}: the lambda calls {where_} itself; recursion through a function argument is not supported: write the list case as a def of its own in a mutual-recursion group")));
@@ -2161,7 +2261,7 @@ impl Program {
     for (n, t) in vars {
       scope = scope.with(n.clone(), local_of(t));
     }
-    let cx = Cx { where_: where_.into(), self_: None, io: false, iface: None, in_prop: true, group: vec![] };
+    let cx = Cx { where_: where_.into(), self_: None, io: false, iface: None, in_prop: true, group: vec![], lams: vec![] };
     self.matches.clear();
     let mut e = self.ex(x, &scope, &cx)?;
     self.finish(&mut e);

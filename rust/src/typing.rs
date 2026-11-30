@@ -337,7 +337,7 @@ impl Typing {
     // search's statement), else the function variables and `v_` parameters
     let vars: Vec<VarInfo> = if info.recursive {
       let th = &p.lg.env.thms[p.lg.env.thm_id(&format!("{tn}_def")) as usize];
-      th.var_names.iter().zip(&th.args).map(|(n, a)| VarInfo { name: n.clone(), sort: a.sort, bound: false }).collect()
+      th.var_names[..th.nfree()].iter().zip(&th.args).map(|(n, a)| VarInfo { name: n.clone(), sort: a.sort, bound: false }).collect()
     } else {
       let fun = p.lg.env.sort_id("fun");
       let obj = p.lg.obj();
@@ -350,6 +350,9 @@ impl Typing {
     let mut cx = Ctx::new(&p.lg.env, vars);
     let all: Vec<E> = (0..nf + d.value_params().count()).map(|i| cx.var(i)).collect();
     let (_, _, goal) = statement(p, &mut cx, f, d, m, &all[..nf], &all[nf..], hyps)?;
+    // (a predicate the statement built is a def the prover learns first: one
+    // a failed walk admitted was undone with it, and is admitted again here)
+    p.refresh_defs();
     let sp = Spec { def: d, f, m: m.clone(), hyps, group: vec![] };
     let r = if !info.recursive {
       let tru = cx.app_n(&p.lg.env, "tru", &[])?;
@@ -399,7 +402,7 @@ impl Typing {
         let info = p.admit(g)?;
         let tn = p.lg.env.terms[info.term as usize].name.clone();
         let th = &p.lg.env.thms[p.lg.env.thm_id(&format!("{tn}_def")) as usize];
-        let vars: Vec<VarInfo> = th.var_names.iter().zip(&th.args).map(|(n, a)| VarInfo { name: n.clone(), sort: a.sort, bound: false }).collect();
+        let vars: Vec<VarInfo> = th.var_names[..th.nfree()].iter().zip(&th.args).map(|(n, a)| VarInfo { name: n.clone(), sort: a.sort, bound: false }).collect();
         {
           let obj = p.lg.obj();
           let mut cx = Ctx::new(&p.lg.env, vec![VarInfo { name: "x".into(), sort: obj, bound: false }]);

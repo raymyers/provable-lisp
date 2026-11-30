@@ -619,9 +619,13 @@ pub fn law_proofs(env: &crate::kernel::Env, cx: &mut Ctx, thm: u32, sub: &mut Ve
 /// function terms, unused here): dummies.
 pub fn fill_bound(env: &crate::kernel::Env, cx: &mut Ctx, thm: u32, sub: &mut [Option<E>]) {
   let obj = env.sort_id("obj");
-  for (i, a) in env.thms[thm as usize].args.iter().enumerate() {
+  let th = &env.thms[thm as usize];
+  for (i, a) in th.args.iter().enumerate() {
     if a.bound && sub[i].is_none() {
-      sub[i] = Some(cx.filler(i, obj));
+      sub[i] = Some(match th.lam_var(i) {
+        Some(d) => cx.lam_filler(d, obj),
+        None => cx.filler(i, obj),
+      });
     }
   }
 }
@@ -988,7 +992,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       return self.infer_bool_group(&g);
     }
     let Some(&def_thm) = self.st.rec_defs.get(&f) else { return };
-    let names = self.lg.env.thms[def_thm as usize].var_names.clone();
+    let names = self.lg.env.thms[def_thm as usize].var_names[..self.lg.env.thms[def_thm as usize].nfree()].to_vec();
     let vars: Vec<crate::kernel::VarInfo> = names.iter().enumerate().map(|(i, n)| crate::kernel::VarInfo { name: n.clone(), sort: self.lg.env.thms[def_thm as usize].args[i].sort, bound: false }).collect();
     let mut cx = Ctx::new(&self.lg.env, vars);
     let snap = self.lg.env.snapshot();
@@ -1037,7 +1041,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       }
       let Some(&def_thm) = self.st.rec_defs.get(&g) else { return };
       let th = &self.lg.env.thms[def_thm as usize];
-      let vars: Vec<crate::kernel::VarInfo> = th.var_names.iter().zip(&th.args).map(|(n, a)| crate::kernel::VarInfo { name: n.clone(), sort: a.sort, bound: false }).collect();
+      let vars: Vec<crate::kernel::VarInfo> = th.var_names[..th.nfree()].iter().zip(&th.args).map(|(n, a)| crate::kernel::VarInfo { name: n.clone(), sort: a.sort, bound: false }).collect();
       for v in &vars {
         if !all.iter().any(|w| w.name == v.name) {
           all.push(v.clone());
@@ -1107,7 +1111,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     if self.lg.env.has_thm(&format!("{fname}_type")) {
       return;
     }
-    let names = self.lg.env.thms[def_thm as usize].var_names.clone();
+    let names = self.lg.env.thms[def_thm as usize].var_names[..self.lg.env.thms[def_thm as usize].nfree()].to_vec();
     let vars: Vec<crate::kernel::VarInfo> = names.iter().enumerate().map(|(i, n)| crate::kernel::VarInfo { name: n.clone(), sort: self.lg.env.thms[def_thm as usize].args[i].sort, bound: false }).collect();
     let mut cx = Ctx::new(&self.lg.env, vars);
     let args: Vec<E> = (0..names.len()).map(|i| cx.var(i)).collect();
@@ -1474,7 +1478,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     }
     let def_thm = self.st.rec_defs[&f];
     let obj = self.lg.obj();
-    let names = self.lg.env.thms[def_thm as usize].var_names.clone();
+    let names = self.lg.env.thms[def_thm as usize].var_names[..self.lg.env.thms[def_thm as usize].nfree()].to_vec();
     let vars: Vec<crate::kernel::VarInfo> = names.iter().enumerate().map(|(i, n)| crate::kernel::VarInfo { name: n.clone(), sort: self.lg.env.thms[def_thm as usize].args[i].sort, bound: false }).collect();
     let _ = obj;
     let mut cx = Ctx::new(&self.lg.env, vars);
@@ -2489,7 +2493,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       },
     };
     let th = &env.thms[env.thm_id(&name) as usize];
-    if th.var_names.len() != xs.len() || !th.hyps.is_empty() {
+    if th.nfree() != xs.len() || !th.hyps.is_empty() {
       return Ok(None);
     }
     let sub: Vec<(String, E)> = th.var_names.iter().cloned().zip(xs.iter().copied()).collect();
@@ -4427,8 +4431,8 @@ impl Prover<'_, '_> {
   fn generalized(&mut self, cx: &mut Ctx, def_thm: u32, f: u32, args: &[E], v: E, k: usize) -> KResult<Vec<(usize, E)>> {
     let env = &self.lg.env;
     let thm = &env.thms[def_thm as usize];
-    let n = thm.var_names.len();
-    let vars: Vec<VarInfo> = thm.var_names.iter().enumerate().map(|(i, nm)| VarInfo { name: nm.clone(), sort: thm.args[i].sort, bound: false }).collect();
+    let n = thm.nfree();
+    let vars: Vec<VarInfo> = thm.var_names[..n].iter().enumerate().map(|(i, nm)| VarInfo { name: nm.clone(), sort: thm.args[i].sort, bound: false }).collect();
     // the equation over fresh variables: which positions change in its calls
     let mut cx2 = Ctx::new(env, vars);
     let formals: Vec<E> = (0..n).map(|i| cx2.var(i)).collect();

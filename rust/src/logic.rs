@@ -1458,12 +1458,20 @@ impl<'p> Logic<'p> {
     let gdef = format!("{gname}_def");
     let gc_terms = GroupCall { terms: Some(terms.clone()), ..gc.clone() };
     let gnames: Vec<String> = params.iter().map(|p| mangle(p)).collect();
+    // (the binders of the bodies' function terms, as the flag function's equation's)
+    let gth = &self.env.thms[self.env.thm_id(&gdef) as usize];
+    let nl = gth.args.len() - gth.nfree();
     for (i, m) in members.iter().enumerate() {
-      let vars: Vec<VarInfo> = m.params.iter().map(|p| VarInfo { name: mangle(p), sort: obj, bound: false }).collect();
+      let mut vars: Vec<VarInfo> = m.params.iter().map(|p| VarInfo { name: mangle(p), sort: obj, bound: false }).collect();
+      let np = vars.len();
+      let lams = if nl > 0 { Logic::lam_var_infos(nl, obj) } else { vec![] };
+      let lnames: Vec<String> = lams.iter().map(|v| v.name.clone()).collect();
+      vars.extend(lams);
       let mut cx = Ctx::new(&self.env, vars);
       let xs: Vec<E> = (0..m.params.len()).map(|j| cx.var(j)).collect();
       let gargs = self.group_args(&mut cx, gc, i, &xs)?;
-      let sub: Vec<(&str, E)> = gnames.iter().map(|s| s.as_str()).zip(gargs.iter().copied()).collect();
+      let mut sub: Vec<(&str, E)> = gnames.iter().map(|s| s.as_str()).zip(gargs.iter().copied()).collect();
+      sub.extend(lnames.iter().enumerate().map(|(k, s)| (s.as_str(), cx.var(np + k))));
       let eq0 = self.env.use_thm(&mut cx, &gdef, &[], &sub, None)?;
       let tru = cx.app_n(&self.env, "tru", &[])?;
       let mut pr = crate::proofs::a1i(&self.env, &mut cx, eq0, tru)?;
@@ -1480,7 +1488,12 @@ impl<'p> Logic<'p> {
         }
       }
       let pr = self.env.use_thm(&mut cx, "trud", &[pr], &[], None)?;
-      let user = self.member_body(&mut cx, m, &xs, &gc_terms)?;
+      let saved_lam = (nl > 0).then(|| self.set_lam(&cx, nl));
+      let user = self.member_body(&mut cx, m, &xs, &gc_terms);
+      if let Some(s) = saved_lam {
+        self.restore_lam(s);
+      }
+      let user = user?;
       let fx = cx.app(&self.env, terms[i], &xs)?;
       let target = crate::proofs::eq(&self.env, &mut cx, fx, user)?;
       let fdef = self.env.conv(&mut cx, target, pr);
@@ -1594,6 +1607,9 @@ impl<'p> Logic<'p> {
     let body_g = self.build_body(&mut c0, body, &sc);
     self.st.self_call = outer_call;
     let body_g = body_g?;
+    // (the statements below, about the body, bind its function terms'
+    // variables: `{w w1 ..: obj}`, as a statement has no dummies)
+    let nl = lam_nesting(&self.env, &c0, body_g);
     let mv = self.meas_body(&mut c0, meas, v, n)?;
     let m0 = c0.app_n(&self.env, "lam", &[v, mv])?;
     let wf0 = c0.app_n(&self.env, "wfrec", &[g, x, m0, body_g])?;
@@ -1635,14 +1651,19 @@ impl<'p> Logic<'p> {
     self.add_eqd_f(f_id, nk, n)?;
     self.st.nfun.insert(f_id, nk);
     // 3. F_fn_eq {x}: F_fn @ x = body_R(x)
-    self.fn_eq(name, fn_id, params, meas, nats, n, obj, fun, body)?;
+    self.fn_eq(name, fn_id, params, meas, nats, n, obj, fun, body, nl)?;
     // 4. F_def (x1 .. xn): F x1 .. xn = body
-    let mut c3 = Ctx::new(&self.env, vars);
+    let lams = if nl > 0 { Logic::lam_var_infos(nl, obj) } else { vec![] };
+    let lnames: Vec<String> = lams.iter().map(|v| v.name.clone()).collect();
+    let mut vars3 = vars;
+    vars3.extend(lams);
+    let mut c3 = Ctx::new(&self.env, vars3);
     let xd = c3.dummy(obj);
     let (sc3, fs3) = self.rec_scope(&c3);
     let fnames: Vec<String> = self.st.rec_keys.iter().map(|k| Logic::fun_var_name(k)).collect();
     let mut esub: Vec<(&str, E)> = vec![("x", xd)];
     esub.extend(fnames.iter().map(|n| n.as_str()).zip(fs3.iter().copied()));
+    esub.extend(lnames.iter().enumerate().map(|(i, s)| (s.as_str(), c3.var(nk + n + i))));
     let eqx = self.env.use_thm(&mut c3, &format!("{fn_name}_eq"), &[], &esub, None)?;
     let vs: Vec<E> = (nk..nk + n).map(|i| c3.var(i)).collect();
     let tup = self.tuple(&mut c3, &vs)?;
@@ -1666,7 +1687,11 @@ impl<'p> Logic<'p> {
     }
     // (a nested admission, a predicate another needs, restores ours: M9.1)
     let outer_call = self.st.self_call.replace((name.into(), SelfCall::Term(f_id, fs3.clone())));
+    let saved_lam = (nl > 0).then(|| self.set_lam(&c3, nl));
     let user = self.build_body(&mut c3, body, &sc);
+    if let Some(s) = saved_lam {
+      self.restore_lam(s);
+    }
     self.st.self_call = outer_call;
     let user = user?;
     let all3: Vec<E> = fs3.iter().copied().chain(vs.iter().copied()).collect();
@@ -1704,14 +1729,29 @@ impl<'p> Logic<'p> {
   }
 
   #[allow(clippy::too_many_arguments)]
-  fn fn_eq(&mut self, name: &str, fn_id: u32, params: &[Sym], meas: &Measure, nats: &[bool], n: usize, obj: u8, fun: u8, body: &Body<'_>) -> KResult<()> {
+  fn fn_eq(&mut self, name: &str, fn_id: u32, params: &[Sym], meas: &Measure, nats: &[bool], n: usize, obj: u8, fun: u8, body: &Body<'_>, nl: usize) -> KResult<()> {
     let k = meas.k();
     let env_name = format!("{}_eq", self.env.terms[fn_id as usize].name);
     let mut v2 = self.rec_fun_vars();
     v2.push(VarInfo { name: "x".into(), sort: obj, bound: true });
+    // (the body's function terms bind the statement's variables `w w1 ..`)
+    if nl > 0 {
+      v2.extend(Logic::lam_var_infos(nl, obj));
+    }
     let mut c2 = Ctx::new(&self.env, v2);
+    let saved_lam = (nl > 0).then(|| self.set_lam(&c2, nl));
+    let r = self.fn_eq_in(&mut c2, name, fn_id, params, meas, nats, n, fun, body, k, &env_name);
+    if let Some(s) = saved_lam {
+      self.restore_lam(s);
+    }
+    r
+  }
+
+  #[allow(clippy::too_many_arguments)]
+  fn fn_eq_in(&mut self, c2: &mut Ctx, name: &str, fn_id: u32, params: &[Sym], meas: &Measure, nats: &[bool], n: usize, fun: u8, body: &Body<'_>, k: usize, env_name: &str) -> KResult<()> {
+    let obj = self.obj();
     let xx = c2.var(self.st.rec_keys.len());
-    let (sc2, fs2) = self.rec_scope(&c2);
+    let (sc2, fs2) = self.rec_scope(c2);
     let r = c2.app(&self.env, fn_id, &fs2)?;
     let gd = c2.dummy(fun);
     let vd = c2.dummy(obj);
@@ -1719,37 +1759,37 @@ impl<'p> Logic<'p> {
     let zd = c2.dummy(obj);
     let mut pv: Scope = sc2;
     for (i, p) in params.iter().enumerate() {
-      let e = self.proj(&mut c2, xx, i, n)?;
-      let e = self.fix_param(&mut c2, meas, nats, i, e)?;
+      let e = self.proj(c2, xx, i, n)?;
+      let e = self.fix_param(c2, meas, nats, i, e)?;
       pv.push((p.clone(), e));
     }
-    let m_body = self.meas_body(&mut c2, meas, vd, n)?;
+    let m_body = self.meas_body(c2, meas, vd, n)?;
     let m = c2.app_n(&self.env, "lam", &[vd, m_body])?;
     // (a nested admission, a predicate another needs, restores ours: M9.1)
     let outer_call = self.st.self_call.replace((name.into(), SelfCall::App(gd)));
-    let b = self.build_body(&mut c2, body, &pv);
+    let b = self.build_body(c2, body, &pv);
     self.st.self_call = outer_call;
     let b = b?;
     let mut memo = HashMap::new();
-    let c_r = crate::proofs::replace(&self.env, &mut c2, b, gd, r, &mut memo)?;
+    let c_r = crate::proofs::replace(&self.env, c2, b, gd, r, &mut memo)?;
     let wf = c2.app_n(&self.env, "wfrec", &[gd, xx, m, b])?;
     let env = &self.env;
     // R == wfrec ..: by unfolding R
     let feq = c2.app_n(env, "feq", &[r, wf])?;
-    let fid = env.use_thm(&mut c2, "feqid", &[], &[("f", r)], None)?;
-    let h_r = env.conv(&mut c2, feq, fid);
+    let fid = env.use_thm(c2, "feqid", &[], &[("f", r)], None)?;
+    let h_r = env.conv(c2, feq, fid);
     // beta: m @ t = ACL2_COUNT (proj_k t)
     let beta = |lg: &Self, cx: &mut Ctx, t: E| -> KResult<P> {
       let (_, s) = crate::proofs::subst_eq(&lg.env, cx, vd, t, m_body)?;
       lg.env.use_thm(cx, "lam_betai", &[s], &[], None)
     };
-    let pxk = self.proj(&mut c2, xx, k, n)?;
-    let bx = beta(self, &mut c2, xx)?;
-    let mx_body = rhs_of_eq(&self.env, &c2, c2.concl(bx))?;
-    let ord_mx = self.ordinal_pf(&mut c2, mx_body)?;
-    let e1 = self.env.use_mp(&mut c2, "E0_ORDINALPeq", &[bx])?;
-    let e2 = self.env.use_mp(&mut c2, "holdseq", &[e1])?;
-    let ordx = self.env.use_thm(&mut c2, "mpbir", &[e2, ord_mx], &[], None)?;
+    let pxk = self.proj(c2, xx, k, n)?;
+    let bx = beta(self, c2, xx)?;
+    let mx_body = rhs_of_eq(&self.env, c2, c2.concl(bx))?;
+    let ord_mx = self.ordinal_pf(c2, mx_body)?;
+    let e1 = self.env.use_mp(c2, "E0_ORDINALPeq", &[bx])?;
+    let e2 = self.env.use_mp(c2, "holdseq", &[e1])?;
+    let ordx = self.env.use_thm(c2, "mpbir", &[e2, ord_mx], &[], None)?;
     // H: A. y (g @ y = IF (m @ y < m @ x) (R @ y) NIL)
     let env = &self.env;
     let gy = c2.app_n(env, "app", &[gd, yd])?;
@@ -1761,15 +1801,15 @@ impl<'p> Logic<'p> {
     let ifx = c2.app_n(env, "IF", &[lt, ry, nil])?;
     let eqh = c2.app_n(env, "eq", &[gy, ifx])?;
     let h = c2.app_n(env, "al", &[yd, eqh])?;
-    let cx0 = crate::proofs::Context::of(env, &mut c2, h)?;
+    let cx0 = crate::proofs::Context::of(env, c2, h)?;
     let st = RecState { gd, r, m, xx, yd, h, k, n, pxk, beta_x: bx, m_body, vd, meas: meas.clone() };
-    let h2 = match self.prove_body(&mut c2, &cx0, b, &st, &mut HashMap::new())? {
+    let h2 = match self.prove_body(c2, &cx0, b, &st, &mut HashMap::new())? {
       Some(p) => p,
       None => return kerr(format!("{name}: no recursive call found")),
     };
-    let fn_eq = self.env.use_thm(&mut c2, "wfrec_eq", &[h_r, ordx, h2], &[("g", gd), ("x", xx), ("y", yd), ("z", zd)], None)?;
+    let fn_eq = self.env.use_thm(c2, "wfrec_eq", &[h_r, ordx, h2], &[("g", gd), ("x", xx), ("y", yd), ("z", zd)], None)?;
     let _ = c_r;
-    self.env.add_thm(&env_name, &mut c2, fn_eq, true)?;
+    self.env.add_thm(env_name, c2, fn_eq, true)?;
     Ok(())
   }
 
@@ -2051,7 +2091,16 @@ impl<'p> Logic<'p> {
     let n = params.len();
     let obj = self.obj();
     let fun = self.env.sort_id("fun");
-    let mut cx = Ctx::new(&self.env, vec![VarInfo { name: "x".into(), sort: obj, bound: false }]);
+    // (a governing test's function terms bind the statement's `w w1 ..`)
+    let nl = match body {
+      Body::Canon(e) => crate::elab::fun_depth(e),
+      Body::Built(_) => 0,
+    };
+    let mut vars = vec![VarInfo { name: "x".into(), sort: obj, bound: false }];
+    if nl > 0 {
+      vars.extend(Logic::lam_var_infos(nl, obj));
+    }
+    let mut cx = Ctx::new(&self.env, vars);
     let x = cx.var(0);
     let g = cx.dummy(fun);
     let mut sc: Scope = vec![];
@@ -2062,7 +2111,11 @@ impl<'p> Logic<'p> {
     }
     // (a nested admission, a predicate another needs, restores ours: M9.1)
     let outer_call = self.st.self_call.replace((name.into(), SelfCall::App(g)));
+    let saved_lam = (nl > 0).then(|| self.set_lam(&cx, nl));
     let b = self.build_body(&mut cx, body, &sc);
+    if let Some(s) = saved_lam {
+      self.restore_lam(s);
+    }
     self.st.self_call = outer_call;
     let b = b?;
     let mut calls = vec![];
@@ -2193,7 +2246,17 @@ impl<'p> Logic<'p> {
     let env = &self.env;
     let (imp, lt_t, not_t) = (env.term_id("IMPLIES"), env.term_id("LT"), env.term_id("NOT"));
     'thm: for &id in thms {
-      let p0 = env.use_thm(cx, &env.thms[id as usize].name.clone(), &[], &[("x", xx)], None)?;
+      // (the binders of function terms in its tests: those of this context)
+      let th = &env.thms[id as usize];
+      let mut sub: Vec<(&str, E)> = vec![("x", xx)];
+      if let Some((_, w)) = self.st.lam_var.filter(|(cid, _)| *cid == cx.id) {
+        for (i, n) in th.var_names.iter().enumerate() {
+          if let Some(k) = th.lam_var(i) {
+            sub.push((n.as_str(), if k == 0 { w } else { self.st.lam_more.get(k - 1).copied().unwrap_or(w) }));
+          }
+        }
+      }
+      let p0 = env.use_thm(cx, &th.name.clone(), &[], &sub, None)?;
       let mut p = pf::a1i(env, cx, p0, c.g)?;
       loop {
         let hold = match cx.node(cx.concl(p)) {
@@ -2354,6 +2417,24 @@ fn accessor_chain(env: &Env, cx: &Ctx, e: E, base: E) -> Option<Vec<&'static str
   }
   out.reverse();
   Some(out)
+}
+
+/// How deeply function terms `(lam w ..)` nest in `e` (0: none): the number
+/// of binders a statement about `e` needs ([`Logic::lam_var_infos`]).
+pub fn lam_nesting(env: &Env, cx: &Ctx, e: E) -> usize {
+  fn go(cx: &Ctx, lam: u32, e: E, memo: &mut HashMap<E, usize>) -> usize {
+    if let Some(&d) = memo.get(&e) {
+      return d;
+    }
+    let d = match cx.node(e) {
+      Node::App(t, xs) if *t == lam => 1 + go(cx, lam, xs[1], memo),
+      Node::App(_, xs) => xs.clone().iter().map(|&x| go(cx, lam, x, memo)).max().unwrap_or(0),
+      _ => 0,
+    };
+    memo.insert(e, d);
+    d
+  }
+  go(cx, env.term_id("lam"), e, &mut HashMap::new())
 }
 
 fn rhs_of_eq(env: &Env, cx: &Ctx, e: E) -> KResult<E> {

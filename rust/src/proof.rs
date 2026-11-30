@@ -146,6 +146,12 @@ impl<'a, 'p> Session<'a, 'p> {
       return Ok(i.clone());
     }
     let Some(d) = self.prog.defs.get(name).cloned() else { return Ok(self.pr.admit(name)?) };
+    // (a lambda capturing a value of the def, or of a def of its group: E016 at the lambda)
+    for g in std::iter::once(&d.name).chain(d.group.iter()) {
+      if let Some(e) = self.prog.capture_errors.get(g) {
+        return Err(Fail::Canon(e.clone()));
+      }
+    }
     for c in crate::prover::callees(&d) {
       self.admit(&c)?;
     }
@@ -168,6 +174,8 @@ impl<'a, 'p> Session<'a, 'p> {
     match self.admit(def) {
       Ok(_) if has => Ok(Some(Status::Proven { uses: vec![] })),
       Ok(_) => Ok(None),
+      // (a lambda capturing a value: a structural recursion is not in question)
+      Err(Fail::Canon(e)) if e.code == "E016" && !has => Ok(None),
       Err(Fail::Canon(e)) => Err(e),
       Err(_) if self.pr.st.unadmitted.contains_key(def) || has => Ok(Some(Status::Open { code: "E030" })),
       Err(_) => Ok(None),

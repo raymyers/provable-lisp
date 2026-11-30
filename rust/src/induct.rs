@@ -240,7 +240,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     let Some(&def_thm) = self.st.rec_defs.get(&f) else { return Ok(None) };
     let env = &self.lg.env;
     let thm = &env.thms[def_thm as usize];
-    if thm.var_names.len() != args.len() {
+    if thm.nfree() != args.len() {
       return Ok(None);
     }
     let sub: Vec<(String, E)> = thm.var_names.iter().cloned().zip(args.iter().copied()).collect();
@@ -285,8 +285,8 @@ impl<'a, 'p> Prover<'a, 'p> {
     let Some(&def_thm) = self.st.rec_defs.get(&f) else { return Ok(vec![]) };
     let env = &self.lg.env;
     let thm = &env.thms[def_thm as usize];
-    let n = thm.var_names.len();
-    let vars: Vec<VarInfo> = thm.var_names.iter().enumerate().map(|(i, nm)| VarInfo { name: nm.clone(), sort: thm.args[i].sort, bound: false }).collect();
+    let n = thm.nfree();
+    let vars: Vec<VarInfo> = thm.var_names[..n].iter().enumerate().map(|(i, nm)| VarInfo { name: nm.clone(), sort: thm.args[i].sort, bound: false }).collect();
     let mut cx2 = Ctx::new(env, vars);
     let formals: Vec<E> = (0..n).map(|i| cx2.var(i)).collect();
     let sub: Vec<(&str, E)> = thm.var_names.iter().map(|s| s.as_str()).zip(formals.iter().copied()).collect();

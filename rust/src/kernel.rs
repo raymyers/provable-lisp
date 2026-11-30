@@ -78,6 +78,24 @@ pub struct Thm {
   pub var_names: Vec<String>,
 }
 
+impl Thm {
+  /// The number of its leading variables that are not bound: those of a
+  /// def's defining equation `F_def` are the def's arguments, then the
+  /// binders `w w1 ..` of its body's function terms.
+  pub fn nfree(&self) -> usize { self.args.iter().take_while(|a| !a.bound).count() }
+
+  /// The nesting depth whose function terms variable `i` binds, if it is
+  /// such a binder (`w` 0, `w1` 1 ..: `Logic::lam_var_infos`).
+  pub fn lam_var(&self, i: usize) -> Option<usize> {
+    if !self.args[i].bound {
+      return None;
+    }
+    let n = self.var_names.get(i)?.strip_prefix('w')?;
+    if n.is_empty() { Some(0) } else { n.parse().ok().filter(|_| n.bytes().all(|c| c.is_ascii_digit())) }
+  }
+  pub fn is_lam_var(&self, i: usize) -> bool { self.lam_var(i).is_some() }
+}
+
 /// The heap mm0-c checks a theorem in (its HEAP_SIZE, 2^16), less a margin.
 const HEAP_LIMIT: usize = 60_000;
 
@@ -317,6 +335,14 @@ impl Env {
     for (i, a) in thm.args.iter().enumerate() {
       match subst[i] {
         Some(e) => full.push(e),
+        // (a binder of function terms, as in a def's defining equation: the
+        // context's filler, so that two uses give the same function term;
+        // a fresh dummy where an argument mentions it)
+        None if thm.is_lam_var(i) => {
+          let f = cx.lam_filler(thm.lam_var(i).unwrap_or(0), a.sort);
+          let clash = subst.iter().flatten().any(|&e| cx.mentions(e, f));
+          full.push(if clash { cx.dummy(a.sort) } else { f });
+        }
         None if a.bound => full.push(cx.dummy(a.sort)),
         None => return kerr(format!("{name}: cannot determine variable {}", thm.var_names.get(i).map_or("?", String::as_str))),
       }
@@ -1168,6 +1194,13 @@ impl Ctx {
     self.fillers.insert((k, sort), e);
     e
   }
+
+  /// The dummy that fills a theorem's binder of function terms at nesting
+  /// depth `d` (its `w`, `w1` ..) where a use leaves it open: one per depth
+  /// in this context, for every theorem, so that a def's equation, its
+  /// measure's obligations and the rules about it build the same function
+  /// terms.
+  pub fn lam_filler(&mut self, d: usize, sort: u8) -> E { self.filler(usize::MAX - d, sort) }
 
   /// `(t args...)`, checking sorts and bound-variable arguments.
   pub fn app(&mut self, env: &Env, t: u32, args: &[E]) -> KResult<E> {
