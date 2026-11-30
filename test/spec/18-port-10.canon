@@ -150,8 +150,7 @@
 ;; By hand. lb-merge proves without the defproof's nested split, and
 ;; merge-ordered by :induct (merge xs ys) with lb-merge as a rule: the
 ;; instances the defproof cited in each case are not needed. ordered-cons is
-;; kept with :rule-classes nil: as a rule it makes the waterfall simplify a
-;; true induction case of merge-ordered to the empty clause (H16 in the plan).
+;; a rule (it was kept with :rule-classes nil until H16, ADR 0006 3.2, was fixed).
 ;; $ canon check main.canon --verdict
 ;; expect: (proven merge-ordered ...)
 ;; expect: (proven merge-occ)
@@ -175,8 +174,7 @@
   (implies (and (lb a xs) (lb a ys)) (lb a (merge xs ys))))
 (defthm ordered-cons ((a Nat) (l (List Nat)))
   (= (ordered (cons a l)) (and (lb a l) (ordered l)))
-  :hints (("Goal" :cases (l)))
-  :rule-classes nil)
+  :hints (("Goal" :cases (l))))
 (defthm merge-ordered ((xs (List Nat)) (ys (List Nat)))
   (implies (and (ordered xs) (ordered ys)) (ordered (merge xs ys)))
   :hints (("Goal" :induct (merge xs ys))))
@@ -212,8 +210,7 @@
   (implies (and (lb a xs) (lb a ys)) (lb a (merge xs ys))))
 (defthm ordered-cons ((a Nat) (l (List Nat)))
   (= (ordered (cons a l)) (and (lb a l) (ordered l)))
-  :hints (("Goal" :cases (l)))
-  :rule-classes nil)
+  :hints (("Goal" :cases (l))))
 (defthm merge-ordered ((xs (List Nat)) (ys (List Nat)))
   (implies (and (ordered xs) (ordered ys)) (ordered (merge xs ys)))
   :hints (("Goal" :induct (merge xs ys))))

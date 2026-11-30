@@ -157,6 +157,38 @@ Each is safe today: the proof stops, with a checkpoint.
    - **Related:** the hypotheses of a pushed clause are assumed in order, and
      are not rewritten against each other, as ACL2 rewrites each literal
      against all the others.
+
+   **Done** (2026-11-30). What `merge-ordered` lacked was not the arithmetic
+   split but the split before it: in the case `xs = (cons a s)` the fact
+   `(ordered xs)` was assumed while `s` was unknown, and `ordered` matches on
+   `(cons a (cons b t))`, so it waits on `(CDR xs)`; the split on
+   `(CONSP s)` did not simplify it again, since it does not contain `s`, and
+   the later case `b < a` lost the contradiction with it. The trigger is now
+   that narrow (`Prover::field_calls`): after a split on `(CONSP y)`, the facts
+   with a call of a recursive def on an argument `x` of which `y` is a proper
+   field (`(CDR x)`), when the def's own tests look at that field
+   (`Prover::field_tests`). Not tag tests or arithmetic: with every call on an
+   ancestor of the subject taken (the first try), `store-types` lost six
+   theorems again (13 → 7) and the trial took twice as long, as the withdrawn
+   change did. `merge-ordered` proves with `ordered-cons` a rule, and so do
+   the ports `port-merge-proves` and `port-merge-with-measure-proves`, which
+   no longer keep it with `:rule-classes nil`.
+   The hypotheses are now rewritten against each other
+   (`Prover::rewrite_hyps`): at the end of a case's chain of hypotheses, each
+   literal but the last (a conjunction's conjuncts are literals of their own)
+   is simplified again in the context without the facts its own hypothesis
+   added, and the result is added when it is new. Literals of typing
+   (`(INTEGERP x)`, `(p_List_Nat x)`) are left alone: rewritten they opened
+   on constructors, adding literals that kept p60 (`14-lossy`) from being
+   fertilized. `(implies (and (<= (ht (bin a b)) (+ 1 (ht r))) (< (ht a) (ht b))) ..)`
+   now proves as it did with the hypotheses swapped (the T4 note in the plan).
+   Lesson 05's `mem-rev` now proves its case `e = h` and stops at the other
+   one; the lesson shows that checkpoint. Store trial time about the same
+   (`require-store-proven`: 29.7 s user against 28.8 s before), `store-types` 13 of
+   13. Cases `split-on-a-field-opens-a-deeper-match` and
+   `hypotheses-rewritten-against-each-other` (12-hardening); the H23 case
+   `pushed-clause-with-false-goal-keeps-its-literals` now uses
+   `nodup-collect-once`, as merge-ordered proves.
 3. **Group induction does not generalize.** In a mutual group's induction,
    arguments the recursion does not recurse on stay fixed in the hypotheses.
    ACL2's flag induction substitutes all of a call's arguments. A compiler

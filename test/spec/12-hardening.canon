@@ -137,11 +137,41 @@
 
 ;;;; case pushed-clause-with-false-goal-keeps-its-literals
 ;; feature: push
-;; H16/H23: with ordered-cons a rule, Subgoal *1/2 simplifies to a goal of
-;; false; its literals (whose contradiction is the case) were dropped as
-;; "about a variable found nowhere else", every one, leaving the empty clause.
+;; H16/H23: a case that simplifies to a goal of false keeps its literals
+;; (whose contradiction is the case); they were dropped as "about a variable
+;; found nowhere else", every one, leaving the empty clause. (The case was
+;; merge-ordered with ordered-cons a rule, which now proves:
+;; split-on-a-field-opens-a-deeper-match.)
 ;; $ canon check main.canon
-;; expect: (checkpoint merge-ordered :goal-name "Subgoal *1/2'" :where _ :hyps _ ...)
+;; expect: (checkpoint nodup-collect-once :goal-name "Subgoal *1/1'" :where _ :hyps ((not (mem h t)) _ _) :goal false ...)
+(defun mem ((e A) (x (List A))) Bool
+  (match x
+    (nil false)
+    ((cons h t) (if (= e h) true (mem e t)))))
+(defun dupsp ((x (List A))) Bool
+  (match x
+    (nil false)
+    ((cons h t) (if (mem h t) true (dupsp t)))))
+(defun collect-once ((x (List A))) (List A)
+  (match x
+    (nil nil)
+    ((cons h t)
+     (if (mem h t)
+         (collect-once t)
+         (cons h (collect-once t))))))
+(defthm nodup-collect-once ((x (List A)))
+  (not (dupsp (collect-once x))))
+
+;;;; case split-on-a-field-opens-a-deeper-match
+;; feature: simplifier
+;; H16 (ADR 0006, 3.2): with ordered-cons a rule, merge-ordered's case
+;; xs = (cons a s) had the fact (ordered xs), assumed while s was unknown;
+;; ordered matches on (cons a (cons b t)), so it waits on (CDR xs). The split
+;; on (CONSP s) did not simplify it again (it does not contain s), and the
+;; case lost the contradiction b < a against it. A split on a field's shape
+;; now also simplifies again the facts about calls whose def tests that field.
+;; $ canon check main.canon
+;; expect: (proven merge-ordered :uses (lb-merge ordered-cons))
 (defun ordered ((xs (List Nat))) Bool
   (match xs
     ((cons a (cons b t)) (and (<= a b) (ordered (cons b t))))
@@ -163,6 +193,31 @@
 (defthm merge-ordered ((xs (List Nat)) (ys (List Nat)))
   (implies (and (ordered xs) (ordered ys)) (ordered (merge xs ys)))
   :hints (("Goal" :induct (merge xs ys))))
+
+;;;; case hypotheses-rewritten-against-each-other
+;; feature: simplifier
+;; ADR 0006, 3.2: the hypotheses were simplified in order, each against those
+;; before it only, so a hypothesis whose if test, or whose def's match, a
+;; later one decides kept it (h1 stuck where h2, the same with the
+;; hypotheses swapped, proved). Each literal is now simplified again against
+;; all the others, as in ACL2.
+;; $ canon check main.canon
+;; expect: (proven h1)
+;; expect: (proven o1)
+(deftype Tree tip (bin (l Tree) (r Tree)))
+(defun ht ((t Tree)) Nat
+  (match t (tip 0) ((bin l r) (+ 1 (if (< (ht l) (ht r)) (ht r) (ht l))))))
+(defthm h1 ((a Tree) (b Tree) (r Tree))
+  (implies (and (<= (ht (bin a b)) (+ 1 (ht r))) (< (ht a) (ht b)))
+           (<= (ht b) (ht r)))
+  :hints (("Goal" :do-not-induct t)))
+(defun ordered ((xs (List Nat))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (<= a b) (ordered (cons b t))))
+    (_ true)))
+(defthm o1 ((a Nat) (l (List Nat)) (b Nat) (t (List Nat)))
+  (implies (and (ordered (cons a l)) (= l (cons b t))) (<= a b))
+  :hints (("Goal" :do-not-induct t)))
 
 ;;;; case negated-disjunction-fact-gives-each-disjunct-false
 ;; feature: simplifier

@@ -3878,7 +3878,12 @@ impl Prover<'_, '_> {
   }
 
   /// A case of the proof: the hypotheses assumed, the instances as facts, then the closing step.
-  fn prove_case(&mut self, cx: &mut Ctx, c: &Context, goal: E) -> KResult<Result<P, E>> {
+  fn prove_case(&mut self, cx: &mut Ctx, c: &Context, goal: E) -> KResult<Result<P, E>> { self.prove_case_hyps(cx, c, goal, &mut vec![]) }
+
+  /// (`hyps`: the literals of the hypotheses assumed so far, each with the
+  /// range of the facts its hypothesis's assumption added, and those of them
+  /// the other conjuncts of a conjunction give alone.)
+  fn prove_case_hyps(&mut self, cx: &mut Ctx, c: &Context, goal: E, hyps: &mut Vec<(E, usize, usize, Vec<E>)>) -> KResult<Result<P, E>> {
     if let Node::App(t, xs) = cx.node(goal).clone() {
       if t == self.tid("IMPLIES") {
         let (a, b) = (xs[0], xs[1]);
@@ -3898,7 +3903,24 @@ impl Prover<'_, '_> {
           let h2 = pf::holds(env, cx, a2)?;
           self.add_fact(cx, &mut ct, h2, p2, 0)?;
         }
-        let pb = match self.prove_case(cx, &ct, b)? {
+        // (a conjunction is a literal for each conjunct, as in ACL2's clause)
+        let mut xs = vec![];
+        self.conjuncts(cx, a, &mut xs);
+        if xs.len() >= 2 && xs.len() <= 8 {
+          let mut news = vec![];
+          for &x in &xs {
+            let hx = pf::holds(&self.lg.env, cx, x)?;
+            let cj = self.assume(cx, c, hx)?;
+            news.push(cj.facts[c.facts.len()..].iter().map(|&(f, _)| f).collect::<Vec<E>>());
+          }
+          for (j, &x) in xs.iter().enumerate() {
+            let keep: Vec<E> = news.iter().enumerate().filter(|&(k, _)| k != j).flat_map(|(_, n)| n.iter().copied()).collect();
+            hyps.push((x, c.facts.len(), ct.facts.len(), keep));
+          }
+        } else {
+          hyps.push((a, c.facts.len(), ct.facts.len(), vec![]));
+        }
+        let pb = match self.prove_case_hyps(cx, &ct, b, hyps)? {
           Ok(p) => p,
           Err(e) => return Ok(Err(e)),
         };
@@ -3906,6 +3928,7 @@ impl Prover<'_, '_> {
       }
     }
     let mut c2 = c.clone();
+    self.rewrite_hyps(cx, &mut c2, hyps)?;
     // the pending facts (case tests, induction hypotheses), the instances,
     // then the pending facts again: the hypotheses' conditions may be about
     // the instances, and the instances about the tests
@@ -4109,6 +4132,198 @@ impl Prover<'_, '_> {
     out
   }
 
+  /// The calls of recursive defs in the facts of `c` whose opening waits on
+  /// the shape of a proper field of an argument, the subject of the split
+  /// `t` (`(CONSP (CDR x))`, the second cell of `x`): `ordered` matches on
+  /// `(cons a (cons b t))`, so `(ordered x)`, assumed while `x` was only
+  /// known a cons, opens once the split decides `(CDR x)`, though the fact
+  /// does not contain the subject. Only shape tests, and only the fields the
+  /// def's own shape tests look at (`field_tests`).
+  fn field_calls(&self, cx: &Ctx, c: &Context, t: E) -> Vec<E> {
+    let (car, cdr, not_t) = (self.tid("CAR"), self.tid("CDR"), self.tid("NOT"));
+    let mut y = t;
+    while let Node::App(h, xs) = cx.node(y) {
+      if *h != not_t || xs.len() != 1 {
+        break;
+      }
+      y = xs[0];
+    }
+    // (the subject: y of (CONSP y); not a tag's test, `(EQUAL (CAR y) tag)`,
+    // whose subject `(CAR y)` has the record `y` for its parent, and every
+    // call on a record would be taken)
+    let subject = match cx.node(y) {
+      Node::App(h, xs) if *h == self.tid("CONSP") && xs.len() == 1 => xs[0],
+      _ => return vec![],
+    };
+    // (each proper ancestor z of the subject, with the path from z to it)
+    let mut anc: Vec<(E, Vec<u32>)> = vec![];
+    let (mut z, mut path) = (subject, vec![]);
+    while let Node::App(h, xs) = cx.node(z) {
+      if (*h != car && *h != cdr) || xs.len() != 1 {
+        break;
+      }
+      path.push(*h);
+      z = xs[0];
+      anc.push((z, path.clone()));
+    }
+    if anc.is_empty() {
+      return vec![];
+    }
+    let mut out: Vec<E> = vec![];
+    let mut seen = std::collections::HashSet::new();
+    let mut stack: Vec<E> = c.facts.iter().map(|&(f, _)| f).collect();
+    while let Some(e) = stack.pop() {
+      if !seen.insert(e) {
+        continue;
+      }
+      let Node::App(g, xs) = cx.node(e) else { continue };
+      stack.extend(xs.iter().copied());
+      if out.contains(&e) {
+        continue;
+      }
+      let Some(&d) = self.st.rec_defs.get(g) else { continue };
+      let tests = self.field_tests(d);
+      if anc.iter().any(|(z, p)| xs.iter().enumerate().any(|(i, x)| x == z && tests.contains(&(i, p.clone())))) {
+        if std::env::var("CANON_DEBUG_FIELD").is_ok() {
+          eprintln!("[field] {} for {}", self.lg.env.show(cx, e), self.lg.env.show(cx, t));
+        }
+        out.push(e);
+      }
+    }
+    out
+  }
+
+  /// The fields of its parameters whose shape the def (its theorem `d`)
+  /// tests: `(i, path)`, the path innermost last, as `(1, [CDR])` for
+  /// `(CONSP (CDR y))` with `y` its second parameter; not the parameters themselves.
+  fn field_tests(&self, d: u32) -> Vec<(usize, Vec<u32>)> {
+    use crate::kernel::Tmpl;
+    let env = &self.lg.env;
+    let (car, cdr, if_t) = (self.tid("CAR"), self.tid("CDR"), self.tid("IF"));
+    let concl = &env.thms[d as usize].concl;
+    let Tmpl::App(_, lr) = concl else { return vec![] };
+    let (Some(Tmpl::App(_, args)), Some(body)) = (lr.first(), lr.get(1)) else { return vec![] };
+    let pos = |v: u32| args.iter().position(|a| matches!(a, Tmpl::Var(w) if *w == v));
+    // (a path from a parameter: (CDR (CAR y)) is (i, [CDR, CAR]))
+    fn path(t: &Tmpl, car: u32, cdr: u32) -> Option<(u32, Vec<u32>)> {
+      match t {
+        Tmpl::Var(v) => Some((*v, vec![])),
+        Tmpl::App(h, xs) if (*h == car || *h == cdr) && xs.len() == 1 => {
+          let (v, mut p) = path(&xs[0], car, cdr)?;
+          p.insert(0, *h);
+          Some((v, p))
+        }
+        _ => None,
+      }
+    }
+    fn tested(t: &Tmpl, car: u32, cdr: u32, out: &mut Vec<(u32, Vec<u32>)>) {
+      if let Tmpl::App(_, xs) = t {
+        for x in xs.iter() {
+          if let Some((v, p)) = path(x, car, cdr) {
+            if !p.is_empty() && !out.contains(&(v, p.clone())) {
+              out.push((v, p));
+            }
+          } else {
+            tested(x, car, cdr, out);
+          }
+        }
+      }
+    }
+    fn walk(t: &Tmpl, if_t: u32, car: u32, cdr: u32, out: &mut Vec<(u32, Vec<u32>)>) {
+      if let Tmpl::App(h, xs) = t {
+        if *h == if_t && xs.len() == 3 {
+          tested(&xs[0], car, cdr, out);
+        }
+        xs.iter().for_each(|x| walk(x, if_t, car, cdr, out));
+      }
+    }
+    let mut raw = vec![];
+    walk(body, if_t, car, cdr, &mut raw);
+    raw.into_iter().filter_map(|(v, p)| Some((pos(v)?, p))).collect()
+  }
+
+  /// Each hypothesis but the last simplified again against the others, as
+  /// ACL2 rewrites each literal of a clause against all the others: assumed
+  /// in order, a hypothesis was simplified with only those before it (in
+  /// `(and (<= (ht (bin a b)) n) (< (ht a) (ht b)))` the first keeps the
+  /// `if` on the second's test). It is simplified in the context without
+  /// the facts its own assumption added (which rewrite it to T), and the
+  /// result added as a fact when it is new.
+  fn rewrite_hyps(&mut self, cx: &mut Ctx, c: &mut Context, hyps: &[(E, usize, usize, Vec<E>)]) -> KResult<()> {
+    if hyps.len() < 2 || c.absurd {
+      return Ok(());
+    }
+    let n = c.facts.len();
+    for (a, lo, hi, keep) in hyps {
+      let (a, lo, hi) = (*a, *lo, (*hi).min(n));
+      // (the last hypothesis, alone: simplified with all the others already)
+      if (hi == n && keep.is_empty()) || self.type_literal(cx, a) {
+        continue;
+      }
+      let ha = pf::holds(&self.lg.env, cx, a)?;
+      let Some(p) = c.find(ha) else { continue };
+      let mut c3 = c.clone();
+      c3.facts.truncate(lo);
+      c3.facts.extend(c.facts[lo..hi].iter().filter(|(f, _)| keep.contains(f)).copied());
+      c3.facts.extend(c.facts[hi..n].iter().copied());
+      // (c3 has c's hypothesis and fewer facts: no memo entry of c may answer for it)
+      self.st.simp_gen += 1;
+      let saved = std::mem::replace(&mut self.st.goal_simp, false);
+      let r = self.simp(cx, &c3, a);
+      self.st.goal_simp = saved;
+      self.st.simp_gen += 1;
+      if std::env::var("CANON_DEBUG_HYPS").is_ok() {
+        let sx = r.as_ref().ok().and_then(|o| o.as_ref()).map(|(y, _)| *y).unwrap_or(a);
+        eprintln!("[hyps] {}\n   => {}", self.lg.env.show(cx, a), self.lg.env.show(cx, sx));
+      }
+      let Some((a2, eqp)) = r? else { continue };
+      let env = &self.lg.env;
+      let h2 = pf::holds(env, cx, a2)?;
+      if c.find(h2).is_some() || self.is(cx, a2, "T") {
+        continue;
+      }
+      let iff = env.use_thm(cx, "holdseqd", &[eqp], &[], None)?;
+      let p2 = env.use_thm(cx, "mpbid", &[iff, p], &[], None)?;
+      self.add_fact(cx, c, h2, p2, 0)?;
+    }
+    Ok(())
+  }
+
+  /// A literal of typing, `(INTEGERP x)`, `(NOT (LT x 0))`, `(p_List_Nat x)`
+  /// and their conjunctions: not simplified again against the others (that
+  /// would open a type predicate on a constructor a hypothesis gives, adding
+  /// literals to the clause the waterfall pushes, and nothing to decide).
+  fn type_literal(&self, cx: &Ctx, e: E) -> bool {
+    let Node::App(t, xs) = cx.node(e) else { return false };
+    let lt0 = |a: E| matches!(cx.node(a), Node::App(h, ys) if *h == self.tid("LT") && ys.len() == 2 && self.is(cx, ys[1], "ZERO"));
+    match self.lg.env.terms[*t as usize].name.as_str() {
+      "INTEGERP" | "BOOLEANP" | "STRINGP" | "ACL2_NUMBERP" | "natp" => true,
+      "NOT" => lt0(xs[0]),
+      "AND" => self.type_literal(cx, xs[0]) && self.type_literal(cx, xs[1]),
+      "IF" if self.is(cx, xs[2], "NIL") => self.type_literal(cx, xs[0]) && self.type_literal(cx, xs[1]),
+      "IF" if self.is(cx, xs[1], "NIL") && self.is(cx, xs[2], "T") => lt0(xs[0]),
+      _ => xs.len() == 1 && self.lg.st.pred_types.iter().any(|(_, q)| q == t),
+    }
+  }
+
+  /// The conjuncts of `a`: `(AND x y)` and `(IF x y NIL)`, flattened.
+  fn conjuncts(&self, cx: &Ctx, a: E, out: &mut Vec<E>) {
+    let (and_t, if_t) = (self.tid("AND"), self.tid("IF"));
+    match cx.node(a) {
+      Node::App(h, xs) if *h == and_t && xs.len() == 2 => {
+        let (x, y) = (xs[0], xs[1]);
+        self.conjuncts(cx, x, out);
+        self.conjuncts(cx, y, out);
+      }
+      Node::App(h, xs) if *h == if_t && xs.len() == 3 && self.is(cx, xs[2], "NIL") && !self.is(cx, xs[1], "NIL") => {
+        let (x, y) = (xs[0], xs[1]);
+        self.conjuncts(cx, x, out);
+        self.conjuncts(cx, y, out);
+      }
+      _ => out.push(a),
+    }
+  }
+
   /// After splitting on `t`: the facts of `old` that contain `t`, simplified again in `c2`.
   fn resimplify_with(&mut self, cx: &mut Ctx, old: &Context, c2: &mut Context, t: E) -> KResult<()> {
     let env = &self.lg.env;
@@ -4123,7 +4338,8 @@ impl Prover<'_, '_> {
     // `(f st a)`, though the call does not contain the subject; without this
     // a fact `(CONSP (f st (plus a b)))`, assumed before the split, stays and
     // the field `(CAR (f st (plus a b)))` simplifies under the split against it)
-    let guarded = self.guarded_calls(cx, old, t);
+    let mut guarded = self.guarded_calls(cx, old, t);
+    guarded.extend(self.field_calls(cx, old, t));
     let about = |cx: &Ctx, a: E| a != t && (subj.iter().any(|&y| pf::contains(cx, a, y)) || guarded.iter().any(|&g| pf::contains(cx, a, g)));
     let mut todo = vec![];
     for &(f, _) in &old.facts {
