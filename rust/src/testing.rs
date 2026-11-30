@@ -9,6 +9,11 @@
 use crate::elab::{Expr, Param, Program};
 use crate::eval::{value_sexp, Closure, Interp, Value, MAX_DEPTH};
 
+/// The steps the cases of one test may take together (each case has its own
+/// budget too, `Options::budget`). Steps, not time, so that a check gives the
+/// same result on every machine.
+const TEST_TOTAL: u64 = 50_000_000;
+
 /// The most cases tried while shrinking one counterexample.
 const SHRINK_TRIALS: usize = 500;
 
@@ -224,10 +229,14 @@ impl<'p> Tester<'p> {
     let silent = std::cell::Cell::new(0usize);
     // (the steps one case may take: the budget, or less while shrinking)
     let fuel = std::cell::Cell::new(opts.budget);
+    // (the steps all cases took: the search stops at TEST_TOTAL)
+    let used = std::cell::Cell::new(0u64);
     let mut run = |vs: &[Value], tenv: &[(Sym, Closure<'p>)]| -> Result<bool> {
       interp.fuel = fuel.get();
       let env: Vec<(Sym, Value)> = vals.iter().map(|p| p.name.clone()).zip(vs.iter().cloned()).collect();
-      match interp.ev(body, &Rc::new(env), &Rc::new(tenv.to_vec())) {
+      let r = interp.ev(body, &Rc::new(env), &Rc::new(tenv.to_vec()));
+      used.set(used.get().saturating_add(fuel.get().saturating_sub(interp.fuel)));
+      match r {
         Ok(v) => {
           silent.set(0);
           Ok(v.as_bool())
@@ -243,6 +252,10 @@ impl<'p> Tester<'p> {
     let _ = MAX_DEPTH;
     let mut tested = 0;
     for i in 0..opts.tests {
+      if used.get() >= TEST_TOTAL {
+        // (the cases are costly: stop with what was tested; :tested says how many)
+        break;
+      }
       if silent.get() >= 20 {
         // (every recent case said nothing: the rest would too)
         break;
