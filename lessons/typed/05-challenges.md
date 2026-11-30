@@ -269,14 +269,15 @@ Stated correctly, it fails:
 (checkpoint mem-rev
   :goal-name "Subgoal *1/1'"
   :where ((x (cons h t)))
-  :hyps ((= (mem e (rev t)) (mem e t)) (= e h) (= (mem h (rev t)) (mem h t)))
-  :goal (mem h (app (rev t) (cons h nil)))
+  :hyps ((= (mem e (rev t)) (mem e t)) (not (= e h)))
+  :goal (= (mem e (app (rev t) (cons h nil))) (mem e t))
   ...)
 ```
 
-`h` is in `(app (rev t) (cons h nil))`, plainly, since it is the last
-element. But the prover does not know what the members of a join are. A
-lemma for the lemma: when is something a member of a join?
+`e` is not `h`, so it is in `(app (rev t) (cons h nil))` exactly when it
+is in `(rev t)`, which the hypothesis says is when it is in `t`. But the
+prover does not know what the members of a join are. A lemma for the
+lemma: when is something a member of a join?
 :::
 
 ---
