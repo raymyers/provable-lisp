@@ -9,6 +9,9 @@
 use crate::elab::{Expr, Param, Program};
 use crate::eval::{value_sexp, Closure, Interp, Value, MAX_DEPTH};
 
+/// The most cases tried while shrinking one counterexample.
+const SHRINK_TRIALS: usize = 500;
+
 /// The tester's recursion limit.
 const TEST_DEPTH: usize = 2_000;
 use crate::syntax::{CanonError, Result, Sexp, Sym};
@@ -219,8 +222,10 @@ impl<'p> Tester<'p> {
     // (random values are small: a deeper recursion is most likely a loop)
     interp.max_depth = TEST_DEPTH;
     let silent = std::cell::Cell::new(0usize);
+    // (the steps one case may take: the budget, or less while shrinking)
+    let fuel = std::cell::Cell::new(opts.budget);
     let mut run = |vs: &[Value], tenv: &[(Sym, Closure<'p>)]| -> Result<bool> {
-      interp.fuel = opts.budget;
+      interp.fuel = fuel.get();
       let env: Vec<(Sym, Value)> = vals.iter().map(|p| p.name.clone()).zip(vs.iter().cloned()).collect();
       match interp.ev(body, &Rc::new(env), &Rc::new(tenv.to_vec())) {
         Ok(v) => {
@@ -269,13 +274,23 @@ impl<'p> Tester<'p> {
       }
       tested += 1;
       if !run(&vs, &tenv)? {
-        // shrink one parameter at a time, keeping the template choice
+        // shrink one parameter at a time, keeping the template choice. It is
+        // bounded: at most SHRINK_TRIALS cases, each with a tenth of the
+        // steps, so a property whose cases are costly (numbers that grow
+        // fast, long runs) cannot stall the check here; the counterexample
+        // is then less small, never wrong (only a case that fails replaces it)
         let mut cur = vs.clone();
         let mut progress = true;
-        while progress {
+        let mut trials = 0usize;
+        fuel.set((opts.budget / 10).max(1));
+        while progress && trials < SHRINK_TRIALS {
           progress = false;
           'params: for k in 0..cur.len() {
             for s in self.shrinks(&subst(&vals[k].ty, &tm), &cur[k]) {
+              trials += 1;
+              if trials > SHRINK_TRIALS {
+                break 'params;
+              }
               let mut trial = cur.clone();
               trial[k] = s.clone();
               if !run(&trial, &tenv)? {
@@ -286,6 +301,7 @@ impl<'p> Tester<'p> {
             }
           }
         }
+        fuel.set(opts.budget);
         let mut cex: Vec<(Sym, Sexp)> = tps.iter().zip(&pick).map(|(p, i)| (p.name.clone(), Sexp::Sym(i.clone()))).collect();
         cex.extend(vals.iter().zip(&cur).map(|(p, v)| (p.name.clone(), value_sexp(v))));
         return Ok(TestResult { ok: false, tested, counterexample: cex, untestable: None });

@@ -215,6 +215,27 @@ impl<'p> Interp<'p> {
       _ => BigInt::zero(),
     };
     let nat = ty.is_con("Nat");
+    // (arithmetic costs steps by the size of its numbers, in 64-bit words, so
+    // that the fuel bounds the time a run takes: a multiplication of two
+    // huge numbers is not one step. A test case whose numbers explode runs
+    // out of steps instead of stalling the tester.)
+    let words = |k: usize| match a.get(k) {
+      Some(Value::Num(n)) => n.bits() / 64,
+      _ => 0,
+    };
+    let cost = match op {
+      Prim::Mul => words(0).saturating_mul(words(1)),
+      Prim::Div | Prim::Mod => words(0).saturating_mul(words(1).max(1)),
+      Prim::Add | Prim::Sub | Prim::Lt | Prim::Le | Prim::Gt | Prim::Ge | Prim::Eq => words(0).max(words(1)),
+      _ => 0,
+    };
+    if cost > 0 {
+      if cost >= self.fuel {
+        self.fuel = 0;
+        return Err(CanonError::new("eval", "E018", "evaluation ran out of steps (arithmetic on very large numbers)"));
+      }
+      self.fuel -= cost;
+    }
     Ok(match op {
       Prim::Not => Value::Bool(!a[0].as_bool()),
       Prim::Eq => Value::Bool(a[0] == a[1]),

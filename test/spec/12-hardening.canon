@@ -396,3 +396,29 @@
   (match xs (nil nil) ((cons h t) (cons (f h) (map f t)))))
 (defun ro ((e Expr)) Expr
   (match e ((var n) (var n)) ((call g xs) (call (ro g) (map ro xs)))))
+
+;;;; case tester-bounded-on-fast-growing-numbers
+;; feature: hardening
+;; A user's stack machine pushed each product without popping its operands,
+;; so the numbers' sizes grew like the Fibonacci numbers, and a random program
+;; of 40 multiplies took minutes. Testing stalled twice: one multiplication
+;; counted as one step whatever its size, and shrinking the counterexample
+;; tried cases without limit, each up to the full budget. Arithmetic now costs
+;; steps by the size of its numbers, and shrinking is bounded (500 cases, a
+;; tenth of the steps each). The check ends at once with a counterexample.
+;; $ canon check main.canon
+;; expect: (false run-append :counterexample ...)
+(deftype Inst (push (n Nat)) mul)
+
+(defun run ((stack (List Nat)) (prog (List Inst))) (List Nat)
+  (match prog
+    (nil stack)
+    ((cons i rest)
+     (match i
+       ((push n) (run (cons n stack) rest))
+       (mul (match stack
+              ((cons x (cons y _)) (run (cons (* x y) stack) rest))
+              (_ nil)))))))
+
+(defthm run-append ((stack (List Nat)) (p1 (List Inst)) (p2 (List Inst)))
+  (= (run stack (append p1 p2)) (run (run stack p1) p2)))
