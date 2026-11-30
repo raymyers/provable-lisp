@@ -195,6 +195,8 @@ required theorems.
   - 0003: the committed waterfall.
   - 0004: mutual recursion (a flag function, flag induction).
   - 0005: incremental checking in the editor (form hashes, marks, rollback).
+  - 0006 (in progress): known prover gaps, and the decisions pending on
+    lambda capture (the trusted base) and string operations.
 - `docs/plans/0003-waterfall-plan.md`: the work plan for 0003, with what
   was done and what is open.
 - `docs/trials/`: agent trials against ACL2.
