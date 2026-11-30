@@ -1826,6 +1826,20 @@ impl<'p> Logic<'p> {
     if t == env_app && args[0] == st.gd {
       // a recursive call g @ tup
       let tup = args[1];
+      // its arguments holding a recursive call (the result of an earlier
+      // call, bound by a test that governs this one): those first, then this
+      // call at the arguments so rewritten (its measure does not depend on them)
+      if pf::contains(cx, tup, st.gd) {
+        let Some(pt) = self.prove_body(cx, c, tup, st, memo)? else { return kerr("internal: a call's arguments") };
+        let concl = match cx.node(cx.concl(pt)) {
+          Node::App(t, xs) if *t == self.env.term_id("im") => xs[1],
+          _ => cx.concl(pt),
+        };
+        let tup2 = rhs_of_eq(&self.env, cx, concl)?;
+        let (call2, p1) = pf::cong_app(&self.env, cx, c.g, t, &args, &[None, Some((tup2, pt))])?;
+        let Some(p2) = self.prove_body(cx, c, call2, st, memo)? else { return kerr("internal: a recursive call") };
+        return Ok(pf::eqtrd(&self.env, cx, Some(p1), Some(p2))?);
+      }
       if let Measure::Nat { thms, .. } | Measure::Expr { thms, .. } = &st.meas {
         return self.measured_call(cx, c, st, tup, thms);
       }
@@ -2131,8 +2145,11 @@ impl<'p> Logic<'p> {
       };
       let mut s = cx.app_n(&self.env, "LT", &[at, bx])?;
       for &(t, pos) in govs.iter().rev() {
+        // a test holding a recursive call (`(match (f st c1 n) .. (f st1 c2 n))`)
+        // is left out: the def is not defined yet, and the obligation without
+        // it is stronger. The call in the test has its own obligation.
         if crate::proofs::contains(&cx, t, g) {
-          return kerr(format!("{name}: a recursive call in a test that governs another"));
+          continue;
         }
         let h = if pos { t } else { cx.app_n(&self.env, "NOT", &[t])? };
         s = cx.app_n(&self.env, "IMPLIES", &[h, s])?;

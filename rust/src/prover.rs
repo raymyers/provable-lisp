@@ -256,6 +256,9 @@ pub struct ProverState {
   pub renames: Vec<(u64, E, E)>,
   /// Facts (the induction hypotheses) to simplify once a case's hypotheses are assumed.
   pending: Vec<E>,
+  /// While an induction splits on a test holding recursive calls: those
+  /// calls, which give induction hypotheses in the cases under it.
+  ind_test_calls: Vec<E>,
   /// `(ih ..)` citations, as values of `ih_vars` (the statement's variables).
   /// `(ih ..)` citations: the arguments, and the citing case's tests (a
   /// citation is left out of a case that decides one of them false).
@@ -693,7 +696,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         None => panic!("internal: built-in rule {n} is not of a table rule's shape"),
       }
     }
-    let mut p = Prover { lg, st: ProverState { measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, ancestors: vec![], type_hyp: false, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), disabled: Default::default(), expand: vec![], nonrec_tried: Default::default(), walk: Default::default(), leaf_top: None, call_preds: Default::default(), call_types: HashMap::new(), call_types_failed: Default::default() } };
+    let mut p = Prover { lg, st: ProverState { measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, ancestors: vec![], type_hyp: false, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ind_test_calls: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), disabled: Default::default(), expand: vec![], nonrec_tried: Default::default(), walk: Default::default(), leaf_top: None, call_preds: Default::default(), call_types: HashMap::new(), call_types_failed: Default::default() } };
     p.refresh_defs();
     // (division and remainder, when the program uses them: admitted by the prover, as their measure needs proofs)
     let prog = p.lg.prog;
@@ -2817,6 +2820,17 @@ impl<'a, 'p> Prover<'a, 'p> {
             return Ok(Some((cx.app_n(env, "NIL", &[])?, q)));
           }
         }
+        // a cons and a constructor tag (or NIL, T): a match on a built value
+        // deciding its nullary cases (`(ev st (seq a b) f)` against `skip`)
+        let cons_and_tag = |p: &Self, x: E, y: E| p.is(cx, x, "CONS") && matches!(cx.node(y), Node::App(h, ys) if ys.is_empty() && (is_const_name(&p.lg.env.terms[*h as usize].name) || ["NIL", "T"].contains(&p.lg.env.terms[*h as usize].name.as_str())));
+        if cons_and_tag(self, xs[0], xs[1]) || cons_and_tag(self, xs[1], xs[0]) {
+          if let Some(ne) = self.ground_ne(cx, xs[0], xs[1])? {
+            let env = &self.lg.env;
+            let q = env.use_mp(cx, "EQUAL_f", &[ne])?;
+            let q = pf::a1i(env, cx, q, c.g)?;
+            return Ok(Some((cx.app_n(env, "NIL", &[])?, q)));
+          }
+        }
         if let Some(r) = self.equal_cons_eta(cx, c, e, xs[0], xs[1])? {
           return Ok(Some(r));
         }
@@ -4754,7 +4768,28 @@ impl Prover<'_, '_> {
       go(cx, e, &fs)
     };
     if let Node::App(t, xs) = cx.node(b).clone() {
-      if t == self.tid("IF") && !has_call(cx, xs[0]) && (has_call(cx, xs[1]) || has_call(cx, xs[2])) {
+      // (a constructor test holding recursive calls splits too, as in ACL2's
+      // induction scheme, its calls giving hypotheses in both cases: an
+      // evaluator's `(match (ev st c1 n) (none ..) ((some st1) (ev st1 c2 n)))`.
+      // Another test with calls, as `(and (f a) (f b))`, does not: its false
+      // case would have the first call's hypothesis only)
+      if t == self.tid("IF") && (!has_call(cx, xs[0]) || self.shape_test(cx, xs[0])) && (has_call(cx, xs[1]) || has_call(cx, xs[2])) {
+        let ntc = self.st.ind_test_calls.len();
+        if has_call(cx, xs[0]) {
+          self.st.ind_test_calls.push(xs[0]);
+        }
+        let r = self.ind_split_if(cx, c, &xs, st);
+        self.st.ind_test_calls.truncate(ntc);
+        return r;
+      }
+    }
+    self.ind_case(cx, c, b, st)
+  }
+
+  /// [`Prover::ind_split`] at `IF xs[0] xs[1] xs[2]`: each branch under its test.
+  fn ind_split_if(&mut self, cx: &mut Ctx, c: &Context, xs: &[E], st: &IndState) -> KResult<Result<P, E>> {
+    {
+      {
         let ht = pf::holds(&self.lg.env, cx, xs[0])?;
         let nht = pf::not(&self.lg.env, cx, ht)?;
         // (the tests simplified again once the goal's hypotheses are assumed)
@@ -4785,12 +4820,33 @@ impl Prover<'_, '_> {
         let env = &self.lg.env;
         let et = env.use_thm(cx, "exp", &[pt], &[], None)?;
         let ef = env.use_thm(cx, "exp", &[pfp], &[], None)?;
-        return Ok(Ok(env.use_thm(cx, "casesd", &[et, ef], &[], None)?));
+        Ok(Ok(env.use_thm(cx, "casesd", &[et, ef], &[], None)?))
       }
     }
-    // a case: the recursive calls here, each giving an induction hypothesis
+  }
+
+  /// A case of [`Prover::ind_split`]: the recursive calls in `b` (and in the
+  /// tests split on above it), each giving an induction hypothesis.
+  fn ind_case(&mut self, cx: &mut Ctx, c: &Context, b: E, st: &IndState) -> KResult<Result<P, E>> {
+    // (the tests' calls are this induction's: one the case's proof starts,
+    // in its own context, does not see them)
+    let tcs = std::mem::take(&mut self.st.ind_test_calls);
+    let r = self.ind_case_in(cx, c, b, st, &tcs);
+    self.st.ind_test_calls = tcs;
+    r
+  }
+
+  fn ind_case_in(&mut self, cx: &mut Ctx, c: &Context, b: E, st: &IndState, tcs: &[E]) -> KResult<Result<P, E>> {
+    let f = st.f;
+    let fs: Vec<u32> = match &st.group {
+      Some(g) => g.defs.clone(),
+      None => vec![f],
+    };
     self.wf_case_begin();
     let mut calls = vec![];
+    for &t in tcs {
+      collect(cx, t, &fs, &mut calls);
+    }
     fn collect(cx: &Ctx, e: E, fs: &[u32], out: &mut Vec<E>) {
       if let Node::App(t, xs) = cx.node(e) {
         if fs.contains(t) && !out.contains(&e) {

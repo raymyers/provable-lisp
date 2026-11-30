@@ -154,10 +154,28 @@ Each is safe today: the proof stops, with a checkpoint.
 4. **Mutual members cannot take `:measure`, and hints on a group's subgoals
    are E016.** `canon advise` does not know about groups.
 5. **Admission: a recursive call in a test that governs another recursive
-   call is rejected.** Example: an evaluator with fuel whose `seq` case
+   call is rejected.** **Done** (2026-11-30). Example: an evaluator with fuel whose `seq` case
    matches on `(eval st c1 fuel)` to guard `(eval st1 c2 fuel)`. The
-   workaround is a helper def that takes the first call's result as an
+   workaround was a helper def that takes the first call's result as an
    argument.
+   - **Fix:** a measure obligation leaves out the governing tests that hold a
+     recursive call (the obligation is stronger without them; the call in
+     the test has its own). The equation's proof (`prove_body`) rewrites a
+     call inside another call's arguments first, then justifies the outer
+     call at the rewritten arguments (its measure does not depend on them).
+     An induction following such a def splits on a constructor test that
+     holds a recursive call, as ACL2's induction machine does, its calls
+     giving hypotheses in both cases; a Boolean test with calls (`(and (f a)
+     (f b))`) still does not split. The simplifier now decides `(= (cons ..)
+     tag)` false, so a call on a built value whose match has a nullary case
+     first (`skip`) opens. Spec: `recursive-call-in-a-governing-test` (an
+     induction theorem about the evaluator, `ev-noinc`, proves) and
+     `-explicit-measure`.
+   - **Still open:** `(>= (res (ev st c f) st) st)` stops at a case whose
+     hypotheses `(not (< v2 st))`, `(not (< v3 v2))`, `(< v3 st)` are
+     contradictory: the variables from destructor elimination of the
+     results are not known to be numbers, so linear arithmetic does not
+     combine them.
 6. **No type lemma at an instance for recursive higher-order defs.** Example:
    `map` with a function argument. Non-recursive ones are typed through their
    body at the call.
