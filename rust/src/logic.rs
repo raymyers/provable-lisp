@@ -192,6 +192,10 @@ pub struct Member<'a> {
   pub mname: String,
   pub params: Vec<Sym>,
   pub body: Body<'a>,
+  /// For a group admitted by its members' own measures: the parameters'
+  /// types, each fixed by its type in the body (`(IF (p v) v d)`, as a def
+  /// with `:measure`); empty otherwise.
+  pub tys: Vec<Ty>,
 }
 
 /// The body of a recursive definition: Canon source, or built directly (type predicates).
@@ -219,6 +223,11 @@ pub enum Measure {
   /// call, every parameter fixed by its type in the body (`(IF (p v) v d)`),
   /// the theorems `thms` proving it.
   Expr { def: Sym, thms: Vec<u32> },
+  /// A mutual group's flag function, its members with their own `:measure`s
+  /// (`defs`): `ACL2_COUNT (nfix (IF s1 e1 (IF s2 e2 .. en)))`, the measure
+  /// of the member the selectors choose, at its parameters fixed by type;
+  /// the theorems `thms` proving it decreases at every call.
+  Group { defs: Vec<Sym>, thms: Vec<u32> },
 }
 
 impl Measure {
@@ -226,10 +235,10 @@ impl Measure {
     match self {
       Measure::Count(k) | Measure::Nat { k, .. } => *k,
       Measure::Lex(o) => o[0],
-      Measure::Expr { .. } => 0,
+      Measure::Expr { .. } | Measure::Group { .. } => 0,
     }
   }
-  fn fixed(&self) -> bool { matches!(self, Measure::Nat { .. } | Measure::Expr { .. }) }
+  fn fixed(&self) -> bool { matches!(self, Measure::Nat { .. } | Measure::Expr { .. } | Measure::Group { .. }) }
 }
 
 /// How a recursive call is written while the def is being built.
@@ -940,7 +949,7 @@ impl<'p> Logic<'p> {
         let u2 = u.clone();
         let ks = keys.clone();
         let body: std::rc::Rc<dyn Fn(&mut Logic<'_>, &mut Ctx, &[E]) -> KResult<E>> = std::rc::Rc::new(move |lg: &mut Logic<'_>, cx: &mut Ctx, xs: &[E]| lg.pred_body(cx, &u2, xs[0], &ks));
-        Member { mname: format!("p_{}", mangle(&Logic::type_key(u))), params: vec!["x".into()], body: Body::Built(body) }
+        Member { mname: format!("p_{}", mangle(&Logic::type_key(u))), params: vec!["x".into()], body: Body::Built(body), tys: vec![] }
       })
       .collect();
     let names: Vec<Sym> = keys.iter().map(|k| Sym::from(format!("%{k}"))).collect();
@@ -1336,7 +1345,7 @@ impl<'p> Logic<'p> {
     for c in calls {
       self.admit(&c)?;
     }
-    let members: Vec<Member<'p>> = ds.iter().map(|d| Member { mname: format!("c_{}", mangle(&d.name)), params: d.params.iter().map(|p| p.name.clone()).collect(), body: Body::Canon(d.body.as_ref().unwrap()) }).collect();
+    let members: Vec<Member<'p>> = ds.iter().map(|d| Member { mname: format!("c_{}", mangle(&d.name)), params: d.params.iter().map(|p| p.name.clone()).collect(), body: Body::Canon(d.body.as_ref().unwrap()), tys: vec![] }).collect();
     let terms = match self.admit_flag_group(&format!("m_{}", mangle(&names[0])), names, &members) {
       Ok(t) => t,
       Err(e) if e.0.contains("does not shrink") => {
@@ -1346,6 +1355,46 @@ impl<'p> Logic<'p> {
     };
     for (d, &t) in ds.iter().zip(&terms) {
       self.st.defs.insert(d.name.clone(), DefInfo { term: t, recursive: true });
+    }
+    Ok(())
+  }
+
+  /// The parts of a group whose members have their own `:measure`s: the
+  /// flag function's name, parameters, call and members (each fixing its
+  /// parameters by type).
+  fn measured_group(&self, names: &[Sym]) -> KResult<(String, Vec<Sym>, GroupCall, Vec<Member<'p>>)> {
+    let ds: Vec<&'p Def> = names.iter().map(|n| &self.prog.defs[n]).collect();
+    let members: Vec<Member<'p>> = ds.iter().map(|d| Member { mname: format!("c_{}", mangle(&d.name)), params: d.params.iter().map(|p| p.name.clone()).collect(), body: Body::Canon(d.body.as_ref().unwrap()), tys: d.params.iter().map(|p| p.ty.clone()).collect() }).collect();
+    let nm = members.len();
+    if members.iter().any(|m| m.params.is_empty()) {
+      return kerr(format!("{}: a def of a mutual group needs an argument", names[0]));
+    }
+    let width = members.iter().map(|m| m.params.len() - 1).max().unwrap_or(0);
+    let mut params: Vec<Sym> = (1..nm).map(|i| format!("s{i}").into()).collect();
+    params.push("m".into());
+    params.extend((1..=width).map(|i| Sym::from(format!("r{i}"))));
+    let gc = GroupCall { names: names.to_vec(), ks: vec![0; nm], width, terms: None };
+    Ok((format!("m_{}", mangle(&names[0])), params, gc, members))
+  }
+
+  /// The termination obligations of a group whose members have their own
+  /// `:measure`s (as [`Logic::measure_obligations`] for one def): one per
+  /// call of a member, in the members' order, over the flag function's
+  /// argument tuple `x`.
+  pub fn group_obligations(&mut self, names: &[Sym]) -> KResult<(Ctx, Vec<E>)> {
+    let (gname, params, gc, members) = self.measured_group(names)?;
+    let body = Self::flag_body(&gc, &members);
+    self.measure_obligations_of(&format!("%group {gname}"), &params, &[], &body, &Measure::Group { defs: names.to_vec(), thms: vec![] })
+  }
+
+  /// Admit a group whose members have their own `:measure`s, its
+  /// obligations proved by the theorems `thms`.
+  pub fn admit_group_measured(&mut self, names: &[Sym], thms: Vec<u32>) -> KResult<()> {
+    let (gname, params, gc, members) = self.measured_group(names)?;
+    let meas = Measure::Group { defs: names.to_vec(), thms };
+    let terms = self.try_admit_flag_group(&gname, &gc, &params, &members, &meas)?;
+    for (n, &t) in names.iter().zip(&terms) {
+      self.st.defs.insert(n.clone(), DefInfo { term: t, recursive: true });
     }
     Ok(())
   }
@@ -1398,7 +1447,7 @@ impl<'p> Logic<'p> {
       let snap = self.env.snapshot();
       let tags = self.st.tags.clone();
       let gc = GroupCall { names: names.to_vec(), ks: ks.clone(), width, terms: None };
-      match self.try_admit_flag_group(gname, &gc, &params, members) {
+      match self.try_admit_flag_group(gname, &gc, &params, members, &Measure::Count(nm - 1)) {
         Ok(terms) => return Ok(terms),
         Err(e) => {
           self.restore(snap);
@@ -1414,6 +1463,14 @@ impl<'p> Logic<'p> {
 
   /// A member's body at its parameters' expressions `xs`, its calls of members as `gc` says.
   fn member_body(&mut self, cx: &mut Ctx, m: &Member<'_>, xs: &[E], gc: &GroupCall) -> KResult<E> {
+    let mut fixed = vec![];
+    for (j, &x) in xs.iter().enumerate() {
+      fixed.push(match m.tys.get(j) {
+        Some(t) => self.fix_typed(cx, &t.clone(), x)?,
+        None => x,
+      });
+    }
+    let xs = &fixed[..];
     let saved = self.st.group_call.replace(gc.clone());
     let r = match &m.body {
       Body::Canon(e) => {
@@ -1426,14 +1483,24 @@ impl<'p> Logic<'p> {
     r
   }
 
-  fn try_admit_flag_group(&mut self, gname: &str, gc: &GroupCall, params: &[Sym], members: &[Member<'_>]) -> KResult<Vec<u32>> {
-    let nm = members.len();
+  fn try_admit_flag_group(&mut self, gname: &str, gc: &GroupCall, params: &[Sym], members: &[Member<'_>], meas: &Measure) -> KResult<Vec<u32>> {
     let obj = self.obj();
     let fun = self.env.sort_id("fun");
     let n = params.len();
-    // the flag function, its body the members' at the parameters (the
-    // measured one m, the others the r's in order), dispatched on the selectors
-    let mems: Vec<Member<'_>> = members.to_vec();
+    let body = Self::flag_body(gc, members);
+    let saved = std::mem::take(&mut self.st.rec_keys);
+    let g = self.try_admit_rec(&format!("%group {gname}"), gname, &format!("{gname}_fn"), params, meas, &[], n, obj, fun, &body);
+    self.st.rec_keys = saved;
+    let g = g?;
+    self.flag_members(gname, gc, params, members, g, meas)
+  }
+
+  /// The body of a group's flag function: the members' bodies at the
+  /// parameters (the measured one `m`, the others the `r`s in order),
+  /// dispatched on the selectors.
+  fn flag_body<'b>(gc: &GroupCall, members: &[Member<'b>]) -> Body<'b> {
+    let nm = members.len();
+    let mems: Vec<Member<'b>> = members.to_vec();
     let gc2 = gc.clone();
     let build = move |lg: &mut Logic<'_>, cx: &mut Ctx, xs: &[E]| -> KResult<E> {
       let mut bs = vec![];
@@ -1456,11 +1523,13 @@ impl<'p> Logic<'p> {
       }
       Ok(body)
     };
-    let body = Body::Built(std::rc::Rc::new(build));
-    let saved = std::mem::take(&mut self.st.rec_keys);
-    let g = self.try_admit_rec(&format!("%group {gname}"), gname, &format!("{gname}_fn"), params, &Measure::Count(nm - 1), &[], n, obj, fun, &body);
-    self.st.rec_keys = saved;
-    let g = g?;
+    Body::Built(std::rc::Rc::new(build))
+  }
+
+  /// The members of a group, defined from its flag function `g`, with their equations.
+  fn flag_members(&mut self, gname: &str, gc: &GroupCall, params: &[Sym], members: &[Member<'_>], g: DefInfo, meas: &Measure) -> KResult<Vec<u32>> {
+    let nm = members.len();
+    let obj = self.obj();
     // the members
     let mut terms = vec![];
     for (i, m) in members.iter().enumerate() {
@@ -1472,7 +1541,10 @@ impl<'p> Logic<'p> {
       let id = self.env.add_def(&m.mname, &mut cx, v, false)?;
       self.add_eqd_f(id, 0, m.params.len())?;
       self.st.nfun.insert(id, 0);
-      self.st.measured.insert(id, gc.ks[i]);
+      // (members with their own measures: no argument is measured structurally)
+      if !matches!(meas, Measure::Group { .. }) {
+        self.st.measured.insert(id, gc.ks[i]);
+      }
       terms.push(id);
     }
     // each member's defining equation, from the flag function's
@@ -1728,6 +1800,7 @@ impl<'p> Logic<'p> {
       Measure::Expr { .. } => {
         self.st.explicit.insert(f_id, meas.clone());
       }
+      Measure::Group { .. } => {}
       _ => {
         self.st.measured.insert(f_id, nk + k);
       }
@@ -1847,7 +1920,21 @@ impl<'p> Logic<'p> {
     if t == env_app && args[0] == st.gd {
       // a recursive call g @ tup
       let tup = args[1];
-      if let Measure::Nat { thms, .. } | Measure::Expr { thms, .. } = &st.meas {
+      // its arguments holding a recursive call (the result of an earlier
+      // call, bound by a test that governs this one): those first, then this
+      // call at the arguments so rewritten (its measure does not depend on them)
+      if pf::contains(cx, tup, st.gd) {
+        let Some(pt) = self.prove_body(cx, c, tup, st, memo)? else { return kerr("internal: a call's arguments") };
+        let concl = match cx.node(cx.concl(pt)) {
+          Node::App(t, xs) if *t == self.env.term_id("im") => xs[1],
+          _ => cx.concl(pt),
+        };
+        let tup2 = rhs_of_eq(&self.env, cx, concl)?;
+        let (call2, p1) = pf::cong_app(&self.env, cx, c.g, t, &args, &[None, Some((tup2, pt))])?;
+        let Some(p2) = self.prove_body(cx, c, call2, st, memo)? else { return kerr("internal: a recursive call") };
+        return Ok(pf::eqtrd(&self.env, cx, Some(p1), Some(p2))?);
+      }
+      if let Measure::Nat { thms, .. } | Measure::Expr { thms, .. } | Measure::Group { thms, .. } = &st.meas {
         return self.measured_call(cx, c, st, tup, thms);
       }
       if let Measure::Lex(o) = &st.meas {
@@ -1956,6 +2043,30 @@ impl<'p> Logic<'p> {
         let e = self.nfix(cx, e)?;
         cx.app_n(&self.env, "ACL2_COUNT", &[e])
       }
+      Measure::Group { defs, .. } => {
+        // (each member's measure at its parameters' places in the flag
+        // function's arguments: the first at m, the others the r's)
+        let nm = defs.len();
+        let mut es = vec![];
+        for def in defs {
+          let d: &'p Def = &self.prog.defs[def];
+          let Some(me) = &d.measure else { return kerr(format!("{def} has no :measure")) };
+          let mut sc: Scope = vec![];
+          for (j, p) in d.params.iter().enumerate() {
+            let e = self.proj(cx, v, if j == 0 { nm - 1 } else { nm + j - 1 }, n)?;
+            let e = self.fix_typed(cx, &p.ty, e)?;
+            sc.push((p.name.clone(), e));
+          }
+          es.push(self.term(cx, me, &sc, &[])?);
+        }
+        let mut e = es.pop().unwrap();
+        while let Some(b) = es.pop() {
+          let sel = self.proj(cx, v, es.len(), n)?;
+          e = cx.app_n(&self.env, "IF", &[sel, b, e])?;
+        }
+        let e = self.nfix(cx, e)?;
+        cx.app_n(&self.env, "ACL2_COUNT", &[e])
+      }
       _ => {
         let pv = self.proj(cx, v, meas.k(), n)?;
         let pv = self.measured_arg(cx, meas, pv)?;
@@ -2034,6 +2145,10 @@ impl<'p> Logic<'p> {
   /// A parameter's value inside a def admitted by a Nat measure: `nfix v` for a
   /// Nat (so that the measure obligations hold for all values), else v.
   fn fix_param(&mut self, cx: &mut Ctx, meas: &Measure, nats: &[bool], i: usize, e: E) -> KResult<E> {
+    // (a group's members fix their own parameters: `member_body`)
+    if let Measure::Group { .. } = meas {
+      return Ok(e);
+    }
     if let Measure::Expr { def, .. } = meas {
       let ty = self.prog.defs[def].params[i].ty.clone();
       let Some(h) = self.type_hyp(cx, &ty, e)? else { return Ok(e) };
@@ -2152,8 +2267,11 @@ impl<'p> Logic<'p> {
       };
       let mut s = cx.app_n(&self.env, "LT", &[at, bx])?;
       for &(t, pos) in govs.iter().rev() {
+        // a test holding a recursive call (`(match (f st c1 n) .. (f st1 c2 n))`)
+        // is left out: the def is not defined yet, and the obligation without
+        // it is stronger. The call in the test has its own obligation.
         if crate::proofs::contains(&cx, t, g) {
-          return kerr(format!("{name}: a recursive call in a test that governs another"));
+          continue;
         }
         let h = if pos { t } else { cx.app_n(&self.env, "NOT", &[t])? };
         s = cx.app_n(&self.env, "IMPLIES", &[h, s])?;

@@ -314,3 +314,151 @@
 (mutual
   (defthm rsum-dbl ((t Rose)) (= (rsum (dbl t)) (* 2 (rsum t))))
   (defthm rsums-dbls ((ts (List Rose))) (= (rsums (dbls ts)) (* 2 (rsums ts)))))
+
+;;;; case mutual-theorems-generalize-a-changing-argument
+;; feature: mutual
+;; A compiler pass whose recursion extends an environment (ADR 0006 3.3):
+;; the group induction generalizes env, as ACL2's flag induction substitutes
+;; all of a call's arguments, so the case of tlam has the hypothesis at
+;; (cons x env); mm0-c checks it.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven comp-size) (proven comps-size) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(deftype Tm (tv (name Nat)) (tlam (x Nat) (body Tm)) (tapp (f Tm) (args (List Tm))))
+(deftype Ix (ix (i Nat)) (ilam (body Ix)) (iapp (f Ix) (args (List Ix))))
+
+(defun index ((x Nat) (env (List Nat))) Nat
+  (match env (nil 0) ((cons h t) (if (= h x) 0 (+ 1 (index x t))))))
+
+(mutual
+  (defun comp ((env (List Nat)) (e Tm)) Ix
+    (match e
+      ((tv x) (ix (index x env)))
+      ((tlam x b) (ilam (comp (cons x env) b)))
+      ((tapp f as) (iapp (comp env f) (comps env as)))))
+  (defun comps ((env (List Nat)) (es (List Tm))) (List Ix)
+    (match es (nil nil) ((cons h t) (cons (comp env h) (comps env t))))))
+
+(mutual
+  (defun tsz ((e Tm)) Nat
+    (match e ((tv x) 1) ((tlam x b) (+ 1 (tsz b))) ((tapp f as) (+ (tsz f) (tszs as)))))
+  (defun tszs ((es (List Tm))) Nat
+    (match es (nil 0) ((cons h t) (+ (tsz h) (tszs t))))))
+
+(mutual
+  (defun isz ((e Ix)) Nat
+    (match e ((ix i) 1) ((ilam b) (+ 1 (isz b))) ((iapp f as) (+ (isz f) (iszs as)))))
+  (defun iszs ((es (List Ix))) Nat
+    (match es (nil 0) ((cons h t) (+ (isz h) (iszs t))))))
+
+(mutual
+  (defthm comp-size ((env (List Nat)) (e Tm)) (= (isz (comp env e)) (tsz e)))
+  (defthm comps-size ((env (List Nat)) (es (List Tm))) (= (iszs (comps env es)) (tszs es))))
+
+;;;; case mutual-member-measures
+;; feature: mutual
+;; Members with their own :measure (ADR 0006 3.4), as ACL2 takes one per
+;; member of a clique: even and odd count down a Nat, no argument shrinks
+;; structurally. Each call's obligation (the callee's measure at the call
+;; below the caller's) is proved; the members' equations open; mm0-c checks it.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven ev.measure.1) (proven od.measure.1) (proven ev-2) (proven od-3) (proven ev-od) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(mutual
+  (defun ev ((n Nat)) Bool :measure n
+    (if (= n 0) true (od (- n 1))))
+  (defun od ((n Nat)) Bool :measure n
+    (if (= n 0) false (ev (- n 1)))))
+
+(defthm ev-2 () (ev 2))
+(defthm od-3 () (od 3))
+(defthm ev-od ((n Nat)) (implies (> n 0) (= (ev n) (od (- n 1)))))
+
+;;;; case mutual-member-measures-not-decreasing
+;; feature: mutual
+;; ev calls od at the same n: the obligation fails, the items are open.
+;; $ canon check main.canon
+;; expect: (gate main.canon (open ev.measure.1 :code E030) (open od.measure.1 :code E030) (blocked ev-0 :waits-on (ev.measure.1)) OPEN)
+(mutual
+  (defun ev ((n Nat)) Bool :measure n
+    (if (= n 0) true (od n)))
+  (defun od ((n Nat)) Bool :measure n
+    (if (= n 0) false (ev (- n 1)))))
+
+(defthm ev-0 () (ev 0))
+
+;;;; case mutual-member-measures-all-or-none
+;; feature: mutual
+;; $ canon check main.canon
+;; expect: (error od :code E001 _ ...)
+;; contains: every member needs one
+(mutual
+  (defun ev ((n Nat)) Bool :measure n
+    (if (= n 0) true (od (- n 1))))
+  (defun od ((n Nat)) Bool
+    (if (= n 0) false (ev (- n 1)))))
+
+;;;; case mutual-member-measures-no-group-induction
+;; feature: mutual
+;; $ canon check main.canon
+;; expect: (gate main.canon (proven ev.measure.1) (proven od.measure.1) (open ev-or-od :code E016) (open od-or-ev :code E016) OPEN)
+(mutual
+  (defun ev ((n Nat)) Bool :measure n
+    (if (= n 0) true (od (- n 1))))
+  (defun od ((n Nat)) Bool :measure n
+    (if (= n 0) false (ev (- n 1)))))
+
+(mutual
+  (defthm ev-or-od ((n Nat)) (or (ev n) (od n)))
+  (defthm od-or-ev ((n Nat)) (or (od n) (ev n))))
+
+;;;; case mutual-theorems-subgoal-hints
+;; feature: mutual
+;; With ok disabled, closed-up's cases (Subgoal *1/6 .. *1/4, ok's) open it
+;; by hints on them; closed-up-list's cases (*1/3 .. *1/1) need none. A hint
+;; on a case of the other theorem is not used (W004).
+;; $ canon check main.canon --verdict
+;; expect: (warning closed-up :code W004 _ :goal-name "Subgoal *1/2")
+;; expect: (gate main.canon (proven closed-up) (proven closed-up-list) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(deftype Expr (var (n Nat)) (call (f Expr) (args (List Expr))))
+
+(mutual
+  (defun ok ((k Nat) (e Expr)) Bool
+    (and (< 0 k) (match e ((var n) (< n k)) ((call f xs) (and (ok k f) (oks k xs))))))
+  (defun oks ((k Nat) (es (List Expr))) Bool
+    (match es (nil true) ((cons h t) (and (ok k h) (oks k t))))))
+
+(mutual
+(defthm closed-up ((k Nat) (e Expr))
+  (implies (ok k e) (ok (+ k 1) e))
+  :hints (("Goal" :in-theory (disable ok))
+          ("Subgoal *1/6" :expand ((ok k e) (ok (+ k 1) e)))
+          ("Subgoal *1/5" :expand ((ok k e) (ok (+ k 1) e)))
+          ("Subgoal *1/4" :expand ((ok k e) (ok (+ k 1) e)))
+          ("Subgoal *1/2" :expand ((ok k e)))))
+(defthm closed-up-list ((k Nat) (es (List Expr)))
+  (implies (oks k es) (oks (+ k 1) es))))
+
+;;;; case mutual-theorems-advise
+;; feature: mutual
+;; The advisor runs on a theorem of a group: its trials prove the group.
+;; $ canon advise main.canon len-vs
+;; expect: (advise len-vs :tried _)
+(deftype Expr (var (n Nat)) (call (f Expr) (args (List Expr))))
+
+(mutual
+  (defun vs ((e Expr)) (List Nat)
+    (match e ((var n) (list n)) ((call f xs) (append (vs f) (vss xs)))))
+  (defun vss ((es (List Expr))) (List Nat)
+    (match es (nil nil) ((cons h t) (append (vs h) (vss t))))))
+
+(mutual
+  (defun cnt ((e Expr)) Nat
+    (match e ((var n) 1) ((call f xs) (+ (cnt f) (cnts xs)))))
+  (defun cnts ((es (List Expr))) Nat
+    (match es (nil 0) ((cons h t) (+ (cnt h) (cnts t))))))
+
+(mutual
+  (defthm len-vs ((e Expr)) (= (len (vs e)) (cnt e)))
+  (defthm len-vss ((es (List Expr))) (= (len (vss es)) (cnts es))))

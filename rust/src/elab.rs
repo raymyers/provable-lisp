@@ -1364,7 +1364,7 @@ impl Program {
       return Err(err(&first, "E001", format!("a mutual group is all defuns or all defthms: write {usage}")).about(odd));
     }
     // the signatures first: every member is visible in every body
-    let mut defs: Vec<(Def, &Sexp)> = vec![];
+    let mut defs: Vec<(Def, &Sexp, Option<&Sexp>)> = vec![];
     let mut names: Vec<Sym> = vec![];
     for m in members {
       let l = m.as_list().unwrap();
@@ -1373,11 +1373,10 @@ impl Program {
         return Err(err(&name, "E011", format!("{name} is already defined")));
       }
       let (params, ret, tvs) = self.signature(&name, l, 2)?;
-      if l.get(4).is_some_and(|x| x.is_sym(":measure")) {
-        return Err(err(&name, "E001", format!("mutual {name}: a :measure on a member of a mutual group is not supported; the group is admitted when every call passes a part of the argument it recurses on")));
-      }
-      if l.len() != 5 {
-        return Err(err(&name, "E001", format!("mutual {name}: expected (defun {name} (params) Ret body)")));
+      // (a member's own :measure: the group is admitted by them all, ADR 0006 3.4)
+      let measured = l.get(4).is_some_and(|x| x.is_sym(":measure"));
+      if l.len() != if measured { 7 } else { 5 } {
+        return Err(err(&name, "E001", format!("mutual {name}: expected (defun {name} (params) Ret body), or (defun {name} (params) Ret :measure m body)")));
       }
       if params.iter().any(|p| p.ty.is_template()) {
         return Err(err(&name, "E003", format!("mutual {name}: a def of a mutual group cannot take function or interface parameters")));
@@ -1386,16 +1385,21 @@ impl Program {
         return Err(err(&name, "E012", format!("mutual {name}: a def of a mutual group cannot return IO")));
       }
       names.push(name.clone());
-      let def = Def { name: name.clone(), params, ret, tvs, body: None, measure: None, file, io: false, self_calls: 0, src_body: Some(l[4].clone()), templates: vec![], impl_of: None, group: vec![] };
-      defs.push((def, &l[4]));
+      let body = if measured { &l[6] } else { &l[4] };
+      let def = Def { name: name.clone(), params, ret, tvs, body: None, measure: None, file, io: false, self_calls: 0, src_body: Some(body.clone()), templates: vec![], impl_of: None, group: vec![] };
+      defs.push((def, body, measured.then(|| &l[5])));
     }
-    for (d, _) in &mut defs {
+    if defs.iter().any(|d| d.2.is_some()) && !defs.iter().all(|d| d.2.is_some()) {
+      let odd = defs.iter().find(|d| d.2.is_none()).map(|d| d.0.name.clone()).unwrap();
+      return Err(err(&odd, "E001", format!("mutual {odd}: when a member of a mutual group has a :measure, every member needs one (the measures are compared across the group's calls)")));
+    }
+    for (d, _, _) in &mut defs {
       d.group = names.clone();
       self.defs.insert(d.name.clone(), d.clone());
     }
     let mut done = vec![];
-    for (d, body) in defs {
-      match self.elab_def(d, body, None) {
+    for (d, body, measure) in defs {
+      match self.elab_def(d, body, measure) {
         Ok(d) => {
           self.defs.insert(d.name.clone(), d.clone());
           done.push(d);

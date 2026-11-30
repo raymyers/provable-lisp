@@ -264,3 +264,60 @@
 
 (defthm len-drop-prefix ((x Nat) (xs (List Nat)))
   (<= (len (drop-prefix x xs)) (len xs)))
+
+;;;; case recursive-call-in-a-governing-test
+;; feature: measure
+;; An evaluator with fuel: its seq case matches on the first call's result to
+;; make the second call (ADR 0006 3.5). Each call's obligation is under the
+;; tests that govern it, less those holding a call (fuel decreases either
+;; way); the equation's proof rewrites the first call inside the second's
+;; arguments. An induction following ev splits on the match as ACL2 does,
+;; the first call giving a hypothesis in both cases, the second at the state
+;; it returns; mm0-c checks it.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven ev-seq) (proven ev-noinc) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(deftype Com skip (inc (n Nat)) (seq (a Com) (b Com)))
+
+(defun ev ((st Nat) (c Com) (fuel Nat)) (Maybe Nat)
+  (if (= fuel 0) none
+    (match c
+      (skip (some st))
+      ((inc n) (some (+ st n)))
+      ((seq c1 c2)
+       (match (ev st c1 (- fuel 1))
+         (none none)
+         ((some st1) (ev st1 c2 (- fuel 1))))))))
+
+(defthm ev-seq ((st Nat) (a Com) (b Com) (f Nat) (s1 Nat))
+  (implies (and (> f 0) (= (ev st a (- f 1)) (some s1)))
+           (= (ev st (seq a b) f) (ev s1 b (- f 1))))
+  :hints (("Goal" :do-not-induct t)))
+
+(defun noinc ((c Com)) Bool
+  (match c (skip true) ((inc n) (= n 0)) ((seq a b) (and (noinc a) (noinc b)))))
+
+(defun res ((m (Maybe Nat)) (d Nat)) Nat (match m (none d) ((some x) x)))
+
+(defthm ev-noinc ((st Nat) (c Com) (f Nat))
+  (implies (noinc c) (= (res (ev st c f) st) st)))
+
+;;;; case recursive-call-in-a-governing-test-explicit-measure
+;; feature: measure
+;; The same evaluator with :measure fuel: its obligations are proven.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven ev.measure.1) (proven ev.measure.2) (proven ev-skip) PROVEN)
+(deftype Com skip (inc (n Nat)) (seq (a Com) (b Com)))
+
+(defun ev ((st Nat) (c Com) (fuel Nat)) (Maybe Nat)
+  :measure fuel
+  (if (= fuel 0) none
+    (match c
+      (skip (some st))
+      ((inc n) (some (+ st n)))
+      ((seq c1 c2)
+       (match (ev st c1 (- fuel 1))
+         (none none)
+         ((some st1) (ev st1 c2 (- fuel 1))))))))
+
+(defthm ev-skip ((st Nat) (f Nat)) (implies (> f 0) (= (ev st skip f) (some st))))

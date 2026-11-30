@@ -69,7 +69,8 @@ theorem per member together by it.
 5. **Not done** (recorded under M9 in the plan): a `:measure` on a member;
    generalizing the non-measured arguments a call changes (ACL2 substitutes
    all of the flag function's formals); hints on subgoals of a group; the
-   advisor's view of groups.
+   advisor's view of groups. All four were done since (ADR 0006, 3.3 and
+   3.4), except an induction following a group admitted by measures.
 
 ## Consequences
 
