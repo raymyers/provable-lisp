@@ -1,0 +1,82 @@
+; The types of a call's parts. A case split on the constructor of a call's
+; value (a `match` on it, in the theorem or in a def's body once the def
+; opens) gives the constructor's fields their types at the call's instance:
+; the call's type lemma, then the field lemmas of its result type. So the
+; field of a `(Maybe Nat)` call is a Nat for the arithmetic, as a
+; destructor-eliminated variable's parts are. A product of Nats is a Nat
+; (`STAR_nonneg`), and a higher-order def called with known functions is
+; typed through its body at the call, so a def built on one has a type
+; lemma. Each file checks under --verdict, so mm0-c accepts the proofs.
+
+;;;; case call-field-is-a-nat
+;; feature: call types
+;; `v` is the field of `(find k m)`, a `(Maybe Nat)`: `(>= (+ v k) k)` needs
+;; `v >= 0`, and `find` does not open (no induction is allowed).
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven find-plus) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(deftype (Entry K V) (entry (key K) (val V)))
+(defun find ((k Nat) (m (List (Entry Nat Nat)))) (Maybe Nat)
+  (match m
+    (nil none)
+    ((cons (entry k2 v) rest) (if (= k k2) (some v) (find k rest)))))
+(defthm find-plus ((k Nat) (m (List (Entry Nat Nat))))
+  (match (find k m) (none true) ((some v) (>= (+ v k) k)))
+  :hints (("Goal" :do-not-induct t)))
+
+;;;; case call-field-in-an-opened-def
+;; feature: call types
+;; The match on the call is in `find-or-zero`'s body: it opens, and its
+;; `(+ v 1)` is positive because its `v` is a Nat.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven find-or-zero-pos) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(deftype (Entry K V) (entry (key K) (val V)))
+(defun find ((k Nat) (m (List (Entry Nat Nat)))) (Maybe Nat)
+  (match m
+    (nil none)
+    ((cons (entry k2 v) rest) (if (= k k2) (some v) (find k rest)))))
+(defun find-or-zero ((k Nat) (m (List (Entry Nat Nat)))) Nat
+  (match (find k m) (none 0) ((some v) (+ v 1))))
+(defthm find-or-zero-pos ((k Nat) (m (List (Entry Nat Nat))))
+  (match (find k m) (none true) ((some v) (> (find-or-zero k m) 0)))
+  :hints (("Goal" :do-not-induct t)))
+
+;;;; case product-of-nats-is-a-nat
+;; feature: call types
+;; `(* x y)` is not negative, and `areas` has a type lemma (a list of Nats)
+;; through it, so `total`'s argument is one.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven prod-ge) (proven total-areas-ge) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(defthm prod-ge ((x Nat) (y Nat) (z Nat)) (>= (+ (* x y) z) z))
+(defun areas ((ws (List Nat))) (List Nat) (match ws (nil nil) ((cons w t) (cons (* w w) (areas t)))))
+(defun total ((xs (List Nat))) Nat (match xs (nil 0) ((cons x t) (+ x (total t)))))
+(defthm total-areas-ge ((ws (List Nat)) (k Nat))
+  (>= (+ (total (areas ws)) k) k)
+  :hints (("Goal" :do-not-induct t)))
+
+;;;; case higher-order-def-typed-at-its-call
+;; feature: call types
+;; `lift-maybe` says nothing about its function's results, so its own type
+;; lemma at `(Maybe Nat)` does not exist; `eval`'s calls of it with `plus-op`
+;; and `times-op` are typed through its body, with the functions' results by
+;; their own lemmas. So `eval` returns a `(Maybe Nat)`, and its field is a
+;; Nat in `eval-plus`.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven eval-plus) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(deftype Ex (lit (n Nat)) (add (a Ex) (b Ex)) (mul (a Ex) (b Ex)) (bad))
+(defun lift-maybe ((op (-> A B C)) (a (Maybe A)) (b (Maybe B))) (Maybe C)
+  (match a (none none) ((some a2) (match b (none none) ((some b2) (some (op a2 b2)))))))
+(defun plus-op ((a Nat) (b Nat)) Nat (+ a b))
+(defun times-op ((a Nat) (b Nat)) Nat (* a b))
+(defun eval ((e Ex)) (Maybe Nat)
+  (match e
+    ((lit n) (some n))
+    ((add a b) (lift-maybe plus-op (eval a) (eval b)))
+    ((mul a b) (lift-maybe times-op (eval a) (eval b)))
+    (bad none)))
+(defthm eval-plus ((e Ex) (k Nat))
+  (match (eval e) (none true) ((some v) (>= (+ v k) k)))
+  :hints (("Goal" :do-not-induct t)))

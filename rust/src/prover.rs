@@ -295,6 +295,13 @@ pub struct ProverState {
   /// `(= (cons .. (to-list (del-min l))) (to-list l))` and in the goal, and
   /// cross-fertilization can replace it.
   leaf_top: Option<(u64, std::collections::HashSet<E>, std::collections::HashSet<E>)>,
+  /// The predicates of the type rules about each def's calls (`call_type`),
+  /// for the type rules as they were (their count and last theorem).
+  call_preds: ((usize, u32), HashMap<u32, Vec<u32>>),
+  /// `call_type`'s answers by context (its id and `G`) and call, and the
+  /// calls it failed at (by term context, call and type rules).
+  call_types: HashMap<(u64, E, E), ((usize, u32), (crate::types::Ty, P))>,
+  call_types_failed: std::collections::HashSet<(u64, E, (usize, u32))>,
 }
 
 impl ProverState {
@@ -305,6 +312,8 @@ impl ProverState {
   /// marks do not copy them.
   pub fn forget_contexts(&mut self) {
     self.simp_memo = HashMap::new();
+    self.call_types = HashMap::new();
+    self.call_types_failed = Default::default();
     self.relieve_ok = HashMap::new();
     self.relieve_failed = Default::default();
     self.arith_failed = Default::default();
@@ -548,6 +557,17 @@ impl Oracle for Known<'_> {
     if let Some(p) = c.find(hn) {
       return Ok(Some(p));
     }
+    // a product of natural numbers (`STAR_nonneg`)
+    if let Node::App(h, xs) = cx.node(t).clone() {
+      if h == env.term_id("BINARY_STAR") {
+        let (a, b) = (xs[0], xs[1]);
+        let Some(ia) = int_proof(self, cx, c, a, 1)? else { return Ok(None) };
+        let Some(ib) = int_proof(self, cx, c, b, 1)? else { return Ok(None) };
+        let Some(na) = self.nonneg(cx, c, a)? else { return Ok(None) };
+        let Some(nb) = self.nonneg(cx, c, b)? else { return Ok(None) };
+        return Ok(Some(env.use_thm(cx, "STAR_nonneg", &[ia, ib, na, nb], &[], None)?));
+      }
+    }
     match self.rule_about(cx, c, t)? {
       Some((p, concl)) if matches!(cx.node(concl), Node::App(h, _) if *h == env.term_id("AND")) => Ok(Some(self.and_parts(cx, c, p, concl)?.1)),
       _ => Ok(None),
@@ -673,7 +693,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         None => panic!("internal: built-in rule {n} is not of a table rule's shape"),
       }
     }
-    let mut p = Prover { lg, st: ProverState { measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, ancestors: vec![], type_hyp: false, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), disabled: Default::default(), expand: vec![], nonrec_tried: Default::default(), walk: Default::default(), leaf_top: None } };
+    let mut p = Prover { lg, st: ProverState { measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, ancestors: vec![], type_hyp: false, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), disabled: Default::default(), expand: vec![], nonrec_tried: Default::default(), walk: Default::default(), leaf_top: None, call_preds: Default::default(), call_types: HashMap::new(), call_types_failed: Default::default() } };
     p.refresh_defs();
     // (division and remainder, when the program uses them: admitted by the prover, as their measure needs proofs)
     let prog = p.lg.prog;
@@ -1592,6 +1612,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     let mut c2 = c.extend(&self.lg.env, cx, f)?;
     let p = c2.find(f).unwrap();
     self.saturate(cx, &mut c2, f, p, 0)?;
+    self.call_fields(cx, &mut c2, f, 0)?;
     Ok(c2)
   }
 
@@ -1918,7 +1939,142 @@ impl<'a, 'p> Prover<'a, 'p> {
       }
     }
     self.saturate(cx, c, f, p, depth + 1)?;
-    self.consp_from_car(cx, c, f, p, depth)
+    self.consp_from_car(cx, c, f, p, depth)?;
+    self.call_fields(cx, c, f, depth)
+  }
+
+  /// A constructor test of a call's value, `(CONSP (f ..))` or `(EQUAL (CAR
+  /// (f ..)) 'tag)`, that decides its constructor: the type facts of that
+  /// constructor's fields at the call (`(natp (CAR (f ..)))` for a `(Maybe
+  /// Nat)` result), from the call's type lemma (its result type, at the
+  /// call's instance) and the fixed field lemmas (`typing::field_facts`). So
+  /// a case split on a call's constructor knows its fields' types, as a
+  /// destructor-eliminated variable's parts know theirs.
+  fn call_fields(&mut self, cx: &mut Ctx, c: &mut Context, f: E, depth: usize) -> KResult<()> {
+    if depth > 32 || c.absurd {
+      return Ok(());
+    }
+    let env = &self.lg.env;
+    let Node::App(h, xs) = cx.node(f).clone() else { return Ok(()) };
+    if h != env.term_id("holds") {
+      return Ok(());
+    }
+    let (consp, equal, car) = (env.term_id("CONSP"), env.term_id("EQUAL"), env.term_id("CAR"));
+    // (x, and the tag the fact gives it, if any)
+    let (x, tag) = match cx.node(xs[0]).clone() {
+      Node::App(t, ys) if t == consp => (ys[0], None),
+      Node::App(t, ys) if t == equal && self.tname(cx, ys[1]).starts_with("Q_") => match cx.node(ys[0]) {
+        Node::App(t2, zs) if *t2 == car => (zs[0], Some(ys[1])),
+        _ => return Ok(()),
+      },
+      _ => return Ok(()),
+    };
+    // (a call of a def)
+    if !self.tname(cx, x).starts_with("c_") {
+      return Ok(());
+    }
+    let Some((ty, px)) = self.call_type(cx, c, x)? else { return Ok(()) };
+    let crate::types::Ty::Con(tname, _) = &ty else { return Ok(()) };
+    let prog = self.lg.prog;
+    let Some(d) = prog.types.get(tname).filter(|d| !d.opaque) else { return Ok(()) };
+    let with_fields: Vec<&crate::syntax::Sym> = d.ctors.iter().filter(|cn| !prog.ctors[*cn].fields.is_empty()).collect();
+    // the constructor the fact decides: by its tag (a tagged type), or the
+    // one with fields when the fact is `(CONSP x)` (nil/cons shape, or a
+    // type of one constructor)
+    let cn = match (self.lg.shape(tname), tag) {
+      (_, _) if d.ctors.len() == 1 => match (with_fields.first(), tag) {
+        (Some(cn), None) => (*cn).clone(),
+        _ => return Ok(()),
+      },
+      (crate::logic::Shape::NilCons, None) => match with_fields.first() {
+        Some(cn) => (*cn).clone(),
+        None => return Ok(()),
+      },
+      (crate::logic::Shape::Tagged, Some(tg)) => {
+        let mut found = None;
+        for cn in &with_fields {
+          if self.lg.tag(cx, cn)? == tg {
+            found = Some(crate::syntax::Sym::clone(cn));
+            break;
+          }
+        }
+        match found {
+          Some(cn) => cn,
+          None => return Ok(()),
+        }
+      }
+      _ => return Ok(()),
+    };
+    let pt = if d.ctors.len() == 1 {
+      None
+    } else {
+      let test = self.lg.ctor_test(cx, &cn, x)?;
+      match c.holds_fact(&self.lg.env, cx, test)? {
+        Some(q) => Some(q),
+        None => return Ok(()),
+      }
+    };
+    let facts = crate::typing::field_facts(self, cx, c, x, &ty, &cn, px, pt)?;
+    for (hf, q) in facts {
+      self.add_fact(cx, c, hf, q, depth + 1)?;
+    }
+    Ok(())
+  }
+
+  /// The datatype of a call's value and `G -> holds (p x)`, by a type lemma
+  /// about the call (its conditions facts, or type lemmas in their turn).
+  fn call_type(&mut self, cx: &mut Ctx, c: &Context, x: E) -> KResult<Option<(crate::types::Ty, P)>> {
+    // (by context; a call whose type was not found is not tried again in
+    // the same term context while the type rules are the same: its
+    // conditions are mostly the clause's own type hypotheses)
+    let rules = (self.st.type_rules.len(), self.st.type_rules.last().map_or(0, |r| r.thm));
+    if let Some((_, r)) = self.st.call_types.get(&(cx.id, c.g, x)).filter(|(k, _)| *k == rules) {
+      return Ok(Some(r.clone()));
+    }
+    if self.st.call_types_failed.contains(&(cx.id, x, rules)) {
+      return Ok(None);
+    }
+    let r = self.call_type1(cx, c, x)?;
+    match &r {
+      Some(r) => {
+        self.st.call_types.insert((cx.id, c.g, x), (rules, r.clone()));
+      }
+      None => {
+        self.st.call_types_failed.insert((cx.id, x, rules));
+      }
+    }
+    Ok(r)
+  }
+
+  fn call_type1(&mut self, cx: &mut Ctx, c: &Context, x: E) -> KResult<Option<(crate::types::Ty, P)>> {
+    let Node::App(fh, _) = cx.node(x).clone() else { return Ok(None) };
+    // (the predicates of the type rules about calls of each def, indexed
+    // again when type rules are added)
+    let key = (self.st.type_rules.len(), self.st.type_rules.last().map_or(0, |r| r.thm));
+    if self.st.call_preds.0 != key {
+      let mut m: HashMap<u32, Vec<u32>> = HashMap::new();
+      for r in &self.st.type_rules {
+        if let Tmpl::App(pr, args) = &r.concl {
+          if let [Tmpl::App(g, _)] = &args[..] {
+            let v = m.entry(*g).or_default();
+            if !v.contains(pr) {
+              v.push(*pr);
+            }
+          }
+        }
+      }
+      self.st.call_preds = (key, m);
+    }
+    let preds = self.st.call_preds.1.get(&fh).cloned().unwrap_or_default();
+    for pr in preds {
+      let Some(ty) = self.lg.st.pred_types.iter().find(|(_, q)| *q == pr).map(|(t, _)| t.clone()) else { continue };
+      let h = cx.app(&self.lg.env, pr, &[x])?;
+      let k = Known { env: &self.lg.env, type_rules: &self.st.type_rules, rules: &[], missed: Default::default(), laws: &self.st.law_hyps };
+      if let Some(p) = k.type_holds(cx, c, h, 0)? {
+        return Ok(Some((ty, p)));
+      }
+    }
+    Ok(None)
   }
 
   /// A fact `holds (P .. (CAR x) ..)` that fails when `(CAR x)` is NIL makes
@@ -3842,6 +3998,15 @@ impl Prover<'_, '_> {
       self.add_simplified(cx, c2, x, p)?;
     }
     Ok(())
+  }
+
+  /// The fact `f` (`p: G -> f`), and what follows from it directly (as [`Prover::assume`]).
+  /// (A fact already there, unsaturated, as the typing walk's, is saturated now.)
+  pub(crate) fn add_fact_saturated(&mut self, cx: &mut Ctx, c: &mut Context, f: E, p: P) -> KResult<()> {
+    if c.find(f).is_none() {
+      return self.add_fact(cx, c, f, p, 0);
+    }
+    self.saturate(cx, c, f, p, 1)
   }
 
   /// With `p: G -> holds a`, also the fact `holds a'` for a' the simplified a.

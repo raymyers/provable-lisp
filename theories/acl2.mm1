@@ -3198,3 +3198,30 @@ theorem CHARACTER_LISTP_CODE_CHAR (h: $ holds (CHARACTER_LISTP l) $):
 '(trud @ holds_eq (eqtrd (a1i CHARACTER_LISTP_def) @ IF_hd @ a1i CONSP_CONS) @
   AND_i (holds_eq (CHARACTERPeqd @ a1i CAR_CONSe) (a1i CHARACTERP_CODE_CHAR))
     (holds_eq (CHARACTER_LISTPeqd @ a1i CDR_CONSe) (a1i h)));
+
+----------------------------------------------------------------------
+-- Products of natural numbers
+----------------------------------------------------------------------
+
+--| `(* a 0)` and `(* 0 a)` are 0.
+theorem STAR_0r: $ BINARY_STAR a 0 = 0 $ =
+'(eqcomi @ eqtr (eqcomi PLUS_MINUSe) @
+  eqtr (BINARY_PLUSeq (eqtr (BINARY_STAReq eqid (eqcomi @ lin_zero num_0)) (EQUAL_i STAR_PLUS)) eqid) @
+  eqtr PLUS_assoce @ eqtr (BINARY_PLUSeq eqid PLUS_MINUSe) @ eqtr PLUS_0re (trud @ FIX_num @ a1i ACL2_NUMBERP_STAR));
+theorem STAR_0l: $ BINARY_STAR 0 a = 0 $ = '(eqtr STAR_comme STAR_0r);
+--| A product of natural numbers is not negative (by cases: both factors
+--| positive, by `LT_0_STAR`; else a factor is 0).
+theorem STAR_nonneg (ha: $ G -> holds (INTEGERP a) $) (hb: $ G -> holds (INTEGERP b) $)
+  (h1: $ G -> holds (NOT (LT a 0)) $) (h2: $ G -> holds (NOT (LT b 0)) $):
+  $ G -> holds (NOT (LT (BINARY_STAR a b) 0)) $ =
+'(casesd
+  (exp @ casesd
+    (exp @ pos_nonneg (a1i ACL2_NUMBERP_STAR) @ IMPLIES_mp (a1i LT_0_STAR) @
+      AND_i (int_rat @ anwll ha) @ AND_i (int_rat @ anwll hb) @ AND_i anlr anr)
+    (exp @ holds_eq (NOTeqd @ LTeqd (eqtrd (BINARY_STAReqd eqidd
+        (le_ge_eq0 (rat_num @ int_rat @ anwll hb) (anwll h2) (NOT_holds @ nhd_F anr))) (a1i STAR_0r)) eqidd)
+      (a1i LT_irrefl_0)))
+  (exp @ holds_eq (NOTeqd @ LTeqd (eqtrd (BINARY_STAReqd
+      (le_ge_eq0 (rat_num @ int_rat @ anwl ha) (anwl h1) (NOT_holds @ nhd_F anr)) eqidd) (a1i STAR_0l)) eqidd)
+    (a1i LT_irrefl_0)));
+

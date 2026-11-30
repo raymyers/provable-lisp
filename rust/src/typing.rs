@@ -1018,6 +1018,34 @@ impl Walk<'_, '_> {
           xs.push(x);
           pfs.push(q);
         }
+        // a non-recursive higher-order def called with known functions (defs
+        // or lambdas): its body walked at the call, the functions' results
+        // typed where they are called (the def's own lemma has no hypothesis
+        // about its function parameters, so says nothing about their results)
+        let known_funs = !targs.is_empty() && targs.iter().all(|t| matches!(t, crate::elab::Targ::Def(_) | crate::elab::Targ::Lam { .. }));
+        if known_funs && *name != self.sp.def.name && !self.sp.group.contains(name) && !p.admit(name)?.recursive {
+          let mut m2 = Inst::new();
+          for (q, a) in g.value_params().zip(args) {
+            if !match_ty(&q.ty, &subst(&a.ty, &self.sp.m), &mut m2) {
+              return kerr(format!("{}: the call of {name} is not at an instance of its type", self.sp.def.name));
+            }
+          }
+          let _ = match_ty(&g.ret, &subst(&e.ty, &self.sp.m), &mut m2);
+          let gterm = p.lg.st.defs[name].term;
+          let all: Vec<E> = funs.iter().chain(&xs).copied().collect();
+          let call = cx.app(&p.lg.env, gterm, &all)?;
+          let mut c2 = c.clone();
+          for (a, (&x, q)) in args.iter().zip(xs.iter().zip(&pfs)) {
+            if let Some(q) = q {
+              let h = self.hyp(p, cx, &a.ty, x)?.unwrap();
+              let hh = pf::holds(&p.lg.env, cx, h)?;
+              c2.facts.push((hh, *q));
+            }
+          }
+          let sp2 = Spec { def: g, f: gterm, m: m2, hyps: true, group: vec![] };
+          let q = self.ty.body(p, cx, &c2, &sp2, call, &all)?;
+          return Ok((call, Some(q)));
+        }
         let (thm_or_ih, m2, gterm, with_hyps) = if *name == self.sp.def.name {
           (None, self.sp.m.clone(), self.sp.f, self.sp.hyps)
         } else if self.sp.group.contains(name) {
@@ -1140,6 +1168,36 @@ impl Walk<'_, '_> {
       }
       // a function parameter's or a method's result: no fact (the lemma has
       // no hypothesis about the function), an error only where one is needed
+      // (a function parameter bound to a known function, a lambda term, in
+      // a higher-order def's body walked at its call: the result's type
+      // fact by the closing step, the arguments' facts assumed)
+      ExprK::TCall { param, args } if sc.iter().rev().find(|(m, _)| m == param).map(|(_, f)| *f).is_some_and(|f| matches!(cx.node(f), Node::App(l, _) if *l == p.lg.env.term_id("lam"))) => {
+        let t = p.lg.term(cx, e, sc, known)?;
+        let mut c2 = c.clone();
+        for a in args {
+          let (x, q) = self.expr(p, cx, c, a, sc, known)?;
+          if let Some(q) = q {
+            let h = self.hyp(p, cx, &a.ty, x)?.unwrap();
+            let hh = pf::holds(&p.lg.env, cx, h)?;
+            p.add_fact_saturated(cx, &mut c2, hh, q)?;
+          }
+        }
+        let h = self.hyp(p, cx, &e.ty, t)?.unwrap();
+        let saved = p.isolate();
+        p.st.budget = 20_000;
+        let r = p.prove(cx, &c2, h);
+        p.unisolate(saved);
+        match r {
+          Ok(Ok(q)) => Ok((t, Some(q))),
+          r => {
+            if std::env::var("CANON_DEBUG").is_ok() {
+              let why = match r { Ok(Err(st)) => format!("stuck at {}", p.lg.env.show(cx, st)), Err(e) => e.0, _ => String::new() };
+              eprintln!("[walk] {}: the result of {param} at {}: {why}", self.sp.def.name, p.lg.env.show(cx, t));
+            }
+            Ok((t, None))
+          }
+        }
+      }
       ExprK::TCall { .. } | ExprK::ICall { .. } => Ok((p.lg.term(cx, e, sc, known)?, None)),
     }
   }
@@ -1330,6 +1388,31 @@ impl Walk<'_, '_> {
     }
     Ok(())
   }
+}
+
+/// The type facts of the fields of `x`, a value of the datatype instance
+/// `ty` (`px: G -> holds (p x)`) that is a `cn` (`pt: G -> holds (test x)`,
+/// None for a type of one constructor): `G -> holds (pk (field_k x))` for
+/// each field whose type has a predicate, by the fixed field lemmas.
+pub fn field_facts(p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, x: E, ty: &Ty, cn: &str, px: P, pt: Option<P>) -> KResult<Vec<(E, P)>> {
+  let ftys = field_types(p.lg, cn, ty);
+  let single = pt.is_none();
+  let mut out = vec![];
+  let mut walk = std::mem::take(&mut p.st.walk);
+  let r = (|| -> KResult<()> {
+    for (k, fty) in ftys.iter().enumerate() {
+      let fx = p.lg.field(cx, cn, k, x)?;
+      let Some(hf) = p.lg.type_hyp(cx, fty, fx)? else { continue };
+      let key = format!("field/{}/{cn}/{k}", Logic::type_key(ty));
+      let id = walk.field_lemma(p, &key, cn, k, ty, fty, single)?;
+      let hps: Vec<P> = std::iter::once(px).chain(pt).collect();
+      let q = apply(p, cx, c, id, &[x], &hps)?;
+      out.push((pf::holds(&p.lg.env, cx, hf)?, q));
+    }
+    Ok(())
+  })();
+  p.st.walk = walk;
+  r.map(|_| out)
 }
 
 /// The field types of constructor `cn` at the datatype instance `ty`.
@@ -1622,8 +1705,9 @@ mod tests {
 
   /// M2.4: where the walk fails without a bug, there is no lemma and no
   /// error (`absent`): a function's result (`map` at `B=Nat`, and `inc-all`,
-  /// which calls it), a product of Nats (beyond the closing step's linear
-  /// arithmetic). `canon check` admits them without an internal error.
+  /// which calls it: `mp` is recursive, so its body is not walked at the
+  /// call). `canon check` admits them without an internal error. A product of
+  /// Nats has its lemma (`STAR_nonneg`).
   #[test]
   fn walk_absent() {
     let prog = program(
@@ -1638,12 +1722,13 @@ mod tests {
     }
     p.refresh_defs();
     let nat: Inst = [(Sym::from("B"), crate::types::nat())].into();
-    for (n, m) in [("mp", nat), ("inc-all", Inst::new()), ("sq", Inst::new())] {
+    for (n, m) in [("mp", nat), ("inc-all", Inst::new())] {
       let e = by_walk(&mut p, n, &m).expect_err(n);
       assert!(absent(&p, n, &e.0), "{n}: {}", e.0);
       assert!(e.0.contains(AT), "{n}: {}", e.0);
     }
     // (mp at A=B, a list of anything: its lemma exists)
     assert!(by_walk(&mut p, "mp", &Inst::new()).is_ok());
+    assert!(by_walk(&mut p, "sq", &Inst::new()).is_ok());
   }
 }
