@@ -571,7 +571,7 @@ The induction scheme the waterfall picks is printed under `CANON_WF_DEBUG=1` (Wh
 
 Every error and warning has a stable code, and `canon explain E021` prints a short page with a minimal example and the usual fixes.
 
-An error ends with `:at (LINE COL)`: where the offending expression starts, counting lines and columns from 1. In an imported file it is `:at ("lib.canon" LINE COL)`. A type error names the expression, its type, and the type its place needs, as in `"(op a2 b2) has type Nat, but the case (some b2) must return (Maybe Nat), the result type of apply-op. Did you mean (some (op a2 b2))?"`. A type the checker has not worked out yet prints as `_`. The gate also warns about hints on goals a proof never reached (W004) and theorems that are no rule (W002, W003).
+An error ends with `:at (LINE COL)`: where the offending expression starts, counting lines and columns from 1. In an imported file it is `:at ("lib.canon" LINE COL)`. An error found while proving (a hint that cannot apply, a term in a hint that does not elaborate) is at the hint's expression, or else at the theorem's form. An error in a query (`canon ask`) is at the expression it is about in the query's text, or else at the query's start. A type error names the expression, its type, and the type its place needs, as in `"(op a2 b2) has type Nat, but the case (some b2) must return (Maybe Nat), the result type of apply-op. Did you mean (some (op a2 b2))?"`. A type the checker has not worked out yet prints as `_`. The gate also warns about hints on goals a proof never reached (W004) and theorems that are no rule (W002, W003).
 
 ## Checking the Theorems
 

@@ -9,6 +9,8 @@ export PATH="$(../rust/toolchain.sh):$PATH"
 (cd ../rust && cargo build --profile web --lib --target wasm32-unknown-unknown)
 cp ../rust/target/wasm32-unknown-unknown/web/canon.wasm canon.wasm
 mkdir -p vendor
-cp ../../nqthm-repl/vendor/codemirror.js vendor/codemirror.js
+# (a checkout without ../../nqthm-repl's build, as a worktree: the copy there is kept)
+if [ -f ../../nqthm-repl/vendor/codemirror.js ]; then cp ../../nqthm-repl/vendor/codemirror.js vendor/codemirror.js
+elif [ ! -f vendor/codemirror.js ]; then echo "web/build.sh: ../../nqthm-repl/vendor/codemirror.js is missing: run its build.sh" >&2; exit 1; fi
 [ -f ../wasm/mm0c-web.mjs ] || { echo "web/build.sh: ../wasm/mm0c-web.mjs is missing: run ../build.sh" >&2; exit 1; }
 ls -l canon.wasm

@@ -18,6 +18,10 @@
 #      underline (likewise).
 #   6. web/incremental-test.mjs --quick: the editor's incremental checker (the
 #      wasm build, web/build.sh) prints what fresh checks print after edits.
+#   7. test/browser-tests.sh: the pages in headless Chromium (web/errors-test,
+#      suggest-test, steps-test, page-test, lessons-test with the page's URL),
+#      served on a free port; "skipped", not a failure, without Playwright
+#      and its Chromium (about 45 s).
 #
 #   test/waterfall-gate.sh            all of it (about 3 minutes)
 #   test/waterfall-gate.sh --quick    1 and 2 only
@@ -85,6 +89,8 @@ case "$rq" in *"(require REQUIRED.canon store.canon PROVEN)"*) echo "require-sto
 if web/build.sh >/dev/null 2>&1; then
   inc=$(node web/incremental-test.mjs --quick 2>&1 | tail -1); echo "incremental: $inc"
   case "$inc" in "incremental checks agree"*) ;; *) echo "FAIL: incremental (run: node web/incremental-test.mjs --quick)"; fail=1 ;; esac
+  # the pages in headless Chromium, on the wasm build just made
+  bt=$(test/browser-tests.sh 2>&1) || { echo "$bt" | grep -v '^  ok' | sed '$d'; fail=1; }; echo "$bt" | tail -1
 else echo "FAIL: web/build.sh"; fail=1; fi
 [ $fail = 0 ] && echo "GATE OK" || echo "GATE FAILED"
 exit $fail

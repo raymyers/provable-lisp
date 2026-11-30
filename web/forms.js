@@ -106,3 +106,96 @@ export function extentAt(text, pos) {
   while (j < text.length && !/[\s()";]/.test(text[j])) j++;
   return Math.max(j, Math.min(pos + 1, text.length));
 }
+
+/** The offset of (line, col) (from 1) in `text`, or null. */
+export function offsetOf(text, line, col) {
+  let p = 0;
+  for (let l = 1; l < line; l++) {
+    p = text.indexOf('\n', p);
+    if (p < 0) return null;
+    p++;
+  }
+  const end = text.indexOf('\n', p);
+  return col >= 1 && p + col - 1 <= (end < 0 ? text.length : end) ? p + col - 1 : null;
+}
+
+/** The line and column (from 1) of offset `p` of `text`. */
+export function lineColOf(text, p) {
+  const before = text.slice(0, p);
+  const nl = before.lastIndexOf('\n');
+  return { line: before.split('\n').length, col: p - nl };
+}
+
+/**
+ * Where offset `p` of `oldText` is in `newText`, when the two read alike
+ * (a kept form, ADR 0005: only comments and layout differ): the same
+ * expression, found by its path of item indices from the top-level form,
+ * and the same place in its token. Null when the path is not in `newText`.
+ */
+export function movePos(oldText, newText, p) {
+  let olds, news;
+  try { olds = readAll(oldText); news = readAll(newText); } catch { return null; }
+  const path = [];
+  let xs = olds, delta = null;
+  for (;;) {
+    const k = xs.findIndex((f) => f.start <= p && p < f.end);
+    if (k < 0) return null;
+    path.push(k);
+    const f = xs[k];
+    if (f.start === p || f.kind !== 'list') { delta = p - f.start; break; }
+    // (inside a list but before its first item: its parenthesis)
+    if (!f.items.some((y) => y.start <= p && p < y.end)) { delta = p - f.start; break; }
+    xs = f.items;
+  }
+  let ys = news, g = null;
+  for (const k of path) {
+    g = ys?.[k];
+    if (!g) return null;
+    ys = g.items;
+  }
+  return delta < g.end - g.start ? g.start + delta : null;
+}
+
+/**
+ * A printed line with its `:at` (in the checked file: no file name) moved
+ * from `oldText`, the text it was printed for, to `newText` ([`movePos`]);
+ * the line as it was when it has none, or it cannot be moved.
+ */
+export function moveAt(text, oldText, newText) {
+  if (oldText === newText || !text.includes(':at')) return text;
+  let x;
+  try { [x] = readAll(text); } catch { return text; }
+  const i = x?.items?.findIndex((y) => y.kind === 'atom' && y.text === ':at') ?? -1;
+  const a = i >= 0 ? x.items[i + 1] : null;
+  if (a?.kind !== 'list' || a.items.length !== 2 || a.items.some((y) => y.kind !== 'atom')) return text;
+  const from = offsetOf(oldText, Number(a.items[0].text), Number(a.items[1].text));
+  const to = from == null ? null : movePos(oldText, newText, from);
+  if (to == null) return text;
+  const { line, col } = lineColOf(newText, to);
+  return text.slice(0, a.start) + `(${line} ${col})` + text.slice(a.end);
+}
+
+/** The `(import "FILE")` forms of `text`: [{file, from, to}] (file: its base name, as an error's :at names it). */
+export function importsOf(text) {
+  let forms;
+  try { forms = readAll(text); } catch { return []; }
+  return forms.filter((f) => f.kind === 'list' && atom(f.items[0]) === 'import' && f.items[1]?.kind === 'str')
+    .map((f) => ({ file: f.items[1].text.split('/').pop(), from: f.items[1].start, to: f.items[1].end }));
+}
+
+/**
+ * An error line of the query `(eval EXPR)` with its `:at` in EXPR's own text
+ * instead (the lessons evaluate a cell's expression so): on the first line,
+ * the column less the length of `prefix`, `(eval `.
+ */
+export function atInExpression(text, prefix = '(eval ') {
+  if (!text.includes(':at')) return text;
+  let x;
+  try { [x] = readAll(text); } catch { return text; }
+  const i = x?.items?.findIndex((y) => y.kind === 'atom' && y.text === ':at') ?? -1;
+  const a = i >= 0 ? x.items[i + 1] : null;
+  if (a?.kind !== 'list' || a.items.length !== 2 || a.items.some((y) => y.kind !== 'atom')) return text;
+  const [line, col] = a.items.map((y) => Number(y.text));
+  if (line !== 1 || col <= prefix.length) return text;
+  return text.slice(0, a.start) + `(${line} ${col - prefix.length})` + text.slice(a.end);
+}

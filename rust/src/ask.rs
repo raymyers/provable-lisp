@@ -4,7 +4,7 @@ use crate::elab::{Expr, FileId, ItemKind, Program};
 use crate::logic::Logic;
 use crate::proof::Session;
 use crate::eval::{value_sexp, Interp};
-use crate::syntax::{CanonError, Result, Sexp};
+use crate::syntax::{read_spans, At, CanonError, Result, Sexp};
 use crate::testing::{Options, Tester};
 use num_bigint::BigInt;
 use std::rc::Rc;
@@ -13,6 +13,25 @@ use std::rc::Rc;
 pub enum Answer {
   Sexp(Sexp),
   Text(String),
+}
+
+/// A query as written (`canon ask FILE QUERY`, the editor's query box): read,
+/// then [`ask`]. An error's `:at` is in the query's text: where the
+/// expression it is about starts, else where the query does.
+pub fn ask_text(prog: &mut Program, file: FileId, text: &str) -> Result<Vec<Answer>> {
+  let (q, spans) = read_spans(text, "query")?;
+  if q.len() != 1 {
+    return Err(CanonError::new("query", "E001", "a query is one form, such as (eval term)"));
+  }
+  ask(prog, file, &q[0]).map_err(|mut e| {
+    if e.at.is_none() {
+      let pos = e.node.and_then(|n| spans.get(n)).or_else(|| spans.get(crate::syntax::node_key(&q[0]))).unwrap_or(0);
+      let (line, col) = spans.line_col(pos);
+      e.at = Some(At { file: None, line, col });
+    }
+    e.node = None;
+    e
+  })
 }
 
 pub fn ask(prog: &mut Program, _file: FileId, q: &Sexp) -> Result<Vec<Answer>> {

@@ -256,13 +256,57 @@ Each is safe today: the proof stops, with a checkpoint.
 - A kept form's error underline can shift when lines above it change only in
   comments or layout. Its `:at` is from the earlier text. Fix: positions
   relative to the form's start.
+  **Done.** The worker (`web/worker.js`) keeps the text each form was
+  checked in, and moves a kept form's `:at` to the text now
+  (`forms.js` `moveAt`): the same expression, found by its path of item
+  indices from the top-level form, so that comments and layout inside the
+  form may change too. `web/incremental-test.mjs` now compares a
+  comment-only edit with a fresh check of the edited text, on a new case
+  with errors found while proving; `web/errors-test.mjs` checks the
+  underline on the page after such an edit.
 - Errors found while proving (E020 from hints at proof time, E021, E030), and
   errors in `canon ask` queries, carry no `:at`. Errors in imported files are
   not underlined in the editor.
+  **Done.** An `(error ...)` found while checking an item now has an `:at`
+  (`Program::place`, from the file's `Spans`, which the loaded file keeps):
+  the hint's expression when it is known (a list is found by its items, so
+  a copy of a hint kept with its theorem finds it), else the theorem's
+  form; in an imported file `("lib.canon" LINE COL)`. A query's error is at
+  its expression in the query's text, else at the query's start
+  (`ask::ask_text`, used by `canon ask` and the editor's query box); the
+  lessons, which evaluate a cell's expression as `(eval EXPR)`, show it in
+  EXPR's own text (`forms.js` `atInExpression`; the walking tour's two
+  quoted query errors now end in `:at`). E021
+  and E030 are not printed as errors but as the gate's `(open NAME :code
+  ..)` and the checkpoints; their shapes are left as they are (the guide
+  fixes them, and the spec cases match them exactly), so they carry no
+  `:at` in the CLI. In the editor an item that failed with no `:at` (a
+  theorem the waterfall could not prove, a def whose measure item is open,
+  an impl whose law is) has its name underlined, the gate's `f.measure.1`
+  counting as `f`'s. An error in an imported file is shown on the
+  `(import ..)` of that file (or the first import, for a file imported by
+  an import). Spec cases `error-at-proof-time-*` and `error-at-query*`
+  (`test/spec/23-errors.canon`); three cases whose proof-time errors now
+  end in `:at` were updated.
 - The lessons page does not show a level's earlier output when it is
   revisited.
+  **Done.** A level keeps its last run (the file checked, what canon
+  printed, the values, the verdict) in memory and in localStorage (when
+  under 200 KB), and shows it again when the level is revisited with its
+  code unchanged, also after a reload; it is marked stale when the
+  session before the level changed since. Its proof steps are not kept: a
+  click on a marker asks to run the cell again. `web/lessons-test.mjs`
+  checks it.
 - The browser tests (`web/*-test.mjs` with a URL) are not in the gate. They
   need Playwright and a Chromium.
+  **Done.** `test/browser-tests.sh` runs the five (errors, suggest, steps,
+  page, lessons) against `web/serve.js` on a free port (`serve.js 0`),
+  with Playwright found from `PLAYWRIGHT`/`PLAYWRIGHT_NODE`/`CHROMIUM` or
+  a `playwright` launcher on PATH or in the Nix store (its Node, 20 or
+  later, and its browsers); without them it prints `browser tests:
+  skipped (..)` and passes. The gate runs it after the incremental test
+  (about 45 s). `web/build.sh` keeps `web/vendor/codemirror.js` when
+  `../../nqthm-repl` has no build (a worktree).
 
 ## Consequences
 

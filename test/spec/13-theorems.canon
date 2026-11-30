@@ -446,7 +446,7 @@
 ;; Hints that parse but have no implementation yet leave the theorem open
 ;; with E016; the rest of the file is checked.
 ;; $ canon check main.canon
-;; expect: (error a2 :code E016 "defthm a2: the hint :induct on \"Subgoal *1/2\" is not implemented yet")
+;; expect: (error a2 :code E016 "defthm a2: the hint :induct on \"Subgoal *1/2\" is not implemented yet" :at (3 1))
 ;; expect: (proven a1)
 ;; expect: (open a2 :code E016)
 ;; expect: (proven a3 ...)

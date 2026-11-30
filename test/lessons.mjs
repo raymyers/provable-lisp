@@ -29,6 +29,7 @@ import { Checker } from '../src/incremental.js';
 import { readEvents } from '../src/sexp.js';
 import { nodeLoader } from '../src/books.js';
 import { parseLesson, markdown, eventName, sameValue } from '../src/lesson-format.js';
+import { atInExpression } from '../web/forms.js';
 import { topForms, cellFile, eventsAccepted, valueAccepted, cellPasses, nextSession, readSexps } from '../src/lesson-session.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -130,7 +131,8 @@ function runForms(CANON, tmp, session, forms) {
   // (expressions are evaluated in the same file: after the session and the cell's events)
   for (const f of forms.filter((f) => !f.event)) {
     const r = spawnSync(CANON, ['ask', path, `(eval ${f.text})`], { encoding: 'utf8', cwd: tmp, timeout: 120000 });
-    out += r.stdout;
+    // (an error's :at in the expression, as the lessons page shows it)
+    out += atInExpression(r.stdout);
     results.push({ ...f, ok: !r.error && valueAccepted(r.stdout) });
   }
   return { results, out };

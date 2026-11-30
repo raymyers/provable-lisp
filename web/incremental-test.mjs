@@ -3,7 +3,8 @@
 // middle and end (change a theorem, delete one, insert one, change only a
 // comment) and check that the resumed run prints what a fresh check of the
 // edited file prints and that mm0-c gives the same verdict. A comment-only
-// edit must check nothing again.
+// edit must check nothing again, and a kept form's error must point where
+// a fresh check's does (its :at moved, as web/worker.js moves it).
 //
 //   node web/incremental-test.mjs            the examples, store types, compiler pass 01, IsaPlanner cum
 //   node web/incremental-test.mjs --quick    three small examples (the gate runs this)
@@ -12,7 +13,7 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { loadCanon } from './canon-wasm.js';
 import { checkMMB } from './check.js';
-import { readAll } from './forms.js';
+import { readAll, moveAt } from './forms.js';
 
 const ROOT = new URL('../', import.meta.url);
 const args = process.argv.slice(2);
@@ -21,6 +22,23 @@ const measure = args.includes('--measure');
 const wasm = await readFile(new URL('web/canon.wasm', ROOT));
 // (the gate's run: the examples that check in well under a second)
 const QUICK = ['broken.canon', 'rev.canon', 'rle.canon'];
+// (errors found while proving, with an :at, in forms that are kept)
+const ERRORS = `(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+
+(defthm app-nil ((xs (List A))) (= (app xs nil) xs))
+
+(defthm bad-use ((xs (List A)))
+  (= (app xs nil) xs)
+  :hints (("Goal" :use ((nope xs)))))
+
+(defthm bad-induct ((xs (List A)))
+  (= (app xs nil) xs)
+  :hints (("Goal" :induct (cons xs xs))))
+
+(defthm app-assoc ((xs (List A)) (ys (List A)) (zs (List A)))
+  (= (app (app xs ys) zs) (app xs (app ys zs))))
+`;
 const read = (p) => readFile(new URL(p, ROOT), 'utf8');
 
 // The files: {label, files: {name: text}, main}
@@ -30,6 +48,7 @@ async function cases() {
   for (const f of quick ? QUICK : ex) {
     out.push({ label: f, files: { 'main.canon': await read(`web/examples/${f}`) }, main: 'main.canon' });
   }
+  out.push({ label: 'proof-time errors', files: { 'main.canon': ERRORS }, main: 'main.canon' });
   if (quick) return out;
   out.push({ label: 'store/types', files: { 'main.canon': await read('bench/store/types.canon') }, main: 'main.canon' });
   out.push({ label: 'compiler-01', files: { 'main.canon': await read('bench/compiler/01-remove-one-armed-if.canon') }, main: 'main.canon' });
@@ -55,13 +74,16 @@ async function fresh(c) {
 
 // The incremental checker: one instance across edits, as the editor's worker.
 function checker(canon) {
-  let outs = [];
+  let outs = [], texts = [];
   return async (c) => {
     const t0 = performance.now();
     const { kept, units } = canon.update(c.files, c.main);
-    outs = outs.slice(0, kept);
+    const text = c.files[c.main];
+    // (a kept form's output as the worker gives it: its :at moved to the text now)
+    outs = outs.slice(0, kept).map((o, k) => ({ ...o, printed: o.printed.map((l) => moveAt(l, texts[k], text)) }));
+    texts = texts.slice(0, kept).map(() => text);
     let steps = 0;
-    for (let s; (s = canon.step()); steps++) outs.push(s);
+    for (let s; (s = canon.step()); steps++) { outs.push(s); texts.push(text); }
     const f = canon.finish();
     const ms = performance.now() - t0;
     const lines = [...outs.flatMap((s) => s.printed), ...f.lines];
@@ -114,7 +136,7 @@ for (const c of measure ? [] : await cases()) {
     // (a comment edit of the file as it was: back to it first, which keeps what it can)
     if (e.comment) report(c.label, 'back to the file', await run(c), base);
     const inc = await run(c2);
-    report(c.label, e.name, inc, e.comment ? base : await fresh(c2));
+    report(c.label, e.name, inc, await fresh(c2));
     if (e.comment && (inc.steps !== 0 || inc.kept !== inc.units)) {
       failed++;
       console.log(`FAIL ${c.label}: ${e.name}: a comment-only edit checked ${inc.steps} forms again`);

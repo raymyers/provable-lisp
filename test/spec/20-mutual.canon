@@ -218,7 +218,7 @@
 ;;;; case mutual-theorems-need-a-group-call
 ;; feature: mutual
 ;; $ canon check main.canon
-;; expect: (error c :code E020 _)
+;; expect: (error c :code E020 _ :at (1 1))
 ;; contains: no mutual group of defs has a call in every theorem
 (mutual
   (defthm c ((x Nat)) (= (+ x 0) x))

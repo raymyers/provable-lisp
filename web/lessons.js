@@ -22,7 +22,7 @@
 
 import { basicSetup, EditorState, Prec, EditorView, keymap, StreamLanguage, commonLisp } from './vendor/codemirror.js';
 import { highlight } from './highlight.js';
-import { readAll } from './forms.js';
+import { readAll, atInExpression } from './forms.js';
 import { setItems, itemsField, statusGutter, decorations, details, markTheme, PROVED, LABEL, applyUnit, noteLine } from './marks.js';
 import { suggestions, addLemma, addHint } from './suggest.js';
 import { renderSteps } from './steps.js';
@@ -160,7 +160,8 @@ async function evaluate(file, expr) {
   return new Promise((res) => {
     let out = '';
     w.onmessage = (m) => {
-      if (m.data.type === 'line') out += m.data.text + '\n';
+      // (an error's :at in the expression, not in the query (eval ..) made of it)
+      if (m.data.type === 'line') out += atInExpression(m.data.text) + '\n';
       else if (m.data.type === 'answered' || m.data.type === 'error') {
         w.terminate();
         out = out || m.data.message || '';
@@ -199,6 +200,7 @@ async function showLesson(entry) {
       guess: same0 ? o.guess ?? '' : '', pick: same0 ? o.pick ?? null : null,
       ran: same0 && typeof o.ran === 'string' ? o.ran : null, // the code the reader last ran here
       submitted: same0 && !!o.submitted, done: same0 && !!o.done, solved: same0 && !!o.solved,
+      last: same0 && o.last?.file ? o.last : null, // the output of the last run, shown again when the level is
       phase: 'idle', results: [], run: null, file: null, value: null, syntax: null, dom: null, view: null,
     };
   });
@@ -208,11 +210,21 @@ async function showLesson(entry) {
   function save() {
     const data = {
       cur,
-      steps: st.map((x, i) => ({ code: steps[i].cell?.code ?? steps[i].cell?.question ?? '', text: x.text, ran: x.ran, guess: x.guess, pick: x.pick, submitted: x.submitted, done: x.done, solved: x.solved })),
+      steps: st.map((x, i) => ({ code: steps[i].cell?.code ?? steps[i].cell?.question ?? '', text: x.text, ran: x.ran, guess: x.guess, pick: x.pick, submitted: x.submitted, done: x.done, solved: x.solved, last: lastOf(x) })),
       known: Object.fromEntries([...known].slice(-200)),
     };
     try { localStorage.setItem(KEY, JSON.stringify(data)); localStorage.setItem('canon-lessons:last', JSON.stringify({ lesson: entry.id, level: cur })); } catch { /* private window */ }
   }
+
+  /** A level's last run, as kept: what was checked and what it printed (null if too large to keep). */
+  function lastOf(x) {
+    const L = x.last;
+    if (!L) return null;
+    const r = L.run && { file: L.run.file, outs: L.run.outs, lines: L.run.lines, size: L.run.size, verdict: L.run.verdict };
+    const out = { src: L.src, session: L.session, file: L.file, values: L.values, results: L.results, syntax: L.syntax, passes: L.passes, run: r };
+    return JSON.stringify(out).length < 200000 ? out : null;
+  }
+  const sessionKey = (S) => hash((S ?? []).map((e) => e.text).join('\n\n'));
 
   // ---- the session before a level
 
@@ -470,15 +482,23 @@ async function showLesson(entry) {
     const g = ++gen;
     save();
     history.replaceState(null, '', `#${cur + 1}`);
-    st[cur].results = []; st[cur].run = null; st[cur].file = null; st[cur].values = null; st[cur].phase = 'idle';
+    const x = st[cur], c = steps[cur].cell;
+    x.results = []; x.run = null; x.file = null; x.values = null; x.phase = 'idle';
+    // (a level run before, its code unchanged since: its output, as it was;
+    // marked stale below if the levels before it changed since)
+    const L = x.last;
+    const shown = L && c && c.kind !== 'choice' && L.src === (c.kind === 'predict' ? c.code : x.text);
+    if (shown) Object.assign(x, { file: L.file, run: L.run, values: L.values, results: L.results, syntax: L.syntax, passes: L.passes, phase: 'done' });
     build(cur);
+    if (shown) { paintCell(cur); renderOut(cur); }
     scrollTo(0, 0);
     progress();
     closePanels();
     const d = st[cur].dom;
     (d.input ?? (steps[cur].cell ? null : d.next))?.focus({ preventScroll: true });
     ready = prepare(cur, g);
-    await ready;
+    const ok = await ready;
+    if (ok && shown && g === gen && x.phase === 'done' && x.run === L.run && L.session !== sessionKey(sessions[cur])) { x.stale = true; x.dom?.cell?.classList.add('stale'); }
   }
   let ready = null;
 
@@ -546,7 +566,7 @@ async function showLesson(entry) {
       const ok = eventsAccepted(events, printedOf(p));
       known.set(hash(file), ok);
       results = events.map((f, j) => ({ ...f, ok: ok[j] }));
-      r.verified.then((v) => { if (v && g === gen) { paintCell(i); renderOut(i); renderSide(); statusAfter(i); } });
+      r.verified.then((v) => { if (v) save(); if (v && g === gen) { paintCell(i); renderOut(i); renderSide(); statusAfter(i); } });
     }
     // (the cell's expressions, in the same file)
     const exprs = forms.map((f, k) => [f, k]).filter(([f]) => !f.event);
@@ -569,6 +589,7 @@ async function showLesson(entry) {
     x.results = results;
     x.phase = 'done';
     x.passes = !x.syntax && cellPasses(c, results);
+    x.last = { src: x.file.src, session: sessionKey(sessions[i]), file: x.file, run: x.run, values: x.values, results, syntax: x.syntax, passes: x.passes };
     if (c.kind === 'exercise') x.solved = !x.syntax && (c.goal ? results.some((r) => r.ok && r.name === c.goal) : results.length > 0 && results.every((r) => r.ok));
     save();
     if (x.dom) x.dom.go.disabled = false;
@@ -761,6 +782,7 @@ async function showLesson(entry) {
     detail = { name: e.name, head: e.head, tab: e.head === 'defthm' ? 'steps' : 'mm0', data: null };
     $('suggest').hidden = true;
     if (st[i].run === live && live?.lines) worker.postMessage({ type: 'detail', name: e.name });
+    else detail.gone = true;
     renderDetail();
   }
   onDetail = (m) => { if (detail?.name === m.name) { detail.data = { steps: m.steps, mm0: m.mm0 }; renderDetail(); } };
@@ -775,7 +797,7 @@ async function showLesson(entry) {
       b.hidden = t === 'steps' && detail.head !== 'defthm';
     }
     const body = $('detail-body');
-    if (!detail.data) { body.replaceChildren(text('p', 'note', 'Loading…')); return; }
+    if (!detail.data) { body.replaceChildren(text('p', 'note', detail.gone ? 'This output is from an earlier visit: run the cell again for its proof steps and MM0.' : 'Loading…')); return; }
     if (detail.tab === 'steps') {
       body.replaceChildren(...(detail.data.steps ? [text('p', 'note', 'How the waterfall proved it: each goal by name, what simplification used, the inductions and their cases.'), renderSteps(detail.data.steps)] : [text('p', 'note', 'No proof record.')]));
     } else {
