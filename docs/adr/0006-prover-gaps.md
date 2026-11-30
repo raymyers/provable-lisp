@@ -224,6 +224,14 @@ Each is safe today: the proof stops, with a checkpoint.
   checks it.
 - The browser tests (`web/*-test.mjs` with a URL) are not in the gate. They
   need Playwright and a Chromium.
+  **Done.** `test/browser-tests.sh` runs the five (errors, suggest, steps,
+  page, lessons) against `web/serve.js` on a free port (`serve.js 0`),
+  with Playwright found from `PLAYWRIGHT`/`PLAYWRIGHT_NODE`/`CHROMIUM` or
+  a `playwright` launcher on PATH or in the Nix store (its Node, 20 or
+  later, and its browsers); without them it prints `browser tests:
+  skipped (..)` and passes. The gate runs it after the incremental test
+  (about 45 s). `web/build.sh` keeps `web/vendor/codemirror.js` when
+  `../../nqthm-repl` has no build (a worktree).
 
 ## Consequences
 
