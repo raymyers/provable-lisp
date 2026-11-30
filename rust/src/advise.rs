@@ -693,9 +693,16 @@ impl Default for AdviseOptions {
 }
 
 /// Where the top-level form `(defthm NAME …)` starts and ends in a text.
-fn find_form(text: &str, name: &str) -> Option<(usize, usize)> {
+fn find_form(text: &str, name: &str) -> Option<(usize, usize)> { find_forms(text, name).map(|(f, _)| f) }
+
+/// The theorem's form, and the top-level form it is in (itself, or its
+/// `(mutual ..)` group: lemmas go before the group, and the group is checked
+/// as one).
+fn find_forms(text: &str, name: &str) -> Option<((usize, usize), (usize, usize))> {
   let b = text.as_bytes();
   let (mut depth, mut i, mut start) = (0usize, 0usize, None);
+  let (mut top, mut in_mutual) = (0usize, false);
+  let mut found: Option<(usize, usize)> = None;
   while i < b.len() {
     match b[i] {
       b';' => {
@@ -711,19 +718,27 @@ fn find_form(text: &str, name: &str) -> Option<(usize, usize)> {
         }
       }
       b'(' => {
+        let mut w = text[i + 1..].split(|c: char| c.is_whitespace() || c == '(' || c == ')').filter(|x| !x.is_empty());
+        let head = w.next();
         if depth == 0 {
-          let mut w = text[i + 1..].split(|c: char| c.is_whitespace() || c == '(' || c == ')').filter(|x| !x.is_empty());
-          if w.next() == Some("defthm") && w.next() == Some(name) {
-            start = Some(i);
-          }
+          top = i;
+          in_mutual = head == Some("mutual");
+        }
+        if (depth == 0 || (depth == 1 && in_mutual)) && head == Some("defthm") && w.next() == Some(name) {
+          start = Some((i, depth));
         }
         depth += 1;
       }
       b')' => {
         depth = depth.saturating_sub(1);
+        if let Some((s, d)) = start {
+          if depth == d && found.is_none() {
+            found = Some((s, i + 1));
+          }
+        }
         if depth == 0 {
-          if let Some(s) = start {
-            return Some((s, i + 1));
+          if let Some(f) = found {
+            return Some((f, (top, i + 1)));
           }
         }
       }
@@ -752,7 +767,8 @@ pub fn advise(file: &str, name: &str, opts: &AdviseOptions, print: &mut dyn FnMu
   let path = Path::new(file);
   let text = std::fs::read_to_string(path).map_err(|e| CanonError::new(file, "E002", format!("no file {file}: {e}")))?;
   let (prog0, _) = load(path, &text)?;
-  let (Some((at, end)), true) = (find_form(&text, name), prog0.thms.contains_key(name)) else {
+  // (a theorem of a mutual group: the lemmas before the group, checked to its end)
+  let (Some((_, (at, end))), true) = (find_forms(&text, name), prog0.thms.contains_key(name)) else {
     return Err(CanonError::new(name, "E002", format!("{name} is not a defthm of {file}")));
   };
   let head = |rest: Vec<Sexp>| {
@@ -847,7 +863,7 @@ pub fn advise(file: &str, name: &str, opts: &AdviseOptions, print: &mut dyn FnMu
   // (a hint: on the theorem's own :hints, checked by mm0-c too)
   let hint = hint.filter(|(h, _)| {
     let Some(scratch) = with_hint(&text, name, h) else { return false };
-    let Some((_, e2)) = find_form(&scratch, name) else { return false };
+    let Some((_, (_, e2))) = find_forms(&scratch, name) else { return false };
     verdict_ok(path, &scratch[..e2])
   });
   if found.is_none() && hint.is_none() {
@@ -902,6 +918,10 @@ mod tests {
     let (a, b) = find_form(text, "t1").unwrap();
     assert_eq!(&text[a..b], "(defthm t1 ((n Nat))\n  (= (f n) n))");
     assert!(find_form(text, "t2").is_none());
+    let g = "(mutual\n  (defthm a ((x Nat)) (= x x))\n  (defthm b ((y Nat)) (= y y)))\n";
+    let ((a2, b2), (c2, d2)) = find_forms(g, "b").unwrap();
+    assert_eq!(&g[a2..b2], "(defthm b ((y Nat)) (= y y))");
+    assert_eq!((c2, d2), (0, g.len() - 1));
     let s = with_lemmas(text, a, &[r("(defthm l ((n Nat)) (= n n))")]);
     assert!(s.contains("(defthm l ((n Nat)) (= n n))\n(defthm t1 "), "{s}");
   }

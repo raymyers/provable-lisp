@@ -212,7 +212,7 @@ impl<'a, 'p> Prover<'a, 'p> {
   }
 
   /// The candidate of one call `(f args)`, at position `pos` in the goal.
-  fn cand(&mut self, cx: &mut Ctx, f: u32, args: Vec<E>, pos: usize) -> KResult<Cand> {
+  pub(crate) fn cand(&mut self, cx: &mut Ctx, f: u32, args: Vec<E>, pos: usize) -> KResult<Cand> {
     let ch = self.changing(f)?;
     let nf = self.lg.st.nfun.get(&f).copied().unwrap_or(0);
     let nv = args.len().saturating_sub(nf).max(1);

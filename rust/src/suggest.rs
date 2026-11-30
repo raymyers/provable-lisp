@@ -721,9 +721,8 @@ impl Verifier {
   pub fn new(prog: &Program, name: &str, reports: &[Sexp], budget: Budget) -> Verifier {
     let mut items: Vec<Item> = vec![];
     let mut hints: Vec<Item> = vec![];
-    // (a theorem of a mutual group is proved with its group: not tried)
-    let group = prog.thm_group.contains_key(name);
-    for x in reports.iter().filter(|x| is_cp(x, name) && !group) {
+    // (a theorem of a mutual group is tried with its group: `run`)
+    for x in reports.iter().filter(|x| is_cp(x, name)) {
       let l = x.as_list().unwrap();
       let from = match get(l, ":goal-name") {
         Some(Sexp::Str(s)) => s.to_string(),
@@ -746,7 +745,7 @@ impl Verifier {
         }
       }
     }
-    if !group && reports.iter().any(|x| is_cp(x, name)) {
+    if reports.iter().any(|x| is_cp(x, name)) {
       let cps = crate::advise::checkpoints(reports, name);
       for e in crate::advise::hint_candidates(prog, name, &cps) {
         if !hints.iter().any(|i| i.hint.as_ref() == Some(&e)) {
@@ -809,6 +808,11 @@ impl Verifier {
         let text = crate::syntax::show(form);
         let edited = crate::advise::with_hint(&text, name, h)?;
         let f = crate::syntax::read(&edited, "hint").ok()?.into_iter().next()?;
+        // (a theorem of a mutual group: its form in the group's)
+        let f = match f.head() {
+          Some("mutual") => f.as_list()?.iter().find(|m| m.as_list().and_then(|l| l.get(1)).is_some_and(|n| n.is_sym(name)))?.clone(),
+          _ => f,
+        };
         let fl = f.as_list()?;
         let mut new = crate::hints::parse(name, &fl[4.min(fl.len())..]).ok()?;
         new.disabled = spec.disabled.clone();
@@ -826,6 +830,7 @@ impl Verifier {
     let lname: Option<Sym> = it.defthm().and_then(|d| d.as_list()?.get(1)?.as_sym().map(Sym::from));
     let b = self.budget.clone();
     let from_goal = it.goal.clone();
+    let group = p2.thm_group.get(&name).cloned();
     st.trial(p2, move |sess| {
       sess.st.suggest = Mode::Quiet;
       let mut steps = 0usize;
@@ -844,6 +849,10 @@ impl Verifier {
         lemma_proves = Some(ok);
       }
       sess.forget(&name);
+      // (a theorem of a mutual group is proved with its group)
+      for g in group.iter().flatten() {
+        sess.forget(g);
+      }
       sess.pr.st.wf.limit = Some(b.thm_steps.min(left.saturating_sub(steps)).max(1000));
       let thm_proves = matches!(sess.prove_prop(&name), Ok(Status::Proven { .. }));
       steps += sess.pr.st.wf.steps;

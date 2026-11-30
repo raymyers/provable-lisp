@@ -163,7 +163,33 @@ Each is safe today: the proof stops, with a checkpoint.
      `mutual-theorems-generalize-a-changing-argument` (a pass that extends
      an environment under a binder).
 4. **Mutual members cannot take `:measure`, and hints on a group's subgoals
-   are E016.** `canon advise` does not know about groups.
+   are E016.** `canon advise` does not know about groups. **Done**
+   (2026-11-30), but for an induction following a group admitted by measures.
+   - **`:measure` on members:** every member takes one or none (E001). The
+     flag function is admitted with `Measure::Group`, `ACL2_COUNT (nfix (IF
+     s1 e1 (IF s2 e2 .. en)))`, each member's measure at its parameters
+     fixed by type, as a def's `:measure`; one obligation per call of a
+     member, proved as a def's (`Prover::admit_group_expr`, the lemmas of the
+     members' measure defproofs as rules). The members' equations are
+     ordinary `_def` theorems. Such members have no structurally measured
+     argument, so the opening rule counts their nested openings, and looks
+     for guarded calls, over the whole group (`open_key`, `open_group`): ev
+     and od called each other 32 deep before.
+   - **Still open:** no induction follows a group admitted by measures: a
+     group of theorems about one is E016, a single theorem has no
+     induction candidate. It needs the flag induction on the measure
+     (`meas_ind` on the flag function's tuple).
+   - **Hints on subgoals:** a group theorem's `"Subgoal *1/k"` hints apply
+     to that case when it is one of its own cases (`SubHints::member`), with
+     the case's variables named as for one theorem; on another theorem's
+     case they are W004.
+   - **Advice:** `canon advise` finds a theorem inside a `(mutual ..)`
+     form, puts lemmas before the group, and its trials prove the whole
+     group (`Verifier` no longer skips group theorems). The suggestions
+     themselves are those of one theorem's checkpoints (3.8 applies).
+   - Spec: `mutual-member-measures` (and `-not-decreasing`, `-all-or-none`,
+     `-no-group-induction`), `mutual-theorems-subgoal-hints`,
+     `mutual-theorems-advise`.
 5. **Admission: a recursive call in a test that governs another recursive
    call is rejected.** **Done** (2026-11-30). Example: an evaluator with fuel whose `seq` case
    matches on `(eval st c1 fuel)` to guard `(eval st1 c2 fuel)`. The

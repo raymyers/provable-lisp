@@ -794,7 +794,10 @@ impl<'a, 'p> Prover<'a, 'p> {
     for c in callees(d) {
       self.admit(&c)?;
     }
-    let r = if d.measure.is_some() && d.self_calls > 0 {
+    let r = if d.measure.is_some() && !d.group.is_empty() {
+      let group = d.group.clone();
+      self.admit_group_expr(&group).map(|_| self.lg.st.defs[name].clone())
+    } else if d.measure.is_some() && d.self_calls > 0 {
       self.admit_expr(name)
     } else {
       match self.lg.admit(name) {
@@ -853,6 +856,64 @@ impl<'a, 'p> Prover<'a, 'p> {
     self.st.budget = budget;
     (self.st.rules, self.st.insts, self.st.splits, self.st.subst_var, self.st.pending, self.st.ih_cites) = saved;
     (self.st.held, self.st.disabled) = saved_held;
+    r
+  }
+
+  /// A mutual group whose members have their own `:measure`s (ADR 0006
+  /// 3.4): its obligations, one per call of a member, proved as a def's
+  /// (the lemmas cited in the members' measure defproofs as rules), then
+  /// the group admitted by its flag function with the members' measures.
+  fn admit_group_expr(&mut self, names: &[crate::syntax::Sym]) -> KResult<()> {
+    if names.iter().all(|n| self.lg.st.defs.contains_key(&**n)) {
+      return Ok(());
+    }
+    for n in names {
+      for c in callees(&self.lg.prog.defs[&**n]) {
+        self.admit(&c)?;
+      }
+    }
+    let mut rules = vec![];
+    for n in names {
+      rules.extend(self.st.measure_rules.get(&**n).cloned().unwrap_or_default());
+    }
+    let saved = (std::mem::take(&mut self.st.rules), std::mem::take(&mut self.st.insts), std::mem::take(&mut self.st.splits), std::mem::take(&mut self.st.subst_var), std::mem::take(&mut self.st.pending), std::mem::take(&mut self.st.ih_cites));
+    let saved_held = (std::mem::take(&mut self.st.held), std::mem::take(&mut self.st.disabled));
+    self.set_rules(rules);
+    let budget = std::mem::replace(&mut self.st.budget, 100_000);
+    let cp = self.lg.checkpoint();
+    let first = names[0].clone();
+    let r = (|| -> KResult<()> {
+      let (mut cx, stmts) = self.lg.group_obligations(names)?;
+      let tru = cx.app_n(&self.lg.env, "tru", &[])?;
+      let c0 = Context::of(&self.lg.env, &mut cx, tru)?;
+      let mut ids = vec![];
+      for (j, st) in stmts.into_iter().enumerate() {
+        match self.prove(&mut cx, &c0, st)? {
+          Ok(p) => {
+            let p = self.lg.env.use_thm(&mut cx, "trud", &[p], &[], None)?;
+            ids.push(self.lg.env.add_thm(&format!("c_{}_gmeasure_{}", crate::logic::mangle(&first), j + 1), &mut cx, p, false)?);
+          }
+          Err(g) => {
+            if std::env::var("CANON_DEBUG").is_ok() {
+              eprintln!("[admit_group_expr] obligation {} stuck at {}", j + 1, self.lg.env.show(&cx, g));
+            }
+            return kerr(format!("{first}: could not prove measure obligation {} of the mutual group", j + 1));
+          }
+        }
+      }
+      self.lg.admit_group_measured(names, ids)
+    })();
+    if r.is_err() {
+      self.lg.rollback(cp);
+    }
+    self.st.budget = budget;
+    (self.st.rules, self.st.insts, self.st.splits, self.st.subst_var, self.st.pending, self.st.ih_cites) = saved;
+    (self.st.held, self.st.disabled) = saved_held;
+    if let Err(e) = &r {
+      for n in names {
+        self.st.unadmitted.insert(n.to_string(), e.0.clone());
+      }
+    }
     r
   }
 
@@ -2250,7 +2311,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         self.st.last_open = None;
         match self.root(cx, c, e1)? {
           Some((e2, p2)) => {
-            let opened = self.st.last_open.take();
+            let opened = self.st.last_open.take().map(|f| self.open_key(f));
             if let Some(f) = opened {
               *self.st.opened.entry(f).or_insert(0) += 1;
             }
@@ -3202,6 +3263,26 @@ impl<'a, 'p> Prover<'a, 'p> {
     Ok(Some((to, p)))
   }
 
+  /// The def whose nested openings an opening of `t` counts as: the first
+  /// of its mutual group when the group was admitted by its members'
+  /// measures (they call each other with no structure to stop at, so the
+  /// limit is the group's), else `t`.
+  fn open_key(&self, t: u32) -> u32 {
+    match self.lg.st.groups.get(&t) {
+      Some(g) if !self.lg.st.measured.contains_key(&t) => g[0],
+      _ => t,
+    }
+  }
+
+  /// The defs whose calls in `f`'s body its opening rule looks at: `f`'s
+  /// group when admitted by its members' measures (see [`Prover::open_key`]).
+  fn open_group(&self, f: u32) -> Vec<u32> {
+    match self.lg.st.groups.get(&f) {
+      Some(g) if !self.lg.st.measured.contains_key(&f) => g.clone(),
+      _ => vec![f],
+    }
+  }
+
   /// Open a recursive def by its `_def` equation, when Canon's rule allows:
   /// every constructor test guarding one of its own calls must be decided.
   fn open_rec(&mut self, cx: &mut Ctx, c: &Context, e: E, t: u32, def_thm: u32) -> KResult<Option<(E, P)>> {
@@ -3225,7 +3306,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     });
     // (and at most 32 deep even so: under contradictory facts a test can be
     // decided the wrong way, and the evaluation need not end)
-    let n = self.st.opened.get(&t).copied().unwrap_or(0);
+    let n = self.st.opened.get(&self.open_key(t)).copied().unwrap_or(0);
     let forced = self.expanded(cx, e)?;
     if n >= 32 || (n >= 3 && !built && !forced && !args.iter().all(|&a| ground(cx, a))) {
       return Ok(None);
@@ -3351,9 +3432,10 @@ impl<'a, 'p> Prover<'a, 'p> {
 
   /// (`top`: the def's outermost test, which guards whatever its form.)
   fn undecided_guard_at(&mut self, cx: &mut Ctx, c: &Context, body: E, f: u32, top: bool) -> KResult<bool> {
+    let fs = self.open_group(f);
     let calls = |cx: &Ctx, y: E| -> bool {
-      fn go(cx: &Ctx, y: E, f: u32) -> bool { matches!(cx.node(y), Node::App(t, xs) if *t == f || xs.iter().any(|&a| go(cx, a, f))) }
-      go(cx, y, f)
+      fn go(cx: &Ctx, y: E, fs: &[u32]) -> bool { matches!(cx.node(y), Node::App(t, xs) if fs.contains(t) || xs.iter().any(|&a| go(cx, a, fs))) }
+      go(cx, y, &fs)
     };
     let Node::App(t, xs) = cx.node(body).clone() else { return Ok(false) };
     if t != self.tid("IF") {
@@ -3379,7 +3461,7 @@ impl<'a, 'p> Prover<'a, 'p> {
   /// Does `y` contain a call of `f` that is not under a test decided against it?
   fn live_call(&mut self, cx: &mut Ctx, c: &Context, y: E, f: u32) -> KResult<bool> {
     let Node::App(t, xs) = cx.node(y).clone() else { return Ok(false) };
-    if t == f {
+    if t == f || self.open_key(t) == self.open_key(f) {
       return Ok(true);
     }
     if t == self.tid("IF") {
@@ -4573,7 +4655,8 @@ impl Prover<'_, '_> {
       if !defs.contains(f) {
         return Err(KernelError("a group induction on defs of different groups".into()));
       }
-      let k = self.lg.st.measured[f];
+      // (a group admitted by its members' own measures has no structural induction yet)
+      let Some(&k) = self.lg.st.measured.get(f) else { return Err(KernelError("a group induction on a group admitted by its members' measures is not implemented yet".into())) };
       if !matches!(cx.node(args[k]), Node::Var(_)) {
         return Err(KernelError("a group induction: a theorem's call does not have a variable at the argument its def recurses on".into()));
       }
@@ -4678,6 +4761,7 @@ impl Prover<'_, '_> {
       if let Some(ms) = states.get(i) {
         self.wf_member_begin(ms);
       }
+      self.st.wf.member = Some(i);
       let mut subst = vec![(vs[i], x)];
       subst.extend(gens[i].iter().map(|g| (g.u, g.s)));
       let saved = std::mem::replace(&mut self.st.subst_var, subst);
@@ -4701,6 +4785,7 @@ impl Prover<'_, '_> {
         }
       }
     }
+    self.st.wf.member = None;
     self.wf_induction_end(stuck.is_none());
     if let Some(s) = stuck {
       return s;

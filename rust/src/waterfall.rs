@@ -106,6 +106,9 @@ pub struct Pool {
   pub limit: Option<usize>,
   /// In a group induction that failed: the theorem whose case failed.
   pub group_failed: Option<usize>,
+  /// In a group induction: the theorem whose cases are being proved (its
+  /// hints on "Subgoal *1/k" apply).
+  pub member: Option<usize>,
   /// The induction on the original goal last attempted (for its checkpoints' suggestions).
   pub cand: Option<Cand>,
   /// The proof's steps, recorded for `--steps` (`steps.rs`).
@@ -139,6 +142,8 @@ pub struct SubHints {
   pub rules: Option<Vec<crate::rules::Rule>>,
   pub defs: Option<std::collections::HashSet<u32>>,
   pub do_not_induct: bool,
+  /// In a group: the theorem whose hints these are (they apply to its cases).
+  pub member: Option<usize>,
   /// The case was reached.
   pub used: bool,
   /// The hints as written, for the proof record.
@@ -692,6 +697,16 @@ impl<'a, 'p> Session<'a, 'p> {
             best = Some((score, g));
           }
         }
+        // (a group admitted by its members' :measures has no group induction yet)
+        let measured_group = |s: &Self, cx: &Ctx, g: E| -> bool {
+          fn go(s: &Session, cx: &Ctx, e: E) -> bool {
+            matches!(cx.node(e), Node::App(f, xs) if (s.pr.lg.st.groups.contains_key(f) && !s.pr.lg.st.measured.contains_key(f)) || xs.iter().any(|&a| go(s, cx, a)))
+          }
+          go(s, cx, g)
+        };
+        if best.is_none() && goals.iter().any(|&g| measured_group(self, cx, g)) {
+          return Err(gerr("E016", format!("mutual {}: an induction following a mutual group admitted by its members' :measures is not implemented yet", first)));
+        }
         match best {
           Some((_, g)) => g,
           None => return Err(gerr("E020", format!("mutual {}: no mutual group of defs has a call in every theorem with a variable where the def recurses; give each theorem's call with :induct (f x ..) on \"Goal\"", first))),
@@ -710,14 +725,13 @@ impl<'a, 'p> Session<'a, 'p> {
       };
       *c = Some((*f, a.clone()));
     }
-    // each theorem's hints on "Goal", in force while its cases are proved
+    // each theorem's hints on "Goal", in force while its cases are proved,
+    // and on its cases "Subgoal *1/k" (numbered as the group's one induction)
     let mut states = vec![];
     let mut do_not: Vec<String> = vec![];
+    let mut all_subs: Vec<SubHints> = vec![];
     for (i, sp) in specs.iter().enumerate() {
       let pname = names[i].clone();
-      if let Some(g) = sp.hints.iter().find(|g| !g.goal.eq_ignore_ascii_case("Goal")) {
-        return Err(Fail::Canon(CanonError::new(&*pname, "E016", format!("defthm {pname}: hints on \"{}\" are not implemented for a theorem of a mutual group yet (only \"Goal\", for the theorem's cases)", g.goal))));
-      }
       let mut disabled = sp.disabled.clone();
       let mut cited = Hints::default();
       let mut ms = MemberState { on: true, ..Default::default() };
@@ -758,6 +772,26 @@ impl<'a, 'p> Session<'a, 'p> {
           }
         }
       }
+      if sp.hints.iter().any(|g| !g.goal.eq_ignore_ascii_case("Goal")) {
+        let (f, args) = calls[i].clone().unwrap();
+        let cand = self.pr.cand(cx, f, args, 0)?;
+        let case_vars = self.case_vars(cx, &plans[i], &cand)?;
+        let mut subs: Vec<SubHints> = vec![];
+        let n_vars = plans[i].vars.len();
+        plans[i].vars.extend(case_vars.iter().cloned());
+        let r = self.subgoal_hints(cx, &mut plans[i], sp, &disabled, &case_vars, &mut subs);
+        plans[i].vars.truncate(n_vars);
+        r?;
+        for mut sh in subs {
+          if let Some(d) = &sh.theory {
+            let env = &self.pr.lg.env;
+            sh.rules = Some(self.st.global_rules.enabled_rules(d));
+            sh.defs = Some(d.iter().filter(|n| self.prog.defs.contains_key(n.as_str())).map(|n| format!("c_{}", mangle(n))).filter(|t| env.has_term(t)).map(|t| env.term_id(&t)).collect());
+          }
+          sh.member = Some(i);
+          all_subs.push(sh);
+        }
+      }
       let env = &self.pr.lg.env;
       ms.rules = self.st.global_rules.enabled_rules(&disabled);
       ms.defs = disabled.iter().filter(|n| self.prog.defs.contains_key(n.as_str())).map(|n| format!("c_{}", mangle(n))).filter(|t| env.has_term(t)).map(|t| env.term_id(&t)).collect();
@@ -771,7 +805,7 @@ impl<'a, 'p> Session<'a, 'p> {
     self.pr.st.budget = budget;
     self.pr.st.wf.pushed_steps = 0;
     self.pr.st.wf.do_not = do_not;
-    self.pr.st.wf.subs = vec![];
+    self.pr.st.wf.subs = all_subs;
     self.pr.st.wf.top = None;
     self.pr.st.wf.cand = None;
     self.pr.st.wf.failed.clear();
@@ -820,6 +854,13 @@ impl<'a, 'p> Session<'a, 'p> {
     self.pr.st.wf.log.clear();
     self.pr.st.disabled.clear();
     self.pr.st.expand.clear();
+    // a hint on a case that never appeared (or is another theorem's)
+    for sh in std::mem::take(&mut self.pr.st.wf.subs) {
+      if !sh.used {
+        let n = &names[sh.member.unwrap_or(0)];
+        self.st.reports.push(Sexp::list(vec![Sexp::sym("warning"), Sexp::Sym(n.clone()), Sexp::sym(":code"), Sexp::sym("W004"), Sexp::str(&format!("the hints on \"{}\" were not used: the group's induction has no case of that name for {n}", sh.name)), Sexp::sym(":goal-name"), Sexp::str(&sh.name)]));
+      }
+    }
     let at = self.pr.st.wf.group_failed.unwrap_or(0);
     let ind = Some((members[at].1, members[at].2.clone()));
     let pfs = match r {
@@ -1280,6 +1321,10 @@ impl<'a, 'p> Prover<'a, 'p> {
 
   /// A theorem of a group begins its cases (`induct_group`): its hints in force.
   pub(crate) fn wf_member_begin(&mut self, ms: &MemberState) {
+    // (the last case's hints, of the theorem before, end first)
+    if let Some(r) = self.st.wf.frames.last_mut().and_then(|f| f.restore.take()) {
+      self.restore_case(r);
+    }
     self.set_global_rules(ms.rules.clone());
     self.st.disabled = ms.defs.clone();
     self.st.insts = ms.insts.clone();
@@ -1335,7 +1380,8 @@ impl<'a, 'p> Prover<'a, 'p> {
       return;
     }
     let name = self.st.wf.case.clone();
-    let Some(i) = self.st.wf.subs.iter().position(|h| h.name.eq_ignore_ascii_case(&name)) else { return };
+    let member = self.st.wf.member;
+    let Some(i) = self.st.wf.subs.iter().position(|h| h.name.eq_ignore_ascii_case(&name) && (h.member.is_none() || h.member == member)) else { return };
     self.st.wf.subs[i].used = true;
     let sh = &self.st.wf.subs[i];
     let r = Restore {
