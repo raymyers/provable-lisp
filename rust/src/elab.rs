@@ -200,6 +200,19 @@ pub fn walk<'a>(e: &'a Expr, f: &mut impl FnMut(&'a Expr)) {
   }
 }
 
+/// The field types written in a deftype's form.
+fn field_type_forms(f: &Sexp) -> Vec<&Sexp> {
+  let mut out = vec![];
+  for c in f.as_list().map_or(&[][..], |l| l.get(2..).unwrap_or(&[])) {
+    for fl in c.as_list().map_or(&[][..], |l| l.get(1..).unwrap_or(&[])) {
+      if let Some(pair) = fl.as_list().filter(|l| l.len() == 2) {
+        out.push(&pair[1]);
+      }
+    }
+  }
+  out
+}
+
 /// The variables of values a lambda's body mentions that it does not bind
 /// (those it captures), in order of appearance.
 pub fn lam_free_vals(params: &[Sym], body: &Expr) -> Vec<Sym> {
@@ -547,6 +560,16 @@ pub struct Program {
   /// loaded, and each alias's form (to find an alias that refers to itself).
   type_names: HashSet<Sym>,
   alias_forms: HashMap<Sym, Sexp>,
+  /// Each deftype's form, by name (an alias and a type recursive through each other).
+  type_forms: HashMap<Sym, Sexp>,
+  /// Aliases a deftype defined ahead of their own form, which they are
+  /// recursive through (`(deftype Tree leaf (node (kids Forest)))` before
+  /// `(defalias Forest (List Tree))`): their form then has nothing to do.
+  early_aliases: HashSet<Sym>,
+  /// Aliases whose form waits for a later deftype they are recursive
+  /// through, which defines them (`(defalias Forest (List Tree))` before
+  /// `(deftype Tree ..)`).
+  deferred_aliases: HashSet<Sym>,
   pub metas: Metas,
   /// The names of the lemmas a failed theorem's `:suggest` offers, by
   /// statement (`report::suggest`; cleared for each theorem).
@@ -848,6 +871,58 @@ impl Program {
     self.type_names.insert(n.into());
     if h == "defalias" {
       self.alias_forms.insert(n.into(), f.clone());
+    } else {
+      self.type_forms.insert(n.into(), f.clone());
+    }
+  }
+
+  /// Whether the type `x` (a deftype's fields, an alias's body) mentions the
+  /// alias `name`, directly or through aliases not defined yet.
+  fn mentions_alias(&self, x: &Sexp, name: &Sym, seen: &mut Vec<Sym>) -> bool {
+    match x {
+      Sexp::Sym(s) if s == name => true,
+      Sexp::Sym(s) if !self.aliases.contains_key(s) && !seen.contains(s) => {
+        let Some(body) = self.alias_forms.get(s).and_then(|f| f.as_list()).and_then(|l| l.get(2)).cloned() else { return false };
+        seen.push(s.clone());
+        self.mentions_alias(&body, name, seen)
+      }
+      Sexp::List(l) => l.iter().any(|y| self.mentions_alias(y, name, seen)),
+      _ => false,
+    }
+  }
+
+  /// Whether `f` is a form of file `file`.
+  fn in_file(&self, f: &Sexp, file: FileId) -> bool { self.files.get(file).is_some_and(|fi| fi.forms.iter().any(|g| g == f)) }
+
+  /// The aliases not defined yet that the type `x` mentions, defined now
+  /// when their forms are in this file (and those they mention, first):
+  /// for a deftype recursive through an alias. An alias that cannot be
+  /// defined yet is left to its form (whose error it then is). The names
+  /// defined are pushed to `done`.
+  fn aliases_ahead(&mut self, x: &Sexp, file: FileId, seen: &mut Vec<Sym>, done: &mut Vec<(Sym, bool)>) {
+    match x {
+      Sexp::Sym(s) if !self.aliases.contains_key(s) && !self.types.contains_key(s) && !seen.contains(s) => {
+        let Some(form) = self.alias_forms.get(s).cloned() else { return };
+        if !self.in_file(&form, file) {
+          return;
+        }
+        seen.push(s.clone());
+        if let Some(body) = form.as_list().and_then(|l| l.get(2)) {
+          self.aliases_ahead(body, file, seen, done);
+        }
+        let deferred = self.deferred_aliases.remove(s);
+        let ok = self.defalias(form.as_list().unwrap(), file).is_ok() && self.aliases.contains_key(s);
+        if ok {
+          if !deferred {
+            self.early_aliases.insert(s.clone());
+          }
+          done.push((s.clone(), deferred));
+        } else if deferred {
+          self.deferred_aliases.insert(s.clone());
+        }
+      }
+      Sexp::List(l) => l.iter().for_each(|y| self.aliases_ahead(y, file, seen, done)),
+      _ => {}
     }
   }
 
@@ -943,6 +1018,10 @@ impl Program {
     };
     let Some(name) = name_s.as_sym().map(Sym::from) else { return Err(err("defalias", "E001", format!("defalias takes a name and a type, as (defalias Env (List Nat)); got {}", short(head))).about(head)) };
     let [_, _, body_s] = f else { return Err(err(&name, "E001", format!("defalias {name} takes one type, as (defalias {} (List Nat))", show(head)))) };
+    // (defined already by the deftype it is recursive through, from this form)
+    if self.early_aliases.remove(&name) {
+      return Ok(());
+    }
     reserved(&name, name_s)?;
     if let Some(what) = self.defined_as(&name) {
       return Err(err(&name, "E011", format!("{name} is already defined ({what})")).about(name_s));
@@ -962,6 +1041,12 @@ impl Program {
       let path: Vec<&str> = path.iter().map(|s| &**s).collect();
       return Err(err(&name, "E003", format!("alias {name} refers to itself ({}); for a recursive type write a deftype", path.join(" -> "))).about(at));
     }
+    // (a type of this file defined later that is recursive through this
+    // alias: the alias waits for it, and it defines the alias)
+    if self.later_type_through(body_s, &name, file) {
+      self.deferred_aliases.insert(name);
+      return Ok(());
+    }
     let body = self.ptype(body_s, &name)?;
     let mut vs = BTreeSet::new();
     type_vars(&body, &mut vs);
@@ -974,6 +1059,19 @@ impl Program {
     }
     self.aliases.insert(name.clone(), Alias { name, params, body, file });
     Ok(())
+  }
+
+  /// Whether the type `x` mentions a deftype of file `file` not defined yet
+  /// whose fields mention the alias `name` (through aliases not defined yet).
+  fn later_type_through(&self, x: &Sexp, name: &Sym, file: FileId) -> bool {
+    match x {
+      Sexp::Sym(s) if !self.types.contains_key(s) && !self.alias_forms.contains_key(s) => {
+        self.type_forms.get(s).is_some_and(|f| self.in_file(f, file) && field_type_forms(f).iter().any(|t| self.mentions_alias(t, name, &mut vec![])))
+      }
+      Sexp::Sym(_) => false,
+      Sexp::List(l) => l.iter().any(|y| self.later_type_through(y, name, file)),
+      _ => false,
+    }
   }
 
   /// A path of aliases from the body `x` back to `path[0]` (the alias being
@@ -1026,6 +1124,22 @@ impl Program {
     }
     // registered first, so that fields may mention the type itself
     self.types.insert(name.clone(), TypeDef { name: name.clone(), params: params.clone(), ctors: vec![], builtin: false, opaque: false, file: Some(file) });
+    // and the aliases of this file the fields mention that are defined
+    // later (the type is recursive through them), defined now
+    let mut ahead = vec![];
+    let form = Sexp::list(f.to_vec());
+    for t in field_type_forms(&form) {
+      self.aliases_ahead(t, file, &mut vec![], &mut ahead);
+    }
+    let undo_ahead = |p: &mut Self, ahead: &[(Sym, bool)]| {
+      for (a, deferred) in ahead {
+        p.aliases.remove(a);
+        p.early_aliases.remove(a);
+        if *deferred {
+          p.deferred_aliases.insert(a.clone());
+        }
+      }
+    };
     let mut ctors = vec![];
     let res = (|| -> Result<()> {
       for (index, c) in f[2..].iter().enumerate() {
@@ -1065,6 +1179,7 @@ impl Program {
     })();
     if let Err(e) = res {
       self.types.remove(&name);
+      undo_ahead(self, &ahead);
       return Err(e);
     }
     // every type must be inhabited: some constructor buildable from inhabited field types
@@ -1072,6 +1187,7 @@ impl Program {
     let local: HashMap<Sym, Vec<Ctor>> = [(name.clone(), ctors.clone())].into();
     if !self.inhabited(&me, &mut vec![], &local) {
       self.types.remove(&name);
+      undo_ahead(self, &ahead);
       return Err(err(&name, "E005", format!("type {name} is empty: every constructor needs a value of {name} to build")));
     }
     let t = self.types.get_mut(&name).unwrap();

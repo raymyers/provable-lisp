@@ -186,6 +186,18 @@ Each is safe today: the proof stops, with a checkpoint.
 9. **Recursion through an alias cannot be written.** Example:
    `(deftype Tree leaf (node (kids Forest)))` with
    `(defalias Forest (List Tree))`. Each would be used before its definition.
+   **Done** (2026-11-30): a deftype defines, ahead of their forms, the
+   aliases of its file that its fields mention and that are not defined yet
+   (and those they mention), once the type itself is registered; the
+   alias's own form then has nothing to do. An alias whose expansion
+   mentions a later deftype of its file whose fields mention the alias
+   waits for that deftype, which defines it. So both orders work, with
+   parameters too. An alias is its expansion, so the logic sees only the
+   nested type (`(node (kids (List Tree)))`) and nothing new is trusted.
+   Anything else is as before: an alias used between its form and the
+   deftype is used before its definition (E006), and a recursion through
+   a third deftype is still refused. Spec cases `alias-recursion-*`
+   (25-aliases).
 
 ## 4. Editor gaps (work, no decision needed)
 
