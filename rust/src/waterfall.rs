@@ -292,9 +292,9 @@ impl<'a, 'p> Session<'a, 'p> {
     let pname = plan.prop.name.clone();
     let thy = |s: &Self, x: &Sexp, d: &mut std::collections::BTreeSet<String>| -> R<()> {
       let prog = &s.prog;
-      crate::hints::apply_theory(x, d, |n| prog.props.contains_key(n) || prog.defs.contains_key(n)).map_err(|m| Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {}: :in-theory: {m}", pname))))
+      crate::hints::apply_theory(x, d, |n| prog.props.contains_key(n) || prog.defs.contains_key(n)).map_err(|m| Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {}: :in-theory: {m}", pname)).about(x)))
     };
-    let bad_do_not = |x: &Sexp| Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {}: :do-not: {} is not a process (preprocess, simplify, eliminate-destructors, fertilize, generalize, eliminate-irrelevance, induct)", pname, show(x))));
+    let bad_do_not = |x: &Sexp| Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {}: :do-not: {} is not a process (preprocess, simplify, eliminate-destructors, fertilize, generalize, eliminate-irrelevance, induct)", pname, show(x))).about(x));
     for g in spec.hints.iter().filter(|g| g.goal.eq_ignore_ascii_case("Goal")) {
       for h in &g.hints {
         match h {
@@ -950,7 +950,7 @@ impl<'a, 'p> Session<'a, 'p> {
     let pname = plan.prop.name.clone();
     let thy = |s: &Self, x: &Sexp, d: &mut std::collections::BTreeSet<String>| -> R<()> {
       let prog = &s.prog;
-      crate::hints::apply_theory(x, d, |n| prog.props.contains_key(n) || prog.defs.contains_key(n)).map_err(|m| Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {}: :in-theory: {m}", pname))))
+      crate::hints::apply_theory(x, d, |n| prog.props.contains_key(n) || prog.defs.contains_key(n)).map_err(|m| Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {}: :in-theory: {m}", pname)).about(x)))
     };
     let unimpl = |h: &Hint, g: &str| Fail::Canon(CanonError::new(&*pname, "E016", format!("defthm {}: the hint {} on \"{}\" is not implemented yet", pname, h.key(), g)));
     let bad_do_not = |x: &Sexp| Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {}: :do-not: {} is not a process (preprocess, simplify, eliminate-destructors, fertilize, generalize, eliminate-irrelevance, induct)", pname, show(x))));
@@ -1118,7 +1118,7 @@ impl<'a, 'p> Session<'a, 'p> {
   /// `(:instance thm (v term) ..)`; a variable not bound is the variable of
   /// the same name in this theorem.
   fn use_instance(&self, plan: &Plan, u: &Sexp) -> R<Sexp> {
-    let bad = |m: String| Fail::Canon(CanonError::new(&*plan.prop.name, "E020", format!("defthm {}: :use {}: {m}", plan.prop.name, show(u))));
+    let bad = |m: String| Fail::Canon(CanonError::new(&*plan.prop.name, "E020", format!("defthm {}: :use {}: {m}", plan.prop.name, show(u))).about(u));
     let (thm, binds): (&str, &[Sexp]) = match (u.as_sym(), u.as_list()) {
       (Some(n), _) => (n, &[]),
       (_, Some(l)) if l.first().is_some_and(|h| h.is_sym(":instance")) => match l.get(1).and_then(Sexp::as_sym) {

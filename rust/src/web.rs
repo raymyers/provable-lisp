@@ -7,10 +7,10 @@
 //! for `canon_result`, and the worker checks it with mm0-c's own wasm build:
 //! nothing here is trusted, as on the command line.
 
-use crate::ask::{ask, Answer};
+use crate::ask::Answer;
 use crate::elab::{Program, Source};
 use crate::gate::{gate_with, Checker, GateOptions};
-use crate::syntax::{pretty, read, CanonError, Sexp};
+use crate::syntax::{pretty, CanonError, Sexp};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
@@ -228,11 +228,7 @@ pub unsafe extern "C" fn canon_ask(input: *const u8, len: usize, q: *const u8, q
   let q = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(q, qlen) }).into_owned();
   let run = || -> Result<(), CanonError> {
     let (mut prog, id, _) = load(input).map_err(|(e, _)| e)?;
-    let q = read(&q, "query")?;
-    if q.len() != 1 {
-      return Err(CanonError::new("query", "E001", "a query is one form, such as (eval term)"));
-    }
-    for a in ask(&mut prog, id, &q[0])? {
+    for a in crate::ask::ask_text(&mut prog, id, &q)? {
       match a {
         Answer::Sexp(x) => emit(&pretty(&x)),
         Answer::Text(s) => emit(&s),

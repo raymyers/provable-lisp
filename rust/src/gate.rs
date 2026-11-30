@@ -524,7 +524,7 @@ impl Stepper {
       let it = &prog.items[i];
       if silent {
         quiet_item(prog, &tester, &mut sess, it);
-      } else if let Some(l) = item_line(prog, &tester, &mut sess, it, &mut pr) {
+      } else if let Some(l) = item_line(prog, self.file, &tester, &mut sess, it, &mut pr) {
         out.status.push(l.clone());
         lines.push(l);
       }
@@ -625,12 +625,12 @@ fn quiet_item(prog: &Program, tester: &Tester<'_>, sess: &mut Session<'_, '_>, i
 
 /// Check one item: what it prints goes to `print`, its gate line (if it has
 /// one) is returned.
-fn item_line(prog: &Program, tester: &Tester<'_>, sess: &mut Session<'_, '_>, it: &crate::elab::Item, print: &mut dyn FnMut(&Sexp)) -> Option<Sexp> {
+fn item_line(prog: &Program, main: usize, tester: &Tester<'_>, sess: &mut Session<'_, '_>, it: &crate::elab::Item, print: &mut dyn FnMut(&Sexp)) -> Option<Sexp> {
   Some(match &it.kind {
     ItemKind::Prop => {
       let p = &prog.props[&it.name];
       match tester.test(&p.params, &p.body, Options::default()) {
-        Err(e) => error_line(it, e, print),
+        Err(e) => error_line(prog, main, it, e, print),
         Ok(t) if !t.ok => line("false", &it.name, counterexample(&t.counterexample)),
         Ok(_) => {
           let r = sess.prove_prop(&it.name);
@@ -638,7 +638,7 @@ fn item_line(prog: &Program, tester: &Tester<'_>, sess: &mut Session<'_, '_>, it
             print(&x);
           }
           match r {
-            Err(e) => error_line(it, e, print),
+            Err(e) => error_line(prog, main, it, e, print),
             Ok(st @ Status::Proven { .. }) => match p.params.iter().find_map(|q| match &q.ty {
               crate::types::Ty::Iface(i, _) if !has_witness(prog, sess, i) => Some(i.clone()),
               _ => None,
@@ -657,7 +657,7 @@ fn item_line(prog: &Program, tester: &Tester<'_>, sess: &mut Session<'_, '_>, it
       let body = &iface.props.iter().find(|q| q.name == pname).unwrap().body;
       let opts = Options { tenv0: vec![("$self".into(), Closure::Impl(impl_.clone()))], ..Options::default() };
       match tester.test(&params, body, opts) {
-        Err(e) => error_line(it, e, print),
+        Err(e) => error_line(prog, main, it, e, print),
         Ok(t) if !t.ok => line("false", &it.name, counterexample(&t.counterexample)),
         Ok(_) => {
           let r = sess.prove_impl(impl_, prop);
@@ -665,7 +665,7 @@ fn item_line(prog: &Program, tester: &Tester<'_>, sess: &mut Session<'_, '_>, it
             print(&x);
           }
           match r {
-            Err(e) => error_line(it, e, print),
+            Err(e) => error_line(prog, main, it, e, print),
             Ok(st) => status_line(&it.name, &st),
           }
         }
@@ -678,7 +678,7 @@ fn item_line(prog: &Program, tester: &Tester<'_>, sess: &mut Session<'_, '_>, it
         print(&x);
       }
       match r {
-        Err(e) => error_line(it, e, print),
+        Err(e) => error_line(prog, main, it, e, print),
         Ok(None) => return None,
         Ok(Some(st)) => status_line(&it.name, &st),
       }
@@ -875,7 +875,9 @@ fn status_line(name: &Sym, st: &Status) -> Sexp {
   }
 }
 
-fn error_line(it: &crate::elab::Item, e: CanonError, print: &mut dyn FnMut(&Sexp)) -> Sexp {
+/// An error found while checking an item: printed with its source position.
+fn error_line(prog: &Program, main: usize, it: &crate::elab::Item, mut e: CanonError, print: &mut dyn FnMut(&Sexp)) -> Sexp {
+  prog.place(&mut e, it, main);
   print(&e.to_sexp());
   line("open", &it.name, code(e.code))
 }

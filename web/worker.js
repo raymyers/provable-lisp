@@ -33,8 +33,13 @@
 
 import { loadCanon } from './canon-wasm.js';
 import { checkMMB } from './check.js';
+import { moveAt } from './forms.js';
 
 let canon = null, last = null, pending = null, running = false;
+// The main file's text when each form was checked: a kept form's output
+// is what it printed then, and its :at is moved to the text now (the form
+// reads the same, but comments and layout above it or in it may differ).
+let checkedIn = [];
 const tick = () => new Promise((r) => setTimeout(r));
 
 async function run() {
@@ -48,8 +53,14 @@ async function run() {
       const { kept, units } = canon.update(m.files, m.main);
       // (the kept forms' outputs, from the checker: the page rebuilds their
       // results from these, whatever it showed in between)
+      const text = m.files[m.main];
+      checkedIn = checkedIn.slice(0, kept);
       const outputs = [];
-      for (let k = 0; k < kept; k++) outputs.push(canon.keptOutput(k));
+      for (let k = 0; k < kept; k++) {
+        const o = canon.keptOutput(k);
+        const was = checkedIn[k];
+        outputs.push(o && was != null && was !== text ? { printed: o.printed.map((l) => moveAt(l, was, text)), status: o.status } : o);
+      }
       postMessage({ type: 'resume', seq: m.seq, kept, units, outputs });
       let unit = kept, stale = false;
       for (;;) {
@@ -57,6 +68,7 @@ async function run() {
         if (pending) { stale = true; break; }
         const s = canon.step();
         if (!s) break;
+        checkedIn[unit] = text;
         postMessage({ type: 'step', seq: m.seq, unit: unit++, printed: s.printed, status: s.status });
       }
       if (stale) continue;

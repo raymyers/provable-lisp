@@ -339,7 +339,8 @@ function onMessage(view, m) {
       // check's output reports an error for; one left by an older check,
       // or by a step that arrived after an edit, is cleared)
       const errs = new Set([...outs.flat(), ...m.lines].map(parseLine).filter((l) => l.head === 'error').map((l) => l.name));
-      for (const e of items) if (e.at && !errs.has(e.name)) e.at = null;
+      // (an item that failed with no error of its own keeps its name underlined)
+      for (const e of items) if (e.at && !errs.has(e.name) && !(e.at.name && e.state === 'failed')) e.at = null;
       return syntax;
     });
     showOut();

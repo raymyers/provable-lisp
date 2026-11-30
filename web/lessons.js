@@ -22,7 +22,7 @@
 
 import { basicSetup, EditorState, Prec, EditorView, keymap, StreamLanguage, commonLisp } from './vendor/codemirror.js';
 import { highlight } from './highlight.js';
-import { readAll } from './forms.js';
+import { readAll, atInExpression } from './forms.js';
 import { setItems, itemsField, statusGutter, decorations, details, markTheme, PROVED, LABEL, applyUnit, noteLine } from './marks.js';
 import { suggestions, addLemma, addHint } from './suggest.js';
 import { renderSteps } from './steps.js';
@@ -160,7 +160,8 @@ async function evaluate(file, expr) {
   return new Promise((res) => {
     let out = '';
     w.onmessage = (m) => {
-      if (m.data.type === 'line') out += m.data.text + '\n';
+      // (an error's :at in the expression, not in the query (eval ..) made of it)
+      if (m.data.type === 'line') out += atInExpression(m.data.text) + '\n';
       else if (m.data.type === 'answered' || m.data.type === 'error') {
         w.terminate();
         out = out || m.data.message || '';

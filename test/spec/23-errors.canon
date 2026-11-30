@@ -94,3 +94,72 @@
 ;; expect: (error g :code E003 "argument op of twice is a function of 2 arguments, (-> Nat Nat Nat), and the operator and does not fit it: write (fn (x1 x2) ...) instead" :at (2 31))
 (defun twice ((op (-> Nat Nat Nat)) (a Nat)) Nat (op a a))
 (defun g ((a Nat)) Nat (twice and a))
+
+;;;; case error-at-proof-time-hint
+;; feature: errors
+;; An error found while proving, in a hint, is at the hint's form: the :use
+;; item that is no theorem, the term of an :induct that does not elaborate.
+;; $ canon check main.canon
+;; expect: (error bad-use :code E020 _ :at (5 25))
+;; expect: (error bad-induct :code E003 "xs has type (List A), but field tail of cons must be (List (List A))." :at (9 29))
+;; expect: (open bad-use :code E020)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defthm bad-use ((xs (List A)))
+  (= (app xs nil) xs)
+  :hints (("Goal" :use ((nope xs)))))
+(defthm bad-induct ((xs (List A)))
+  (= (app xs nil) xs)
+  :hints (("Goal"
+           :induct (cons xs xs))))
+
+;;;; case error-at-proof-time-theorem
+;; feature: errors
+;; An error found while proving whose expression is not known is at the
+;; theorem's form.
+;; $ canon check main.canon
+;; expect: (error ap :code E020 ":induct ys: ys is not a parameter" :at (4 1))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+
+(defthm ap ((xs (List A)))
+  (= (app xs nil) xs)
+  :hints (("Goal" :induct ys)))
+
+;;;; case error-at-proof-time-imported
+;; feature: errors
+;; In an imported file, the :at names it.
+;; $ canon check main.canon
+;; expect: (error ap :code E020 _ :at ("lib.canon" 4 25))
+;; expect: (gate main.canon (open ap :code E020) (proven ap2) OPEN)
+(import "lib.canon")
+(defthm ap2 ((xs (List A))) (= (app xs nil) xs))
+;;; file lib.canon
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defthm ap ((xs (List A))) (= (app xs nil) xs)
+  :hints (("Goal" :use ((nope xs)))))
+
+;;;; case error-at-query
+;; feature: errors
+;; An error in a query (canon ask) is at the expression it is about, in
+;; the query's text.
+;; $ canon ask main.canon '(eval (app 1 nil))'
+;; expect: (error query :code E003 "1 has type Nat, but argument xs of app must be (List _)." :at (1 12))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+
+;;;; case error-at-query-unknown
+;; feature: errors
+;; $ canon ask main.canon '(test (= (app nil nil) (foo 1)))'
+;; expect: (error query :code E002 "unknown function foo" :at (1 25))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+
+;;;; case error-at-query-start
+;; feature: errors
+;; An error about the query as a whole is at its start.
+;; $ canon ask main.canon '(rules nope)'
+;; expect: (error query :code E002 "unknown function nope" :at (1 1))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))

@@ -2,12 +2,16 @@
 // about (web/editor.js), first as the reading of :at in Node (web/forms.js),
 // then on the page in headless Chromium: the wrong branch of a match, an
 // unknown function (a token), and a reading error; hovering the underline
-// shows the error.
+// shows the error. Errors found while proving (in a hint) are underlined
+// too, and stay on their expression when an edit above the form keeps it
+// (its :at moved, web/worker.js); a theorem the waterfall could not prove
+// (E021) and a def whose measure is open (E030) have their names
+// underlined. An error in an imported file is on its import.
 //
 //   node web/errors-test.mjs                  the reading only
 //   node web/serve.js 8794 &
 //   PLAYWRIGHT=.../playwright/index.mjs CHROMIUM=.../Chromium node web/errors-test.mjs http://127.0.0.1:8794/web/
-import { errorAt, extentAt, fileItems } from './forms.js';
+import { errorAt, extentAt, fileItems, moveAt, movePos, importsOf } from './forms.js';
 
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
@@ -23,6 +27,19 @@ const src = '(defun f ((x Nat)) Nat\n  (+ (g x) 1))';
 eq(extentAt(src, src.indexOf('(g x)')), src.indexOf('(g x)') + 5, 'the extent of a list');
 eq(extentAt(src, src.indexOf('g x')), src.indexOf('g x') + 1, 'the extent of a token');
 eq(extentAt('(a "b c" d)', 3), 8, 'the extent of a string');
+
+// ---------------------------------------------------------------------------
+// A kept form's :at, moved to the text after an edit that kept it (ADR 0005)
+
+const before = '(defthm p ((x Nat))\n  (= x x)\n  :hints (("Goal" :use ((nope x)))))';
+const after = ';; a comment\n\n(defthm p ((x Nat)) ; and one here\n      (= x x) :hints\n (("Goal" :use ((nope x)))))';
+const line = '(error p :code E020 "defthm p: :use (nope x): .." :at (3 25))';
+eq(moveAt(line, before, after), '(error p :code E020 "defthm p: :use (nope x): .." :at (5 17))', 'an :at moved with its expression');
+eq(moveAt('(error p :code E020 "x" :at ("lib.canon" 3 25))', before, after), '(error p :code E020 "x" :at ("lib.canon" 3 25))', 'an :at in another file is left');
+eq(moveAt(line, before, before), line, 'an :at in the same text is left');
+eq(movePos('(a (b c))', '(a\n  (b   c))', 6), 10, 'a token inside a list');
+eq(movePos('(a (b c))', '(a b)', 6), null, 'a path no longer there');
+eq(importsOf('(import "lib/lib.canon")\n(defun f () Nat 1)'), [{ file: 'lib.canon', from: 8, to: 23 }], 'the imports of a file');
 
 // ---------------------------------------------------------------------------
 // Items (each gets a gutter marker): a defalias is one, as a deftype is
@@ -50,6 +67,22 @@ const applyOp = `(defun apply-op ((op (-> Nat Nat Nat)) (a (Maybe Nat)) (b (Mayb
 `;
 const unknown = `(defun total ((xs (List Nat))) Nat
   (+ (lenn xs) 1))
+`;
+const proving = `(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+
+(defthm bad-use ((xs (List A)))
+  (= (app xs nil) xs)
+  :hints (("Goal" :use ((nope xs)))))
+
+(defun rv ((xs (List A)) (acc (List A))) (List A)
+  (match xs (nil acc) ((cons h t) (rv t (cons h acc)))))
+
+(defthm rv-rv ((xs (List A))) (= (rv (rv xs nil) nil) xs))
+
+(defun range ((lo Nat) (hi Nat)) (List Nat)
+  :measure (* (- hi lo) (- hi lo))
+  (if (>= lo hi) nil (cons lo (range (+ lo 1) hi))))
 `;
 const reading = `(defun f ((x Nat)) Nat x)
 (defun g () 1))
@@ -114,7 +147,22 @@ try {
   await page.waitForTimeout(1500);
   eq(await underlined(), [], 'after edits faster than checks, ending fixed: nothing underlined');
 
-  // 4. a reading error: from its position to the end of the line
+  // 4. errors found while proving: the hint underlined; the theorem the
+  // waterfall could not prove (E021) and the def whose measure is open
+  // (E030) by their names
+  await setText(proving);
+  await settled('range');
+  eq(await underlined(), ['(nope xs)', 'rv-rv', 'range'], 'the :use item, and the names of a stuck theorem and of a def with an open measure, are underlined');
+  check(/expected a theorem name/.test(await hover('(nope xs)')), 'hovering the :use item shows the error');
+  check(/E021/.test(await hover('rv-rv ')) , 'hovering the theorem\'s name shows that it is open');
+  // 4b. a comment and blank lines above, and a line break in the form: every
+  // form is kept, and the underline stays on the :use item
+  await setText(';; comments\n;; above\n\n' + proving.replace('(defthm bad-use ((xs (List A)))', '(defthm bad-use ((xs (List A))) ; here\n'));
+  await page.waitForFunction(() => /(\d+) of \1 forms kept/.test(document.getElementById('status').textContent), null, { timeout: 300_000 });
+  eq(await underlined(), ['(nope xs)', 'rv-rv', 'range'], 'after an edit above that keeps every form, the same expressions are underlined');
+  check(/expected a theorem name/.test(await hover('(nope xs)')), 'and hovering the :use item shows the error');
+
+  // 5. a reading error: from its position to the end of the line
   await setText(reading);
   await page.waitForFunction(() => window.canonEditor.items().syntax, null, { timeout: 300_000 });
   eq(await underlined(), [')'], 'the stray ) is underlined');

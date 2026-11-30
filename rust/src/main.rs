@@ -2,10 +2,10 @@
 //!   canon run FILE | check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED] [--steps [NAME,...]] [--mm0 NAME] [--suggest fast|full] [--suggest-budget STEPS] | ask FILE 'QUERY' | advise FILE NAME [--candidates] [--budget N]
 //!   | audit FILE | explain CODE | guide TOPIC
 
-use canon::ask::{ask, Answer};
+use canon::ask::Answer;
 use canon::elab::{FileId, FsSource, Program};
 use canon::eval::Interp;
-use canon::syntax::{pretty, read, CanonError, Sexp};
+use canon::syntax::{pretty, CanonError, Sexp};
 use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -114,11 +114,7 @@ fn run(args: &[String]) -> Result<u8, CanonError> {
 
 fn ask_cmd(args: &[String]) -> Result<u8, CanonError> {
   let (mut prog, id) = load(args.first().map(String::as_str).unwrap_or(""))?;
-  let q = read(args.get(1).map(String::as_str).unwrap_or(""), "query")?;
-  if q.len() != 1 {
-    return Err(CanonError::new("query", "E001", "ask takes one query, such as (eval term)"));
-  }
-  for a in ask(&mut prog, id, &q[0])? {
+  for a in canon::ask::ask_text(&mut prog, id, args.get(1).map(String::as_str).unwrap_or(""))? {
     match a {
       Answer::Sexp(x) => print(&x),
       Answer::Text(s) => println!("{s}"),

@@ -8,12 +8,13 @@
 // An item is {name, head, from, to, form, state, lines, warned, at}: `form`
 // the index of its top-level form in the checked file, `state` one of
 // LABEL's, `lines` what canon printed about it, `at` the range its error is
-// about.
+// about (an error's :at; else, for an item that failed, as a theorem the
+// waterfall could not prove (E021) or a def's open measure (E030), its name).
 
 import {
   StateField, StateEffect, RangeSet, EditorView, Decoration, GutterMarker, gutter, hoverTooltip,
 } from './vendor/codemirror.js';
-import { parseLine, errorAt, extentAt } from './forms.js';
+import { parseLine, errorAt, extentAt, readAll, importsOf } from './forms.js';
 
 export const setItems = StateEffect.define(); // {items, syntax}
 export const itemsField = StateField.define({
@@ -21,7 +22,7 @@ export const itemsField = StateField.define({
   update(v, tr) {
     let { items, syntax } = v;
     if (tr.docChanged) {
-      items = items.map((e) => ({ ...e, from: tr.changes.mapPos(e.from, 1), to: tr.changes.mapPos(e.to, -1), at: e.at && { from: tr.changes.mapPos(e.at.from, 1), to: tr.changes.mapPos(e.at.to, -1) } }));
+      items = items.map((e) => ({ ...e, from: tr.changes.mapPos(e.from, 1), to: tr.changes.mapPos(e.to, -1), at: e.at && { ...e.at, from: tr.changes.mapPos(e.at.from, 1), to: tr.changes.mapPos(e.at.to, -1) } }));
       if (syntax) syntax = { ...syntax, from: tr.changes.mapPos(syntax.from, 1), to: tr.changes.mapPos(syntax.to, -1) };
     }
     for (const ef of tr.effects) if (ef.is(setItems)) ({ items, syntax } = ef.value);
@@ -143,6 +144,18 @@ export function noteLine(view, items, syntax, text, main, toDoc) {
     return syntax;
   }
   const at = l.head === 'error' ? atRange(view, l.text, main, toDoc) : null;
+  // (an error in an imported file: on the import of that file, or else of
+  // the file that imports it, the first)
+  const where = l.head === 'error' ? errorAt(l.text) : null;
+  if (where?.file && where.file !== main && !toDoc) {
+    const imps = importsOf(view.state.doc.toString());
+    const imp = imps.find((i) => i.file === where.file) ?? imps[0];
+    for (const e of imp ? items.filter((x) => x.head === 'import' && x.from <= imp.from && imp.from < x.to) : []) {
+      e.lines.push(l.text);
+      e.state = 'failed';
+      e.at = { from: imp.from, to: imp.to };
+    }
+  }
   for (const e of items.filter((x) => x.name === l.name)) {
     e.lines.push(l.text);
     if (l.head === 'warning') e.warned = true;
@@ -158,9 +171,34 @@ export function applyUnit(view, items, syntax, unit, printed, status, main, toDo
   for (const t of printed) syntax = noteLine(view, items, syntax, t, main, toDoc);
   for (const t of status) {
     const c = parseLine(t);
-    for (const e of items.filter((x) => x.name === c.name)) { e.state = c.head === 'proven' ? 'proved' : 'failed'; e.lines.unshift(c.text); }
+    for (const e of items.filter((x) => ownsItem(x, c.name))) {
+      // (a def's measure items: the def failed if one of them did)
+      if (e.name === c.name || e.state !== 'failed') e.state = c.head === 'proven' ? 'proved' : 'failed';
+      e.lines.unshift(c.text);
+    }
   }
   // (a form with no gate line of its own, as a defun or a deftype, is done)
   for (const e of items) if (e.form === unit && e.state === 'running') e.state = 'proved';
+  // (an item that failed with no :at: its name is underlined)
+  for (const e of items) if (e.form === unit && e.state === 'failed' && !e.at) e.at = nameRange(view, e);
   return syntax;
+}
+
+/** Whether the gate's item `name` is item `e`'s: its own, or a measure of its def (`f.measure.1`) or a law of its impl (`NatLe.refl`). */
+function ownsItem(e, name) {
+  if (!name || !e.name) return false;
+  if (e.name === name) return true;
+  if (e.head === 'defun') return name.startsWith(`${e.name}.measure.`);
+  if (e.head === 'defimpl') return name.startsWith(`${e.name}.`);
+  return false;
+}
+
+/** The range of item `e`'s name in `view` ({from, to, name: true}), or null. */
+export function nameRange(view, e) {
+  if (!view || e.to > view.state.doc.length) return null;
+  let f;
+  try { [f] = readAll(view.state.doc.sliceString(e.from, e.to)); } catch { return null; }
+  let n = f?.items?.[1];
+  if (n?.kind === 'list') n = n.items[0];
+  return n?.kind === 'atom' ? { from: e.from + n.start, to: e.from + n.end, name: true } : null;
 }

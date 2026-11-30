@@ -98,6 +98,8 @@ pub(crate) struct Plan {
 pub(crate) const NEAR_MISSES: usize = 8;
 
 fn err(p: &Prop, code: &'static str, msg: impl Into<String>) -> Fail { Fail::Canon(CanonError::new(&*p.name, code, msg)) }
+/// [`err`], about the form `x` of the theorem's hints (its `:at`).
+fn err_at(p: &Prop, code: &'static str, msg: impl Into<String>, x: &Sexp) -> Fail { Fail::Canon(CanonError::new(&*p.name, code, msg).about(x)) }
 
 /// Where a checkpoint's hints go (`hgoal`) and the names they may use: the
 /// theorem's variables, and on a case of the induction the case's; `split`,
@@ -819,13 +821,13 @@ impl<'a, 'p> Session<'a, 'p> {
   /// A `:use` instance `(name args)` (`waterfall::use_instance` writes it):
   /// an interface law of the theorem's own, or a theorem.
   pub(crate) fn hint(&mut self, cx: &mut Ctx, plan: &mut Plan, x: &Sexp, h: &mut Hints) -> R<()> {
-    let Some(l) = x.as_list() else { return Err(err(&plan.prop, "E020", format!("bad hint {}", show(x)))) };
-    let Some(name) = l.first().and_then(Sexp::as_sym) else { return Err(err(&plan.prop, "E020", format!("bad hint {}", show(x)))) };
+    let Some(l) = x.as_list() else { return Err(err_at(&plan.prop, "E020", format!("bad hint {}", show(x)), x)) };
+    let Some(name) = l.first().and_then(Sexp::as_sym) else { return Err(err_at(&plan.prop, "E020", format!("bad hint {}", show(x)), x)) };
     let args = &l[1..];
     // an interface law: O.refl
     if let Some((_, lp, vars)) = plan.laws.iter().find(|(n, _, _)| &**n == name).cloned() {
       if args.len() != vars.len() {
-        return Err(err(&plan.prop, "E020", format!("(use {}): {name} takes {} arguments", show(x), vars.len())));
+        return Err(err_at(&plan.prop, "E020", format!("(use {}): {name} takes {} arguments", show(x), vars.len()), x));
       }
       let mut es = vec![];
       for a in args {
@@ -834,9 +836,9 @@ impl<'a, 'p> Session<'a, 'p> {
       h.law_insts.push((lp, vars, es));
       return Ok(());
     }
-    let Some(q) = self.prog.props.get(name).cloned() else { return Err(err(&plan.prop, "E020", format!("(use {}): unknown property {name}", show(x)))) };
+    let Some(q) = self.prog.props.get(name).cloned() else { return Err(err_at(&plan.prop, "E020", format!("(use {}): unknown property {name}", show(x)), x)) };
     if args.len() != q.params.len() {
-      return Err(err(&plan.prop, "E020", format!("(use {}): {name} has {} parameters", show(x), q.params.len())));
+      return Err(err_at(&plan.prop, "E020", format!("(use {}): {name} has {} parameters", show(x), q.params.len()), x));
     }
     let thm = self.ensure(plan, name)?;
     let (es, hps) = self.prop_instance(cx, plan, &q, thm, args)?;
@@ -976,7 +978,7 @@ impl<'a, 'p> Session<'a, 'p> {
   /// a def, or one of the property's own function or interface parameters.
   fn targ_of_sexp(&mut self, cx: &mut Ctx, plan: &Plan, a: &Sexp, pty: &Ty) -> R<Vec<E>> {
     use crate::elab::Targ;
-    let Some(n) = a.as_sym() else { return Err(err(&plan.prop, "E020", format!("{}: a function argument here must be a name (lambdas are not in the Rust prover yet)", show(a)))) };
+    let Some(n) = a.as_sym() else { return Err(err_at(&plan.prop, "E020", format!("{}: a function argument here must be a name (lambdas are not in the Rust prover yet)", show(a)), a)) };
     let ta = if self.prog.impls.contains_key(n) {
       Targ::Impl(n.into())
     } else if plan.tparams.iter().any(|(m, t)| &**m == n && matches!(t, Ty::Iface(..))) {
@@ -986,7 +988,7 @@ impl<'a, 'p> Session<'a, 'p> {
     } else if self.prog.defs.contains_key(n) {
       Targ::Def(n.into())
     } else {
-      return Err(err(&plan.prop, "E020", format!("{n} is not an impl, a def or a function parameter")));
+      return Err(err_at(&plan.prop, "E020", format!("{n} is not an impl, a def or a function parameter"), a));
     };
     Ok(self.pr.lg.targ_funs(cx, &ta, pty, &plan.tsc)?)
   }
@@ -1026,7 +1028,7 @@ impl<'a, 'p> Session<'a, 'p> {
         }
         Ok(out)
       }
-      _ => Err(err(&plan.prop, "E020", format!("(cases {}): only values of a datatype and Bool terms can be split", show(on)))),
+      _ => Err(err_at(&plan.prop, "E020", format!("(cases {}): only values of a datatype and Bool terms can be split", show(on)), on)),
     }
   }
 
@@ -1039,11 +1041,11 @@ impl<'a, 'p> Session<'a, 'p> {
     let call: E = match a.as_sym() {
       Some(n) => {
         let Some((_, v, t)) = plan.vars.iter().find(|(m, _, _)| &**m == n).cloned() else {
-          return Err(err(&plan.prop, "E020", format!(":induct {n}: {n} is not a parameter")));
+          return Err(err_at(&plan.prop, "E020", format!(":induct {n}: {n} is not a parameter"), a));
         };
         // induction on a datatype: following its type predicate
         let Some(p) = self.pr.lg.type_hyp(cx, &t, v)? else {
-          return Err(err(&plan.prop, "E020", format!(":induct {n}: {n} is not of a recursive datatype")));
+          return Err(err_at(&plan.prop, "E020", format!(":induct {n}: {n} is not of a recursive datatype"), a));
         };
         self.pr.refresh_defs();
         p
@@ -1052,11 +1054,11 @@ impl<'a, 'p> Session<'a, 'p> {
         let (t, _) = self.canon_term(cx, plan, a)?;
         if let Node::App(f, _) = cx.node(t) {
           if let Some((dn, _)) = self.pr.lg.st.defs.iter().find(|(_, d)| d.term == *f && !d.recursive) {
-            return Err(err(&plan.prop, "E020", format!(":induct {}: {dn} is not recursive, so it gives no induction; split its cases with :cases instead", show(a))));
+            return Err(err_at(&plan.prop, "E020", format!(":induct {}: {dn} is not recursive, so it gives no induction; split its cases with :cases instead", show(a)), a));
           }
         }
         if !matches!(cx.node(t), Node::App(f, _) if self.pr.lg.st.measured.contains_key(f) || self.pr.lg.st.lex.contains_key(f) || self.pr.lg.st.explicit.contains_key(f)) {
-          return Err(err(&plan.prop, "E020", format!(":induct {}: expected a call of a recursive def", show(a))));
+          return Err(err_at(&plan.prop, "E020", format!(":induct {}: expected a call of a recursive def", show(a)), a));
         }
         t
       }
@@ -1066,11 +1068,11 @@ impl<'a, 'p> Session<'a, 'p> {
       return Ok((args[0], f, args.to_vec(), 0));
     }
     let Some(&k) = self.pr.lg.st.measured.get(&f) else {
-      return Err(err(&plan.prop, "E020", format!(":induct {}: no recursion to follow", show(a))));
+      return Err(err_at(&plan.prop, "E020", format!(":induct {}: no recursion to follow", show(a)), a));
     };
     let v = args[k];
     if !matches!(cx.node(v), Node::Var(_)) {
-      return Err(err(&plan.prop, "E020", format!(":induct {}: the argument the def recurses on must be a variable", show(a))));
+      return Err(err_at(&plan.prop, "E020", format!(":induct {}: the argument the def recurses on must be a variable", show(a)), a));
     }
     Ok((v, f, args.to_vec(), k))
   }

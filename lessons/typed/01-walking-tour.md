@@ -82,7 +82,7 @@ Now a stranger one. The second argument is not a list at all.
 
 :::after
 ```lisp output
-(error query :code E003 "27 has type Nat, but argument y of app must be (List Nat).")
+(error query :code E003 "27 has type Nat, but argument y of app must be (List Nat)." :at (1 19))
 ```
 
 Canon is **typed**, and this call is rejected before it runs: `y` must be a
@@ -135,7 +135,7 @@ Can we ask about *all* `a`, `b` and `c` by leaving them as variables? Try it.
 
 :::after
 ```lisp output
-(error query :code E002 "unknown name a")
+(error query :code E002 "unknown name a" :at (1 14))
 ```
 
 No. An expression is a program to run, and a program cannot run on unknown

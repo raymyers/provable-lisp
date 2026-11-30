@@ -72,10 +72,12 @@ impl CanonError {
     self.extra = extra;
     self
   }
-  /// The error is about `x` (unless it names an inner form already).
+  /// The error is about `x` (unless it names an inner form already). A
+  /// list is named by its items ([`list_key`]), so that a copy of it (a
+  /// hint kept with its theorem, read again at proof time) names it too.
   pub fn about(mut self, x: &Sexp) -> CanonError {
     if self.node.is_none() && self.at.is_none() {
-      self.node = Some(node_key(x));
+      self.node = Some(list_key(x).unwrap_or_else(|| node_key(x)));
     }
     self
   }
@@ -114,17 +116,39 @@ impl fmt::Display for CanonError {
 /// nothing to carry.
 pub fn node_key(x: &Sexp) -> usize { x as *const Sexp as usize }
 
-/// Where each form of a file starts (a byte offset), by [`node_key`];
-/// filled by [`read_spans`].
+/// The key of a nonempty list by its items: the address of their slice,
+/// which every copy of the list shares, plus one (odd, so that it is never
+/// a [`node_key`]).
+pub fn list_key(x: &Sexp) -> Option<usize> {
+  match x {
+    Sexp::List(l) if !l.is_empty() => Some(l.as_ptr() as usize + 1),
+    _ => None,
+  }
+}
+
+/// Where each form of a file starts (a byte offset), by [`node_key`] (and a
+/// list by [`list_key`] too); filled by [`read_spans`].
 #[derive(Default, Debug)]
 pub struct Spans {
   text: Rc<str>,
   by_node: HashMap<usize, u32>,
+  /// Where each top-level form starts, by its index (after [`Spans::settle`]).
+  tops: Vec<u32>,
 }
 
 impl Spans {
   /// Where a form of the file starts, if it is one.
   pub fn get(&self, x: usize) -> Option<usize> { self.by_node.get(&x).map(|&a| a as usize) }
+  /// Where top-level form `i` starts (after [`Spans::settle`]).
+  pub fn top(&self, i: usize) -> Option<usize> { self.tops.get(i).map(|&a| a as usize) }
+  /// The table for after the file is loaded, when the vector of its forms
+  /// `forms` (as read) is gone: their own keys are dropped (an address that
+  /// is free may be taken by any form later), and each is kept by its
+  /// index instead. The forms inside lists stay where they are while the
+  /// lists live, and the file's forms keep the lists alive.
+  pub fn settle(&mut self, forms: &[Sexp]) {
+    self.tops = forms.iter().map(|f| self.by_node.remove(&node_key(f)).unwrap_or(0)).collect();
+  }
   /// The line and column (from 1; the column in characters) of an offset.
   pub fn line_col(&self, pos: usize) -> (usize, usize) { line_col_of(&self.text, pos) }
 }
@@ -155,7 +179,7 @@ pub fn read(text: &str, file: &str) -> Result<Vec<Sexp>> {
 /// [`read`], and where each form starts (valid while the forms returned are
 /// neither moved nor dropped: the vector, and the lists inside it).
 pub fn read_spans(text: &str, file: &str) -> Result<(Vec<Sexp>, Spans)> {
-  let mut spans = Spans { text: text.into(), by_node: HashMap::new() };
+  let mut spans = Spans { text: text.into(), by_node: HashMap::new(), tops: vec![] };
   let mut r = Reader { s: text.as_bytes(), text, i: 0, file, spans: Some(&mut spans) };
   let forms = r.all()?;
   Ok((forms, spans))
@@ -198,6 +222,9 @@ impl Reader<'_> {
     if let Some(t) = self.spans.as_deref_mut() {
       for (x, &a) in xs.iter().zip(starts) {
         t.by_node.insert(node_key(x), a as u32);
+        if let Some(k) = list_key(x) {
+          t.by_node.insert(k, a as u32);
+        }
       }
     }
   }
@@ -425,6 +452,9 @@ mod tests {
     assert_eq!(at(&inner[2]), Some((2, 10)), "columns count characters");
     assert_eq!(at(&forms[1]), Some((2, 14)));
     assert_eq!(at(&Sexp::sym("a")), None);
+    // (a copy of a list is found by its items)
+    let copy = l[1].clone();
+    assert_eq!(list_key(&copy).and_then(|k| sp.get(k)).map(|p| sp.line_col(p)), Some((2, 3)));
   }
 
   #[test]

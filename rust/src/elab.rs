@@ -489,6 +489,8 @@ pub struct FileInfo {
   pub imports: Vec<FileId>,
   /// The file's top-level forms, as read (the incremental checker hashes them).
   pub forms: Vec<Sexp>,
+  /// Where its forms are, for the errors found while proving ([`Program::place`]).
+  pub spans: Option<std::rc::Rc<Spans>>,
 }
 
 /// Where file text comes from: the file system, or (in the browser) a table.
@@ -789,7 +791,7 @@ impl Program {
       }
     }
     let id = self.files.len();
-    self.files.push(FileInfo { path: path.clone(), name, base, uses: HashSet::new(), imports, forms: if base { vec![] } else { forms.clone() } });
+    self.files.push(FileInfo { path: path.clone(), name, base, uses: HashSet::new(), imports, forms: if base { vec![] } else { forms.clone() }, spans: None });
     self.file_ids.insert(path.clone(), id);
     self.loading.remove(&path);
     for (i, f) in forms.iter().enumerate() {
@@ -814,7 +816,28 @@ impl Program {
         it.form = i;
       }
     }
+    if !base {
+      let mut spans = spans;
+      spans.settle(&forms);
+      self.files[id].spans = Some(std::rc::Rc::new(spans));
+    }
     Ok(id)
+  }
+
+  /// Give an error found while checking item `it` (proving it, or testing
+  /// it) its source position, as the loader does: the form it is about,
+  /// else the item's top-level form. `main` is the file checked; in another
+  /// file the position names it.
+  pub fn place(&self, e: &mut CanonError, it: &Item, main: FileId) {
+    if e.at.is_some() {
+      return;
+    }
+    let Some(f) = self.files.get(it.file) else { return };
+    let Some(spans) = &f.spans else { return };
+    let Some(pos) = e.node.and_then(|n| spans.get(n)).or_else(|| spans.top(it.form)) else { return };
+    let (line, col) = spans.line_col(pos);
+    e.at = Some(At { file: (it.file != main).then(|| f.name.clone()), line, col });
+    e.node = None;
   }
 
   /// Elaborate one more top-level form into a loaded file (the suggestion
