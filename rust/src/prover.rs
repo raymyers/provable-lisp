@@ -1613,6 +1613,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     let p = c2.find(f).unwrap();
     self.saturate(cx, &mut c2, f, p, 0)?;
     self.call_fields(cx, &mut c2, f, 0)?;
+    self.call_ctor_rest(cx, &mut c2, f, 0)?;
     Ok(c2)
   }
 
@@ -1940,7 +1941,99 @@ impl<'a, 'p> Prover<'a, 'p> {
     }
     self.saturate(cx, c, f, p, depth + 1)?;
     self.consp_from_car(cx, c, f, p, depth)?;
-    self.call_fields(cx, c, f, depth)
+    self.call_fields(cx, c, f, depth)?;
+    self.call_ctor_rest(cx, c, f, depth)
+  }
+
+  /// A fact deciding a constructor test of a call's value (`(CONSP (f ..))`,
+  /// `(EQUAL (CAR (f ..)) 'tag)` or `(EQUAL (f ..) 'tag)`, either way): the
+  /// call's type predicate (by its type lemma), unfolded at the call, its
+  /// cases decided by the facts. When they exclude all constructors but a
+  /// nullary one, the call is that constructor, `(EQUAL (f ..) NIL)` or
+  /// `(EQUAL (f ..) 'tag)`; when they exclude all, `holds NIL`. So from
+  /// `~(CONSP (find k m))` the call is `none` (ADR 0006, 3.1).
+  fn call_ctor_rest(&mut self, cx: &mut Ctx, c: &mut Context, f: E, depth: usize) -> KResult<()> {
+    if depth > 32 || c.absurd {
+      return Ok(());
+    }
+    let env = &self.lg.env;
+    let (holds_t, not_t, consp_t, equal_t, car_t) = (env.term_id("holds"), env.term_id("not"), env.term_id("CONSP"), env.term_id("EQUAL"), env.term_id("CAR"));
+    let mut a = f;
+    if let Node::App(h, xs) = cx.node(a) {
+      if *h == not_t {
+        a = xs[0];
+      }
+    }
+    let Node::App(h, xs) = cx.node(a).clone() else { return Ok(()) };
+    if h != holds_t {
+      return Ok(());
+    }
+    // the call whose constructor the fact tests
+    let x = match cx.node(xs[0]).clone() {
+      Node::App(t, ys) if t == consp_t => ys[0],
+      Node::App(t, ys) if t == equal_t && self.tname(cx, ys[1]).starts_with("Q_") => match cx.node(ys[0]) {
+        Node::App(t2, zs) if *t2 == car_t => zs[0],
+        _ => ys[0],
+      },
+      _ => return Ok(()),
+    };
+    if !self.tname(cx, x).starts_with("c_") {
+      return Ok(());
+    }
+    let Some((ty, px)) = self.call_type(cx, c, x)? else { return Ok(()) };
+    let crate::types::Ty::Con(tname, _) = &ty else { return Ok(()) };
+    if self.lg.prog.types.get(tname).is_none_or(|d| d.opaque) {
+      return Ok(());
+    }
+    let Some(hp) = self.lg.type_hyp(cx, &ty, x)? else { return Ok(()) };
+    let env = &self.lg.env;
+    let Node::App(pid, _) = cx.node(hp).clone() else { return Ok(()) };
+    let pname = env.terms[pid as usize].name.clone();
+    // G -> holds (body of p at x)
+    let (mut cur, mut q) = if env.has_thm(&format!("{pname}_def")) {
+      let th = &env.thms[env.thm_id(&format!("{pname}_def")) as usize];
+      let vn = th.var_names[0].clone();
+      let eqn = env.use_thm(cx, &format!("{pname}_def"), &[], &[(vn.as_str(), x)], None)?;
+      let body = cx.concl_rhs(eqn, env);
+      let eqn = pf::a1i(env, cx, eqn, c.g)?;
+      let eqc = env.use_thm(cx, "eqcomd", &[eqn], &[], None)?;
+      (body, env.use_thm(cx, "holds_eq", &[eqc, px], &[], None)?)
+    } else {
+      let body = env.unfold(cx, hp, None)?;
+      let hb = pf::holds(env, cx, body)?;
+      let tg = pf::im(env, cx, c.g, hb)?;
+      (body, env.conv(cx, tg, px))
+    };
+    let if_t = env.term_id("IF");
+    let nil_t = env.term_id("NIL");
+    loop {
+      let env = &self.lg.env;
+      match cx.node(cur).clone() {
+        Node::App(t, ys) if t == if_t => {
+          if let Some(pa) = c.holds_fact(env, cx, ys[0])? {
+            q = env.use_thm(cx, "IF_mp", &[q, pa], &[], None)?;
+            cur = ys[1];
+            continue;
+          }
+          let ha = pf::holds(env, cx, ys[0])?;
+          let na = pf::not(env, cx, ha)?;
+          let Some(pn) = c.find(na) else { return Ok(()) };
+          q = env.use_thm(cx, "IF_nmp", &[q, pn], &[], None)?;
+          cur = ys[2];
+        }
+        // all constructors excluded
+        Node::App(t, _) if t == nil_t => break,
+        // the one nullary constructor left
+        Node::App(t, ys) if t == equal_t && ys[0] == x => break,
+        _ => return Ok(()),
+      }
+    }
+    let env = &self.lg.env;
+    let hf = pf::holds(env, cx, cur)?;
+    if c.find(hf).is_some() {
+      return Ok(());
+    }
+    self.add_fact(cx, c, hf, q, depth + 1)
   }
 
   /// A constructor test of a call's value, `(CONSP (f ..))` or `(EQUAL (CAR

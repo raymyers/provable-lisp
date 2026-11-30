@@ -136,6 +136,16 @@ Each is safe today: the proof stops, with a checkpoint.
    remaining constructor. A theorem can be left with both
    `(not (= (f ..) none))` and `(= (f ..) none)` among its hypotheses.
    Example: `(implies (not (= (find k m) none)) (> (find-or-zero k m) 0))`.
+   **Done.** A fact that decides a constructor test of a call's value
+   (`(CONSP (f ..))`, `(EQUAL (CAR (f ..)) 'tag)` or `(EQUAL (f ..) 'tag)`,
+   either way) unfolds the predicate of the call's type, from its type
+   lemma, at the call, and decides its cases by the facts
+   (`call_ctor_rest` in `prover.rs`). When they exclude all constructors
+   but a nullary one, the call is that one (`(EQUAL (f ..) NIL)`, or the
+   tag); when they exclude all, the case is closed (`holds NIL`). This
+   covers types with tags too. Spec cases `other-constructor-of-a-call` and
+   `other-constructors-of-a-tagged-call` (`26-call-types.canon`, checked by
+   mm0-c). Every benchmark at baseline.
 2. **No re-simplification after arithmetic splits.** After a split, only
    facts that mention the split's subject are simplified again. Since
    2026-11-30, a split on a call's constructor also re-simplifies the facts

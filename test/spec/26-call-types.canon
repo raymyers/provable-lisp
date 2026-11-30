@@ -156,3 +156,41 @@
 (defthm compile-correct ((st State) (e AExp))
   (= (eval-stack-inst st nil (compile e))
      (match (eval-aexp st e) (none nil) ((some n) (list n)))))
+
+;;;; case other-constructor-of-a-call
+;; feature: call types
+;; `(find k m)` is a `(Maybe Nat)`: when it is not a cons (the `none` case of
+;; `find-or-zero`'s match), its type lemma makes it `none`, against the
+;; hypothesis (ADR 0006, 3.1).
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven find-or-zero-pos2) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(deftype (Entry K V) (entry (key K) (val V)))
+(defun find ((k Nat) (m (List (Entry Nat Nat)))) (Maybe Nat)
+  (match m
+    (nil none)
+    ((cons (entry k2 v) rest) (if (= k k2) (some v) (find k rest)))))
+(defun find-or-zero ((k Nat) (m (List (Entry Nat Nat)))) Nat
+  (match (find k m) (none 0) ((some v) (+ v 1))))
+(defthm find-or-zero-pos2 ((k Nat) (m (List (Entry Nat Nat))))
+  (implies (not (= (find k m) none)) (> (find-or-zero k m) 0))
+  :hints (("Goal" :do-not-induct t)))
+
+;;;; case other-constructors-of-a-tagged-call
+;; feature: call types
+;; A call of a type of three constructors: the facts exclude two, so it is
+;; the third (`sb`, a tag), or exclude all three (a contradiction).
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven pick-sb) (proven pick-not-sc) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(deftype S sa sb (sc (n Nat)))
+(defun pick ((k Nat)) S (if (= k 0) sa (if (= k 1) sb (sc k))))
+(defun is-c ((s S)) Bool (match s ((sc n) true) (_ false)))
+(defun score ((k Nat)) Nat (match (pick k) (sa 0) (sb 1) ((sc n) 0)))
+(defthm pick-sb ((k Nat)) (implies (and (not (= (pick k) sa)) (not (is-c (pick k)))) (= (score k) 1))
+  :hints (("Goal" :do-not-induct t :in-theory (disable pick))))
+(deftype R (ok (n Nat)) (bad (n Nat)) gone)
+(defun look ((k Nat)) R (if (= k 0) gone (if (= k 1) (bad k) (ok k))))
+(defun val ((k Nat)) Nat (match (look k) ((ok n) (+ n 1)) ((bad n) 1) (gone 0)))
+(defthm pick-not-sc ((k Nat)) (implies (not (= (look k) gone)) (> (val k) 0))
+  :hints (("Goal" :do-not-induct t :in-theory (disable look))))
