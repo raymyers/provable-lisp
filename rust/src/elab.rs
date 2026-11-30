@@ -539,6 +539,16 @@ const SPECIAL: &[&str] = &[
 
 fn err(where_: &str, code: &'static str, msg: impl Into<String>) -> CanonError { CanonError::new(where_, code, msg) }
 
+/// A name a definition may not take: a special form or built-in operator
+/// (`size`, `print`, `+`, `if`, `not`, ..) or a Bool constant. A def or
+/// constructor of such a name would never be called: the built-in wins.
+fn reserved(n: &str, at: &Sexp) -> Result<()> {
+  if SPECIAL.contains(&n) || n == "true" || n == "false" {
+    return Err(err(n, "E011", format!("{n} is built in (a special form or operator), so a definition can't take its name; choose another, such as my-{n}")).about(at));
+  }
+  Ok(())
+}
+
 fn mk(k: ExprK, ty: Ty) -> Expr { Expr { k, ty } }
 
 /// Give an error its source position (`:at`): the form it is about, else
@@ -801,6 +811,7 @@ impl Program {
 
   fn check_fresh(&self, name: &Sexp, where_: &str) -> Result<Sym> {
     let Some(n) = name.as_sym() else { return Err(err(where_, "E001", format!("expected a name, got {name}")).about(name)) };
+    reserved(n, name)?;
     if self.defs.contains_key(n) {
       return Err(err(n, "E011", format!("{n} is already defined")).about(name));
     }
@@ -844,6 +855,7 @@ impl Program {
     };
     let Some(name) = name_s.as_sym().map(Sym::from) else { return Err(err("defalias", "E001", format!("defalias takes a name and a type, as (defalias Env (List Nat)); got {}", short(head))).about(head)) };
     let [_, _, body_s] = f else { return Err(err(&name, "E001", format!("defalias {name} takes one type, as (defalias {} (List Nat))", show(head)))) };
+    reserved(&name, name_s)?;
     if let Some(what) = self.defined_as(&name) {
       return Err(err(&name, "E011", format!("{name} is already defined ({what})")).about(name_s));
     }
@@ -929,9 +941,10 @@ impl Program {
     let mut ctors = vec![];
     let res = (|| -> Result<()> {
       for (index, c) in f[2..].iter().enumerate() {
-        let (cn_s, fields_s): (Sexp, &[Sexp]) = match c.as_list() {
-          Some(l) if !l.is_empty() => (l[0].clone(), &l[1..]),
-          _ => (c.clone(), &[]),
+        // (the name as read, not a copy, so that an error about it has its position)
+        let (cn_s, fields_s): (&Sexp, &[Sexp]) = match c.as_list() {
+          Some(l) if !l.is_empty() => (&l[0], &l[1..]),
+          _ => (c, &[]),
         };
         // ((deftype Env (List Nat)) is a misread alias: List is a type, not a constructor)
         if let Some(what @ ("a type" | "an alias")) = cn_s.as_sym().filter(|c| **c != *name).and_then(|c| self.defined_as(c)) {

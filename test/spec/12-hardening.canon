@@ -422,3 +422,16 @@
 
 (defthm run-append ((stack (List Nat)) (p1 (List Inst)) (p2 (List Inst)))
   (= (run stack (append p1 p2)) (run (run stack p1) p2)))
+
+;;;; case built-in-names-are-not-definable
+;; feature: hardening
+;; A def, constructor, alias or theorem could take the name of a special form
+;; or operator (size, print, +, if, not, fn, ..) without an error, and was then
+;; never called: (size e) still meant the built-in size, so a theorem about the
+;; user's size came out false; a BExp constructor named not was unreachable.
+;; Such a name is now E011, at the name.
+;; $ canon check main.canon
+;; expect: (error not :code E011 "not is built in (a special form or operator), so a definition can't take its name; choose another, such as my-not" :at (3 4))
+(deftype BExp
+  (bool (b Bool))
+  (not (a BExp)))

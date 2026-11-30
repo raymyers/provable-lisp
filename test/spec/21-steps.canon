@@ -155,8 +155,8 @@
 ;; $ canon check main.canon --mm0 Rose
 ;; expect: (mm0 Rose "-- Rose (Rose node): the statements its form added, as in the session's .mm0" "-- (none)" "" "-- its statements added while checking a later form (on first use):" ... "theorem p_Rose_def (x: obj):" ...)
 (deftype Rose (node (val Nat) (kids (List Rose))))
-(defun size ((t Rose)) Nat (match t ((node v ks) (+ 1 v))))
-(defthm size-pos ((t Rose)) (>= (size t) 1))
+(defun weight ((t Rose)) Nat (match t ((node v ks) (+ 1 v))))
+(defthm weight-pos ((t Rose)) (>= (weight t) 1))
 
 ;;;; case mm0-of-a-mutual-group
 ;; feature: mm0-view
