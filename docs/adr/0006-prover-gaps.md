@@ -215,6 +215,13 @@ Each is safe today: the proof stops, with a checkpoint.
   end in `:at` were updated.
 - The lessons page does not show a level's earlier output when it is
   revisited.
+  **Done.** A level keeps its last run (the file checked, what canon
+  printed, the values, the verdict) in memory and in localStorage (when
+  under 200 KB), and shows it again when the level is revisited with its
+  code unchanged, also after a reload; it is marked stale when the
+  session before the level changed since. Its proof steps are not kept: a
+  click on a marker asks to run the cell again. `web/lessons-test.mjs`
+  checks it.
 - The browser tests (`web/*-test.mjs` with a URL) are not in the gate. They
   need Playwright and a Chromium.
 

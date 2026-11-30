@@ -3,7 +3,8 @@
 // accepted by mm0-c; an exercise of The Method fails with its starting code
 // and passes with its answer; and lesson 6's key exercise (the induction
 // function for compile-append) passes with its answer, after the session of
-// the sixteen levels before it.
+// the sixteen levels before it. A level run before shows its output again
+// when it is revisited, and after a reload.
 //
 //   node web/serve.js 8812 &
 //   PLAYWRIGHT=.../playwright/index.mjs CHROMIUM=.../Chromium node web/lessons-test.mjs http://127.0.0.1:8812/web/ [SHOTS-DIR]
@@ -78,6 +79,34 @@ try {
     const done = await submit(k, answer);
     check(done.solved && done.states.includes('app-nil:accepted'), `and passes with its answer (${done.states.join(' ')}; ${done.verdict})`);
     await shot(page, 'exercise-answer');
+  }
+
+  // a level revisited shows what its last run printed: after going on and
+  // back, and after a reload of the page; and nothing once its code differs
+  {
+    const { k } = await open('the-method', () => window.lessonView.steps.findIndex((s) => s.cell?.kind === 'exercise' && s.cell.goal === 'app-nil'));
+    const start = await page.evaluate((k) => window.lessonView.steps[k].cell.code, k);
+    await submit(k, start);
+    const shown = () => page.evaluate(() => ({ verdict: document.querySelector('.out .verdict')?.textContent ?? null, printed: [...document.querySelectorAll('.out .res pre.printed')].map((p) => p.textContent).join('\n'), dots: [...document.querySelectorAll('.cm-status-gutter .dot')].map((d) => d.className).filter((c) => /s-(failed|accepted)/.test(c)).length, stale: !!document.querySelector('.cell.stale') }));
+    const before = await shown();
+    await page.evaluate((k) => window.lessonView.go(k + 1), k);
+    await page.evaluate(() => window.lessonView.ready);
+    await page.evaluate((k) => window.lessonView.go(k), k);
+    await page.evaluate(() => window.lessonView.ready);
+    const back = await shown();
+    check(before.verdict && /^Not yet/.test(before.verdict) && before.printed.length > 0 && back.verdict === before.verdict && back.printed === before.printed && back.dots > 0 && !back.stale, `The Method, level ${k + 1} revisited: its output is shown again (${back.verdict?.slice(0, 40)}; ${back.dots} markers)`);
+    await page.reload();
+    await page.waitForFunction(() => window.lessonView?.steps);
+    await page.evaluate((k) => window.lessonView.go(k), k);
+    await page.evaluate(() => window.lessonView.ready);
+    const reloaded = await shown();
+    check(reloaded.verdict === before.verdict && reloaded.printed === before.printed && reloaded.dots > 0, `and after a reload (${reloaded.printed.length} characters of output)`);
+    await page.evaluate((k) => { const x = window.lessonView.st[k]; x.view.dispatch({ changes: { from: 0, insert: '; edited\n' } }); }, k);
+    await page.evaluate((k) => window.lessonView.go(k + 1), k);
+    await page.evaluate(() => window.lessonView.ready);
+    await page.evaluate((k) => window.lessonView.go(k), k);
+    const edited = await shown();
+    check(edited.verdict == null, 'but not once its code was changed and not run');
   }
 
   // a prediction: lesson 6's first evaluation
