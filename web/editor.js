@@ -200,6 +200,8 @@ let here = null; // the item the cursor is in (its row is marked)
 const itemKey = (e) => `${e.form} ${e.head} ${e.name}`;
 const findItem = (view, s) => s && (view.state.field(itemsField).items.find((x) => x.name === s.name && x.head === s.head) ?? null);
 const isBad = (e) => e.state === 'failed' || e.state === 'rejected';
+/** What the Problems tab lists: what failed, and what proved with warnings. */
+const isListed = (e) => isBad(e) || e.warned;
 const HEADS = { defun: 'def', defthm: 'theorem', deftype: 'type', defalias: 'alias', definterface: 'interface', defimpl: 'impl', import: 'import', 'in-theory': 'theory' };
 const STATE_WORDS = { pending: 'not checked', running: 'checking', proved: 'proved; mm0-c is checking', accepted: 'proved', failed: 'not proved', rejected: 'rejected by mm0-c' };
 
@@ -243,8 +245,11 @@ function renderProblems(view) {
     if (inside) queueMicrotask(() => paneFocus().focus());
   }
   const nBad = items.filter(isBad).length + (syntax ? 1 : 0);
-  $('problems-count').textContent = nBad ? String(nBad) : '';
-  $('tab-problems').setAttribute('aria-label', nBad ? `Problems, ${nBad}` : 'Problems');
+  const nWarn = items.filter((e) => e.warned && !isBad(e)).length;
+  // (the badge counts both, and is red only when something failed)
+  $('problems-count').textContent = nBad + nWarn ? String(nBad + nWarn) : '';
+  $('problems-count').classList.toggle('warn', !nBad && nWarn > 0);
+  $('tab-problems').setAttribute('aria-label', nBad + nWarn ? `Problems, ${[nBad && `${nBad} failed`, nWarn && `${nWarn} with warnings`].filter(Boolean).join(', ')}` : 'Problems');
   $('inspector').hidden = !selected;
   $('items-scroll').hidden = !!selected;
   $('raw').hidden = !!selected;
@@ -256,8 +261,8 @@ function renderItems(view, items, syntax) {
   const list = $('items-list');
   const focusKey = document.activeElement?.closest?.('#items-list') ? document.activeElement.dataset.key : null;
   list.replaceChildren();
-  // (only the problems: what is proved is marked in the gutter)
-  const shown = items.filter(isBad);
+  // (the problems and the warnings: what is proved cleanly is marked in the gutter)
+  const shown = items.filter(isListed);
   const row = (cls, state, name, head, why, key, onclick, label) => {
     const li = el('li');
     const b = el('button', `item${cls}`);
@@ -432,7 +437,7 @@ $('inspector-back').onclick = () => closeInspector(view);
 /** Move to the next (or previous) problem in the code, open it, and say what it is. */
 function nextProblem(v, dir = 1) {
   const { items, syntax } = v.state.field(itemsField);
-  const spots = items.filter(isBad).map((e) => ({ pos: e.at?.from ?? e.from, e }));
+  const spots = items.filter(isListed).map((e) => ({ pos: e.at?.from ?? e.from, e }));
   if (syntax) spots.push({ pos: syntax.from, syntax });
   if (!spots.length) { announce('No problems.'); return true; }
   spots.sort((a, b) => a.pos - b.pos);
@@ -715,8 +720,9 @@ function status(view) {
   if (!n('running') && run.gate && (run.verdict || !run.size) && run.said !== run.seq) {
     run.said = run.seq;
     const bad = items.filter(isBad).length + (syntax ? 1 : 0);
+    const warned = items.filter((e) => e.warned && !isBad(e)).length;
     const proved = thms.filter((e) => PROVED.includes(e.state)).length;
-    announce(`Checked: ${proved} of ${thms.length} theorems proved${bad ? `, ${bad} problem${bad === 1 ? '' : 's'}` : ''}.${run.verdict ? (run.verdict.ok ? ' Verified by mm0-c.' : ' mm0-c rejected the proof.') : ''}`);
+    announce(`Checked: ${proved} of ${thms.length} theorems proved${bad ? `, ${bad} problem${bad === 1 ? '' : 's'}` : ''}${warned ? `, ${warned} with warnings` : ''}.${run.verdict ? (run.verdict.ok ? ' Verified by mm0-c.' : ' mm0-c rejected the proof.') : ''}`);
   }
 }
 

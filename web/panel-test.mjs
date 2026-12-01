@@ -240,6 +240,18 @@ try {
   check(await page.isHidden('#inspector') && !(await page.textContent('#pane-problems')).includes('no longer in the file') && /No problems\./.test(await page.textContent('#items-list')), 'after a paste of a clean file, the inspector gives way to "No problems."');
   await page.click('#tab-console');
 
+  // a theorem that proves with a warning is listed, with the warning; the badge is not red
+  await page.evaluate(() => { const { view } = window.canonEditor; view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '(defthm len-cons-any ((y Nat) (z Nat) (xs (List Nat)))\n  (= (len (cons y xs)) (len (cons z xs))))\n' } }); });
+  await settled();
+  await page.click('#tab-problems');
+  const wrows = await page.$$eval('#items-list .item', (rs) => rs.map((r) => r.textContent));
+  check(wrows.length === 1 && /len-cons-any.*warning W003/.test(wrows[0]) && (await page.$$('#items-list .dot.s-warn')).length === 1, `a theorem proved with a warning is listed, with it: ${JSON.stringify(wrows)}`);
+  check((await page.textContent('#problems-count')) === '1' && await page.$eval('#problems-count', (b) => b.classList.contains('warn')), 'the badge counts the warning, and is not red');
+  await page.click('#items-list .item');
+  check(/Warning/.test(await page.textContent('#inspector-report')) && /W003/.test(await page.textContent('#inspector-report')), 'its inspector shows the warning');
+  await page.click('#inspector-back');
+  await page.click('#tab-console');
+
   // the panel hides and comes back; the tab is kept across a reload
   await page.click('#toggle-side');
   check(!(await page.isVisible('#side')), 'the panel hides');
