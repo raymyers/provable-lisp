@@ -108,23 +108,54 @@ try {
   check(rows.some((r) => /app-comm.*false: xs = \(list 0\), ys = \(list 1\)/.test(r)), 'a false theorem says its counterexample');
   check(rows.some((r) => /length-rv-nil.*stuck at Subgoal \*1\/1'/.test(r)), 'a stuck theorem says where it stopped');
   check((await page.textContent('#problems-count')) === '2', 'the tab counts the 2 problems');
-  await page.click('#items-list .item:has-text("length-rv-nil")');
-  await page.waitForSelector('#inspector:not([hidden]) .report.r-checkpoint');
-  check((await page.$$('#inspector .report.r-checkpoint')).length === 2, "the inspector shows the theorem's 2 checkpoints as cards");
-  check(/waits on/.test(await page.textContent('#inspector-report')), 'a checkpoint lists its blocked calls');
+  check((await page.$$('#items-list button.item')).length === 5, 'each row is a button (the keyboard reaches it)');
+  const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
+  const tabKey = (k) => page.keyboard.press(`${mac ? 'Control' : 'Alt'}+Digit${k}`);
+  await page.waitForFunction(() => /^Checked: 0 of 2 theorems proved, 2 problems\./.test(document.getElementById('announce').textContent), null, { timeout: 60_000 }).catch(() => {});
+  check(/^Checked: 0 of 2 theorems proved, 2 problems\./.test(await page.textContent('#announce')), `the finished check is said to a screen reader: ${await page.textContent('#announce')}`);
+  check(/verified by mm0-c/.test(await page.textContent('#verified')), 'the header says what mm0-c verified');
+  await page.focus('#items-list button.item:has-text("length-rv-nil")');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#inspector:not([hidden])');
+  const rep = await page.textContent('#inspector-report');
+  check(/Stuck at Subgoal \*1\/1'/.test(rep) && /can’t open: t is unknown/.test(rep), `the inspector says where it is stuck, and on what: ${rep.slice(0, 160)}`);
+  check(await page.evaluate(() => document.activeElement.id === 'inspector-back'), 'Enter on a row opens it, and the focus follows into the inspector');
+  check((await page.$$('#inspector-more-body .report.r-checkpoint')).length === 2, 'the checkpoints as printed are under Details');
   const sel = await page.evaluate(() => { const { view } = window.canonEditor; return view.state.doc.lineAt(view.state.selection.main.head).text; });
   check(/defthm length-rv-nil/.test(sel), 'the code shows the item opened');
   await page.waitForSelector('#suggest:not([hidden]) .card button', { timeout: 300_000 });
   check((await page.$$('#suggest .card')).length > 0, 'its suggestions are in the inspector');
-  await page.click('#inspector-back');
-  check(await page.isVisible('#items-list'), 'back to the list');
-  await page.click('.summary .seg button:has-text("Problems")');
+  await page.keyboard.press('Escape');
+  check(await page.isVisible('#items-list') && await page.evaluate(() => document.activeElement.dataset.key === 'defthm length-rv-nil'), 'Esc goes back to the list, to the row');
+  await page.click('#summary .seg button:has-text("Problems")');
   check((await page.$$('#items-list .item')).length === 2, 'the list filtered to the problems');
-  await page.click('.summary .seg button:has-text("All")');
+  await page.click('#summary .seg button:has-text("All")');
+
+  // F8 in the code: the next problem, opened and said
+  await page.evaluate(() => { const { view } = window.canonEditor; view.dispatch({ selection: { anchor: 0 } }); view.focus(); });
+  await page.keyboard.press('F8');
+  const f8 = await page.evaluate(() => { const { view } = window.canonEditor; return view.state.doc.lineAt(view.state.selection.main.head).text; });
+  check(/defthm app-comm/.test(f8) && /app-comm: false/.test(await page.textContent('#announce')), `F8 moves to the first problem and says it (${await page.textContent('#announce')})`);
+  await page.keyboard.press('F8');
+  check(/length-rv-nil/.test(await page.evaluate(() => window.canonEditor.selected()?.name)), 'F8 again: the next one');
+
+  // the tabs: one Tab stop, arrows move between them
+  await page.focus('#tab-problems');
+  await page.keyboard.press('ArrowRight');
+  check(await page.isVisible('#pane-browse') && await page.evaluate(() => document.activeElement.id === 'tab-browse'), 'ArrowRight on a tab moves to the next tab');
+  check((await page.$$eval('[role=tab]', (ts) => ts.filter((t) => t.tabIndex === 0).length)) === 1, 'only the selected tab is a Tab stop');
+  await page.keyboard.press('ArrowLeft');
+
+  // the panel's width from the keyboard
+  const w0 = await page.evaluate(() => document.getElementById('side').getBoundingClientRect().width);
+  await page.focus('#resize');
+  await page.keyboard.press('ArrowLeft');
+  const w1 = await page.evaluate(() => document.getElementById('side').getBoundingClientRect().width);
+  check(w1 > w0 && (await page.getAttribute('#resize', 'aria-valuenow')) === String(Math.round(w1)), `ArrowLeft on the edge widens the panel (${w0} → ${w1})`);
 
   // Browse: search, a def's rules, going to it
-  await page.keyboard.press('Alt+Digit2');
-  check(await page.isVisible('#pane-browse') && !(await page.isVisible('#pane-problems')), 'Alt-2 shows Browse in place of Problems');
+  await tabKey(2);
+  check(await page.isVisible('#pane-browse') && !(await page.isVisible('#pane-problems')), 'Ctrl-2 (Mac) or Alt-2 shows Browse in place of Problems');
   const groups = await page.$$eval('#browse-list .group > summary', (s) => s.map((x) => x.textContent));
   check(groups.length === 3 && /This file/.test(groups[0]) && /Base/.test(groups[1]) && /Built in/.test(groups[2]), `the file's, Base's and the built-in definitions (${groups.join('; ')})`);
   await page.fill('#browse-q', 'length');
@@ -132,7 +163,8 @@ try {
   const names = await page.$$eval('#browse-list .def .name', (ns) => ns.map((n) => n.textContent));
   check(names[0] === 'length' && names.includes('length-rv-nil'), `a search finds length first (${names.join(' ')})`);
   await page.click('#browse-list .def .line >> nth=0');
-  check(/rules about it:\s*length-rv-nil/.test(await page.textContent('#browse-list .def.open')), "an open def lists the theorems about it");
+  check(/Rules about it:\s*length-rv-nil/.test(await page.textContent('#browse-list .def.open')), "an open def lists the theorems about it");
+  check(await page.getAttribute('#browse-list .def.open > .line', 'aria-expanded') === 'true', 'an entry is a button that says it is expanded');
   await page.click('#browse-list .def.open button:has-text("Go to")');
   const at = await page.evaluate(() => { const { view } = window.canonEditor; return view.state.doc.lineAt(view.state.selection.main.head).text; });
   check(/defun length/.test(at), 'Go to puts the cursor on the def');
@@ -155,7 +187,7 @@ try {
   check(/defun length/.test(at2), "F12 on the file's length goes to its def");
 
   // Console: an expression, an error with its place, a test, the history, Ctrl/Cmd-E
-  await page.keyboard.press('Alt+Digit3');
+  await tabKey(3);
   await page.fill('#query', '(rv (list 1 2 3) nil)');
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => window.canonEditor.console().length === 1 && window.canonEditor.console()[0].ok !== null);
@@ -186,8 +218,8 @@ try {
   // the panel hides and comes back; the tab is kept across a reload
   await page.click('#toggle-side');
   check(!(await page.isVisible('#side')), 'the panel hides');
-  await page.keyboard.press('Alt+Digit0');
-  check(await page.isVisible('#side'), 'Alt-0 shows it again');
+  await tabKey(0);
+  check(await page.isVisible('#side'), 'Ctrl-0 (Mac) or Alt-0 shows it again');
   await page.reload();
   await page.waitForFunction(() => window.canonEditor);
   check(await page.isVisible('#pane-console') && (await page.$$('#console-log .entry')).length === 4, 'after a reload: the Console tab, with its entries');

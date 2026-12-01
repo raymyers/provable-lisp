@@ -4,11 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Canon lessons</title>
+<link rel="stylesheet" href="marks.css">
 <style>
   :root {
     --bg: #fbfaf7; --fg: #1d1d1f; --muted: #6b6b70; --line: #dddad2; --panel: #f3f1ec; --code: #ffffff;
-    --ok: #1f7a3a; --ok-bg: rgba(31, 122, 58, 0.07); --warn: #a15c00; --warn-bg: rgba(161, 92, 0, 0.08);
-    --err: #b42318; --err-bg: rgba(180, 35, 24, 0.06); --tok-kw: #7a3e9d; --tok-num: #1c6b48; --tok-str: #a4441c; --run: #2f5fb3; --run-bg: rgba(47, 95, 179, 0.08); --pending: #a8a6a0;
+    --ok: #24785a; --ok-bg: rgba(31, 122, 58, 0.07); --warn: #a15c00; --warn-bg: rgba(161, 92, 0, 0.08);
+    --err: #b3261e; --err-bg: rgba(180, 35, 24, 0.06); --tok-kw: #7a3e9d; --tok-num: #1c6b48; --tok-str: #8a5a44; --run: #2f5fb3; --run-bg: rgba(47, 95, 179, 0.08); --pending: #a8a6a0;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -179,14 +180,7 @@
   .res pre.printed { max-height: 360px; overflow: auto; }
   .res .note { color: var(--muted); font-size: 12.5px; }
   .res.failed, .res.rejected, .res.syntax { background: var(--err-bg); }
-  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
   .res .dot { margin-top: 7px; }
-  .s-pending { background: transparent; border: 1.5px solid var(--pending); }
-  .s-running { background: var(--run); animation: pulse 0.9s ease-in-out infinite alternate; }
-  .s-proved { background: transparent; border: 1.5px solid var(--warn); }
-  .s-accepted { background: var(--ok); }
-  .s-failed, .s-rejected, .s-syntax { background: var(--err); border-radius: 2px; }
-  .s-warn { box-shadow: 0 0 0 2px var(--warn); }
   @keyframes pulse { from { opacity: 0.35; } to { opacity: 1; } }
   .verdict { padding: 7px 12px; border-top: 1px solid var(--line); font-size: 15px; }
   .verdict.good { background: var(--ok-bg); } .verdict.good b { color: var(--ok); }

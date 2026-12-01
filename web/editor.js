@@ -23,8 +23,8 @@ import { fileItems, parseLine, errorAt, readAll, offsetOf, extentAt } from './fo
 import { setItems, itemsField, statusGutter as gutterOf, decorations, details as hoverOf, markTheme, PROVED, LABEL, applyUnit as applyUnitIn, noteLine as noteLineIn } from './marks.js';
 import { suggestions, addLemma, addHint, checkedText, checkedRank } from './suggest.js';
 import { renderSteps } from './steps.js';
-import { el, code, codeBlock } from './render.js';
-import { summary, renderLine, renderAnswer } from './report.js';
+import { el, code, codeBlock, flat } from './render.js';
+import { summary, renderLine, renderAnswer, reading, listItems, bindings } from './report.js';
 import { library, search, rulesAbout, wordAt } from './library.js';
 import { MODES, MODE_HELP, queryOf, complete, atInInput, remember } from './query.js';
 
@@ -120,38 +120,76 @@ function update(view, f) {
 }
 
 // ---------------------------------------------------------------------------
-// The panel: tabs, its width, hiding it
+// The panel: tabs (the ARIA tab pattern: one Tab stop, arrows move), its
+// width (drag its edge, or arrows on it), hiding it. F6 moves the focus
+// between the code and the panel; Ctrl-1/2/3 on a Mac and Alt-1/2/3
+// elsewhere pick a tab (never Option-digit on a Mac, which types).
 
 const TABS = ['problems', 'browse', 'console'];
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 function showTab(tab, focus = false) {
   ui.tab = tab; saveUi();
   for (const t of TABS) {
-    $(`tab-${t}`).setAttribute('aria-selected', String(t === tab));
+    const b = $(`tab-${t}`);
+    b.setAttribute('aria-selected', String(t === tab));
+    b.tabIndex = t === tab ? 0 : -1;
     $(`pane-${t}`).hidden = t !== tab;
   }
   setClosed(false);
-  if (tab === 'browse') { renderBrowseNow(view); if (focus) $('browse-q').focus(); }
-  if (tab === 'console' && focus) $('query').focus();
+  if (tab === 'browse') renderBrowseNow(view);
+  if (focus === 'tab') $(`tab-${tab}`).focus();
+  else if (focus) (tab === 'browse' ? $('browse-q') : tab === 'console' ? $('query') : paneFocus())?.focus();
 }
-for (const t of TABS) $(`tab-${t}`).onclick = () => showTab(t, true);
+for (const t of TABS) $(`tab-${t}`).onclick = () => showTab(t);
+document.querySelector('[role=tablist]').onkeydown = (e) => {
+  const k = TABS.indexOf(ui.tab);
+  const to = { ArrowRight: (k + 1) % 3, ArrowLeft: (k + 2) % 3, Home: 0, End: 2 }[e.key];
+  if (to == null || !e.target.matches('[role=tab]')) return;
+  e.preventDefault();
+  showTab(TABS[to], 'tab');
+};
+/** The first thing to focus in the Problems tab. */
+const paneFocus = () => (selected ? $('inspector-back') : $('items-list').querySelector('button') ?? $('tab-problems'));
 
 function setClosed(closed) {
   ui.closed = closed; saveUi();
   document.body.classList.toggle('side-closed', closed);
 }
 $('toggle-side').onclick = () => { setClosed(true); view.focus(); };
-$('open-side').onclick = () => setClosed(false);
-if (ui.width) document.documentElement.style.setProperty('--side', `${ui.width}px`);
+$('open-side').onclick = () => { setClosed(false); $(`tab-${ui.tab}`).focus(); };
+const MIN_SIDE = 300;
+function setWidth(w) {
+  ui.width = Math.round(Math.min(Math.max(w, MIN_SIDE), window.innerWidth * 0.75));
+  document.documentElement.style.setProperty('--side', `${ui.width}px`);
+  const r = $('resize');
+  r.setAttribute('aria-valuemin', String(MIN_SIDE));
+  r.setAttribute('aria-valuemax', String(Math.round(window.innerWidth * 0.75)));
+  r.setAttribute('aria-valuenow', String(ui.width));
+}
+if (ui.width) setWidth(ui.width);
 $('resize').onpointerdown = (e) => {
   const bar = e.currentTarget;
   bar.setPointerCapture(e.pointerId);
   bar.classList.add('on');
-  bar.onpointermove = (m) => {
-    ui.width = Math.round(Math.min(Math.max(window.innerWidth - m.clientX, 300), window.innerWidth * 0.75));
-    document.documentElement.style.setProperty('--side', `${ui.width}px`);
-  };
+  bar.onpointermove = (m) => setWidth(window.innerWidth - m.clientX);
   bar.onpointerup = () => { bar.onpointermove = null; bar.classList.remove('on'); saveUi(); };
 };
+$('resize').onkeydown = (e) => {
+  const now = $('side').getBoundingClientRect().width;
+  const step = e.shiftKey ? 80 : 20;
+  const to = { ArrowLeft: now + step, ArrowRight: now - step, Home: window.innerWidth * 0.75, End: MIN_SIDE }[e.key];
+  if (to == null) return;
+  e.preventDefault();
+  setWidth(to); saveUi();
+};
+
+/** Say `text` to a screen reader (a polite live region), once. */
+let said = '';
+function announce(text) {
+  if (!text || text === said) return;
+  said = text;
+  $('announce').textContent = text;
+}
 
 // ---------------------------------------------------------------------------
 // Problems: the items, and one item's inspector
@@ -162,15 +200,27 @@ const itemKey = (e) => `${e.form} ${e.head} ${e.name}`;
 const findItem = (view, s) => s && (view.state.field(itemsField).items.find((x) => x.name === s.name && x.head === s.head) ?? null);
 const isBad = (e) => e.state === 'failed' || e.state === 'rejected';
 const HEADS = { defun: 'def', defthm: 'theorem', deftype: 'type', defalias: 'alias', definterface: 'interface', defimpl: 'impl', import: 'import', 'in-theory': 'theory' };
+const STATE_WORDS = { pending: 'not checked', running: 'checking', proved: 'proved; mm0-c is checking', accepted: 'proved', failed: 'not proved', rejected: 'rejected by mm0-c' };
 
-/** Open item `e` in the Problems tab: its report, and its suggestions or its proof. */
+/** Open item `e` in the Problems tab: what stopped it and its suggestions, or its proof. */
 function inspect(view, e, { from } = {}) {
   selected = { name: e.name, head: e.head, form: e.form };
   if (e.head === 'defthm' && !PROVED.includes(e.state)) openSuggestions(view, e.name);
   else if (PROVED.includes(e.state) && e.name) openDetail(view, e);
+  else { panel = null; detail = null; }
   showTab('problems');
-  if (from !== 'gutter') reveal(view, e.from, e.to, from === 'list');
+  if (from !== 'gutter' && from !== 'key') reveal(view, e.from, e.to, from === 'list');
   renderProblems(view);
+  // (from the list, the focus follows into the inspector; Esc goes back to the row)
+  if (from === 'list') $('inspector-back').focus();
+}
+
+function closeInspector(view) {
+  const was = selected;
+  selected = null; panel = null; detail = null;
+  renderProblems(view);
+  const row = was && [...$('items-list').querySelectorAll('button.item')].find((b) => b.dataset.key === `${was.head} ${was.name}`);
+  (row ?? paneFocus()).focus();
 }
 
 function reveal(view, from, to, flash = false) {
@@ -185,61 +235,63 @@ function reveal(view, from, to, flash = false) {
 
 function renderProblems(view) {
   const { items, syntax } = view.state.field(itemsField);
-  const bad = items.filter(isBad);
-  const nBad = bad.length + (syntax ? 1 : 0);
+  const nBad = items.filter(isBad).length + (syntax ? 1 : 0);
   $('problems-count').textContent = nBad ? String(nBad) : '';
-  $('problems-count').classList.toggle('bad', nBad > 0);
-  renderSummary(items, syntax, nBad);
-  const insp = $('inspector');
-  insp.hidden = !selected;
+  $('tab-problems').setAttribute('aria-label', nBad ? `Problems, ${nBad}` : 'Problems');
+  $('summary').hidden = !!selected;
+  $('inspector').hidden = !selected;
   $('items-scroll').hidden = !!selected;
-  if (selected) renderInspector(view); else renderItems(view, items, syntax);
+  $('raw').hidden = !!selected;
+  if (selected) renderInspector(view);
+  else { renderFilter(view, items, nBad); renderItems(view, items, syntax); }
 }
 
-function renderSummary(items, syntax, nBad) {
+function renderFilter(view, items, nBad) {
   const box = $('summary');
   box.replaceChildren();
-  const thms = items.filter((e) => e.head === 'defthm');
-  const proved = thms.filter((e) => PROVED.includes(e.state)).length;
-  const running = items.some((e) => e.state === 'running');
-  if (syntax) box.append(el('span', 'big bad', 'Syntax error'));
-  else if (running) box.append(el('span', 'big', 'Checking…'));
-  else if (!nBad) box.append(el('span', 'big ok', thms.length ? `All ${thms.length === 1 ? 'one' : thms.length} theorem${thms.length === 1 ? '' : 's'} proved` : 'No problems'));
-  else box.append(el('span', 'big bad', `${nBad} problem${nBad === 1 ? '' : 's'}`));
-  if (!syntax && thms.length && (running || nBad)) box.append(el('span', 'muted', `${proved} of ${thms.length} theorems proved`));
-  if (run?.verdict && !running) box.append(el('span', run.verdict.ok ? 'ok' : 'bad', run.verdict.ok ? (nBad ? '· mm0-c accepted the rest' : '· mm0-c accepted the proof') : '· mm0-c rejected the proof'));
-  else if (run?.size && !running) box.append(el('span', 'muted', '· mm0-c checking…'));
-  if (!selected) {
-    const seg = el('span', 'seg');
-    for (const [k, label] of [['all', `All ${items.length}`], ['problems', `Problems ${nBad}`]]) {
-      const b = el('button', null, label);
-      b.setAttribute('aria-pressed', String(ui.filter === k));
-      b.onclick = () => { ui.filter = k; saveUi(); renderProblems(view); };
-      seg.append(b);
-    }
-    box.append(seg);
+  const seg = el('span', 'seg');
+  seg.setAttribute('role', 'group');
+  seg.setAttribute('aria-label', 'Show');
+  for (const [k, label] of [['all', `All ${items.length}`], ['problems', `Problems ${nBad}`]]) {
+    const b = el('button', null, label);
+    b.setAttribute('aria-pressed', String(ui.filter === k));
+    b.onclick = () => { ui.filter = k; saveUi(); renderProblems(view); };
+    seg.append(b);
   }
+  box.append(seg);
 }
 
 function renderItems(view, items, syntax) {
   const list = $('items-list');
+  const focusKey = document.activeElement?.closest?.('#items-list') ? document.activeElement.dataset.key : null;
   list.replaceChildren();
   const shown = ui.filter === 'problems' ? items.filter(isBad) : items;
+  const row = (cls, state, name, head, why, key, onclick, label) => {
+    const li = el('li');
+    const b = el('button', `item${cls}`);
+    b.dataset.key = key;
+    const dot = el('span', `dot s-${state}`);
+    dot.setAttribute('aria-hidden', 'true');
+    b.append(dot, el('span', 'name', name), el('span', 'head', head));
+    if (why) b.append(el('span', 'why', why));
+    b.setAttribute('aria-label', label);
+    b.onclick = onclick;
+    li.append(b);
+    list.append(li);
+    if (key === focusKey) b.focus();
+  };
   if (syntax) {
-    const li = el('li', 'item bad');
-    li.append(el('span', 'dot s-syntax'), el('span', 'name', 'syntax'), el('span', 'head', `line ${view.state.doc.lineAt(Math.min(syntax.from, view.state.doc.length)).number}`), el('span', 'why', syntax.message.split('\n')[0]));
-    li.onclick = () => reveal(view, syntax.from, syntax.to, true);
-    list.append(li);
+    const line = view.state.doc.lineAt(Math.min(syntax.from, view.state.doc.length)).number;
+    const msg = syntax.message.split('\n')[0];
+    row(' bad', 'syntax', 'syntax', `line ${line}`, msg, 'syntax', () => { reveal(view, syntax.from, syntax.to, true); view.focus(); }, `Syntax error, line ${line}: ${msg}`);
   }
-  if (!shown.length && !syntax) list.append(el('li', 'empty', items.length ? 'No problems: every item is checked.' : 'Nothing to check yet: write a defun or a defthm.'));
+  if (!shown.length && !syntax) list.append(el('li', 'empty', items.length ? 'No problems.' : 'Nothing to check yet: write a defun or a defthm.'));
   for (const e of shown) {
-    const li = el('li', `item${isBad(e) ? ' bad' : ''}${here && itemKey(here) === itemKey(e) ? ' here' : ''}`);
-    li.append(el('span', `dot s-${e.state}${e.warned ? ' s-warn' : ''}`), el('span', 'name', e.name ?? e.head), el('span', 'head', HEADS[e.head] ?? e.head));
     const why = summary(e) || (e.state === 'running' ? 'checking…' : e.state === 'pending' ? 'not checked' : '');
-    if (why) li.append(el('span', 'why', why));
-    li.title = `${e.head} ${e.name ?? ''}: ${LABEL[e.state]}`;
-    li.onclick = () => inspect(view, e, { from: 'list' });
-    list.append(li);
+    const words = `${STATE_WORDS[e.state]}${e.warned ? ', with warnings' : ''}`;
+    row(`${isBad(e) ? ' bad' : ''}${here && itemKey(here) === itemKey(e) ? ' here' : ''}`, `${e.state}${e.warned ? ' s-warn' : ''}`,
+      e.name ?? e.head, HEADS[e.head] ?? e.head, why, `${e.head} ${e.name}`, () => inspect(view, e, { from: 'list' }),
+      `${HEADS[e.head] ?? e.head} ${e.name ?? ''}: ${words}${why && why !== words ? `. ${why}` : ''}`);
   }
 }
 
@@ -252,25 +304,150 @@ const reportCtx = (view) => ({
     if (p != null) { reveal(view, p, p, true); view.focus(); }
   },
 });
+const codeEl = (t) => code(flat(t));
 
+/**
+ * The inspector: what stopped the item, in a few lines (the key
+ * checkpoint's goal, the call it is stuck on; an error's message; a
+ * counterexample), then its suggestions or its proof; the rest of what
+ * canon printed (earlier checkpoints, the gate's line, codes) under Details.
+ */
 function renderInspector(view) {
   const e = findItem(view, selected);
   $('inspector-title').textContent = selected.name ?? selected.head;
   $('inspector-dot').className = `dot s-${e?.state ?? 'none'}${e?.warned ? ' s-warn' : ''}`;
-  $('inspector-state').textContent = e ? `${HEADS[e.head] ?? e.head} · ${LABEL[e.state]}` : 'no longer in the file';
+  const st = $('inspector-state');
+  st.textContent = e ? STATE_WORDS[e.state] + (e.warned ? ', with warnings' : '') : 'no longer in the file';
+  st.classList.toggle('bad', !!e && isBad(e));
   const rep = $('inspector-report');
   rep.replaceChildren();
-  if (e) {
-    // (the gate's line first, then the checkpoints, errors and warnings)
-    const lines = e.lines.filter((l) => !(e.head === 'defthm' && PROVED.includes(e.state) && l.startsWith('(proven') && !l.includes(':uses')));
-    for (const l of lines) rep.append(renderLine(l, reportCtx(view)));
-    if (!lines.length) rep.append(el('p', 'note', e.state === 'running' || e.state === 'pending' ? 'Checking…' : isBad(e) ? 'Not checked: an item before it failed.' : `${e.head === 'defthm' ? 'Proved' : 'Checked'}, with nothing to report.`));
+  const more = [];
+  if (!e) rep.append(el('p', 'note', 'The item is no longer in the file.'));
+  else {
+    const rs = e.lines.map((l) => ({ l, r: reading(l) }));
+    const cps = rs.filter((x) => x.r.head === 'checkpoint');
+    let shown = 0;
+    for (const { l, r } of rs) {
+      if (r.head === 'false') {
+        const s = el('section');
+        s.append(el('h2', null, 'False: the tester found a counterexample'), bindingsTable(bindings(r.keys[':counterexample'])));
+        rep.append(s); shown++;
+      } else if (r.head === 'error' || r.head === 'warning') {
+        rep.append(problemBox(view, r)); shown++;
+      } else if (r.head === 'proven' && r.keys[':uses']) {
+        const p = el('p', 'note');
+        p.append('Proved using ');
+        listItems(r.keys[':uses']).forEach((u, i) => { if (i) p.append(', '); p.append(refButton(view, u)); });
+        rep.append(p); shown++;
+      } else if (r.head !== 'checkpoint' && r.head !== 'proven') more.push(l);
+    }
+    if (cps.length) {
+      rep.append(keyCheckpoint(cps[cps.length - 1].r)); shown++;
+      for (const c of cps.slice(0, -1)) more.push(c.l);
+      more.push(cps[cps.length - 1].l);
+    }
+    if (!shown && !(detail && PROVED.includes(e.state))) {
+      rep.append(el('p', 'note', e.state === 'running' || e.state === 'pending' ? 'Checking…' : isBad(e) ? 'Not checked: an item before it failed.' : 'Checked, with nothing to report.'));
+    }
   }
+  const box = $('inspector-more');
+  box.hidden = !more.length;
+  $('inspector-more-body').replaceChildren(...more.map((l) => renderLine(l, reportCtx(view))));
   renderSuggestions(view);
   renderDetail(view);
 }
-$('inspector-back').onclick = () => { selected = null; panel = null; detail = null; renderProblems(view); };
-$('inspector-goto').onclick = () => { const e = findItem(view, selected); if (e) { reveal(view, e.from, e.to, true); view.focus(); } };
+
+/** The key checkpoint: where it is stuck, the goal there, and the call it waits on. */
+function keyCheckpoint(r) {
+  const s = el('section');
+  const h = el('h2', null, 'Stuck at ');
+  h.append(el('code', null, (r.keys[':goal-name'] ?? '').replace(/"/g, '')));
+  s.append(h);
+  const g = el('div', 'box goal');
+  const row = (label, node) => g.append(el('span', 'lab', label), node);
+  const where = listItems(r.keys[':where']);
+  if (where.length) row('where', code(where.map((b) => listItems(b).join(' = ')).join(', ')));
+  for (const hyp of listItems(r.keys[':hyps'])) row('given', codeEl(hyp));
+  if (r.keys[':goal']) row('prove', codeEl(r.keys[':goal']));
+  s.append(g);
+  const cx = r.keys[':counterexample'];
+  if (cx && !cx.startsWith('(none')) { s.append(el('p', 'why-stuck', 'This goal is false:'), bindingsTable(bindings(cx))); return s; }
+  const b = listItems(r.keys[':blocked'])[0];
+  if (b) {
+    const call = listItems(b)[0];
+    const br = reading(`(x ${b.slice(1)}`);
+    const w = br.keys[':waits-on'], why = br.keys[':because'];
+    const p = el('p', 'why-stuck');
+    // ((f (g t)) :waits-on (g t) :because (variable t): (g t) can't open, as t is unknown)
+    const v = why && /^\(variable (\S+)\)$/.exec(flat(why))?.[1];
+    const stuck = w && w !== v ? w : call;
+    p.append(codeEl(stuck));
+    if (v) p.append(' can’t open: ', code(v), ' is unknown.');
+    else if (w) p.append(' waits on ', codeEl(w), '.');
+    s.append(p);
+  }
+  return s;
+}
+
+/** An error or a warning: its message, its code (hover for what it means), and its place. */
+function problemBox(view, r) {
+  const d = el('div', 'box');
+  const head = el('div', 'rtitle');
+  if (r.head === 'warning') head.append(el('span', 'rkind', 'Warning'));
+  const c = r.keys[':code'];
+  if (c) {
+    const chip = el('span', 'chip code', c);
+    const info = codes.get(c);
+    if (info) { chip.title = `${c} ${info.title}: ${info.what}`; chip.setAttribute('aria-label', `${c}, ${info.title}`); }
+    head.append(chip);
+  }
+  const at = r.keys[':at'] && listItems(r.keys[':at']);
+  if (at?.length >= 2) {
+    const [l, col] = at.slice(-2).map(Number);
+    const file = at.length > 2 ? at[0].replace(/"/g, '') : null;
+    if (file) head.append(el('span', 'note', `in ${file}, line ${l}`));
+    else { const a = el('button', 'link', `line ${l}:${col}`); a.onclick = () => reportCtx(view).goTo(l, col); head.append(a); }
+  }
+  d.append(head);
+  for (const s of r.strings) d.append(el('p', 'msg', s));
+  return d;
+}
+
+function bindingsTable(rows) {
+  const t = el('table', 'bindings');
+  for (const [n, v] of rows) {
+    const tr = el('tr');
+    const a = el('td'), b = el('td');
+    a.append(code(n)); b.append(code(v));
+    tr.append(a, b);
+    t.append(tr);
+  }
+  return t;
+}
+
+/** A name as a link-styled button: opens it in Browse. */
+function refButton(view, name) {
+  const b = el('button', 'ref', name);
+  b.onclick = () => browseTo(view, name);
+  return b;
+}
+
+$('inspector-back').onclick = () => closeInspector(view);
+
+/** Move to the next (or previous) problem in the code, open it, and say what it is. */
+function nextProblem(v, dir = 1) {
+  const { items, syntax } = v.state.field(itemsField);
+  const spots = items.filter(isBad).map((e) => ({ pos: e.at?.from ?? e.from, e }));
+  if (syntax) spots.push({ pos: syntax.from, syntax });
+  if (!spots.length) { announce('No problems.'); return true; }
+  spots.sort((a, b) => a.pos - b.pos);
+  const head = v.state.selection.main.head;
+  const s = dir > 0 ? spots.find((x) => x.pos > head) ?? spots[0] : [...spots].reverse().find((x) => x.pos < head) ?? spots[spots.length - 1];
+  v.dispatch({ selection: { anchor: s.pos }, scrollIntoView: true });
+  if (s.e) { inspect(v, s.e, { from: 'key' }); announce(`${HEADS[s.e.head] ?? s.e.head} ${s.e.name}: ${summary(s.e) || STATE_WORDS[s.e.state]}`); }
+  else announce(`Syntax error: ${s.syntax.message.split('\n')[0]}`);
+  return true;
+}
 
 // ---------------------------------------------------------------------------
 // Suggestions: a failed theorem's checkpoints suggest lemmas and hints, each
@@ -327,7 +504,8 @@ function renderSuggestions(view) {
   const box = $('suggest');
   if (!panel) { box.hidden = true; return; }
   box.hidden = false;
-  $('suggest-title').textContent = 'Suggestions';
+  const title = $('suggest-title');
+  title.textContent = 'Suggestions';
   const body = $('suggest-body');
   body.replaceChildren();
   if (panel.applied) body.append(el('p', 'applied', panel.applied));
@@ -339,32 +517,35 @@ function renderSuggestions(view) {
   const text = view.state.doc.toString();
   const v = vstate && vstate.name === panel.name && vstate.text === text ? vstate : null;
   const checked = v?.phase === 'done' && v.lines;
-  let cps = checked ? v.lines.map(suggestions).filter((c) => c.list.length) : suggestionsOf(e);
-  if (checked) cps = cps.map((c) => ({ ...c, list: c.list.map((s, i) => [s, i]).sort((a, b) => checkedRank(a[0]) - checkedRank(b[0]) || a[1] - b[1]).map(([s]) => s) }));
-  if (v) {
-    const progress = el('p', 'note progress');
-    if (v.phase === 'seeking') progress.textContent = 'Checking the suggestions: checking the forms up to the theorem…';
-    else if (v.phase === 'trying') progress.textContent = `Checking the suggestions: ${v.k} of ${v.n} tried…`;
-    else progress.textContent = `Checked: each suggestion was tried (the lemma proved, then ${panel.name} with it). A hint is shown only if it makes ${panel.name} prove.`;
-    body.append(progress);
+  const cps = checked ? v.lines.map(suggestions).filter((c) => c.list.length) : suggestionsOf(e);
+  // (one list, the best first: what was checked to make the theorem prove, then the rest in checkpoint order)
+  let all = cps.flatMap((c) => c.list.map((s) => ({ ...s, goalName: c.goalName })));
+  if (checked) all = all.map((s, i) => [s, i]).sort((a, b) => checkedRank(a[0]) - checkedRank(b[0]) || a[1] - b[1]).map(([s]) => s);
+  if (v && v.phase !== 'done') {
+    body.append(el('p', 'note progress', v.phase === 'seeking' ? 'Checking the suggestions: checking the forms up to the theorem…' : `Checking the suggestions: ${v.k} of ${v.n} tried…`));
   }
-  if (!cps.length) { body.append(el('p', 'note', checked ? 'No suggestion helps. The checkpoints above show where the proof stopped.' : 'Its checkpoints suggest nothing to add.')); return; }
-  if (!checked) body.append(el('p', 'note', 'Each lemma passed the tests shown, but is not proved: once added, it is checked like any theorem.'));
-  for (const c of cps) {
-    body.append(el('h4', null, c.goalName));
-    for (const s of c.list) {
-      const card = el('div', 'card');
-      card.append(codeBlock(s.kind === 'lemma' ? s.defthm : s.entry, 60));
-      const row = el('div', 'row');
-      const what = el('span', 'what');
-      what.append(s.kind === 'lemma' ? 'lemma, before the theorem · ' : `hint on "${s.goal}", into :hints · `);
-      what.append(el('span', 'tested', checkedText(s, panel.name)));
-      const b = el('button', null, s.kind === 'lemma' ? 'Add lemma' : 'Add hint');
-      b.onclick = () => acceptSuggestion(view, e, s);
-      row.append(what, b);
-      card.append(row);
-      body.append(card);
-    }
+  if (!all.length) { body.append(el('p', 'note', checked ? 'No suggestion helps.' : 'Its checkpoints suggest nothing to add.')); return; }
+  const best = all[0];
+  if (checked && best.checked?.includes('makes-theorem-prove')) title.textContent = best.kind === 'lemma' ? 'This lemma makes it prove' : 'This hint makes it prove';
+  else if (!checked) title.textContent = 'Suggestions, tested but not yet tried';
+  const card = (s) => {
+    const c = el('div', 'card');
+    c.append(codeBlock(s.kind === 'lemma' ? s.defthm : s.entry, 60));
+    const row = el('div', 'row');
+    const b = el('button', s === best && checked && best.checked?.includes('makes-theorem-prove') ? 'primary' : null, s.kind === 'lemma' ? 'Add lemma' : 'Add hint');
+    b.onclick = () => acceptSuggestion(view, e, s);
+    row.append(b, el('span', 'what', (s.kind === 'hint' ? `on "${s.goal}": ` : '') + checkedText(s, panel.name)));
+    c.append(row);
+    return c;
+  };
+  body.append(card(best));
+  if (all.length > 1) {
+    const d = el('details', 'more');
+    d.append(el('summary', null, `${all.length - 1} more suggestion${all.length > 2 ? 's' : ''}`));
+    const l = el('div', 'list');
+    all.slice(1).forEach((s) => l.append(card(s)));
+    d.append(l);
+    body.append(d);
   }
 }
 
@@ -534,6 +715,24 @@ function status(view) {
     parts.push(`prover ${(run.proveMs / 1000).toFixed(1)} s` + (run.kept ? ` (${run.kept} of ${run.units} forms kept)` : ''));
   }
   $('status').textContent = parts.join(' · ');
+  updateVerified(n('running') > 0);
+  // (a finished check, said once: how many proved, and mm0-c's verdict)
+  if (!n('running') && run.gate && (run.verdict || !run.size) && run.said !== run.seq) {
+    run.said = run.seq;
+    const bad = items.filter(isBad).length + (syntax ? 1 : 0);
+    const proved = thms.filter((e) => PROVED.includes(e.state)).length;
+    announce(`Checked: ${proved} of ${thms.length} theorems proved${bad ? `, ${bad} problem${bad === 1 ? '' : 's'}` : ''}.${run.verdict ? (run.verdict.ok ? ' Verified by mm0-c.' : ' mm0-c rejected the proof.') : ''}`);
+  }
+}
+
+/** The header's mark: verified by mm0-c, checking, or rejected. */
+function updateVerified(running) {
+  const v = $('verified'), t = $('verified-text');
+  v.classList.remove('checking', 'bad');
+  if (!run || running || (run.size && !run.verdict)) { v.classList.add('checking'); t.textContent = running || !run ? 'checking' : 'mm0-c checking'; }
+  else if (run.verdict?.ok) t.textContent = 'verified by mm0-c';
+  else if (run.verdict) { v.classList.add('bad'); t.textContent = 'rejected by mm0-c'; }
+  else { v.classList.add('checking'); t.textContent = 'nothing verified'; }
 }
 setInterval(() => run && $('status').textContent.startsWith('checking') && status(view), 1000);
 
@@ -610,56 +809,48 @@ function defRow(view, d, all, items) {
   const li = el('li', 'def');
   const open = openDefs.has(defKey(d));
   li.classList.toggle('open', open);
-  const line = el('div', 'line');
+  const line = el('button', 'line');
+  line.setAttribute('aria-expanded', String(open));
   const it = d.group === 'file' ? items.find((x) => x.name === d.name && x.from === d.from) ?? items.find((x) => x.name === (d.parent ?? d.name)) : null;
-  line.append(el('span', `dot s-${it ? it.state : 'none'}`), el('span', 'kind', KIND_LABEL[d.kind] ?? d.kind), el('span', 'name', d.name ?? '?'));
+  const dot = el('span', `dot s-${it ? it.state : 'none'}${it?.warned ? ' s-warn' : ''}`);
+  dot.setAttribute('aria-hidden', 'true');
+  line.append(dot, el('span', 'kind', KIND_LABEL[d.kind] ?? d.kind), el('span', 'name', d.name ?? '?'));
   const sig = el('span', 'sig');
   sig.append(code(d.kind === 'function' || d.kind === 'method' ? d.sig.replace(/^\(\S+ ?/, '(') : d.sig));
   line.append(sig);
-  line.title = d.sig;
-  line.onclick = () => { if (open) openDefs.delete(defKey(d)); else openDefs.add(defKey(d)); renderBrowseNow(view); };
+  line.setAttribute('aria-label', `${d.kind} ${d.name}${it ? `, ${STATE_WORDS[it.state]}` : ''}: ${d.sig}`);
+  line.onclick = () => {
+    if (open) openDefs.delete(defKey(d)); else openDefs.add(defKey(d));
+    renderBrowseNow(view);
+    [...$('browse-list').querySelectorAll('.def > .line')].find((b) => b.getAttribute('aria-label') === line.getAttribute('aria-label'))?.focus();
+  };
   li.append(line);
   if (!open) return li;
+  // (opened: its signature, its doc, the theorems about it, and where it is)
   const more = el('div', 'more');
   if (d.doc) more.append(el('p', null, d.doc));
   more.append(d.kind === 'theorem' && d.vars ? codeBlock(`(defthm ${d.name} (${d.vars}) ${d.sig})`, 56) : code(d.sig, 'pre'));
-  if (d.kind === 'type') {
-    const ctors = all.filter((x) => x.kind === 'constructor' && x.parent === d.name && x.group === d.group);
-    if (ctors.length) more.append(chips(view, 'constructors', ctors));
+  const refs = el('div', 'refs');
+  const related = d.kind === 'type' ? all.filter((x) => x.kind === 'constructor' && x.parent === d.name && x.group === d.group)
+    : ['function', 'operator', 'method'].includes(d.kind) ? rulesAbout(all, d.name) : [];
+  if (related.length) {
+    refs.append(el('span', 'muted', d.kind === 'type' ? 'Constructors:' : 'Rules about it:'));
+    for (const x of related) refs.append(refButton(view, x.name));
   }
-  if (d.kind === 'function' || d.kind === 'operator' || d.kind === 'method') {
-    const rs = rulesAbout(all, d.name);
-    more.append(rs.length ? chips(view, 'rules about it', rs) : el('p', 'note', 'No theorem rewrites its calls yet.'));
+  if (d.group === 'file') {
+    refs.append(el('span', 'spacer'));
+    const go = el('button', 'link', `Go to line ${view.state.doc.lineAt(Math.min(d.from, view.state.doc.length)).number}`);
+    go.onclick = () => { reveal(view, d.from, d.to, true); view.focus(); };
+    refs.append(go);
   }
-  if (d.kind === 'theorem' && it) more.append(el('p', 'note', LABEL[it.state]));
-  if (d.src && d.group !== 'file') {
-    const s = el('details');
-    s.append(el('summary', 'note', 'source'), code(d.src, 'pre'));
+  if (refs.childNodes.length) more.append(refs);
+  if (d.src && d.group === 'base') {
+    const s = el('details', 'more');
+    s.append(el('summary', null, 'Source'), code(d.src, 'pre'));
     more.append(s);
   }
-  const acts = el('div', 'actions');
-  const act = (label, f, title) => { const b = el('button', null, label); b.onclick = f; if (title) b.title = title; acts.append(b); };
-  if (d.group === 'file') act('Go to', () => { reveal(view, d.from, d.to, true); view.focus(); });
-  if (d.group === 'file' && it) act('Problems', () => inspect(view, it, { from: 'list' }));
-  if (d.kind === 'function') act('Try it', () => toConsole(view, `(${d.name} )`, 'eval', -1), 'Write a call in the console');
-  if (d.kind === 'function') act('Rules', () => runQuery(view, d.name, 'rules'), `(rules ${d.name}) in the console`);
-  if (d.kind === 'theorem' && d.group === 'file' && !d.parent) act('Test', () => runQuery(view, `(test ${d.name})`, 'test'), `(test ${d.name}) in the console`);
-  if (d.name && d.group !== 'builtin') act('Insert name', () => insertAtCursor(view, d.name));
-  more.append(acts);
   li.append(more);
   return li;
-}
-
-function chips(view, label, ds) {
-  const d = el('div', 'rules');
-  d.append(el('span', 'note', `${label}:`));
-  for (const x of ds) {
-    const c = el('span', 'chip', x.name);
-    c.title = x.sig;
-    c.onclick = () => browseTo(view, x.name, x.group);
-    d.append(c);
-  }
-  return d;
 }
 
 /** Show definition `name` in the Browse tab (expanded), or go to it in the file. Returns whether it was found. */
@@ -803,7 +994,7 @@ function renderConsole(view) {
             shown.append(code(entry.input.slice(0, pos), 'span', ''), bad, code(entry.input.slice(end), 'span', ''));
             q.children[2].replaceWith(shown);
           }
-          a.append(renderLine(l.replace(/\s*:at \([^)]*\)/, ''), { codes }));
+          a.append(problemBox(view, reading(l.replace(/\s*:at \([^)]*\)/, ''))));
         } else a.append(renderAnswer(l, { codes, name: (n) => browseTo(view, n) }));
       }
       if (!entry.lines.length) a.append(el('span', 'note', entry.ok ? '(no answer)' : '(failed)'));
@@ -867,10 +1058,15 @@ function expressionAt(view) {
 let timer = null;
 const schedule = (v, ms = 600) => { clearTimeout(timer); timer = setTimeout(() => check(v), ms); };
 
-// (the item the cursor is in: its row in Problems is marked)
+// (the item the cursor is in: its row in Problems is marked; on an
+// underlined error, after a pause, the error is said)
+let sayTimer = null;
 function cursorMoved(v) {
   const pos = v.state.selection.main.head;
   const e = v.state.field(itemsField).items.find((x) => x.from <= pos && pos <= x.to) ?? null;
+  clearTimeout(sayTimer);
+  const under = v.state.field(itemsField).items.find((x) => x.at && x.at.from <= pos && pos <= x.at.to && isBad(x));
+  if (under && v.hasFocus) sayTimer = setTimeout(() => announce(`${under.name}: ${summary(under) || STATE_WORDS[under.state]}`), 400);
   if ((e && itemKey(e)) !== (here && itemKey(here))) {
     here = e;
     if (!selected && !$('pane-problems').hidden) renderProblems(v);
@@ -887,6 +1083,8 @@ const view = new EditorView({
         { key: 'Mod-Enter', run: (v) => { clearTimeout(timer); check(v); return true; } },
         { key: 'Mod-e', run: (v) => { const x = expressionAt(v); if (x) runQuery(v, x); return true; } },
         { key: 'F12', run: (v) => goToDefinition(v, v.state.selection.main.head) },
+        { key: 'F8', run: (v) => nextProblem(v, 1) },
+        { key: 'Shift-F8', run: (v) => nextProblem(v, -1) },
       ])),
       basicSetup, lisp, highlight,
       itemsField, statusGutter, decorations, details, markTheme, theme,
@@ -910,14 +1108,22 @@ const view = new EditorView({
 });
 window.canonEditor = { view, items: () => view.state.field(itemsField), suggestions: () => panel, detail: () => detail, verifying: () => vstate, selected: () => selected, console: () => log, library: () => library(view.state.doc.toString(), baseText) };
 
-// (panel keys, anywhere on the page)
+// (panel keys, anywhere on the page: F6 moves between the code and the
+// panel; Ctrl-digit on a Mac, Alt-digit elsewhere, picks a tab, 0 hides the
+// panel; Esc leaves an item's inspector)
+$('tab-keys').textContent = `${MAC ? 'Ctrl' : 'Alt'}-1, 2, 3: the tabs · ${MAC ? 'Ctrl' : 'Alt'}-0: hide the panel`;
 document.addEventListener('keydown', (e) => {
-  if (e.altKey && !e.metaKey && !e.ctrlKey && /^Digit[0-3]$/.test(e.code)) {
+  const mod = MAC ? e.ctrlKey && !e.altKey && !e.metaKey : e.altKey && !e.ctrlKey && !e.metaKey;
+  if (mod && !e.shiftKey && /^Digit[0-3]$/.test(e.code)) {
     e.preventDefault();
     const k = Number(e.code.slice(5));
     if (k === 0) { setClosed(!ui.closed); if (ui.closed) view.focus(); } else showTab(TABS[k - 1], true);
+  } else if (e.key === 'F6') {
+    e.preventDefault();
+    if ($('side').contains(document.activeElement) && !ui.closed) view.focus();
+    else showTab(ui.tab, true);
   } else if (e.key === 'Escape' && selected && !$('pane-problems').hidden && !e.target.closest?.('.cm-editor, textarea, input')) {
-    selected = null; panel = null; detail = null; renderProblems(view);
+    closeInspector(view);
   }
 });
 
@@ -927,14 +1133,25 @@ function setText(text) {
   check(view);
 }
 
-for (const [path, label] of EXAMPLES) {
-  const o = document.createElement('option');
-  o.value = path; o.textContent = label;
-  $('examples').append(o);
+// (the file picker: your file, kept in this browser, or an example, which replaces it)
+{
+  const mine = el('option', null, MAIN);
+  mine.value = '';
+  mine.title = 'Your file, kept in this browser';
+  $('examples').append(mine);
+  const g = el('optgroup');
+  g.label = 'Examples (replace the file)';
+  for (const [path, label] of EXAMPLES) {
+    const o = el('option', null, path.split('/').slice(-2).join('/').replace(/^examples\//, ''));
+    o.value = path; o.title = label;
+    g.append(o);
+  }
+  $('examples').append(g);
+  $('examples').value = ui.file ?? '';
 }
 $('examples').onchange = async (e) => {
   const path = e.target.value;
-  e.target.value = '';
+  ui.file = path; saveUi();
   if (path) setText(await fetch(new URL(path, import.meta.url)).then((r) => r.text()));
 };
 

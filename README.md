@@ -76,32 +76,39 @@ the path). The binary is `rust/target/release/canon`.
 
 `web/` is a CodeMirror editor that runs `canon` in the browser. It is built
 for `wasm32-unknown-unknown` (`rust/src/web.rs`; 2.5 MB, 0.8 MB gzipped). The
-proof is then re-checked by mm0-c's own wasm build. Each item gets a gutter
-marker, and hovering it shows what `canon check` printed about it. Beside
-the code is a panel with three tabs, one shown at a time (Alt-1, Alt-2,
-Alt-3; Alt-0 or ⟩ hides it; its edge drags to resize it):
+proof is then re-checked by mm0-c's own wasm build, and the header says so
+("verified by mm0-c"). Each item gets a gutter marker, read by shape as well
+as colour (`web/marks.css`): ✓ proved (green once mm0-c accepts it), ✗ not
+proved or an error, a dashed ring while it is not checked yet, and "!" for
+warnings. Hovering a marker shows what `canon check` printed about it.
+
+Beside the code is a panel with three tabs, one shown at a time. Ctrl-1, 2
+and 3 pick a tab on a Mac (Alt-1, 2, 3 elsewhere), and Ctrl/Alt-0 or ⟩ hides
+the panel. F6 moves between the code and the panel. The panel's edge drags,
+or takes the arrow keys, to resize it.
 
 - **Problems** lists every item with its marker and, in one line, why it
   failed: "false: xs = (list 0), ys = (list 1)", "stuck at Subgoal *1/1': ..",
   "E002 · unknown function lenn". The tab counts the problems, and "All" /
-  "Problems" filters the list. Clicking an item's row or its marker opens
-  the item's inspector (`web/report.js`):
-  - **Cards.** What canon printed about the item is shown as cards: a
-    checkpoint's `:where`, hypotheses, goal and blocked calls; a
-    counterexample as a table; an error's code (hover it for `canon
-    explain`) and a link to its place in the code. Each card keeps the line
-    as printed, one click away. The raw `canon check` output is at the foot
-    of the tab.
-  - **A failed theorem's suggestions.** "Add lemma" puts the suggested
-    `defthm` before the theorem, and "Add hint" adds the hint to its
-    `:hints`, merged with an entry for the same goal. Opening the item also
-    checks the suggestions, in a second worker: each lemma is proved, then
-    the theorem with it (`canon check --suggest full`). The panel shows the
-    progress, then ranks the suggestions and says what each did: "proves,
-    and makes add-comm prove". Until then a lemma shows how many tests it
-    passed. A hint is shown only once it is checked to make the theorem
-    prove. The main check and mm0-c never wait for this, and an edit cancels
-    it. Each edit is one undo step, and is checked like any edit.
+  "Problems" filters the list. F8 and Shift-F8 in the code move to the
+  next or previous problem. Opening an item (its row, its marker, or F8)
+  shows only what is needed (`web/editor.js`):
+  - **Why it stopped.** For a stuck theorem, the goal it is stuck at
+    (`where`, `given`, `prove`) and the call that cannot open ("(rv t
+    (cons head nil)) can't open: t is unknown"). For a false one, the
+    counterexample. For an error, its message, its code (hover for `canon
+    explain`) and a link to its line. The earlier checkpoints and the lines
+    as canon printed them are under "Details"; the raw `canon check` output
+    is at the foot of the list.
+  - **A failed theorem's suggestions.** The best one, with "Add lemma" or
+    "Add hint", and the others under "N more suggestions". "Add lemma" puts
+    the suggested `defthm` before the theorem, and "Add hint" adds the hint
+    to its `:hints`, merged with an entry for the same goal. Opening the
+    item also checks the suggestions, in a second worker: each lemma is
+    proved, then the theorem with it (`canon check --suggest full`). The
+    heading then says "This lemma makes it prove" when one does. The main
+    check and mm0-c never wait for this, and an edit cancels it. Each edit
+    is one undo step, and is checked like any edit.
   - **A proved item's details.** "Steps" shows how the waterfall proved a
     theorem, and "MM0" the statements and proof the item added (`canon
     check --steps` and `--mm0`, the guide's Feedback).
@@ -112,9 +119,9 @@ Alt-3; Alt-0 or ⟩ hides it; its edge drags to resize it):
   - **Search and filter.** A search box matches names, signatures and doc
     comments (the comment lines just above a form), and chips filter by
     kind.
-  - **An opened entry** shows its signature, its doc and the theorems that
-    rewrite its calls. It has buttons to go to it in the code, try it in
-    the Console or list its rules there, and insert its name.
+  - **An opened entry** shows its signature, its doc, the theorems that
+    rewrite its calls (or a type's constructors), and, for the file's own,
+    "Go to line N".
   - **From the code.** F12, or Ctrl/Cmd-click on a name, goes to the
     name's definition in the file, or opens it here.
 - **Console** runs queries on the current text and keeps them, with their
@@ -128,6 +135,14 @@ Alt-3; Alt-0 or ⟩ hides it; its edge drags to resize it):
   - **Keys.** Enter runs a complete query; in an open list it is a new
     line. ↑ and ↓ walk the history. In the code, Ctrl/Cmd-E runs the
     selection (or the list around the cursor).
+
+**Accessibility.** Every row, entry and link is a button, so the keyboard
+reaches it; the tabs follow the ARIA tab pattern (one Tab stop, the arrows
+move); Esc leaves an item for its row. A screen reader hears each finished
+check ("Checked: 3 of 5 theorems proved, 2 problems. Verified by mm0-c."),
+the problem F8 moves to, and an error the cursor rests on. Text is at least
+4.5:1 against its ground and controls' edges 3:1, in light and dark; the
+pulse of a marker being checked stops under reduced motion.
 
 The check is incremental (ADR 0005). After an edit, the worker keeps the
 work for every top-level form above the first changed one and checks the

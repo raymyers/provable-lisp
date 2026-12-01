@@ -170,7 +170,8 @@ export function renderAnswer(text, ctx = {}) {
   if (r.head === 'error' || r.head === 'warning') return renderLine(text, ctx);
   const card = el('div', 'answer');
   const named = (n) => {
-    const c = el('span', 'chip link', n);
+    // (a button, so that the keyboard reaches it; it opens the name in Browse)
+    const c = el('button', 'ref', n);
     if (ctx.name) c.onclick = () => ctx.name(n);
     return c;
   };

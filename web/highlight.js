@@ -8,5 +8,5 @@ export const highlight = syntaxHighlighting(HighlightStyle.define([
   { tag: [t.string, t.special(t.string)], color: 'var(--tok-str)' },
   { tag: t.comment, color: 'var(--muted)', fontStyle: 'italic' },
   { tag: [t.variableName, t.name], color: 'var(--fg)' },
-  { tag: [t.bracket, t.punctuation], color: 'var(--muted)' },
+  { tag: [t.bracket, t.punctuation], color: 'var(--tok-par, var(--muted))' },
 ]));
