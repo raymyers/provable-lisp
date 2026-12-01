@@ -1,6 +1,6 @@
 # cannon-lisp
 
-Canon: a typed Lisp whose programs and theorems are checked, with an
+Provable Lisp is a typed Lisp whose programs and theorems are checked, with an
 ACL2-style automatic prover and Metamath Zero (`mm0-c`) as the final judge.
 Every proof the prover finds is emitted as an MM0 proof and re-checked by
 `mm0-c`; nothing in the prover is trusted.
@@ -213,7 +213,7 @@ test/waterfall-gate.sh --bless  # also rewrite the benchmark baselines when more
 | Agents' IsaPlanner lemma files (`isaplanner/lemmas/A`, `B`) | 20 of 22, 8 of 10 |
 | A compiler pass over a mutual expression family (`compiler/01-remove-one-armed-if.canon`, one `:expand` hint) | 25 of 25 |
 
-`lessons/typed/` has the ACL2 tutorial lessons in typed Canon, and a sixth
+`lessons/typed/` has the ACL2 tutorial lessons in Provable Lisp, and a sixth
 on proving a compiler correct, checked by `node test/lessons.mjs --typed`
 (and run in the browser by `web/lessons.html`).
 
@@ -223,7 +223,7 @@ required theorems.
 
 | | Proven | Gate runs | Time |
 | --- | --- | --- | --- |
-| Canon | 12 of 12 | 1 | 18 minutes |
+| Provable Lisp | 12 of 12 | 1 | 18 minutes |
 | ACL2 | 12 of 12 | 1 | 12 minutes |
 
 ## Layout

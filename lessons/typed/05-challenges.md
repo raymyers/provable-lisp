@@ -14,7 +14,7 @@ fails; and the lemmas are yours to find, by The Method:
 Every exercise has an answer behind "Show an answer". The tutorial's advice is
 not to look until you are truly stuck.
 
-(This is the typed-Canon version of the lesson, checked with `canon`. The
+(This is the Provable Lisp version of the lesson, checked with `canon`. The
 lemmas differ from ACL2's in places, because the checkpoints do; the text says
 where.)
 
@@ -119,7 +119,7 @@ would be true and would be no use to anything else.
 
 (ACL2's checkpoint is written with `(cdr x)` where this one has `tail`, and
 its lemma is `subsetp-cdr`: `(implies (subsetp a (cdr b)) (subsetp a b))`.
-Canon has no `cdr` on lists; the case names the parts instead.)
+Provable Lisp has no `cdr` on lists; the case names the parts instead.)
 :::
 
 ---
@@ -167,7 +167,7 @@ The term to look at is
 
 That is `dupsp` of a list with one element added at the end. (ACL2 prints two
 checkpoints with this term, one where `h` is already in `t` and one where it
-is not. Canon stops at the first case it cannot prove, the one where it is.)
+is not. Provable Lisp stops at the first case it cannot prove, the one where it is.)
 :::
 
 ---
@@ -204,7 +204,7 @@ you know what the members of a join are. The waterfall pushes each such case
 and proves it by an induction of its own.
 
 (The tutorial's answer is two lemmas with hypotheses, one for each case of
-the checkpoint above. In Canon a rule's hypothesis is relieved without other
+the checkpoint above. In Provable Lisp a rule's hypothesis is relieved without other
 rules, so a rule with no hypothesis, which says what the term *is*, goes
 further.)
 :::
@@ -473,7 +473,7 @@ Which of these functions also satisfies both theorems (a subset of `x`, with no 
 :::after
 The tutorial ends its problem on this point. A proof shows that the theorem
 you wrote is true. It does not show that you wrote down everything you
-meant. (Canon's `canon audit` asks this question of a spec mechanically: see
+meant. (Provable Lisp's `canon audit` asks this question of a spec mechanically: see
 the guide, "Checking the Spec".)
 :::
 

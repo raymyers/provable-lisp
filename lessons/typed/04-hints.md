@@ -21,8 +21,8 @@ Hints are written after the formula:
 `"Goal"` is the name of the theorem's top goal. This lesson goes through the
 five hints used most.
 
-(This is the typed-Canon version of the lesson, checked with `canon`. Where
-Canon behaves differently from ACL2, the text says so.)
+(This is the Provable Lisp version of the lesson, checked with `canon`. Where
+Provable Lisp behaves differently from ACL2, the text says so.)
 
 ---
 
@@ -155,7 +155,7 @@ to describe the induction you want.
 
 Two more rules, for the next example. The second says that reversing twice
 gives back the list. (In ACL2 it needs the hypothesis that `x` is a true
-list; a Canon `(List A)` always is one.)
+list; a Provable Lisp `(List A)` always is one.)
 
 ```lisp run
 (defthm rev-app ((a (List A)) (b (List A)))
@@ -235,7 +235,7 @@ added hypotheses are not in it.
 ```choice
 In ACL2 the hint added the hypothesis `(equal (rev (rev a)) a)`. What happened to it there?
 (x) The rule `rev-rev` rewrote it to `t` :: The hypothesis contains `(rev (rev a))`, which is exactly what the rule rewrites, to `a`. That leaves `(equal a a)`: true, and useless. The rule destroyed its own instance.
-( ) `:use` and `:do-not-induct` cannot be combined :: They can; Canon just did.
+( ) `:use` and `:do-not-induct` cannot be combined :: They can; Provable Lisp just did.
 ( ) The instance was wrong: `rev-rev` has no variable `a` :: `(x a)` says to put `a` in place of the theorem's `x`, which is what was wanted.
 ```
 
@@ -245,7 +245,7 @@ usually also an enabled rule, and the first thing ACL2's simplifier does with
 the new hypothesis is rewrite it with that rule. ACL2's answer is the hint
 `:in-theory (disable rev-rev)` next to the `:use`.
 
-Canon rewrites the goal with the rules, not the hypotheses, so a `:use`
+Provable Lisp rewrites the goal with the rules, not the hypotheses, so a `:use`
 instance survives as it was given, and that pair is not needed here.
 :::
 
@@ -362,7 +362,7 @@ in it.
 :::after
 In ACL2 this hint is needed more often than here, and with the function
 enabled: its simplifier is cautious about opening a recursive call when it
-cannot see that doing so helps, and `:expand` overrules it. Canon opens a
+cannot see that doing so helps, and `:expand` overrules it. Provable Lisp opens a
 recursive call only when the argument it recurses on is a constructor, and
 `:expand` overrules that too.
 :::
@@ -374,7 +374,7 @@ recursive call only when the argument it recurses on is a constructor, and
 ```choice
 A proof fails. The checkpoint contains a term that a rule you proved earlier should have rewritten, and did not. What do you try first?
 ( ) A `:use` hint with that rule :: It may get this one proof through, but the rule will fail the same way in the next proof.
-(x) Find out why the rule did not fire, and fix that :: Usually a hypothesis could not be relieved (Canon lists it under `:near-misses`; prove the missing lemma), or the term is not in the form of the rule's left-hand side (restate the rule). A repaired rule keeps working; a hint has to be written again each time.
+(x) Find out why the rule did not fire, and fix that :: Usually a hypothesis could not be relieved (Provable Lisp lists it under `:near-misses`; prove the missing lemma), or the term is not in the form of the rule's left-hand side (restate the rule). A repaired rule keeps working; a hint has to be written again each time.
 ( ) An `:in-theory` hint that enables everything :: Rules are enabled unless you disabled them, so this changes nothing.
 ```
 

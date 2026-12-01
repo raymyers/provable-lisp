@@ -309,7 +309,7 @@ impl<'a, 'p> Prover<'a, 'p> {
           let n = env.terms[*t as usize].name.as_str();
           let known = EXACT.contains(&n) || n.starts_with("p_") || defs.contains(t) || (xs.is_empty() && ["T", "NIL", "ZERO", "ONE"].contains(&n)) || (xs.is_empty() && (n.starts_with("Q_") || crate::logic::is_lit_name(n))) || n == "CONSP";
           if !known && bad.is_none() {
-            *bad = Some(format!("no Canon form for {n}"));
+            *bad = Some(format!("no Provable Lisp form for {n}"));
           }
           for &a in xs.iter() {
             walk(env, cx, a, vars, bad, defs);
@@ -1182,7 +1182,7 @@ mod tests {
     let stmt = cx.app_n(&lg.env, "IMPLIES", &[h, g]).unwrap();
     let mut pr = Prover::new(&mut lg);
     let c = Child::of_lemma(&pr.lg.env, &cx, stmt);
-    assert_eq!(pr.gate("fertilize", &c), GateResult::Untested("no Canon form for CAR".into()));
-    assert_eq!(pr.st.wf.gate.rejected[0].sexp().to_string(), "(miss fertilize :clause (IMPLIES (p_List_Nat s0) (EQUAL (CAR s0) 0)) :untested \"no Canon form for CAR\")");
+    assert_eq!(pr.gate("fertilize", &c), GateResult::Untested("no Provable Lisp form for CAR".into()));
+    assert_eq!(pr.st.wf.gate.rejected[0].sexp().to_string(), "(miss fertilize :clause (IMPLIES (p_List_Nat s0) (EQUAL (CAR s0) 0)) :untested \"no Provable Lisp form for CAR\")");
   }
 }

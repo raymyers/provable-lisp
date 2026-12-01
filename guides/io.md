@@ -79,13 +79,13 @@ Tasks share nothing but channels. Values sent over a channel are first-order dat
 
 ## Foreign code: `extern`
 
-`extern` declares a function implemented outside Canon, in JavaScript for the CLI:
+`extern` declares a function implemented outside Provable Lisp, in JavaScript for the CLI:
 
 ```lisp
 (extern read-config ((path String)) (IO (Maybe Config)) :js "./config.mjs#readConfig")
 ```
 
-- **An extern must return `IO`.** Canon can't check foreign code, so it stays outside the logic with the other actions.
+- **An extern must return `IO`.** Provable Lisp can't check foreign code, so it stays outside the logic with the other actions.
 - Arguments and results are first-order data. The runtime converts them: numbers to `BigInt`, strings to strings, Bools to booleans, lists to arrays, a constructor to `{c: name, args: [...]}`. A result of the wrong shape stops the program with an error naming the extern.
 - The audit lists every extern with the other unverified `IO`.
 

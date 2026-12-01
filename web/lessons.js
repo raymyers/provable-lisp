@@ -65,7 +65,7 @@ async function showMap() {
     top.append(a);
   }
   map.append(top);
-  map.append(text('p', 'intro', 'The ACL2 tutorial, in Canon: define functions, prove theorems by induction, read the prover\'s checkpoints and give it the lemmas they call for. Every cell runs here, in your browser: canon proves it, and mm0-c checks the proof.'));
+  map.append(text('p', 'intro', 'The ACL2 tutorial, in Provable Lisp: define functions, prove theorems by induction, read the prover\'s checkpoints and give it the lemmas they call for. Every cell runs here, in your browser: canon proves it, and mm0-c checks the proof.'));
   const sec = el('section');
   sec.append(text('h2', '', 'Lessons'));
   const cards = el('div', 'cards');
@@ -83,7 +83,7 @@ async function showMap() {
   sec.append(cards);
   map.append(sec);
   map.hidden = false;
-  document.title = 'Canon lessons';
+  document.title = 'Provable Lisp lessons';
   window.lessonView = { map: true, lessons: lessons.map((l) => l.entry.id) };
 }
 
@@ -869,7 +869,7 @@ async function showLesson(entry) {
 
   // ---- the page
 
-  document.title = `${lesson.title} · Canon lessons`;
+  document.title = `${lesson.title} · Provable Lisp lessons`;
   $('crumb').textContent = entry.title;
   $('reset').onclick = () => { try { localStorage.removeItem(KEY); } catch { /* nothing kept */ } location.reload(); };
   addEventListener('hashchange', () => { const k = fromHash(); if (k !== null && k !== cur) go(k); });

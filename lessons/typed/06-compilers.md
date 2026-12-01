@@ -12,7 +12,7 @@ theorem you want is often **too weak to prove by induction**. You prove a
 stronger one instead, with variables where the weak one has constants, and
 the weak one follows.
 
-(This is the typed-Canon version, checked with `canon`. At the end the text
+(This is the Provable Lisp version, checked with `canon`. At the end the text
 says what ACL2 needs for the same proof.)
 
 ---
@@ -520,10 +520,10 @@ ACL2 8.7, given the same functions, needs the same three things:
 
 With them it proves, and `compile-correct` follows with no hint, as here.
 
-Neither prover finds the generalization by itself. Canon (like ACL2)
+Neither prover finds the generalization by itself. Provable Lisp (like ACL2)
 generalizes a goal by replacing a **term** that occurs in it by a variable,
 but `nil` here is a constant that stands for two different things, the empty
-stack and the end of the program. Canon's suggestions for `compile-correct`
+stack and the end of the program. Provable Lisp's suggestions for `compile-correct`
 do propose `compile-append`: they free a constant argument, and test which
 results of the right side then run the rest of the code. But the induction
 it needs, `compile-ind`, is not suggested, and deciding what the stronger

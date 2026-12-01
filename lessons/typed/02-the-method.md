@@ -17,8 +17,8 @@ The ACL2 authors call the routine built on this **The Method**:
 This lesson goes around that loop: once as it comes, and then twice more by
 hand, doing a step the prover can do by itself.
 
-(This is the typed-Canon version of the lesson, checked with `canon`. Where
-Canon behaves differently from ACL2, the text says so.)
+(This is the Provable Lisp version of the lesson, checked with `canon`. Where
+Provable Lisp behaves differently from ACL2, the text says so.)
 
 ---
 
@@ -101,7 +101,7 @@ Nothing the prover knows says what the reverse of a join is.
 Which fact would let the prover simplify `(rev (app a b))`?
 ( ) `(rev (app a b))` is `(app (rev a) (rev b))` :: Try it on `(list 1 2)` and `(list 3)`: the reverse of `(1 2 3)` is `(3 2 1)`, but this gives `(2 1 3)`. The first question about any lemma is whether it is true.
 (x) `(rev (app a b))` is `(app (rev b) (rev a))` :: Reversing a join reverses each part and swaps them.
-( ) `(rev (rev a))` is `a` :: That is a fine lemma, and the ACL2 authors give it as another way to do this problem. (In Canon it needs no hypothesis: every `(List A)` is a proper list, where in ACL2 it holds only for true lists.) But it does not mention `app`, which is what the checkpoint is stuck on.
+( ) `(rev (rev a))` is `a` :: That is a fine lemma, and the ACL2 authors give it as another way to do this problem. (In Provable Lisp it needs no hypothesis: every `(List A)` is a proper list, where in ACL2 it holds only for true lists.) But it does not mention `app`, which is what the checkpoint is stuck on.
 ```
 
 ---
@@ -131,12 +131,12 @@ Reverse each part, and swap them: `(app (rev b) (rev a))`.
 (proven rev-app)
 ```
 
-Proved, and with no lemma. This is where Canon and ACL2 part ways. In ACL2
+Proved, and with no lemma. This is where Provable Lisp and ACL2 part ways. In ACL2
 this lemma **fails**: its induction on `a` leaves two goals that need facts of
 their own, and one of them, `(equal (rev b) (app (rev b) nil))`, is false
 there, because ACL2 is untyped and `b` need not be a list.
 
-Canon did step 5 of The Method by itself. In each case of the induction that
+Provable Lisp did step 5 of The Method by itself. In each case of the induction that
 simplification could not close, it replaced the terms common to both sides by
 fresh variables (**generalization**), and proved the result as a lemma of its
 own, by a second induction. Both of those lemmas are true here: every
@@ -189,7 +189,7 @@ State the fact about `(app x nil)` that this case needs.
 :::hint
 Joining `nil` onto the end of a list changes nothing:
 `(= (app x nil) x)`. In ACL2 this would need the hypothesis that `x` is a
-true list; in Canon `x` is a `(List A)`, and that is enough.
+true list; in Provable Lisp `x` is a `(List A)`, and that is enough.
 :::
 
 :::answer

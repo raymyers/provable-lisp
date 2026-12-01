@@ -6,8 +6,8 @@ about it. The function is `app`, which joins two lists.
 Each level asks you to do something. Do it, right or wrong, and go on with
 "Next". Nothing here is graded, and nothing waits for a right answer.
 
-(This is the typed-Canon version of the lesson, checked with `canon`. Where
-Canon behaves differently from ACL2, the text says so.)
+(This is the Provable Lisp version of the lesson, checked with `canon`. Where
+Provable Lisp behaves differently from ACL2, the text says so.)
 
 ---
 
@@ -85,7 +85,7 @@ Now a stranger one. The second argument is not a list at all.
 (error query :code E003 "27 has type Nat, but argument y of app must be (List Nat)." :at (1 19))
 ```
 
-Canon is **typed**, and this call is rejected before it runs: `y` must be a
+Provable Lisp is **typed**, and this call is rejected before it runs: `y` must be a
 list of the same type as `x`.
 
 Here the two provers differ most. ACL2 is **untyped**: there `app` never
@@ -93,7 +93,7 @@ looks at `y`, it only puts it at the end, and the answer is the three conses
 of the first list ending in `27` where a list would end in `nil`, a dotted
 pair. Every ACL2 function is total on every input, so ACL2's theorems must
 hold for such values too, and often need hypotheses like "`x` is a true list".
-Canon's functions are total on the values of their types, and a `(List A)`
+Provable Lisp's functions are total on the values of their types, and a `(List A)`
 always ends in `nil`.
 :::
 
@@ -172,7 +172,7 @@ The other way to join three lists: first `b` and `c`, then `a` in front.
 (proven associativity-of-app)
 ```
 
-Proved, **by induction on `a`, as in `app`**. (Canon's gate prints only the
+Proved, **by induction on `a`, as in `app`**. (Provable Lisp's gate prints only the
 result; `CANON_WF_DEBUG=1` shows the induction it chose.)
 
 The prover chose the induction from the formula. `app` recurs on its first
@@ -203,7 +203,7 @@ not matter.
 (false app-commutes :counterexample ((a (list 0)) (b (list 1))))
 ```
 
-Canon **tests** a theorem before it tries to prove it, and this one has a
+Provable Lisp **tests** a theorem before it tries to prove it, and this one has a
 counterexample: `(app (list 0) (list 1))` is `(list 0 1)`, and
 `(app (list 1) (list 0))` is `(list 1 0)`.
 
@@ -213,7 +213,7 @@ it could. The first one there, for the case where `a` is not a cons, needs
 `b` to equal `(app b a)`, which is false, so the formula is false.
 
 Either way, the first question to ask of a failure is always: *is this even
-true?* Canon's checkpoints carry a `:counterexample` field that answers it for
+true?* Provable Lisp's checkpoints carry a `:counterexample` field that answers it for
 the checkpoint itself.
 :::
 

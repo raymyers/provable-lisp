@@ -12,8 +12,8 @@ rule it is an instruction: *where you see this, write that*.
 This lesson is about the second reading: when a rule is used, when it is not,
 and why.
 
-(This is the typed-Canon version of the lesson, checked with `canon`. Where
-Canon behaves differently from ACL2, the text says so.)
+(This is the Provable Lisp version of the lesson, checked with `canon`. Where
+Provable Lisp behaves differently from ACL2, the text says so.)
 
 ---
 
@@ -104,7 +104,7 @@ the same form.
 
 In ACL2 this lesson's conditional rule is `app-nil`: joining `nil` onto the
 end of a list changes nothing, *if* the list is a true list, one that ends in
-`nil`. In Canon every `(List A)` ends in `nil`, so `app-nil` needs no
+`nil`. In Provable Lisp every `(List A)` ends in `nil`, so `app-nil` needs no
 condition (the last lesson proved it without one).
 
 A condition the types do not give is `allz`: the sum of a list of zeros is
@@ -164,7 +164,7 @@ Why did `sum-allz` not fire on `(sum (rev x))`?
 :::after
 This is the most common reason a rule you expected is not used. ACL2 does not
 say so: there the rule is silently skipped, and you learn to check the
-hypotheses of the rule that should have fired. Canon prints it as a
+hypotheses of the rule that should have fired. Provable Lisp prints it as a
 near-miss.
 :::
 
@@ -195,7 +195,7 @@ So tell the prover that the reverse of a list of zeros is a list of zeros.
 `(allz (rev x))` to `true` wherever `(allz x)` can be relieved.
 
 (In ACL2 the corresponding lemma, `(tlp (rev x))`, fails first, and needs a
-lemma about `tlp` of an `app`. Canon proved this one alone, by generalizing as
+lemma about `tlp` of an `app`. Provable Lisp proved this one alone, by generalizing as
 in the last lesson.)
 :::
 
@@ -349,7 +349,7 @@ And here is a theorem that looks like those two rules, one after the other:
 (proven len-rot-rev :uses (len-rev len-rot))
 ```
 
-In Canon it is proved, by the two rules: `len-rot` fired at
+In Provable Lisp it is proved, by the two rules: `len-rot` fired at
 `(len (rot (rev y)))` before `rot` was opened, because the goal is written
 with that call, as the warning says. Where rewriting produces a call of
 `rot`, `rot` opens first and the rule does not fire. (`len-rot-rev` gets the
@@ -449,7 +449,7 @@ Now anything with two `app`s in it.
 
 The first rule regroups to the right, the second regroups back to the left,
 and the first applies again. Real ACL2 would run until it exhausts its stack;
-Canon gives up when the proof runs out of steps, and names the rules that went
+Provable Lisp gives up when the proof runs out of steps, and names the rules that went
 round (`:looped`), with what each last rewrote (`:rewrites`).
 
 Nothing is wrong with either theorem. What is wrong is the *program* they
@@ -474,7 +474,7 @@ What this lesson covered:
 - A rule is used when its left-hand side **matches** and its hypotheses can
   be **relieved**.
 - A rule that is not used usually has a hypothesis that needs a lemma of its
-  own. Canon lists it under `:near-misses`. The other rules relieve a
+  own. Provable Lisp lists it under `:near-misses`. The other rules relieve a
   hypothesis too (backchaining, as in ACL2), so the lemma is often a rule
   about the hypothesis; better still, state a rule that needs no hypothesis
   there.
