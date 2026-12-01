@@ -13,6 +13,7 @@ pub mod gate;
 pub mod hints;
 pub mod induct;
 pub mod kernel;
+pub mod library;
 pub mod linear;
 pub mod logic;
 #[cfg(not(target_arch = "wasm32"))]

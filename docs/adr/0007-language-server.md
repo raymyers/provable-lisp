@@ -56,7 +56,18 @@ Language Server Protocol.
 6. **Hovers** on a theorem's name show its recorded proof steps (clipped at
    80 lines), or its checkpoints.
 
-7. **The Zed extension starts the server** (`editors/zed/src/lib.rs`). It
+7. **Names: hovers, completion, go-to-definition** (added the same day).
+   `library.rs` reads the names a file sees from the text, as the web
+   editor's `web/library.js` does: the file's declarations, those of the
+   files it imports (by `(import "..")`, transitively, the open files' texts
+   over the disk), Base's, and the built-ins. The built-ins are not copied:
+   `library.rs` reads the `B('kind', 'name', 'sig', 'doc')` lines of
+   `web/library.js` at compile time, so both editors describe them alike.
+   Reading the text, not the checked program, means the names are there
+   while the file does not check. A hover on a theorem's name keeps
+   precedence (point 6) while the text is the one the worker checked.
+
+8. **The Zed extension starts the server** (`editors/zed/src/lib.rs`). It
    looks for `canon` at `lsp.canon.binary.path` in the settings, then on
    the PATH, then built in the worktree.
 
@@ -81,6 +92,6 @@ Language Server Protocol.
   gate (step 5).
 - The web editor assumes that unit `k` is form `k`. A file with imports in
   the web editor would mark the wrong forms; that is not fixed here.
-- Not done yet: hint suggestions as quick fixes, go-to-definition, the
-  outline from the server (the extension takes it from tree-sitter), and
+- Not done yet: hint suggestions as quick fixes, the outline from the
+  server (the extension takes it from tree-sitter), and
   `--verdict`'s mm0-c check, which stays a task.

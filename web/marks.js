@@ -110,6 +110,12 @@ export const markTheme = EditorView.theme({
   '.cm-tooltip': { border: '1px solid var(--line)', backgroundColor: 'var(--panel)', color: 'var(--fg)' },
   '.cm-ev-tip': { whiteSpace: 'pre-wrap', fontFamily: 'ui-monospace, Menlo, monospace', fontSize: '12px', padding: '6px 10px', maxWidth: '680px', maxHeight: '420px', overflow: 'auto' },
   '.tip-accepted': { borderLeft: '3px solid var(--ok)' },
+  // (a name's hover: its signature, then what and where it is, then its doc)
+  '.tip-name': { whiteSpace: 'normal', fontFamily: 'inherit', borderLeft: '3px solid var(--accent, var(--muted))' },
+  '.name-doc pre': { margin: '0 0 4px', whiteSpace: 'pre-wrap', fontFamily: 'ui-monospace, Menlo, monospace' },
+  '.name-about': { color: 'var(--muted)', fontSize: '12px' },
+  '.name-text': { marginTop: '6px', whiteSpace: 'pre-wrap', fontSize: '12.5px' },
+  '.cm-completionInfo .name-doc': { maxWidth: '420px' },
   '.tip-failed, .tip-rejected, .tip-syntax': { borderLeft: '3px solid var(--err)' },
 });
 

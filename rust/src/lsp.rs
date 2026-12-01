@@ -16,6 +16,11 @@
 //! fixes become those that make the theorem prove, then those that clear its
 //! checkpoint.
 //!
+//! Every other name gets a hover (its signature, where it is defined, its
+//! doc, and the theorems about a def), completion and go-to-definition, from
+//! the names the file sees as `library.rs` reads them from the text: the
+//! file's, its imports', Base's and the built-ins.
+//!
 //! Checking runs on one worker thread (a [`Checker`] holds `Rc`s and stays on
 //! it); the main thread reads messages and answers from what the worker last
 //! published, as plain data. A change that arrives while a file is being
@@ -23,9 +28,10 @@
 
 use crate::elab::Source;
 use crate::gate::{Checker, StepOutput};
+use crate::library::{describe, in_comment_or_string, library, lookup, top_forms, word_at, Group, Node, Reader};
 use crate::syntax::{pretty, Sexp};
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
@@ -78,6 +84,8 @@ pub fn serve() -> u8 {
       }
       ("textDocument/hover", Some(id)) => reply(&out, id, shared.hover(&params)),
       ("textDocument/codeAction", Some(id)) => reply(&out, id, shared.code_actions(&params)),
+      ("textDocument/completion", Some(id)) => reply(&out, id, shared.completion(&params)),
+      ("textDocument/definition", Some(id)) => reply(&out, id, shared.definition(&params)),
       (_, Some(id)) => {
         let e = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": format!("canon lsp: no method {method}") } });
         send(&out, &e);
@@ -96,6 +104,8 @@ fn capabilities() -> Value {
       "textDocumentSync": { "openClose": true, "change": 1, "save": { "includeText": false } },
       "hoverProvider": true,
       "codeActionProvider": { "codeActionKinds": ["quickfix"] },
+      "completionProvider": {},
+      "definitionProvider": true,
     },
     "serverInfo": { "name": "canon", "version": env!("CARGO_PKG_VERSION") },
   })
@@ -217,14 +227,90 @@ impl Shared {
   }
 
   fn hover(&self, params: &Value) -> Value {
-    let s = self.state.lock().unwrap();
     let uri = params["textDocument"]["uri"].as_str().unwrap_or("");
-    let Some(r) = s.reports.get(uri) else { return Value::Null };
-    let Some(at) = r.lines.offset(&params["position"]) else { return Value::Null };
-    match r.hovers.iter().find(|h| h.range.0 <= at && at <= h.range.1) {
-      Some(h) => json!({ "contents": { "kind": "markdown", "value": h.text }, "range": r.lines.range(h.range) }),
+    let Some((text, path, read)) = self.snapshot(uri) else { return Value::Null };
+    let lines = Lines::new(&text);
+    let Some(at) = lines.offset(&params["position"]) else { return Value::Null };
+    // a theorem's name: how it was proved, or where it is stuck (while the
+    // text is the one the worker checked)
+    {
+      let s = self.state.lock().unwrap();
+      if let Some(r) = s.reports.get(uri).filter(|r| r.lines.text == text)
+        && let Some(h) = r.hovers.iter().find(|h| h.range.0 <= at && at <= h.range.1)
+      {
+        return json!({ "contents": { "kind": "markdown", "value": h.text }, "range": r.lines.range(h.range) });
+      }
+    }
+    // any other name: what it is
+    if in_comment_or_string(&text, at) {
+      return Value::Null;
+    }
+    let Some((word, range)) = word_at(&text, at) else { return Value::Null };
+    let entries = library(&text, &path, &read);
+    match lookup(&entries, word) {
+      Some(e) => json!({ "contents": { "kind": "markdown", "value": describe(e, &entries) }, "range": lines.range(range) }),
       None => Value::Null,
     }
+  }
+
+  /// Completion: every name the file sees, its own first.
+  fn completion(&self, params: &Value) -> Value {
+    let uri = params["textDocument"]["uri"].as_str().unwrap_or("");
+    let Some((text, path, read)) = self.snapshot(uri) else { return json!([]) };
+    if Lines::new(&text).offset(&params["position"]).is_some_and(|at| in_comment_or_string(&text, at)) {
+      return json!([]);
+    }
+    let entries = library(&text, &path, &read);
+    let mut seen = HashSet::new();
+    let items: Vec<Value> = entries
+      .iter()
+      .filter(|e| seen.insert(e.name.clone()))
+      .map(|e| {
+        let rank = match e.group {
+          Group::File => 0,
+          Group::Import(_) => 1,
+          Group::Base => 2,
+          Group::Builtin => 3,
+        };
+        let detail = if e.sig.chars().count() > 60 { format!("{}…", e.sig.chars().take(59).collect::<String>()) } else { e.sig.clone() };
+        json!({
+          "label": e.name,
+          "kind": completion_kind(&e.kind),
+          "detail": detail,
+          "documentation": { "kind": "markdown", "value": describe(e, &entries) },
+          "sortText": format!("{rank}{}", e.name),
+        })
+      })
+      .collect();
+    json!(items)
+  }
+
+  /// Go to definition: the name's place in the file or a file it imports.
+  fn definition(&self, params: &Value) -> Value {
+    let uri = params["textDocument"]["uri"].as_str().unwrap_or("");
+    let Some((text, path, read)) = self.snapshot(uri) else { return Value::Null };
+    let Some(at) = Lines::new(&text).offset(&params["position"]) else { return Value::Null };
+    let Some((word, _)) = word_at(&text, at) else { return Value::Null };
+    let entries = library(&text, &path, &read);
+    let Some(e) = lookup(&entries, word) else { return Value::Null };
+    let (Some(r), Some((target, t))) = (e.at, match &e.group {
+      Group::File => Some((uri.to_string(), text.clone())),
+      Group::Import(p) => read(p).map(|t| (path_uri(p), t)),
+      _ => None,
+    }) else {
+      return Value::Null;
+    };
+    json!({ "uri": target, "range": Lines::new(&t).range(r) })
+  }
+
+  /// A file's text and path, and a reader of the files it may import (the
+  /// open files' texts, then the disk).
+  #[allow(clippy::type_complexity)]
+  fn snapshot(&self, uri: &str) -> Option<(String, PathBuf, Box<dyn Fn(&Path) -> Option<String>>)> {
+    let s = self.state.lock().unwrap();
+    let d = s.docs.get(uri)?;
+    let open: HashMap<PathBuf, String> = s.docs.values().map(|d| (d.path.clone(), d.text.clone())).collect();
+    Some((d.text.clone(), d.path.clone(), Box::new(move |p: &Path| open.get(p).cloned().or_else(|| std::fs::read_to_string(p).ok()))))
   }
 
   fn code_actions(&self, params: &Value) -> Value {
@@ -253,6 +339,34 @@ fn enqueue(s: &mut State, uri: &str) {
   if !s.queue.iter().any(|u| u == uri) {
     s.queue.push_back(uri.to_string());
   }
+}
+
+/// The LSP kind of a completion of a name of `kind`.
+fn completion_kind(kind: &str) -> u8 {
+  match kind {
+    "function" => 3,
+    "method" => 2,
+    "constructor" => 4,
+    "type" | "alias" => 22,
+    "interface" => 8,
+    "impl" => 9,
+    "theorem" => 18,
+    "operator" => 24,
+    _ => 14,
+  }
+}
+
+/// The `file://` URI of a path (percent-encoding what a URI path cannot hold).
+fn path_uri(p: &Path) -> String {
+  let mut u = String::from("file://");
+  for b in p.to_string_lossy().bytes() {
+    if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
+      u.push(b as char);
+    } else {
+      u.push_str(&format!("%{b:02X}"));
+    }
+  }
+  u
 }
 
 /// The path of a `file://` URI (percent-decoded).
@@ -730,142 +844,6 @@ fn show_flat(x: &Sexp) -> String { crate::syntax::show(x) }
 fn clip_lines(s: &str, n: usize) -> String {
   let lines: Vec<&str> = s.lines().collect();
   if lines.len() <= n { s.to_string() } else { format!("{}\n;; … {} more lines", lines[..n].join("\n"), lines.len() - n) }
-}
-
-// ---------------------------------------------------------------------------
-// the text: forms with their places (as the editor's forms.js reads them)
-
-/// A form read from the text, with its byte range.
-struct Node {
-  start: usize,
-  end: usize,
-  /// A list's items; None for an atom or a string.
-  items: Option<Vec<Node>>,
-}
-
-impl Node {
-  fn atom<'a>(&self, text: &'a str) -> Option<&'a str> {
-    if self.items.is_some() || text.as_bytes()[self.start] == b'"' {
-      return None;
-    }
-    Some(&text[self.start..self.end])
-  }
-
-  /// The name of a definition form: its second item, or the head of a
-  /// pattern (`(deftype (Bind E) ..)`), as a byte range.
-  fn name(&self, text: &str) -> Option<(usize, usize)> {
-    let n = self.items.as_ref()?.get(1)?;
-    let n = match &n.items {
-      Some(xs) => xs.first()?,
-      None => n,
-    };
-    n.atom(text).map(|_| (n.start, n.end))
-  }
-
-  /// The definitions of a form (a `mutual` group's members, each): head, name, range of the name.
-  fn items(&self, text: &str) -> Vec<(String, String, (usize, usize))> {
-    let Some(xs) = &self.items else { return vec![] };
-    let Some(head) = xs.first().and_then(|h| h.atom(text)) else { return vec![] };
-    if head == "mutual" {
-      return xs[1..].iter().flat_map(|m| m.items(text)).collect();
-    }
-    match self.name(text) {
-      Some(r) => vec![(head.to_string(), text[r.0..r.1].to_string(), r)],
-      None => vec![],
-    }
-  }
-
-  /// The range of definition `name` in this form, or of a measure or law
-  /// item it owns (`f.measure.1`, `NatLe.refl`).
-  fn name_of(&self, text: &str, name: &str) -> Option<(usize, usize)> {
-    let items = self.items(text);
-    items.iter().find(|(_, n, _)| n == name).or_else(|| items.iter().find(|(_, n, _)| name.starts_with(&format!("{n}.")))).map(|(_, _, r)| *r)
-  }
-}
-
-/// The top-level forms of `text` as far as they read (after a `#lang` line).
-fn top_forms(text: &str) -> Vec<Node> {
-  let mut r = Reader { s: text, i: 0 };
-  r.skip();
-  if text[r.i..].starts_with("#lang") {
-    while r.i < text.len() && text.as_bytes()[r.i] != b'\n' {
-      r.i += 1;
-    }
-  }
-  let mut out = vec![];
-  loop {
-    r.skip();
-    if r.i >= text.len() {
-      return out;
-    }
-    match r.form() {
-      Some(n) => out.push(n),
-      None => return out,
-    }
-  }
-}
-
-struct Reader<'a> {
-  s: &'a str,
-  i: usize,
-}
-
-impl Reader<'_> {
-  fn skip(&mut self) {
-    let b = self.s.as_bytes();
-    loop {
-      while self.i < b.len() && b[self.i].is_ascii_whitespace() {
-        self.i += 1;
-      }
-      if self.i < b.len() && b[self.i] == b';' {
-        while self.i < b.len() && b[self.i] != b'\n' {
-          self.i += 1;
-        }
-        continue;
-      }
-      return;
-    }
-  }
-
-  fn form(&mut self) -> Option<Node> {
-    let b = self.s.as_bytes();
-    self.skip();
-    let start = self.i;
-    match b.get(self.i)? {
-      b'(' => {
-        self.i += 1;
-        let mut items = vec![];
-        loop {
-          self.skip();
-          match b.get(self.i)? {
-            b')' => {
-              self.i += 1;
-              return Some(Node { start, end: self.i, items: Some(items) });
-            }
-            _ => items.push(self.form()?),
-          }
-        }
-      }
-      b')' => None,
-      b'"' => {
-        self.i += 1;
-        while self.i < b.len() && b[self.i] != b'"' {
-          self.i += if b[self.i] == b'\\' { 2 } else { 1 };
-        }
-        if self.i >= b.len() {
-          return None;
-        }
-        self.i += 1;
-        Some(Node { start, end: self.i, items: None })
-      }
-      _ => {
-        while self.i < b.len() && !matches!(b[self.i], b'(' | b')' | b'"' | b';') && !b[self.i].is_ascii_whitespace() {
-          self.i += 1;
-        }
-        Some(Node { start, end: self.i, items: None })
-      }
-    }
-  }
 }
 
 /// Line starts of a text, for LSP positions (lines from 0, characters in

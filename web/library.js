@@ -130,6 +130,47 @@ export const BUILTINS = [
   B('form', 'list', '(list a b ...) → (List A)', ''),
 ];
 
+// The forms that make a file's items, and the keys of hints and rules: for
+// completion and hovers (Browse lists the definitions only). canon lsp
+// (rust/src/lsp.rs) reads the B(..) lines of this file too, so keep each on
+// one line.
+export const FORMS = [
+  B('form', 'defun', '(defun name ((x T) ...) R [:measure m] body)', 'A definition. A recursive one needs a :measure unless an argument gets structurally smaller.'),
+  B('form', 'defthm', '(defthm name ((x T) ...) statement [:hints ..] [:rule-classes ..])', 'A theorem: tested, then proved by the waterfall, and used as a rewrite rule after it.'),
+  B('form', 'deftype', '(deftype Name (ctor (field T) ...) ...)', 'A type: its constructors, each with its fields.'),
+  B('form', 'defalias', '(defalias (Name A ...) type)', 'Another name for a type.'),
+  B('form', 'definterface', '(definterface (Name T) (method ((a T) ...) R) ... (defprop law ((a T) ...) statement) ...)', 'Methods and the laws every impl must satisfy.'),
+  B('form', 'defimpl', '(defimpl Name (Iface Nat) (method ((a Nat) ...) R body) ...)', 'An implementation of an interface: its laws are proved for it.'),
+  B('form', 'defprop', '(defprop law ((a T) ...) statement)', 'A law of an interface.'),
+  B('form', 'mutual', '(mutual (defun ..) (defun ..) ...)', 'Mutually recursive definitions.'),
+  B('form', 'import', '(import "file.lisp")', 'The definitions and theorems of another file.'),
+  B('form', 'in-theory', '(in-theory (disable rule ...))', 'Turn rules off (or on, with enable) for the theorems after it.'),
+  B('form', ':hints', ':hints (("Goal" :induct (f x) :use (lemma ...) ...))', 'Hints on a goal: :induct, :use, :in-theory, :cases, :expand, :do-not, :do-not-induct.'),
+  B('form', ':rule-classes', ':rule-classes (:rewrite :linear) or nil', 'How the theorem is used after it is proved.'),
+  B('form', ':measure', ':measure (size x)', 'What gets smaller at each recursive call of a defun.'),
+];
+
+const KIND_WORDS = { type: 'type', constructor: 'constructor', alias: 'type alias', function: 'def', theorem: 'theorem', interface: 'interface', method: 'method', impl: 'impl', operator: 'built-in operator', form: 'form' };
+const GROUP_WORDS = { file: 'this file', base: 'Base library', builtin: 'built in' };
+
+/** What a hover shows of `e`: {sig, about, doc} (about: its kind, where it is, and the theorems about a def, of `entries`). */
+export function describe(e, entries = []) {
+  const kind = KIND_WORDS[e.kind] ?? e.kind;
+  const where = GROUP_WORDS[e.group] ?? e.group;
+  let about = `${kind}${e.parent ? ` of ${e.parent}` : ''} · ${where}`;
+  const sig = e.kind === 'theorem' && e.vars ? `(defthm ${e.name} (${e.vars}) ${e.sig})` : e.sig;
+  if (e.kind === 'function' || e.kind === 'method') {
+    const rs = rulesAbout(entries, e.name);
+    if (rs.length) about += ` · ${rs.length === 1 ? 'a theorem' : `${rs.length} theorems`} about it: ${rs.slice(0, 5).map((r) => r.name).join(', ')}${rs.length > 5 ? ', …' : ''}`;
+  }
+  return { sig, about, doc: e.doc ?? '' };
+}
+
+/** The entry for `name` in `entries`: the file's first, then Base's, then a built-in; a type before a constructor of the same name. */
+export function lookup(entries, name) {
+  return entries.find((x) => x.name === name && x.kind !== 'constructor') ?? entries.find((x) => x.name === name) ?? null;
+}
+
 /** Every definition `text` sees: its own, Base's (`baseText`) and the built-ins. */
 export function library(text, baseText) {
   return [...declarations(text, 'file'), ...(baseText ? declarations(baseText, 'base') : []), ...BUILTINS];

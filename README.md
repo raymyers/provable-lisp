@@ -83,7 +83,9 @@ editor's incremental checker (ADR 0005), and reports:
 - a false theorem with its counterexample, and a stuck theorem with its
   key checkpoint, on the theorem's name.
 
-Hovering a theorem's name shows its proof steps, or its checkpoints. The
+Hovering a theorem's name shows its proof steps, or its checkpoints; any
+other name, what it is, as in the web editor. Completion and go-to-definition
+cover the file, the files it imports, Base and the built-ins. The
 quick fixes add a suggested lemma: once the file is checked, the suggestions
 are tried, and the fixes list first the lemmas that make the theorem prove.
 ADR `docs/adr/0007-language-server.md` describes the design.
@@ -145,7 +147,10 @@ or takes the arrow keys, to resize it.
     rewrite its calls (or a type's constructors), and, for the file's own,
     "Go to line N".
   - **From the code.** F12, or Ctrl/Cmd-click on a name, goes to the
-    name's definition in the file, or opens it here.
+    name's definition in the file, or opens it here. Hovering a name shows
+    its signature, where it is defined, its doc and, for a def, the
+    theorems about it. Completion (as you type, or Ctrl-Space) offers every
+    name the file sees, its own first, with the forms and hint keys.
 - **Console** runs queries on the current text and keeps them, with their
   answers, above the input (and across reloads):
   - **Modes.** An expression runs in the chosen mode: `eval` by default, or

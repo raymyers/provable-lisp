@@ -7,7 +7,9 @@
 //      counterexample) and one not proved (length-rv-nil, stuck, with
 //      suggested lemmas), each on the theorem's name; nothing on what proved;
 //   2. a hover on length-rv-nil shows its checkpoints, and one on rev-rev
-//      (web/examples/rev.lisp) its proof steps;
+//      (web/examples/rev.lisp) its proof steps; a hover on any other name
+//      says what it is; completion offers the file's names first; go to
+//      definition finds a def, in the file or in one it imports;
 //   3. the quick fixes on length-rv-nil add a suggested lemma before it:
 //      at once the checkpoint's suggestions, then, after the trials, those
 //      that make it prove; applying the first, length-rv-nil proves;
@@ -121,6 +123,19 @@ check(rd?.length === 0, `rev.lisp: no diagnostics (${rd?.length})`);
 const h2 = await request('textDocument/hover', { textDocument: { uri: ru }, position: posOf(rev, '(defthm rev-rev', 9) });
 check(/is proved/.test(h2.result?.contents?.value ?? '') && /induct/.test(h2.result?.contents?.value ?? ''), 'hover on a proved theorem: its steps');
 
+// 2b. names: a hover on any name, completion, go to definition
+const hApp = await request('textDocument/hover', { textDocument: { uri: bu }, position: posOf(broken, '(app t ys)', 1) });
+check(/def · this file/.test(hApp.result?.contents?.value ?? '') && /\(app \(xs \(List A\)\) \(ys \(List A\)\)\) → \(List A\)/.test(hApp.result?.contents?.value ?? ''), `hover on a def's name: ${hApp.result?.contents?.value?.split('\n').slice(1, 3).join(' ')}`);
+const hCons = await request('textDocument/hover', { textDocument: { uri: bu }, position: posOf(broken, '(cons h t)', 1) });
+check(/constructor · built in/.test(hCons.result?.contents?.value ?? ''), 'hover on a built-in constructor');
+const hNone = await request('textDocument/hover', { textDocument: { uri: bu }, position: posOf(broken, 'counterexample before') });
+check(hNone.result === null, 'no hover in a comment');
+const comp = await request('textDocument/completion', { textDocument: { uri: bu }, position: posOf(broken, '(app t ys)', 3) });
+const labels = (comp.result ?? []).slice().sort((x, y) => x.sortText.localeCompare(y.sortText)).map((c) => c.label);
+check(labels[0] === 'app' && labels.includes('match') && labels.includes('defthm'), `completion: the file's names first (${labels.slice(0, 5).join(', ')}, …; ${labels.length} in all)`);
+const def = await request('textDocument/definition', { textDocument: { uri: bu }, position: posOf(broken, '(app t ys)', 1) });
+check(def.result?.uri === bu && def.result.range.start.line === posOf(broken, '(defun app').line, `go to definition: line ${def.result?.range?.start?.line}`);
+
 // 3. quick fixes: the suggestions as they are at once, then, after the
 // trials, those that make the theorem prove
 const acts0 = await request('textDocument/codeAction', { textDocument: { uri: bu }, range: stuck.range, context: { diagnostics: [stuck] } });
@@ -161,6 +176,11 @@ writeFileSync(join(dir, 'main.lisp'), mainText);
 const mu = open(join(dir, 'main.lisp'), mainText);
 const md = await settled(mu, 1);
 check(md?.length === 1 && md[0].range.start.line === 2 && mainText.split('\n')[2].slice(md[0].range.start.character, md[0].range.end.character) === 'app-comm', `with an import: on the file's own theorem (${md?.map((d) => `${d.range.start.line}: ${d.message}`).join('; ')})`);
+const mdef = await request('textDocument/definition', { textDocument: { uri: mu }, position: posOf(mainText, '(app xs ys)', 1) });
+check(mdef.result?.uri === pathToFileURL(join(dir, 'lib.lisp')).href && mdef.result.range.start.line === 1, `go to definition in an imported file: ${mdef.result?.uri?.split('/').pop()}:${mdef.result?.range?.start?.line}`);
+const mh = await request('textDocument/hover', { textDocument: { uri: mu }, position: posOf(mainText, '(app xs ys)', 1) });
+// (app-comm, in the file itself, is about app too)
+check(/def · lib\.lisp · 2 theorems about it: app-comm, app-nil/.test(mh.result?.contents?.value ?? ''), `hover on an imported def: ${mh.result?.contents?.value?.split('\n')[3]}`);
 rmSync(dir, { recursive: true, force: true });
 
 // 5. the end

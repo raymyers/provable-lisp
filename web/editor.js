@@ -13,11 +13,12 @@
 //   item's proof steps and MM0 (web/steps.js).
 // - Browse: the definitions the file sees, its own, Base's and the
 //   built-ins (web/library.js), searchable; F12 or Ctrl/Cmd-click on a name
-//   in the code goes to its definition.
+//   in the code goes to its definition. In the code, a hover on a name says
+//   what it is, and completion offers the names the file sees.
 // - Console: queries (canon ask) with their answers kept above; an
 //   expression runs in the chosen mode, eval by default (web/query.js).
 
-import { basicSetup, EditorState, Prec, EditorView, keymap, StreamLanguage, commonLisp } from './vendor/codemirror.js';
+import { basicSetup, EditorState, Prec, EditorView, keymap, StreamLanguage, commonLisp, hoverTooltip } from './vendor/codemirror.js';
 import { highlight } from './highlight.js';
 import { tabIndent } from './indent.js';
 import { fileItems, parseLine, errorAt, readAll, offsetOf, extentAt } from './forms.js';
@@ -26,7 +27,7 @@ import { suggestions, addLemma, addHint, checkedText, checkedRank } from './sugg
 import { renderSteps } from './steps.js';
 import { el, code, codeBlock, flat } from './render.js';
 import { summary, renderLine, renderAnswer, reading, listItems, bindings } from './report.js';
-import { library, search, rulesAbout, wordAt } from './library.js';
+import { library, search, rulesAbout, wordAt, describe, lookup, FORMS } from './library.js';
 import { MODES, MODE_HELP, queryOf, complete, atInInput, remember } from './query.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1075,6 +1076,75 @@ function cursorMoved(v) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Names in the code: a hover shows what a name is (its signature, where it is
+// defined, its doc and, for a def, the theorems about it), and completion
+// (Ctrl-Space, or as you type) offers every name the file sees, from the same
+// reading as Browse (web/library.js), so both work while the file does not
+// check yet.
+
+/** Whether offset `col` of `line` is in a comment or a string. */
+function inCommentOrString(line, col) {
+  let str = false;
+  for (let i = 0; i < col && i < line.length; i++) {
+    const c = line[i];
+    if (str) { if (c === '\\') i++; else if (c === '"') str = false; }
+    else if (c === '"') str = true;
+    else if (c === ';') return true;
+  }
+  return str;
+}
+
+/** The names the file sees, with the forms and hint keys: the file's own first. */
+function names(state) {
+  const seen = new Set();
+  return [...library(state.doc.toString(), baseText), ...FORMS].filter((e) => e.name && !seen.has(e.name) && seen.add(e.name));
+}
+
+/** A hover's or a completion's details for entry `e`. */
+function describeDom(e, entries) {
+  const d = describe(e, entries);
+  const box = el('div', 'name-doc');
+  box.append(code(d.sig, 'pre'), el('div', 'name-about', d.about));
+  if (d.doc) box.append(el('div', 'name-text', d.doc));
+  return box;
+}
+
+const nameHover = hoverTooltip((view, pos) => {
+  const text = view.state.doc.toString();
+  const line = view.state.doc.lineAt(pos);
+  if (inCommentOrString(line.text, pos - line.from)) return null;
+  const word = wordAt(text, pos);
+  if (!word) return null;
+  // (an item's own head and name: its status tip says that)
+  if (view.state.field(itemsField).items.some((x) => pos >= x.from && pos <= x.to && view.state.doc.lineAt(x.from).number === line.number && (word === x.head || word === x.name))) return null;
+  const entries = library(text, baseText);
+  const e = lookup(entries, word) ?? lookup(FORMS, word);
+  if (!e) return null;
+  let from = pos;
+  while (from > line.from && !/[\s()";]/.test(text[from - 1])) from--;
+  return { pos: from, above: true, create: () => ({ dom: Object.assign(describeDom(e, entries), { className: 'cm-ev-tip tip-name name-doc' }) }) };
+});
+
+const KIND_TYPE = { type: 'type', alias: 'type', constructor: 'enum', function: 'function', method: 'method', operator: 'function', form: 'keyword', theorem: 'variable', interface: 'class', impl: 'namespace' };
+
+function completeNames(ctx) {
+  const word = ctx.matchBefore(/[^\s()";]+/);
+  if (!word || (word.from === word.to && !ctx.explicit)) return null;
+  const line = ctx.state.doc.lineAt(ctx.pos);
+  if (inCommentOrString(line.text, ctx.pos - line.from)) return null;
+  const entries = names(ctx.state);
+  const options = entries.map((e) => ({
+    label: e.name,
+    type: KIND_TYPE[e.kind] ?? 'variable',
+    detail: e.sig.length > 60 ? `${e.sig.slice(0, 59)}…` : e.sig,
+    info: () => describeDom(e, entries),
+    // (the file's own names first, then Base's, then the built-ins)
+    boost: e.group === 'file' ? 2 : e.group === 'base' ? 1 : 0,
+  }));
+  return { from: word.from, options, validFor: /^[^\s()";]*$/ };
+}
+
 const lisp = StreamLanguage.define(commonLisp);
 const view = new EditorView({
   parent: $('editor'),
@@ -1088,7 +1158,7 @@ const view = new EditorView({
         { key: 'F8', run: (v) => nextProblem(v, 1) },
         { key: 'Shift-F8', run: (v) => nextProblem(v, -1) },
       ])),
-      tabIndent, basicSetup, lisp, highlight,
+      tabIndent, basicSetup, lisp, highlight, lisp.data.of({ autocomplete: completeNames }), nameHover,
       itemsField, statusGutter, decorations, details, markTheme, theme,
       EditorView.domEventHandlers({
         mousedown(e, v) {

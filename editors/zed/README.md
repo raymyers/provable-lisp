@@ -6,7 +6,10 @@ Checking as you type, from canon's language server (`canon lsp`):
 - a false theorem with its counterexample, and a stuck theorem with its key
   checkpoint, on the theorem's name.
 
-Hovering a theorem's name shows its proof steps, or its checkpoints. The
+Hovering a theorem's name shows its proof steps, or its checkpoints; any
+other name, its signature, where it is defined, its doc and, for a def, the
+theorems about it. Completion and go-to-definition (F12) cover the file, the
+files it imports, Base and the built-ins. The
 quick fixes (`cmd-.`) add a suggested lemma. Once the file is checked, the
 server tries each suggestion and lists first the lemmas that make the theorem
 prove.
