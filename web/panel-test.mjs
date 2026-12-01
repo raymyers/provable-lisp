@@ -213,6 +213,19 @@ try {
   const last = await page.evaluate(() => window.canonEditor.console()[3]);
   check(last.input === '(rv xs nil)' && last.query === '(eval (rv xs nil))', 'Ctrl/Cmd-E runs the selection from the code');
 
+  // Tab in the code: indents the selected lines, Shift-Tab takes it back; Esc, then Tab, leaves
+  const lines2 = () => page.evaluate(() => { const d = window.canonEditor.view.state.doc; return [d.line(1).text, d.line(2).text]; });
+  const before2 = await lines2();
+  await page.evaluate(() => { const { view } = window.canonEditor; view.dispatch({ selection: { anchor: 0, head: view.state.doc.line(2).to } }); view.focus(); });
+  await page.keyboard.press('Tab');
+  const tabbed = await lines2();
+  check(tabbed[0] === '  ' + before2[0] && tabbed[1] === '  ' + before2[1] && await page.evaluate(() => !!document.activeElement.closest('.cm-editor')), 'Tab indents the selected lines, and the focus stays in the code');
+  await page.keyboard.press('Shift+Tab');
+  check(JSON.stringify(await lines2()) === JSON.stringify(before2), 'Shift-Tab takes the indent back');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Tab');
+  check(await page.evaluate(() => !document.activeElement.closest('.cm-editor')) && JSON.stringify(await lines2()) === JSON.stringify(before2), 'Esc, then Tab, leaves the code without indenting');
+
   // Browse marks only problems; an opened item that a paste removes leaves the inspector
   await tabKey(2);
   await page.fill('#browse-q', '');

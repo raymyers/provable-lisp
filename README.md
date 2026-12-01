@@ -84,7 +84,9 @@ warnings. Hovering a marker shows what `canon check` printed about it.
 
 Beside the code is a panel with three tabs, one shown at a time. Ctrl-1, 2
 and 3 pick a tab on a Mac (Alt-1, 2, 3 elsewhere), and Ctrl/Alt-0 or ⟩ hides
-the panel. F6 moves between the code and the panel. The panel's edge drags,
+the panel. F6 moves between the code and the panel. In the code (and in the
+lessons' cells), Tab and Shift-Tab indent and de-indent the selected lines;
+Esc, then Tab, moves the focus on. The panel's edge drags,
 or takes the arrow keys, to resize it.
 
 - **Problems** lists every item with its marker and, in one line, why it

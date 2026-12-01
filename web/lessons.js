@@ -21,6 +21,7 @@
 // result kept by the file's text.
 
 import { basicSetup, EditorState, Prec, EditorView, keymap, StreamLanguage, commonLisp } from './vendor/codemirror.js';
+import { tabIndent } from './indent.js';
 import { highlight } from './highlight.js';
 import { readAll, atInExpression } from './forms.js';
 import { setItems, itemsField, statusGutter, decorations, details, markTheme, PROVED, LABEL, applyUnit, noteLine } from './marks.js';
@@ -301,7 +302,7 @@ async function showLesson(entry) {
         doc: st[i].text,
         extensions: [
           Prec.highest(keymap.of([{ key: 'Shift-Enter', run }, { key: 'Mod-Enter', run }])),
-          basicSetup, lisp, highlight, itemsField, gutter, decorations, hover, markTheme, theme, EditorView.lineWrapping,
+          tabIndent, basicSetup, lisp, highlight, itemsField, gutter, decorations, hover, markTheme, theme, EditorView.lineWrapping,
           EditorView.contentAttributes.of({ 'aria-label': 'Code for this step' }),
           EditorView.updateListener.of((u) => {
             if (!u.docChanged) return;

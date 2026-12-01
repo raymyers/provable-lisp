@@ -19,6 +19,7 @@
 
 import { basicSetup, EditorState, Prec, EditorView, keymap, StreamLanguage, commonLisp } from './vendor/codemirror.js';
 import { highlight } from './highlight.js';
+import { tabIndent } from './indent.js';
 import { fileItems, parseLine, errorAt, readAll, offsetOf, extentAt } from './forms.js';
 import { setItems, itemsField, statusGutter as gutterOf, decorations, details as hoverOf, markTheme, PROVED, LABEL, applyUnit as applyUnitIn, noteLine as noteLineIn } from './marks.js';
 import { suggestions, addLemma, addHint, checkedText, checkedRank } from './suggest.js';
@@ -1081,7 +1082,7 @@ const view = new EditorView({
         { key: 'F8', run: (v) => nextProblem(v, 1) },
         { key: 'Shift-F8', run: (v) => nextProblem(v, -1) },
       ])),
-      basicSetup, lisp, highlight,
+      tabIndent, basicSetup, lisp, highlight,
       itemsField, statusGutter, decorations, details, markTheme, theme,
       EditorView.domEventHandlers({
         mousedown(e, v) {
