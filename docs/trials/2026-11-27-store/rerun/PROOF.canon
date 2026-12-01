@@ -214,7 +214,7 @@
 ; the model properties
 
 (defproof get-model
-  (induct (get k t)
+  (induct (lookup k t)
     (case (bin h l k2 v2 r) :if (< k k2)
       (have (lall-gt (to-list r) k) (use bridge-gt (all-gt-mono r k2 k)))
       (use mget-append-gt))

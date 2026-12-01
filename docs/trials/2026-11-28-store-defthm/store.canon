@@ -119,11 +119,11 @@
             (rot-l l k v r)
             (node l k v r)))))
 
-(defun get ((k Nat) (t Tree)) (Maybe Nat)
+(defun lookup ((k Nat) (t Tree)) (Maybe Nat)
   (match t
     (tip none)
     ((bin _ l k2 v r)
-     (if (< k k2) (get k l) (if (= k k2) (some v) (get k r))))))
+     (if (< k k2) (lookup k l) (if (= k k2) (some v) (lookup k r))))))
 
 (defun put ((k Nat) (v Nat) (t Tree)) Tree
   (match t
@@ -359,7 +359,7 @@
 
 (in-theory (disable bal bal-tall))
 (defthm get-model ((k Nat) (t Tree))
-  (implies (bst t) (= (get k t) (mget k (to-list t)))))
+  (implies (bst t) (= (lookup k t) (mget k (to-list t)))))
 
 ; ---------------------------------------------------------------------------
 ; lemmas: put
@@ -577,7 +577,7 @@
     (nil nil)
     ((cons (cput k v) rest) (run rest (put k v t)))
     ((cons (cdel k) rest) (run rest (del k t)))
-    ((cons (cget k) rest) (cons (get k t) (run rest t)))))
+    ((cons (cget k) rest) (cons (lookup k t) (run rest t)))))
 
 (defun mrun ((cs (List Cmd)) (m (List Entry))) (List (Maybe Nat))
   (match cs

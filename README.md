@@ -280,6 +280,9 @@ required theorems.
   - 0005: incremental checking in the editor (form hashes, marks, rollback).
   - 0006 (in progress): known prover gaps, and the decisions pending on
     lambda capture (the trusted base) and string operations.
+  - 0007: the language server.
+  - 0008: extraction.
+  - 0009: fields by name (`get`, `change`, keyword patterns).
 - `docs/plans/0003-waterfall-plan.md`: the work plan for 0003, with what
   was done and what is open.
 - `docs/trials/`: agent trials against ACL2.

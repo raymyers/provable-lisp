@@ -10,7 +10,7 @@
 ; layout and comments). This file is not checked on its own: the theorems
 ; mention, and run calls, the five functions the agent writes:
 ;
-;   (get ((k Nat) (t Tree)) (Maybe Nat))
+;   (lookup ((k Nat) (t Tree)) (Maybe Nat))
 ;   (put ((k Nat) (v Nat) (t Tree)) Tree)
 ;   (del ((k Nat) (t Tree)) Tree)
 ;   (to-list ((t Tree)) (List Entry))           ; the entries in key order
@@ -99,7 +99,7 @@
 ; the operations, the agent's (see above)
 
 (defthm get-model ((k Nat) (t Tree))
-  (implies (bst t) (= (get k t) (mget k (to-list t)))))
+  (implies (bst t) (= (lookup k t) (mget k (to-list t)))))
 
 (defthm put-model ((k Nat) (v Nat) (t Tree))
   (implies (bst t) (= (to-list (put k v t)) (mput k v (to-list t)))))
@@ -144,7 +144,7 @@
     (nil nil)
     ((cons (cput k v) rest) (run rest (put k v t)))
     ((cons (cdel k) rest) (run rest (del k t)))
-    ((cons (cget k) rest) (cons (get k t) (run rest t)))))
+    ((cons (cget k) rest) (cons (lookup k t) (run rest t)))))
 
 (defun mrun ((cs (List Cmd)) (m (List Entry))) (List (Maybe Nat))
   (match cs

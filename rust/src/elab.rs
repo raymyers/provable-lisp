@@ -13,6 +13,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+mod fields;
+
 /// Base, the standard library every Canon file sees.
 pub const BASE_SOURCE: &str = include_str!("../../src/canon/base.lisp");
 pub const BASE_NAME: &str = "base.lisp";
@@ -643,7 +645,7 @@ struct Cx {
 
 const SPECIAL: &[&str] = &[
   "if", "let", "match", "list", "and", "or", "not", "implies", "=", "+", "-", "*", "/", "%", "<", "<=", ">", ">=", "??",
-  "size", "print", "fn", "do",
+  "size", "print", "fn", "do", "get", "change",
 ];
 
 fn err(where_: &str, code: &'static str, msg: impl Into<String>) -> CanonError { CanonError::new(where_, code, msg) }
@@ -1863,6 +1865,8 @@ impl Program {
           return self.let_(binds, 0, &a[1], scope, cx, want);
         }
         "match" => return self.match_(x, scope, cx, want),
+        "get" => return self.get_(a, scope, cx),
+        "change" => return self.change_(a, scope, cx),
         "list" => {
           let el = self.metas.fresh(false);
           let mut its = vec![];
@@ -2334,6 +2338,9 @@ impl Program {
       return Ok(Pat::Wild(ty.clone()));
     }
     if let Some(s) = p.as_sym().filter(|s| !self.ctors.contains_key(*s)) {
+      if s.starts_with(':') {
+        return Err(err(&where_, "E001", format!("{s} is not a pattern: a pattern gives all its fields by position, or names each, as (c :f p ..)")).about(p));
+      }
       if bound.iter().any(|b| &**b == s) {
         return Err(err(&where_, "E011", format!("{s} appears twice in a pattern")));
       }
@@ -2352,6 +2359,10 @@ impl Program {
     let (result, fields) = self.ctor_type(&c);
     if !self.metas.unify(&result, ty) {
       return Err(err(&where_, "E003", format!("the pattern {} matches a {}, but the value matched has type {}", short(p), self.metas.show(&result), self.metas.show(ty))).about(p));
+    }
+    if ps.first().and_then(fields::keyword).is_some() {
+      let args = self.keyword_fields(&c, ps, &fields, sc, bound, cx)?;
+      return Ok(Pat::Ctor(c, args, ty.clone()));
     }
     if ps.len() != fields.len() {
       let n = fields.len();
@@ -2504,7 +2515,7 @@ impl Program {
   }
 
   fn free_vars(&self, x: &Sexp, bound: &mut Vec<Sym>, acc: &mut Vec<Sym>) {
-    let known = |s: &str| s == "true" || s == "false" || s == "_" || self.ctors.contains_key(s) || self.defs.contains_key(s) || self.impls.contains_key(s);
+    let known = |s: &str| s == "true" || s == "false" || s == "_" || s.starts_with(':') || self.ctors.contains_key(s) || self.defs.contains_key(s) || self.impls.contains_key(s);
     match x {
       Sexp::Sym(s) => {
         let op = s.starts_with(|c: char| "-+*/%<>=?".contains(c));
@@ -2557,7 +2568,7 @@ impl Program {
 
   fn pat_vars(&self, p: &Sexp, bound: &mut Vec<Sym>) {
     match p {
-      Sexp::Sym(s) if !self.ctors.contains_key(&**s) => bound.push(s.clone()),
+      Sexp::Sym(s) if !self.ctors.contains_key(&**s) && !s.starts_with(':') => bound.push(s.clone()),
       Sexp::List(l) => l[1.min(l.len())..].iter().for_each(|q| self.pat_vars(q, bound)),
       _ => {}
     }

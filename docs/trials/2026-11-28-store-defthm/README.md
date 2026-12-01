@@ -29,3 +29,5 @@ The agent bent none of the five functions for the prover (the rotations and `joi
 4. An equality hypothesis `(= (ht l) (+ 2 (ht r)))` defeated the arithmetic; two inequalities worked.
 5. No `:linear` rules: height bounds went through an `if` over a disabled Boolean.
 6. A rule with a `cons` left side never applied; restated with accessor defs, disabled.
+
+**Note (2026-12-01):** `get` became a built-in form (field access, ADR 0009), so the store's `get` is renamed `lookup` in this trial's `.canon` files. The logs keep the original name.

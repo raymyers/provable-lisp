@@ -70,3 +70,5 @@ After the fixes above and the helper-heavy work (commits 4ce5b68d, 959a792d, 0bf
 The agent was stopped at its budget's end without its final report; its files, as last written, reach SPEC-PROVEN with mm0-c's verdict (after a one-line fix: the helper type lemmas named their variables after Canon parameters such as `mk-l`, which are not MM0 identifiers). Its log is `rerun/LOG.md`.
 
 **Where the time went:** checks 1 to 51, about 38 minutes, went on type facts again: a recursive def that calls `bal` or a rotation on its recursive result lost its result type, so every rule about such a call failed silently. The agent restructured the code (fake recursion, opaque helpers, accessor defs instead of nested patterns) to get through, against the guide's new advice. The open difficulties are listed in `notes/canon-prover-difficulties.md`.
+
+**Note (2026-12-01):** `get` became a built-in form (field access, ADR 0009), so the store's `get` is renamed `lookup` in this trial's `.canon` files. The logs keep the original name.

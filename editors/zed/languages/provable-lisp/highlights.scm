@@ -48,7 +48,7 @@
 (list
   .
   (symbol) @keyword
-  (#any-of? @keyword "match" "if" "let" "fn" "do" "implies" "and" "or" "not" "use"))
+  (#any-of? @keyword "match" "get" "change" "if" "let" "fn" "do" "implies" "and" "or" "not" "use"))
 
 ; Built-in operators in head position.
 (list
@@ -63,7 +63,7 @@
   (#not-any-of? @function.call
     "defun" "defconstant" "defthm" "deftype" "defalias" "definterface" "defimpl" "defprop"
     "defproof" "axiom" "declare" "mutual" "import" "in-theory"
-    "match" "if" "let" "fn" "do" "implies" "and" "or" "not" "use"
+    "match" "get" "change" "if" "let" "fn" "do" "implies" "and" "or" "not" "use"
     "=" "+" "-" "*" "/" "<" "<=" ">" ">=" "/="
     "nil" "t" "true" "false")
   (#not-match? @function.call "^[A-Z]"))

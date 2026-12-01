@@ -1,6 +1,6 @@
 ; A key-value store: an AVL tree, checked against a sorted list model.
 ;
-; The agent writes get, put, del, to-list and from-list. The spec says the
+; The agent writes lookup, put, del, to-list and from-list. The spec says the
 ; tree agrees with the model (a list of entries sorted by key, each key
 ; once), stays a search tree and stays balanced, that a run of commands on
 ; the tree gives the model's answers, and that from-list builds a balanced
@@ -83,7 +83,7 @@
 ; ---------------------------------------------------------------------------
 ; the operations
 
-(declare get ((k Nat) (t Tree)) (Maybe Nat))
+(declare lookup ((k Nat) (t Tree)) (Maybe Nat))
 (declare put ((k Nat) (v Nat) (t Tree)) Tree)
 (declare del ((k Nat) (t Tree)) Tree)
 ; the entries in key order
@@ -92,7 +92,7 @@
 (declare from-list ((m (List Entry))) Tree)
 
 (defprop get-model ((k Nat) (t Tree))
-  (implies (bst t) (= (get k t) (mget k (to-list t)))))
+  (implies (bst t) (= (lookup k t) (mget k (to-list t)))))
 
 (defprop put-model ((k Nat) (v Nat) (t Tree))
   (implies (bst t) (= (to-list (put k v t)) (mput k v (to-list t)))))
@@ -125,7 +125,7 @@
   (avl (from-list m)))
 
 ; ---------------------------------------------------------------------------
-; commands: a run on the store answers each get as the model does
+; commands: a run on the store answers each lookup as the model does
 
 (deftype Cmd
   (cput (k Nat) (v Nat))
@@ -137,7 +137,7 @@
     (nil nil)
     ((cons (cput k v) rest) (run rest (put k v t)))
     ((cons (cdel k) rest) (run rest (del k t)))
-    ((cons (cget k) rest) (cons (get k t) (run rest t)))))
+    ((cons (cget k) rest) (cons (lookup k t) (run rest t)))))
 
 (defun mrun ((cs (List Cmd)) (m (List Entry))) (List (Maybe Nat))
   (match cs

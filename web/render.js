@@ -61,7 +61,7 @@ function pp(f, text, ind, width) {
 
 // The words coloured as keywords: the forms' heads.
 const KEYWORDS = new Set(['defun', 'defconstant', 'defthm', 'deftype', 'defalias', 'definterface', 'defimpl', 'defprop', 'mutual', 'import', 'in-theory',
-  'match', 'if', 'let', 'fn', 'implies', 'and', 'or', 'not', 'list', 'enable', 'disable', 'lambda']);
+  'match', 'get', 'change', 'if', 'let', 'fn', 'implies', 'and', 'or', 'not', 'list', 'enable', 'disable', 'lambda']);
 
 /** `text` as a <code> element (or `tag`) with its tokens coloured (classes tk-*). */
 export function code(text, tag = 'code', cls = 'canon') {

@@ -79,11 +79,11 @@
          (mk (bal a b c d) k v r)
          (bal1 l k v r)))))
 
-(defun get ((k Nat) (t Tree)) (Maybe Nat)
+(defun lookup ((k Nat) (t Tree)) (Maybe Nat)
   (match t
     (tip none)
     ((bin _ l k2 v2 r)
-     (if (< k k2) (get k l) (if (= k k2) (some v2) (get k r))))))
+     (if (< k k2) (lookup k l) (if (= k k2) (some v2) (lookup k r))))))
 
 (defun put ((k Nat) (v Nat) (t Tree)) Tree
   (match t
