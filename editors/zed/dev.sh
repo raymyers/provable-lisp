@@ -8,12 +8,12 @@
 #   editors/zed/dev.sh          # regenerate, test, snapshot, write the copy
 #
 # The first time, in Zed: `zed: install dev extension`, and pick
-# editors/zed/.dev/extension. After later runs: `zed: rebuild dev extension`
+# editors/zed/dev/extension. After later runs: `zed: rebuild dev extension`
 # (or the Rebuild button on the extensions page).
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 grammar=$(cd "$here/../tree-sitter-provable-lisp" && pwd)
-dev="$here/.dev"
+dev="$here/dev"
 
 # tree-sitter: from the PATH, or from Nix
 ts() {
@@ -34,7 +34,7 @@ rev=$(git rev-parse HEAD)
 
 # the extension copy, its grammar entry pointed at the snapshot
 mkdir -p "$dev/extension"
-rsync -a --delete --exclude .dev --exclude grammars --exclude extension.wasm --exclude dev.sh "$here/" "$dev/extension/"
+rsync -a --delete --exclude /dev --exclude grammars --exclude extension.wasm --exclude dev.sh "$here/" "$dev/extension/"
 sed -n '/^\[grammars\.provable_lisp\]/q;p' "$here/extension.toml" > "$dev/extension/extension.toml"
 cat >> "$dev/extension/extension.toml" <<TOML
 [grammars.provable_lisp]

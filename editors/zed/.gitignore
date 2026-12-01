@@ -2,4 +2,4 @@
 grammars/
 extension.wasm
 # local development copies (dev.sh)
-.dev/
+/dev/

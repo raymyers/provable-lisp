@@ -15,9 +15,9 @@ extension provides one, `file_types` in your settings decides).
 
 `./dev.sh` regenerates and tests the parser, snapshots the working-tree
 grammar into a private git repo, and writes a copy of the extension pointed
-at it to `.dev/extension` (gitignored), so nothing has to be committed to try
+at it to `dev/extension` (gitignored), so nothing has to be committed to try
 a change. The first time, in Zed run `zed: install dev extension` and pick
-`.dev/extension`. After each later `./dev.sh`, run
+`dev/extension`. After each later `./dev.sh`, run
 `zed: rebuild dev extension`. Zed builds the grammar itself (it fetches
 wasi-sdk), and `zed: open log` shows build errors. `dev.sh` uses `tree-sitter`
 from the PATH, or from Nix.
