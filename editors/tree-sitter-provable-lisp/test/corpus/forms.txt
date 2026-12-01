@@ -1,0 +1,63 @@
+================================================================================
+lang line, comments, defun
+================================================================================
+
+; a comment first
+#lang provable-lisp
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys))))) ; trailing
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (comment)
+  (lang_line)
+  (list
+    (symbol)
+    (symbol)
+    (list
+      (list (symbol) (list (symbol) (symbol)))
+      (list (symbol) (list (symbol) (symbol))))
+    (list (symbol) (symbol))
+    (list
+      (symbol)
+      (symbol)
+      (list (symbol) (symbol))
+      (list
+        (list (symbol) (symbol) (symbol))
+        (list (symbol) (symbol) (list (symbol) (symbol) (symbol))))))
+  (comment))
+
+================================================================================
+numbers, keywords, strings
+================================================================================
+
+(defthm f-ok ((n Nat)) (= (f n -3) 0)
+  :hints (("Goal" :induct (f n) :in-theory (disable g)))
+  :rule-classes (:rewrite :linear))
+(print "a\"b\n" - -x 12x)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (list
+    (symbol)
+    (symbol)
+    (list (list (symbol) (symbol)))
+    (list (symbol) (list (symbol) (symbol) (number)) (number))
+    (keyword)
+    (list
+      (list
+        (string (string_content))
+        (keyword)
+        (list (symbol) (symbol))
+        (keyword)
+        (list (symbol) (symbol))))
+    (keyword)
+    (list (keyword) (keyword)))
+  (list
+    (symbol)
+    (string (string_content) (escape_sequence) (string_content) (escape_sequence))
+    (symbol)
+    (symbol)
+    (symbol)))
