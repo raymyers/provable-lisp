@@ -2,7 +2,7 @@
 # Rebuild the generated assets:
 #   acl2.mmb / acl2.mm0    - the ACL2 base theory, compiled from theories/acl2.mm1
 #                            (the Rust canon's trusted base; acl2.mmb is gitignored)
-#   wasm/mm0c-web.*        - mm0-c compiled to WebAssembly
+#   wasm/mm0c-web.*        - mm0-c compiled to WebAssembly (for the page, its worker, and Node)
 # Needs mm0-rs on PATH (or MM0RS=...), and emcc for the wasm step.
 set -e
 cd "$(dirname "$0")"
@@ -12,7 +12,7 @@ cp theories/acl2.mm0 acl2.mm0
 mkdir -p wasm
 if command -v emcc >/dev/null; then
   emcc -O2 ../mm0-c/main.c -o wasm/mm0c-web.mjs \
-    -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=node -sINVOKE_RUN=0 \
+    -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web,worker,node -sINVOKE_RUN=0 \
     -sALLOW_MEMORY_GROWTH=1 -sEXPORTED_RUNTIME_METHODS=FS,callMain
 else
   echo "emcc not found; keeping the existing wasm/mm0c-web.*" >&2

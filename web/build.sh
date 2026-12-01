@@ -4,12 +4,13 @@
 #   canon.wasm             canon for wasm32-unknown-unknown
 #   vendor/codemirror.js   the CodeMirror bundle of ../../nqthm-repl (its build.sh)
 #   wasm/                  mm0-c's wasm build, from ../wasm/ (../build.sh)
-#   lessons/               the lessons, from ../lessons/typed/
+#   lessons/               the lessons, from ../lessons/typed/ (with the ACL2 license they are adapted under)
 #   examples/store-types.lisp, examples/compiler-01.lisp
 #                          two examples from ../bench/, with their #lang line
 set -e
 cd "$(dirname "$0")"
-export PATH="$(../rust/toolchain.sh):$PATH"
+# (CI brings its own Rust with the wasm32 target; locally, Nix does: ../rust/toolchain.sh)
+[ -n "${CI:-}" ] || export PATH="$(../rust/toolchain.sh):$PATH"
 (cd ../rust && cargo build --profile web --lib --target wasm32-unknown-unknown)
 cp ../rust/target/wasm32-unknown-unknown/web/canon.wasm canon.wasm
 mkdir -p vendor
@@ -19,7 +20,7 @@ elif [ ! -f vendor/codemirror.js ]; then echo "web/build.sh: ../../nqthm-repl/ve
 [ -f ../wasm/mm0c-web.mjs ] || { echo "web/build.sh: ../wasm/mm0c-web.mjs is missing: run ../build.sh" >&2; exit 1; }
 rm -rf wasm lessons && mkdir -p wasm lessons
 cp ../wasm/mm0c-web.mjs ../wasm/mm0c-web.wasm wasm/
-cp ../lessons/typed/*.md ../lessons/typed/index.json lessons/
+cp ../lessons/typed/*.md ../lessons/typed/index.json ../lessons/LICENSE-ACL2 lessons/
 { echo '#lang provable-lisp'; cat ../bench/store/types.canon; } > examples/store-types.lisp
 { echo '#lang provable-lisp'; cat ../bench/compiler/01-remove-one-armed-if.canon; } > examples/compiler-01.lisp
 ls -l canon.wasm

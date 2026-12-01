@@ -1,0 +1,72 @@
+# The Provable Lisp site (cannon-lisp/web/: the editor and the lessons) on
+# GitHub Pages. It builds what web/ needs and is gitignored: mm0-rs (to
+# compile the ACL2 base theory canon embeds), mm0-c's wasm build (emcc), the
+# CodeMirror bundle (npm), and canon's wasm build; then publishes web/ as it
+# is, less its tests and local tools.
+name: Provable Lisp site
+
+on:
+  push:
+    branches: [waterfall]
+    paths:
+      - 'cannon-lisp/**'
+      - 'mm0-c/**'
+      - 'mm0-rs/components/**'
+      - 'nqthm-repl/vendor-src/**'
+      - '.github/workflows/provable-lisp-pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: provable-lisp-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            mm0-rs
+            cannon-lisp/rust
+      - name: mm0-rs
+        run: cargo build --release --manifest-path mm0-rs/Cargo.toml --bin mm0-rs
+      - uses: mymindstorm/setup-emsdk@v14
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: The CodeMirror bundle
+        run: cd nqthm-repl/vendor-src && npm ci --no-audit --no-fund && npm run build
+      - name: The ACL2 base theory, and mm0-c's wasm build
+        run: MM0RS="$PWD/mm0-rs/target/release/mm0-rs" cannon-lisp/build.sh
+      - name: The site
+        run: cannon-lisp/web/build.sh
+      - name: Stage web/
+        run: |
+          mkdir _site
+          rsync -a --exclude '*-test.mjs' --exclude serve.js --exclude cli.mjs --exclude build.sh --exclude .gitignore cannon-lisp/web/ _site/
+          touch _site/.nojekyll
+          du -sh _site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
