@@ -1,0 +1,30 @@
+[
+  {
+    "label": "canon check $ZED_FILENAME",
+    "command": "canon",
+    "args": ["check", "$ZED_FILE"],
+    "cwd": "$ZED_DIRNAME",
+    "use_new_terminal": false,
+    "reveal": "always"
+  },
+  {
+    "label": "canon check --verdict $ZED_FILENAME",
+    "command": "canon",
+    "args": ["check", "$ZED_FILE", "--verdict"],
+    "cwd": "$ZED_DIRNAME"
+  },
+  {
+    "label": "canon check $ZED_CUSTOM_NAME (steps)",
+    "command": "canon",
+    "args": ["check", "$ZED_FILE", "--only", "$ZED_CUSTOM_NAME", "--steps"],
+    "cwd": "$ZED_DIRNAME",
+    "tags": ["provable-lisp-defthm"]
+  },
+  {
+    "label": "canon advise $ZED_CUSTOM_NAME",
+    "command": "canon",
+    "args": ["advise", "$ZED_FILE", "$ZED_CUSTOM_NAME"],
+    "cwd": "$ZED_DIRNAME",
+    "tags": ["provable-lisp-defthm"]
+  }
+]

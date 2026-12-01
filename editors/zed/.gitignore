@@ -1,0 +1,5 @@
+# built by Zed when the extension is installed
+grammars/
+extension.wasm
+# local development copies (dev.sh)
+.dev/

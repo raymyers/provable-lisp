@@ -1,0 +1,12 @@
+name = "Provable Lisp"
+grammar = "provable_lisp"
+path_suffixes = ["lisp"]
+first_line_pattern = '^#lang\s+provable-lisp'
+line_comments = ["; ", ";; "]
+tab_size = 2
+word_characters = ["-", "+", "*", "/", "<", ">", "=", "!", "?", ":", "_"]
+autoclose_before = ")] \n"
+brackets = [
+  { start = "(", end = ")", close = true, newline = true },
+  { start = "\"", end = "\"", close = true, newline = false, not_in = ["string", "comment"] },
+]
