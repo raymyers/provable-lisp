@@ -376,15 +376,11 @@ impl Node {
   }
 }
 
-/// The top-level forms of `text` as far as they read (after its header
-/// lines: a `#lang` line and `#extract` lines, ADR 0008).
+/// The top-level forms of `text` as far as they read (after a `#lang` line).
 pub(crate) fn top_forms(text: &str) -> Vec<Node> {
   let mut r = Reader { s: text, i: 0 };
-  loop {
-    r.skip();
-    if !text[r.i..].starts_with("#lang") && !text[r.i..].starts_with("#extract") {
-      break;
-    }
+  r.skip();
+  if text[r.i..].starts_with("#lang") {
     while r.i < text.len() && text.as_bytes()[r.i] != b'\n' {
       r.i += 1;
     }
@@ -490,8 +486,8 @@ mod tests {
   }
 
   #[test]
-  fn header_lines() {
-    let t = "; c\n#lang provable-lisp\n#extract common-lisp\n(defun f () Nat 1)";
+  fn lang_line() {
+    let t = "; c\n#lang provable-lisp\n(defun f () Nat 1)";
     let fs = top_forms(t);
     assert_eq!(fs.len(), 1);
     assert_eq!(fs[0].name(t).map(|r| &t[r.0..r.1]), Some("f"));

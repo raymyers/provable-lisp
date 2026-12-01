@@ -40,10 +40,6 @@
       "required": false,
       "types": [
         {
-          "type": "extract_line",
-          "named": true
-        },
-        {
           "type": "keyword",
           "named": true
         },
@@ -108,10 +104,6 @@
   },
   {
     "type": "escape_sequence",
-    "named": true
-  },
-  {
-    "type": "extract_line",
     "named": true
   },
   {

@@ -1,9 +1,8 @@
 //! Extraction: a Canon file's types and defuns as code in another language
 //! (ADR `docs/adr/0008-extract.md`).
 //!
-//! A file declares its targets with `#extract LANG` lines (read into
-//! [`crate::elab::FileInfo::extracts`]); `canon extract FILE [LANG] [-o DIR]`
-//! renders the file and its import closure through a [`Target`]. Adding a
+//! `canon extract FILE [--target LANG] [-o DIR]` renders the file and its
+//! import closure through a [`Target`] (LANG defaults to `common-lisp`). Adding a
 //! language is one module under `extract/` plus one line in [`targets`];
 //! the driver below (the import closure, one output file per Canon file,
 //! the per-file walk over types, interfaces, impls and defs) is shared, so
@@ -18,17 +17,12 @@ use std::collections::HashSet;
 
 static TARGETS: &[&'static dyn Target] = &[&common_lisp::COMMON_LISP];
 
-/// Every target canon knows, by its `#extract` name.
+/// Every target canon knows, by its `--target` name.
 pub fn targets() -> &'static [&'static dyn Target] {
   TARGETS
 }
 
-/// Whether `name` is a `#extract` language canon knows.
-pub fn known_language(name: &str) -> bool {
-  targets().iter().any(|t| t.name() == name)
-}
-
-/// The `#extract` language names, comma-separated, for error messages.
+/// The target names, for messages.
 pub fn language_names() -> Vec<&'static str> {
   targets().iter().map(|t| t.name()).collect()
 }
@@ -52,7 +46,7 @@ pub struct ExtractedFile {
 /// calls the hooks below; a language whose needs differ (say, one that wants
 /// the forms in exact source order) overrides `emit_file` itself.
 pub trait Target: Sync {
-  /// The `#extract` name, e.g. `common-lisp`.
+  /// The `--target` name, e.g. `common-lisp`.
   fn name(&self) -> &'static str;
   /// The target's file extension, e.g. `lisp`.
   fn ext(&self) -> &'static str;
@@ -189,7 +183,7 @@ pub fn stem(name: &str) -> &str {
 pub fn extract(prog: &Program, file: FileId, lang: &str, standalone: bool) -> Result<Vec<ExtractedFile>> {
   let t = target(lang).ok_or_else(|| {
     let known = language_names().join(", ");
-    CanonError::new(&prog.file(file).name, "E001", format!("unknown extract language {lang}: this checker extracts to {known}"))
+    CanonError::new(&prog.file(file).name, "E001", format!("unknown --target {lang}: canon extracts to {known}"))
   })?;
   let files = closure(prog, file);
   t.prepare(prog, &files)?;
@@ -219,8 +213,7 @@ mod tests {
 
   #[test]
   fn registry() {
-    assert!(known_language("common-lisp"));
-    assert!(!known_language("racket"));
+    assert!(target("common-lisp").is_some() && target("racket").is_none());
     assert_eq!(language_names(), vec!["common-lisp"]);
     assert_eq!(target("common-lisp").unwrap().ext(), "lisp");
     assert_eq!(stem("lib.lisp"), "lib");

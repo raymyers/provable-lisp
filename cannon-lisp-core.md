@@ -649,14 +649,7 @@ The kernel's rules are equality, instantiation, definition equations, constructo
 
 ## Extraction
 
-A proved file can be extracted to run in another language. A file names its targets on its header lines, after `#lang`:
-
-```lisp
-#lang provable-lisp
-#extract common-lisp
-```
-
-`canon extract FILE` renders FILE and what it imports, Base first, to each target its `#extract` lines name (E001 when there is none). `canon extract FILE LANG` renders to LANG alone. The output goes to stdout as one text, or with `-o DIR` to one file per Canon file, each loading what it imports. An unknown language, or an `#extract` line after a form, is E001 at the line. The only target so far is `common-lisp`.
+A proved file can be extracted to run in another language. `canon extract FILE` renders FILE and what it imports, Base first, to Common Lisp; `--target LANG` names the language (`common-lisp`, the default and the only target so far; another name is E001). The output goes to stdout as one text, or with `-o DIR` to one file per Canon file, each loading what it imports.
 
 What is extracted is the checked program, not its text: types, defs (a `mutual` group's members each), interfaces and impls. Theorems are proofs, not code, and are not extracted: the verdict stays `canon check`'s. A `main` def runs at the end of the file, so `sbcl --script out/main.lisp` prints what `canon run` prints.
 

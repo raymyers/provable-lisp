@@ -1,5 +1,4 @@
 #lang provable-lisp
-#extract common-lisp
 ; names Common Lisp has: append, nth, length, list as a variable, t as a variable
 (deftype Shape (circle (r Nat)) (rect (w Nat) (h Nat)))
 (deftype (Tree A) leaf (node (l (Tree A)) (v A) (r (Tree A))))

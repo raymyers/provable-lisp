@@ -1,7 +1,6 @@
 /**
  * Tree-sitter grammar for Provable Lisp (cannon-lisp), following canon's own
- * reader (rust/src/syntax.rs): a `#lang provable-lisp` line, `#extract`
- * lines, `;` comments,
+ * reader (rust/src/syntax.rs): a `#lang provable-lisp` line, `;` comments,
  * lists, strings with backslash escapes, integers (an optional `-` and
  * digits) and symbols (anything else up to whitespace, a paren, a quote or a
  * `;`). Symbols starting with `:` are told apart as keywords (hint and rule
@@ -13,12 +12,9 @@ module.exports = grammar({
   extras: $ => [/\s/, $.comment],
 
   rules: {
-    source_file: $ => repeat(choice($.lang_line, $.extract_line, $._form)),
+    source_file: $ => repeat(choice($.lang_line, $._form)),
 
     lang_line: _ => token(prec(2, seq('#lang', /[^\n;]*/))),
-
-    // `#extract common-lisp`: a target language of canon extract (ADR 0008)
-    extract_line: _ => token(prec(2, seq('#extract', /[^\n;]*/))),
 
     _form: $ => choice($.list, $.number, $.string, $.keyword, $.symbol),
 

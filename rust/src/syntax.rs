@@ -176,31 +176,17 @@ pub const DIALECT: &str = "provable-lisp";
 /// Read every form of `text`, after its `#lang` line if it has one. `file`
 /// names the source in errors.
 pub fn read(text: &str, file: &str) -> Result<Vec<Sexp>> {
-  Ok(read_full(text, file)?.0)
+  let mut r = Reader { s: text.as_bytes(), text, i: 0, file, spans: None };
+  r.all()
 }
 
 /// [`read`], and where each form starts (valid while the forms returned are
 /// neither moved nor dropped: the vector, and the lists inside it).
 pub fn read_spans(text: &str, file: &str) -> Result<(Vec<Sexp>, Spans)> {
-  let (forms, spans, _) = read_spans_full(text, file)?;
-  Ok((forms, spans))
-}
-
-/// [`read`], and the file's `#extract` lines (the target languages it
-/// declares, in order; ADR 0008).
-pub fn read_full(text: &str, file: &str) -> Result<(Vec<Sexp>, Vec<Sym>)> {
-  let mut r = Reader { s: text.as_bytes(), text, i: 0, file, spans: None, extracts: vec![], lang_seen: false };
-  let forms = r.all()?;
-  Ok((forms, r.extracts))
-}
-
-/// [`read_spans`], and the file's `#extract` lines.
-pub fn read_spans_full(text: &str, file: &str) -> Result<(Vec<Sexp>, Spans, Vec<Sym>)> {
   let mut spans = Spans { text: text.into(), by_node: HashMap::new(), tops: vec![] };
-  let mut r = Reader { s: text.as_bytes(), text, i: 0, file, spans: Some(&mut spans), extracts: vec![], lang_seen: false };
+  let mut r = Reader { s: text.as_bytes(), text, i: 0, file, spans: Some(&mut spans) };
   let forms = r.all()?;
-  let extracts = std::mem::take(&mut r.extracts);
-  Ok((forms, spans, extracts))
+  Ok((forms, spans))
 }
 
 struct Reader<'a> {
@@ -209,9 +195,6 @@ struct Reader<'a> {
   i: usize,
   file: &'a str,
   spans: Option<&'a mut Spans>,
-  /// The `#extract` languages of the header, in order.
-  extracts: Vec<Sym>,
-  lang_seen: bool,
 }
 
 impl Reader<'_> {
@@ -226,7 +209,7 @@ impl Reader<'_> {
   fn all(&mut self) -> Result<Vec<Sexp>> {
     let mut out = vec![];
     let mut starts = vec![];
-    self.header()?;
+    self.lang()?;
     loop {
       self.skip();
       if self.i >= self.s.len() {
@@ -235,35 +218,11 @@ impl Reader<'_> {
       if self.s[self.i..].starts_with(b"#lang") {
         return Err(self.err("#lang declares the file's dialect, on its first line, before any form", self.i));
       }
-      if self.s[self.i..].starts_with(b"#extract") {
-        return Err(self.err("#extract declares a target language, on the file's first lines, before any form", self.i));
-      }
       starts.push(self.i);
       out.push(self.one()?);
     }
     self.record(&out, &starts);
     Ok(out)
-  }
-
-  /// The header lines before the first form: the `#lang` line (at most one)
-  /// and any `#extract` lines (ADR 0008).
-  fn header(&mut self) -> Result<()> {
-    loop {
-      self.skip();
-      if self.s[self.i..].starts_with(b"#lang") {
-        if self.lang_seen {
-          return Err(self.err("#lang declares the file's dialect, on its first line, before any form", self.i));
-        }
-        self.lang()?;
-        self.lang_seen = true;
-      } else if self.s[self.i..].starts_with(b"#extract") {
-        let n = self.extract_line()?;
-        self.extracts.push(n);
-      } else {
-        break;
-      }
-    }
-    Ok(())
   }
 
   /// A file's dialect, Racket-style: `#lang provable-lisp` on its first line
@@ -284,23 +243,6 @@ impl Reader<'_> {
     }
     self.i = end;
     Ok(())
-  }
-
-  /// A file's `#extract LANG` line: a target language `canon extract` renders
-  /// the file to (ADR 0008). The language must be one canon knows.
-  fn extract_line(&mut self) -> Result<Sym> {
-    let at = self.i;
-    let end = self.s[at..].iter().position(|&b| b == b'\n').map_or(self.s.len(), |k| at + k);
-    let name = self.text[at + 8..end].trim();
-    if name.is_empty() {
-      return Err(self.err("#extract needs a language: #extract common-lisp", at));
-    }
-    if !crate::extract::known_language(name) {
-      let known = crate::extract::language_names().join(", ");
-      return Err(self.err(&format!("unknown extract language {name}: this checker extracts to {known}"), at));
-    }
-    self.i = end;
-    Ok(name.into())
   }
 
   /// Record where the forms `xs` (in their final place) start.
@@ -529,22 +471,7 @@ mod tests {
     assert_eq!(e.at.map(|a| (a.line, a.col)), Some((2, 1)));
     assert_eq!(read("#lang", "t").unwrap_err().message, "#lang needs a dialect: #lang provable-lisp");
     let e = read("#lang provable-lisp\n#lang provable-lisp\n(f)", "t").unwrap_err();
-    assert_eq!(e.at.map(|a| (a.line, a.col)), Some((2, 1)), "a second #lang in the header");
-  }
-
-  #[test]
-  fn extract_lines() {
-    let (forms, ex) = read_full("#lang provable-lisp\n#extract common-lisp\n#extract common-lisp\n(defun f () Nat 1)", "t").unwrap();
-    assert_eq!(forms.len(), 1);
-    assert_eq!(ex, vec!["common-lisp".into(), "common-lisp".into()], "repeated languages are kept, in order");
-    assert_eq!(read_full("(f)", "t").unwrap().1, Vec::<Sym>::new(), "no #extract lines");
-    assert_eq!(read_full("; c\n#extract common-lisp\n(f)", "t").unwrap().1, vec!["common-lisp".into()], "after comments");
-    let e = read_full("#extract racket\n(f)", "t").unwrap_err();
-    assert_eq!((e.message.as_str(), e.at.map(|a| (a.line, a.col))), ("unknown extract language racket: this checker extracts to common-lisp", Some((1, 1))));
-    let e = read_full("#extract\n(f)", "t").unwrap_err();
-    assert_eq!((e.message.as_str(), e.at.map(|a| (a.line, a.col))), ("#extract needs a language: #extract common-lisp", Some((1, 1))));
-    let e = read_full("(f)\n#extract common-lisp", "t").unwrap_err();
-    assert_eq!((e.message.as_str(), e.at.map(|a| (a.line, a.col))), ("#extract declares a target language, on the file's first lines, before any form", Some((2, 1))));
+    assert_eq!(e.at.map(|a| (a.line, a.col)), Some((2, 1)), "a second #lang");
   }
 
   #[test]

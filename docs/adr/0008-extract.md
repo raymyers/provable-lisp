@@ -1,6 +1,6 @@
 # ADR 0008: Extraction: a file's `#extract` directive and `canon extract`, types and defuns to other languages
 
-- Status: accepted (2026-12-01)
+- Status: accepted (2026-12-01); amended the same day: the `#extract` directive (points 1 and 2) is replaced by `--target`, see Amendment
 - Date: 2026-12-01
 
 ## Context
@@ -100,6 +100,19 @@ SBCL for Common Lisp — come the same way.
    step prints "skipped", like the browser tests without Playwright — not a
    failure.
 
+## Amendment (2026-12-01): `--target`, no `#extract` directive
+
+The target language is an option of the command, not a line of the file:
+`canon extract FILE [--target LANG] [-o DIR]`, with `common-lisp` the
+default. The `#extract` directive of points 1 and 2 is removed: the reader,
+`FileInfo`, the editors' readers and the tree-sitter grammar know only
+`#lang` again. Which language a file is extracted to is the build's choice,
+not something the file itself needs to say; one place to say it is
+simpler than two, and a header line every reader of a file must skip is
+cost for every consumer (checker, language server, web editor, grammar).
+An unknown `--target` is E001. Where the text below speaks of `#extract`
+lines, read `--target`.
+
 ## As built (2026-12-01)
 
 Running the extracted code under SBCL against `canon run` settled points 5
@@ -131,9 +144,6 @@ and 6 further:
   relative to itself (`canon-load`, in `cl-user`), so it runs from any
   directory and an import diamond loads once. The file asked for ends with
   `(main)` when there is a `main`.
-- **The editors** read `#extract` lines as header lines too: the web
-  editor's `forms.js`, the language server's `library.rs` and the
-  tree-sitter grammar (`extract_line`).
 - **The gate's step** is `test/extract/run.sh`: the programs in
   `test/extract/programs/` and the spec suite's `canon run` cases are
   extracted with `-o`, run with `sbcl --script`, and their output compared

@@ -1,4 +1,4 @@
-//! The Common Lisp target, `#extract common-lisp` (ADR 0008): Canon's checked
+//! The Common Lisp target, `--target common-lisp`, the default (ADR 0008): Canon's checked
 //! types and defuns as Common Lisp code, which `sbcl --script` runs.
 //!
 //! The mapping (ADR 0008 points 5 and 6, made precise by running it):

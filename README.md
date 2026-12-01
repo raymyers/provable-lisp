@@ -72,7 +72,7 @@ the path). The binary is `rust/target/release/canon`.
 | `canon ask FILE 'QUERY'` | `(eval ..)`, `(test ..)`, `(simp ..)`, `(rules f)` |
 | `canon audit FILE` | how strong the theorems are: mutation survivors, vacuous hypotheses, uncovered defs |
 | `canon run FILE`, `canon explain CODE`, `canon guide TOPIC` | run `main`, explain an error code, print a subguide |
-| `canon extract FILE [LANG] [-o DIR]` | the file and what it imports as code in another language: its `#extract` languages, or LANG (`common-lisp`; ADR 0008) |
+| `canon extract FILE [--target LANG] [-o DIR]` | the file and what it imports as code in another language (`common-lisp`, the default; ADR 0008) |
 | `canon lsp` | a language server on stdin and stdout, for editors (below) |
 
 ## Editors: Zed and the language server

@@ -41,7 +41,7 @@ for f in test/extract/programs/*.lisp test/extract/programs/*/main.lisp "$tmp"/s
   k=$((n + 1)); out=$tmp/out$k; stem=$(basename "$f"); stem=${stem%.*}
   label=${f#"$tmp/"}; label=${label%/main.canon}
   want=$("$CANON" run "$f" 2>&1)
-  if ! "$CANON" extract "$f" common-lisp -o "$out" > /dev/null 2> "$tmp/err"; then
+  if ! "$CANON" extract "$f" -o "$out" > /dev/null 2> "$tmp/err"; then
     echo "  FAIL $label: canon extract: $(cat "$tmp/err")"; failed="$failed $label"; n=$k; continue
   fi
   got=$("$sb" --script "$out/$stem.lisp" 2> "$tmp/sberr")

@@ -5,7 +5,7 @@
 //! expression type-checked and turned into a core [`Expr`]. Static errors are
 //! [`CanonError`]s naming the definition at fault.
 
-use crate::syntax::{node_key, read_spans_full, show, At, CanonError, Result, Sexp, Spans, Sym};
+use crate::syntax::{node_key, read_spans, show, At, CanonError, Result, Sexp, Spans, Sym};
 use crate::types::*;
 use num_bigint::BigInt;
 use num_traits::Signed;
@@ -508,8 +508,6 @@ pub struct FileInfo {
   pub base: bool,
   pub uses: HashSet<Sym>,
   pub imports: Vec<FileId>,
-  /// The target languages of the file's `#extract` lines, in order (ADR 0008).
-  pub extracts: Vec<Sym>,
   /// The file's top-level forms, as read (the incremental checker hashes them).
   pub forms: Vec<Sexp>,
   /// Where its forms are, for the errors found while proving ([`Program::place`]).
@@ -782,7 +780,7 @@ impl Program {
     let imported = !self.loading.is_empty();
     let shown = imported.then(|| name.clone());
     self.loading.insert(path.clone());
-    let (forms, spans, extracts) = read_spans_full(text, &name).map_err(|mut e| {
+    let (forms, spans) = read_spans(text, &name).map_err(|mut e| {
       if let Some(a) = &mut e.at {
         a.file = shown.clone();
       }
@@ -824,7 +822,7 @@ impl Program {
       }
     }
     let id = self.files.len();
-    self.files.push(FileInfo { path: path.clone(), name, base, uses: HashSet::new(), imports, extracts, forms: if base { vec![] } else { forms.clone() }, spans: None });
+    self.files.push(FileInfo { path: path.clone(), name, base, uses: HashSet::new(), imports, forms: if base { vec![] } else { forms.clone() }, spans: None });
     self.file_ids.insert(path.clone(), id);
     self.loading.remove(&path);
     for (i, f) in forms.iter().enumerate() {

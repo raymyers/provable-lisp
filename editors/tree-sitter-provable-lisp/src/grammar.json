@@ -13,10 +13,6 @@
           },
           {
             "type": "SYMBOL",
-            "name": "extract_line"
-          },
-          {
-            "type": "SYMBOL",
             "name": "_form"
           }
         ]
@@ -33,26 +29,6 @@
             {
               "type": "STRING",
               "value": "#lang"
-            },
-            {
-              "type": "PATTERN",
-              "value": "[^\\n;]*"
-            }
-          ]
-        }
-      }
-    },
-    "extract_line": {
-      "type": "TOKEN",
-      "content": {
-        "type": "PREC",
-        "value": 2,
-        "content": {
-          "type": "SEQ",
-          "members": [
-            {
-              "type": "STRING",
-              "value": "#extract"
             },
             {
               "type": "PATTERN",

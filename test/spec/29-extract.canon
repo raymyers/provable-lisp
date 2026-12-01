@@ -1,7 +1,7 @@
-;;;; case extract-directive
+;;;; case extract-default-target
 ;; feature: extract
-;; ADR 0008: a file's #extract lines name its target languages, and canon
-;; extract FILE renders it (and what it imports, Base first) to each. The
+;; ADR 0008: canon extract FILE renders it (and what it imports, Base
+;; first) to the target --target names, common-lisp by default. The
 ;; Common Lisp is in the package canon-user, which shadows the common-lisp
 ;; names the code defines (Base's append and nth), so names are kept.
 ;; $ canon extract main.canon
@@ -10,61 +10,31 @@
 ;; contains: (defun area (s) (cond ((circle-p s) (let* ((r (circle-r s))) (* 3 (* r r)))) ((rect-p s) (let* ((w (rect-w s)) (h (rect-h s))) (* w h)))))
 ;; contains: (defstruct (circle (:constructor make-circle (r))) r)
 #lang provable-lisp
-#extract common-lisp
 (deftype Shape (circle (r Nat)) (rect (w Nat) (h Nat)))
 (defun area ((s Shape)) Nat
   (match s ((circle r) (* 3 (* r r))) ((rect w h) (* w h))))
 
-;;;; case extract-directive-checks
+;;;; case extract-target-option
 ;; feature: extract
-;; The #extract line is a header line, like #lang: the file checks as before.
-;; $ canon check main.canon
-;; expect: (gate main.canon (proven area-rect) PROVEN)
-#lang provable-lisp
-#extract common-lisp
-(deftype Shape (circle (r Nat)) (rect (w Nat) (h Nat)))
-(defun area ((s Shape)) Nat
-  (match s ((circle r) (* 3 (* r r))) ((rect w h) (* w h))))
-(defthm area-rect ((w Nat) (h Nat)) (= (area (rect w h)) (* w h)))
-
-;;;; case extract-language-argument
-;; feature: extract
-;; With a language argument, a file without #extract lines extracts too.
-;; Theorems are proofs, not code: they are not extracted.
-;; $ canon extract main.canon common-lisp
+;; --target names the language. Theorems are proofs, not code: they are
+;; not extracted.
+;; $ canon extract main.canon --target common-lisp
 ;; contains: (defun double (n) (+ n n))
 (defun double ((n Nat)) Nat (+ n n))
 (defthm double-even ((n Nat)) (= (% (double n) 2) 0))
 
 ;;;; case extract-no-theorems
 ;; feature: extract
-;; $ canon extract main.canon common-lisp | grep -c double-even
+;; $ canon extract main.canon | grep -c double-even
 ;; output: 0
 (defun double ((n Nat)) Nat (+ n n))
 (defthm double-even ((n Nat)) (= (% (double n) 2) 0))
 
-;;;; case extract-no-language
+;;;; case extract-unknown-target
 ;; feature: extract
-;; $ canon extract main.canon
-;; expect: (error main.canon :code E001 _)
+;; $ canon extract main.canon --target racket
+;; expect: (error main.canon :code E001 "unknown --target racket: canon extracts to common-lisp")
 (defun double ((n Nat)) Nat (+ n n))
-
-;;;; case extract-unknown-language
-;; feature: extract
-;; An #extract language canon does not know is E001 at its line, as an
-;; unknown #lang is.
-;; $ canon check main.canon
-;; expect: (error _ :code E001 "unknown extract language racket: this checker extracts to common-lisp" :at (2 1))
-#lang provable-lisp
-#extract racket
-(defun double ((n Nat)) Nat (+ n n))
-
-;;;; case extract-after-a-form
-;; feature: extract
-;; $ canon check main.canon
-;; expect: (error _ :code E001 _ :at (2 1))
-(defun double ((n Nat)) Nat (+ n n))
-#extract common-lisp
 
 ;;;; case extract-to-a-directory
 ;; feature: extract
@@ -74,7 +44,6 @@
 ;; creates: out/base.lisp
 ;; creates: out/lib.lisp
 ;; creates: out/main.lisp
-#extract common-lisp
 (import "lib.canon")
 (defun main () (IO Unit) (print (inc 1)))
 ;;; file lib.canon
@@ -84,7 +53,7 @@
 ;; feature: extract
 ;; Common Lisp reads names without case: a type Leaf and a constructor leaf
 ;; would be one type there, E040.
-;; $ canon extract main.canon common-lisp
+;; $ canon extract main.canon
 ;; expect: (error main.canon :code E040 _)
 (deftype Leaf (mk (n Nat)))
 (deftype Tree (leaf (n Nat)) (node (l Tree) (r Tree)))

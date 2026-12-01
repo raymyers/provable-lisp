@@ -1,5 +1,4 @@
 #lang provable-lisp
-#extract common-lisp
 (import "left.lisp")
 (import "right.lisp")
 (defun main () (IO Unit)
