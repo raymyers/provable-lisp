@@ -215,6 +215,20 @@ try {
   const last = await page.evaluate(() => window.canonEditor.console()[3]);
   check(last.input === '(rv xs nil)' && last.query === '(eval (rv xs nil))', 'Ctrl/Cmd-E runs the selection from the code');
 
+  // Browse marks only problems; an opened item that a paste removes leaves the inspector
+  await tabKey(2);
+  await page.fill('#browse-q', '');
+  await page.waitForTimeout(100);
+  check((await page.$$('#browse-list .dot.s-accepted')).length === 0 && (await page.$$('#browse-list .dot.s-failed')).length === 2, 'Browse marks the 2 problems, and no proved item');
+  await page.click('#tab-problems');
+  if (await page.isVisible('#inspector')) await page.click('#inspector-back');
+  await page.click('#items-list .item:has-text("length-rv-nil")');
+  await page.waitForSelector('#inspector:not([hidden])');
+  await page.evaluate(() => { const { view } = window.canonEditor; view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '(defun one () Nat 1)\n' } }); });
+  await settled();
+  check(await page.isHidden('#inspector') && !(await page.textContent('#pane-problems')).includes('no longer in the file') && (await page.$$('#items-list .item')).length === 1, 'after a paste over the file, the inspector gives way to the list');
+  await page.click('#tab-console');
+
   // the panel hides and comes back; the tab is kept across a reload
   await page.click('#toggle-side');
   check(!(await page.isVisible('#side')), 'the panel hides');

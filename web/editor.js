@@ -235,6 +235,12 @@ function reveal(view, from, to, flash = false) {
 
 function renderProblems(view) {
   const { items, syntax } = view.state.field(itemsField);
+  // (the item opened is gone from the file, as after a paste over it: back to the list)
+  if (selected && !findItem(view, selected)) {
+    const inside = $('inspector').contains(document.activeElement);
+    selected = null; panel = null; detail = null;
+    if (inside) queueMicrotask(() => paneFocus().focus());
+  }
   const nBad = items.filter(isBad).length + (syntax ? 1 : 0);
   $('problems-count').textContent = nBad ? String(nBad) : '';
   $('tab-problems').setAttribute('aria-label', nBad ? `Problems, ${nBad}` : 'Problems');
@@ -812,7 +818,8 @@ function defRow(view, d, all, items) {
   const line = el('button', 'line');
   line.setAttribute('aria-expanded', String(open));
   const it = d.group === 'file' ? items.find((x) => x.name === d.name && x.from === d.from) ?? items.find((x) => x.name === (d.parent ?? d.name)) : null;
-  const dot = el('span', `dot s-${it ? it.state : 'none'}${it?.warned ? ' s-warn' : ''}`);
+  // (only a problem is marked here: Problems and the gutter show the rest)
+  const dot = el('span', `dot s-${it && isBad(it) ? it.state : 'none'}`);
   dot.setAttribute('aria-hidden', 'true');
   line.append(dot, el('span', 'kind', KIND_LABEL[d.kind] ?? d.kind), el('span', 'name', d.name ?? '?'));
   const sig = el('span', 'sig');
