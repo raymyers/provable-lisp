@@ -1145,10 +1145,24 @@ function setText(text) {
   $('examples').append(g);
   $('examples').value = ui.file ?? '';
 }
+// (the examples' texts, fetched once: in the background after the page
+// loads, so that picking one shows its code at once, without a download first)
+const exampleTexts = new Map();
+function exampleText(path) {
+  if (!exampleTexts.has(path)) {
+    const p = fetch(new URL(path, import.meta.url)).then((r) => { if (!r.ok) throw new Error(`${path}: ${r.status}`); return r.text(); });
+    p.catch(() => exampleTexts.delete(path));
+    exampleTexts.set(path, p);
+  }
+  return exampleTexts.get(path);
+}
 $('examples').onchange = async (e) => {
   const path = e.target.value;
   ui.file = path; saveUi();
-  if (path) setText(await fetch(new URL(path, import.meta.url)).then((r) => r.text()));
+  if (!path) return;
+  $('status').textContent = 'Loading the example…';
+  try { setText(await exampleText(path)); }
+  catch (err) { $('status').textContent = `Could not load the example: ${err.message}`; }
 };
 
 $('download').onclick = () => worker?.postMessage({ type: 'session' });
@@ -1167,3 +1181,4 @@ renderConsole(view);
 setText(localStorage.getItem(SAVED) ?? await fetch(new URL(EXAMPLES[0][0], import.meta.url)).then((r) => r.text()));
 // (Base's source and the error codes, for Browse and the error chips)
 module.then((mod) => worker?.postMessage({ type: 'library', module: mod }));
+setTimeout(() => { for (const [path] of EXAMPLES) exampleText(path).catch(() => {}); }, 1500);
