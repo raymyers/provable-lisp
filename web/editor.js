@@ -6,7 +6,7 @@
 // is about.
 //
 // Beside the code, a panel with three tabs:
-// - Problems: every item with its state and, in one line, why; an item's
+// - Problems: every problem with, in one line, why; an item's
 //   inspector (a click on its row or its marker) shows what canon printed
 //   about it as cards (web/report.js), a failed theorem's suggestions, each
 //   with a button that adds it to the file (web/suggest.js), and a proved
@@ -40,9 +40,9 @@ const EXAMPLES = [
   ['../bench/compiler/01-remove-one-armed-if.canon', 'compiler pass 01 (mutual recursion)'],
 ];
 const SAVED = 'canon-editor-text';
-const UI = 'canon-editor-ui'; // {tab, width, closed, filter, mode, kinds}
+const UI = 'canon-editor-ui'; // {tab, width, closed, mode, kinds, file}
 const HISTORY = 'canon-editor-console';
-const ui = { tab: 'problems', width: null, closed: false, filter: 'all', mode: 'eval', kinds: 'all', ...JSON.parse(localStorage.getItem(UI) ?? '{}') };
+const ui = { tab: 'problems', width: null, closed: false, mode: 'eval', kinds: 'all', ...JSON.parse(localStorage.getItem(UI) ?? '{}') };
 const saveUi = () => localStorage.setItem(UI, JSON.stringify(ui));
 
 // ---------------------------------------------------------------------------
@@ -244,34 +244,19 @@ function renderProblems(view) {
   const nBad = items.filter(isBad).length + (syntax ? 1 : 0);
   $('problems-count').textContent = nBad ? String(nBad) : '';
   $('tab-problems').setAttribute('aria-label', nBad ? `Problems, ${nBad}` : 'Problems');
-  $('summary').hidden = !!selected;
   $('inspector').hidden = !selected;
   $('items-scroll').hidden = !!selected;
   $('raw').hidden = !!selected;
   if (selected) renderInspector(view);
-  else { renderFilter(view, items, nBad); renderItems(view, items, syntax); }
-}
-
-function renderFilter(view, items, nBad) {
-  const box = $('summary');
-  box.replaceChildren();
-  const seg = el('span', 'seg');
-  seg.setAttribute('role', 'group');
-  seg.setAttribute('aria-label', 'Show');
-  for (const [k, label] of [['all', `All ${items.length}`], ['problems', `Problems ${nBad}`]]) {
-    const b = el('button', null, label);
-    b.setAttribute('aria-pressed', String(ui.filter === k));
-    b.onclick = () => { ui.filter = k; saveUi(); renderProblems(view); };
-    seg.append(b);
-  }
-  box.append(seg);
+  else renderItems(view, items, syntax);
 }
 
 function renderItems(view, items, syntax) {
   const list = $('items-list');
   const focusKey = document.activeElement?.closest?.('#items-list') ? document.activeElement.dataset.key : null;
   list.replaceChildren();
-  const shown = ui.filter === 'problems' ? items.filter(isBad) : items;
+  // (only the problems: what is proved is marked in the gutter)
+  const shown = items.filter(isBad);
   const row = (cls, state, name, head, why, key, onclick, label) => {
     const li = el('li');
     const b = el('button', `item${cls}`);
@@ -291,7 +276,10 @@ function renderItems(view, items, syntax) {
     const msg = syntax.message.split('\n')[0];
     row(' bad', 'syntax', 'syntax', `line ${line}`, msg, 'syntax', () => { reveal(view, syntax.from, syntax.to, true); view.focus(); }, `Syntax error, line ${line}: ${msg}`);
   }
-  if (!shown.length && !syntax) list.append(el('li', 'empty', items.length ? 'No problems.' : 'Nothing to check yet: write a defun or a defthm.'));
+  if (!shown.length && !syntax) {
+    const running = items.some((e) => e.state === 'running' || e.state === 'pending');
+    list.append(el('li', 'empty', !items.length ? 'Nothing to check yet: write a defun or a defthm.' : running ? 'Checking…' : 'No problems.'));
+  }
   for (const e of shown) {
     const why = summary(e) || (e.state === 'running' ? 'checking…' : e.state === 'pending' ? 'not checked' : '');
     const words = `${STATE_WORDS[e.state]}${e.warned ? ', with warnings' : ''}`;

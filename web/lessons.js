@@ -2,7 +2,7 @@
 // of ../src/lesson-format.js) one level at a time, every cell checked by canon
 // (wasm, in the editor's worker) and its proof by mm0-c. Modelled on the
 // untyped page of ../../nqthm-repl (lessons.html, src/lessons.js): the level
-// in hand at the top, a strip of levels and sections, a side panel of what
+// in hand at the top, an outline of its sections and levels on the left, a side panel of what
 // has been proved and defined so far.
 //
 // The cells run in order, as test/lessons.mjs --typed runs them, by the rules
@@ -683,38 +683,53 @@ async function showLesson(entry) {
     x.dom.out.replaceChildren(d);
   }
 
-  // ---- the header: progress, sections, levels
+  // ---- the header's progress, and the outline of sections and levels
 
   const CHECK = '<svg aria-hidden="true" width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 6.5l2.5 2.5L10 3.5"/></svg>';
   function progress() {
     const n = st.filter((x) => x.done).length;
     $('bar').style.width = `${(100 * n) / steps.length}%`;
     $('count').textContent = `${n} of ${steps.length}`;
+    // (the outline: each section with how much of it is done; the current
+    // one open on its levels, a ✓ on each done; a lesson of one section
+    // lists its levels alone)
     const mine = secOf(cur);
-    const tabs = secs.length < 2 ? [] : secs.map((sec) => {
-      const done = st.slice(sec.from, sec.to).filter((x) => x.done).length, all = sec.to - sec.from;
-      const b = el('button', sec === mine ? 'cur' : done === all ? 'done' : '');
-      b.type = 'button';
-      b.append(el('span', '', inline(sec.title ?? 'Introduction')), text('span', 'n', done === all ? '' : `${done}/${all}`));
-      if (done === all) b.insertAdjacentHTML('beforeend', CHECK);
-      if (sec === mine) b.setAttribute('aria-current', 'true');
-      b.onclick = () => { const f = st.slice(sec.from, sec.to).findIndex((x) => !x.done); go(sec.from + Math.max(0, f)); };
-      return b;
-    });
-    $('sections').replaceChildren(...tabs);
-    $('sections').hidden = !tabs.length;
-    const pills = [];
-    for (let k = mine.from; k < mine.to; k++) {
-      const b = el('button', `${st[k].done ? 'done' : ''} ${k === cur ? 'cur' : ''}`.trim());
-      b.type = 'button';
-      if (st[k].done && k !== cur) b.insertAdjacentHTML('beforeend', CHECK);
-      b.append(el('span', '', inline(titles[k])));
-      if (k === cur) b.setAttribute('aria-current', 'step');
-      b.onclick = () => go(k);
-      pills.push(b);
+    const levels = (sec, flat) => {
+      const ol = el('ol', flat ? 'lvls flat' : 'lvls');
+      for (let k = sec.from; k < sec.to; k++) {
+        const li = el('li', 'lvl');
+        const b = el('button');
+        b.type = 'button';
+        const mark = el('span', 'mark', st[k].done ? CHECK : '');
+        if (st[k].done) mark.setAttribute('aria-label', 'done');
+        b.append(mark, el('span', '', inline(titles[k])));
+        if (k === cur) b.setAttribute('aria-current', 'step');
+        b.onclick = () => go(k);
+        li.append(b);
+        ol.append(li);
+      }
+      return ol;
+    };
+    let outline;
+    if (secs.length < 2) outline = levels(secs[0] ?? { from: 0, to: steps.length }, true);
+    else {
+      outline = el('ol');
+      for (const sec of secs) {
+        const done = st.slice(sec.from, sec.to).filter((x) => x.done).length, all = sec.to - sec.from;
+        const li = el('li', `sec${done === all ? ' done' : ''}`);
+        const b = el('button');
+        b.type = 'button';
+        b.append(el('span', '', inline(sec.title ?? 'Introduction')), text('span', 'n', done === all ? '✓' : `${done}/${all}`));
+        b.setAttribute('aria-expanded', String(sec === mine));
+        b.setAttribute('aria-label', `${plain(sec.title ?? 'Introduction')}: ${done === all ? 'done' : `${done} of ${all} levels done`}`);
+        b.onclick = () => { const f = st.slice(sec.from, sec.to).findIndex((x) => !x.done); go(sec.from + Math.max(0, f)); };
+        li.append(b);
+        if (sec === mine) li.append(levels(sec, false));
+        outline.append(li);
+      }
     }
-    $('levels').replaceChildren(...pills);
-    for (const id of ['levels', 'sections']) $(id).querySelector('.cur')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    $('outline').replaceChildren(outline);
+    $('outline').querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
   }
 
   // ---- the side panel: what the session has, and the details of an item

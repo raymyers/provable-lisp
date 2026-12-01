@@ -104,11 +104,11 @@ try {
 
   // Problems: every item, with why the failed ones failed; a click opens the inspector
   const rows = await page.$$eval('#items-list .item', (rs) => rs.map((r) => r.textContent));
-  check(rows.length === 5, `the Problems tab lists the file's 5 items (${rows.length})`);
+  check(rows.length === 2, `the Problems tab lists the file's 2 problems, and nothing proved (${rows.length})`);
   check(rows.some((r) => /app-comm.*false: xs = \(list 0\), ys = \(list 1\)/.test(r)), 'a false theorem says its counterexample');
   check(rows.some((r) => /length-rv-nil.*stuck at Subgoal \*1\/1'/.test(r)), 'a stuck theorem says where it stopped');
   check((await page.textContent('#problems-count')) === '2', 'the tab counts the 2 problems');
-  check((await page.$$('#items-list button.item')).length === 5, 'each row is a button (the keyboard reaches it)');
+  check((await page.$$('#items-list button.item')).length === 2, 'each row is a button (the keyboard reaches it)');
   const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
   const tabKey = (k) => page.keyboard.press(`${mac ? 'Control' : 'Alt'}+Digit${k}`);
   await page.waitForFunction(() => /^Checked: 0 of 2 theorems proved, 2 problems\./.test(document.getElementById('announce').textContent), null, { timeout: 60_000 }).catch(() => {});
@@ -127,9 +127,7 @@ try {
   check((await page.$$('#suggest .card')).length > 0, 'its suggestions are in the inspector');
   await page.keyboard.press('Escape');
   check(await page.isVisible('#items-list') && await page.evaluate(() => document.activeElement.dataset.key === 'defthm length-rv-nil'), 'Esc goes back to the list, to the row');
-  await page.click('#summary .seg button:has-text("Problems")');
-  check((await page.$$('#items-list .item')).length === 2, 'the list filtered to the problems');
-  await page.click('#summary .seg button:has-text("All")');
+  check(!(await page.$('#summary')) && !(await page.$('#pane-problems button:text-is("All 5")')), 'no All / Problems switch: the tab lists the problems');
 
   // F8 in the code: the next problem, opened and said
   await page.evaluate(() => { const { view } = window.canonEditor; view.dispatch({ selection: { anchor: 0 } }); view.focus(); });
@@ -226,7 +224,7 @@ try {
   await page.waitForSelector('#inspector:not([hidden])');
   await page.evaluate(() => { const { view } = window.canonEditor; view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '(defun one () Nat 1)\n' } }); });
   await settled();
-  check(await page.isHidden('#inspector') && !(await page.textContent('#pane-problems')).includes('no longer in the file') && (await page.$$('#items-list .item')).length === 1, 'after a paste over the file, the inspector gives way to the list');
+  check(await page.isHidden('#inspector') && !(await page.textContent('#pane-problems')).includes('no longer in the file') && /No problems\./.test(await page.textContent('#items-list')), 'after a paste of a clean file, the inspector gives way to "No problems."');
   await page.click('#tab-console');
 
   // the panel hides and comes back; the tab is kept across a reload

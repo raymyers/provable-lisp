@@ -152,8 +152,10 @@ still checks the whole proof at the end.
 **Lessons.** `web/lessons.html` (linked as "Lessons" from the editor's
 header) runs the typed lessons, `lessons/typed/*.md`, on the same wasm
 `canon`: a map of the six lessons, then each lesson one level at a time,
-with its sections and levels in the header, the Markdown text, and a side
-panel of the theorems and definitions so far. Run and exercise cells are
+with an outline of its sections on the left (the current one open on its
+levels, a ✓ on each one done), the Markdown text, and a side panel of the
+theorems and definitions so far. It shares the editor's palette and status
+markers. Run and exercise cells are
 editable CodeMirror editors with the editor's gutter markers, `:at`
 underlines and hovers (`web/marks.js`, shared with the editor); an exercise
 has "Check", "Hint" and "Show answer", a prediction is compared with the
