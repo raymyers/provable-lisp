@@ -49,6 +49,7 @@ async function run() {
   while (pending) {
     const m = pending;
     pending = null;
+    let unit = null; // (the form being checked, for an error)
     try {
       canon ??= await loadCanon(m.module);
       const t0 = performance.now();
@@ -64,7 +65,8 @@ async function run() {
         outputs.push(o && was != null && was !== text ? { printed: o.printed.map((l) => moveAt(l, was, text)), status: o.status } : o);
       }
       postMessage({ type: 'resume', seq: m.seq, kept, units, outputs });
-      let unit = kept, stale = false;
+      let stale = false;
+      unit = kept;
       for (;;) {
         await tick(); // (a newer edit, if one came, is in `pending` now)
         if (pending) { stale = true; break; }
@@ -84,7 +86,7 @@ async function run() {
     } catch (err) {
       // (a trap leaves the instance unusable: the next edit starts a new one)
       canon = null;
-      postMessage({ type: 'error', seq: m.seq, message: String(err?.stack ?? err) });
+      postMessage({ type: 'error', seq: m.seq, unit, message: String(err?.stack ?? err) });
     }
   }
   running = false;

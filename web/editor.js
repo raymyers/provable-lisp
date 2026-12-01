@@ -691,7 +691,21 @@ function onMessage(view, m) {
   } else if (m.type === 'error') {
     $('out').textContent += `internal error: ${m.message}\n`;
     console.error(m.message);
-    update(view, (items) => { for (const e of items) if (e.state === 'running') e.state = 'pending'; });
+    // (the form being checked failed, with the reason, and the check stopped
+    // there: what is below it is not checked. In the browser the stack is
+    // far smaller than canon's on the command line, so a looping rule runs
+    // out of it before the prover's own step limit stops it.)
+    const stack = /Maximum call stack|too much recursion|stack overflow/i.test(m.message);
+    const why = stack
+      ? 'the prover ran out of stack in the browser: a rule probably loops (canon check on the command line reports where)'
+      : `internal error: ${m.message.split('\n')[0]}`;
+    update(view, (items) => {
+      for (const e of items) {
+        if (e.state !== 'running') continue;
+        if (m.unit != null && e.form === m.unit) { e.state = 'failed'; e.lines = [`(error ${e.name ?? e.head} ${JSON.stringify(why)})`]; } else e.state = 'pending';
+      }
+    });
+    run.stopped = why;
   } else if (m.type === 'session') {
     download('session.mm0', m.mm0, 'text/plain');
     if (m.mmb) download('session.mmb', m.mmb, 'application/octet-stream');
@@ -707,6 +721,7 @@ function status(view) {
   const parts = [];
   if (syntax) parts.push(`syntax error: ${syntax.message.split('\n')[0]}`);
   if (n('running')) parts.push(`checking… ${((performance.now() - run.t0) / 1000).toFixed(0)} s`);
+  else if (run.stopped) parts.push(`stopped: ${run.stopped}${n('pending') ? `; ${n('pending')} items below it not checked` : ''}`);
   else if (run.gate) {
     const proved = thms.filter((e) => e.state === 'accepted' || e.state === 'proved').length;
     parts.push(`${proved} of ${thms.length} theorems proved`);

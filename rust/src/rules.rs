@@ -2,7 +2,10 @@
 //!
 //! - A [`Rule`] is made from a proved theorem by [`rule_of`]: an equation
 //!   rewrites its left side to its right side, except that `(= x term)`, `x` a
-//!   variable, rewrites the term to `x`; `(not P)` rewrites `P` to `NIL`; any
+//!   variable or a value ([`is_value`]: a constant, as `zero` or `(list 1)`),
+//!   rewrites the term to `x` (ACL2 refuses a rule that rewrites a constant;
+//!   one would rewrite every occurrence of it, and loop with the term's own
+//!   evaluation back to it); `(not P)` rewrites `P` to `NIL`; any
 //!   other conclusion proves that term. Two classes: `:rewrite`, the global
 //!   rules below, and `:type-prescription`, the type lemmas of defs
 //!   (`(IMPLIES (p1 x1) .. (p (f x1 ..)))`, proved by the typing walk,
@@ -132,6 +135,28 @@ pub fn equated_vars(env: &Env, thm: u32) -> Option<[String; 2]> {
   }
 }
 
+/// Whether `t` is a value: built of conses, numerals and constants (`NIL`,
+/// `T`, constructor tags, string literals) only, ACL2's quoted constants.
+pub fn is_value(env: &Env, t: &Tmpl) -> bool {
+  let Tmpl::App(h, xs) = t else { return false };
+  let n = env.terms[*h as usize].name.as_str();
+  match n {
+    "CONS" | "BINARY_PLUS" | "UNARY_MINUS" => xs.iter().all(|x| is_value(env, x)),
+    "ZERO" | "ONE" | "NIL" | "T" => xs.is_empty(),
+    _ => xs.is_empty() && (n.starts_with("Q_") || crate::logic::is_lit_name(n)),
+  }
+}
+
+/// Whether theorem `thm`'s conclusion equates two values, or is a value: no
+/// rule, since it could only rewrite a constant (W003).
+pub fn constant_concl(env: &Env, thm: u32) -> bool {
+  let Some((_, c)) = hyps_concl(env, thm) else { return false };
+  match &c {
+    Tmpl::App(t, ys) if *t == env.term_id("EQUAL") => is_value(env, &ys[0]) && is_value(env, &ys[1]),
+    _ => is_value(env, &c),
+  }
+}
+
 /// The rule of `thm` and the variables its pattern leaves unbound.
 fn rule_parts(env: &Env, thm: u32, name: &str) -> Option<(Rule, Vec<u32>)> {
   let th = &env.thms[thm as usize];
@@ -139,10 +164,15 @@ fn rule_parts(env: &Env, thm: u32, name: &str) -> Option<(Rule, Vec<u32>)> {
   if equated_vars(env, thm).is_some() {
     return None;
   }
+  if constant_concl(env, thm) {
+    return None;
+  }
   let (eq, flip, neg) = match &c {
+    // (= c term), c a value: the term rewrites to c, as for a variable
+    Tmpl::App(t, ys) if *t == env.term_id("EQUAL") && is_value(env, &ys[0]) && matches!(ys[1], Tmpl::App(..)) => (Some((ys[1].clone(), ys[0].clone())), true, false),
     Tmpl::App(t, ys) if *t == env.term_id("EQUAL") && matches!(ys[0], Tmpl::App(..)) => (Some((ys[0].clone(), ys[1].clone())), false, false),
     Tmpl::App(t, ys) if *t == env.term_id("EQUAL") && matches!(ys[0], Tmpl::Var(_)) && matches!(ys[1], Tmpl::App(..)) => (Some((ys[1].clone(), ys[0].clone())), true, false),
-    Tmpl::App(t, ys) if *t == env.term_id("NOT") && matches!(ys[0], Tmpl::App(..)) => (Some((ys[0].clone(), Tmpl::App(env.term_id("NIL"), vec![].into()))), false, true),
+    Tmpl::App(t, ys) if *t == env.term_id("NOT") && matches!(ys[0], Tmpl::App(..)) && !is_value(env, &ys[0]) => (Some((ys[0].clone(), Tmpl::App(env.term_id("NIL"), vec![].into()))), false, true),
     _ => (None, false, false),
   };
   let key = eq.as_ref().map_or(&c, |e| &e.0);

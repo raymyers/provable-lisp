@@ -175,6 +175,31 @@
 (defthm len-app ((h A) (t (List A)) (y (List A)))
   (= (len (app (cons h t) y)) (+ 1 (len (app t y)))))
 
+;;;; case guide-rules-constant-on-the-left
+;; feature: guide-rules
+;; (= c term), c a value (here zero, which is NIL): the rule rewrites the term
+;; to c, as for a variable. As written it would rewrite the constant zero to
+;; (add zero zero), which evaluates back to zero: add-test-2 looped (and in
+;; the browser ran out of stack). ACL2 refuses such a rule.
+;; $ canon check main.canon
+;; expect: (gate main.canon (proven add-test-1) (proven add-test-2 ...) PROVEN)
+;; expect-not: (warning add-test-1 ...)
+(deftype MyNat zero (succ (n MyNat)))
+(defun add ((a MyNat) (b MyNat)) MyNat
+  (match a (zero b) ((succ a-prev) (succ (add a-prev b)))))
+(defthm add-test-1 () (= zero (add zero zero)))
+(defthm add-test-2 () (= (succ (succ zero)) (add (succ zero) (succ zero))))
+
+;;;; case guide-rules-constants-only
+;; feature: guide-rules
+;; A conclusion between two values is no rule: it could only rewrite a
+;; constant, so it says so with W003.
+;; $ canon check main.canon
+;; expect: (warning two :code W003 _)
+;; expect: (gate main.canon (proven two) (proven after ...) PROVEN)
+(defthm two () (= (list 1 2) (list 1 2)))
+(defthm after ((n Nat)) (= (+ n 0) n))
+
 ;;;; case guide-rules-free-variable
 ;; feature: guide-rules
 ;; R3: b occurs only in the hypotheses of all-lt-not-mem. It is a rule all

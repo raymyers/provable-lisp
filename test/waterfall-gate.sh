@@ -24,7 +24,8 @@
 #   6. web/incremental-test.mjs --quick: the editor's incremental checker (the
 #      wasm build, web/build.sh) prints what fresh checks print after edits.
 #   7. test/browser-tests.sh: the pages in headless Chromium (web/errors-test,
-#      suggest-test, steps-test, page-test, lessons-test, panel-test, names-test
+#      suggest-test, steps-test, page-test, lessons-test, panel-test, names-test,
+#      loop-test
 #      with the page's URL),
 #      served on a free port; "skipped", not a failure, without Playwright
 #      and its Chromium (about 45 s).
