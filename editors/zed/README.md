@@ -29,9 +29,11 @@ GitHub.
 
 ## Tasks
 
-Zed extensions cannot ship tasks, so copy `tasks.json` into the project's
-`.zed/tasks.json` (or `~/.config/zed/tasks.json`). It expects `canon` on the
-PATH (`cannon-lisp/rust/target/release/canon`). Two tasks check the current
+Zed extensions cannot ship tasks. This repository's `.zed/tasks.json` (at the
+repository root) has them, calling `cannon-lisp/rust/target/release/canon`;
+build it first. Elsewhere, copy `tasks.json` from here into the project's
+`.zed/tasks.json` (or `~/.config/zed/tasks.json`); it expects `canon` on the
+PATH. Two tasks check the current
 file (with and without `--verdict`); the other two are tagged
 `provable-lisp-defthm`, so they run from the button beside a theorem:
 `canon check FILE --only NAME --steps` and `canon advise FILE NAME`.
