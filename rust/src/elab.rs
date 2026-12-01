@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 /// Base, the standard library every Canon file sees.
-pub const BASE_SOURCE: &str = include_str!("../../src/canon/base.canon");
-pub const BASE_NAME: &str = "base.canon";
+pub const BASE_SOURCE: &str = include_str!("../../src/canon/base.lisp");
+pub const BASE_NAME: &str = "base.lisp";
 
 pub type FileId = usize;
 

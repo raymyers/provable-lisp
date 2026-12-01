@@ -170,7 +170,11 @@ pub type Result<T> = std::result::Result<T, CanonError>;
 // ---------------------------------------------------------------------------
 // reading
 
-/// Read every form of `text`. `file` names the source in errors.
+/// The dialect this checker reads: a file's `#lang` line names it.
+pub const DIALECT: &str = "provable-lisp";
+
+/// Read every form of `text`, after its `#lang` line if it has one. `file`
+/// names the source in errors.
 pub fn read(text: &str, file: &str) -> Result<Vec<Sexp>> {
   let mut r = Reader { s: text.as_bytes(), text, i: 0, file, spans: None };
   r.all()
@@ -205,16 +209,40 @@ impl Reader<'_> {
   fn all(&mut self) -> Result<Vec<Sexp>> {
     let mut out = vec![];
     let mut starts = vec![];
+    self.lang()?;
     loop {
       self.skip();
       if self.i >= self.s.len() {
         break;
+      }
+      if self.s[self.i..].starts_with(b"#lang") {
+        return Err(self.err("#lang declares the file's dialect, on its first line, before any form", self.i));
       }
       starts.push(self.i);
       out.push(self.one()?);
     }
     self.record(&out, &starts);
     Ok(out)
+  }
+
+  /// A file's dialect, Racket-style: `#lang provable-lisp` on its first line
+  /// (after comments and blank lines, before any form). It is skipped like a
+  /// comment; another dialect is an error, since this checker reads only
+  /// Provable Lisp. A file without one is read as Provable Lisp.
+  fn lang(&mut self) -> Result<()> {
+    self.skip();
+    if !self.s[self.i..].starts_with(b"#lang") {
+      return Ok(());
+    }
+    let at = self.i;
+    let end = self.s[at..].iter().position(|&b| b == b'\n').map_or(self.s.len(), |k| at + k);
+    let name = self.text[at + 5..end].trim();
+    if name != DIALECT {
+      let msg = if name.is_empty() { format!("#lang needs a dialect: #lang {DIALECT}") } else { format!("unknown dialect {name}: this checker reads #lang {DIALECT}") };
+      return Err(self.err(&msg, at));
+    }
+    self.i = end;
+    Ok(())
   }
 
   /// Record where the forms `xs` (in their final place) start.
@@ -430,6 +458,18 @@ mod tests {
     assert_eq!(show(&forms[0]), "(defun f ((x Nat)) Nat (+ x -12))");
     assert_eq!(show(&forms[1]), "\"a\\\"b\\n\"");
     assert_eq!(show(&forms[2]), "sym");
+  }
+
+  #[test]
+  fn lang_line() {
+    let forms = read("; a comment first\n#lang provable-lisp\n(defun f () Nat 1)", "t").unwrap();
+    assert_eq!(forms.len(), 1);
+    assert_eq!(read("(f)", "t").unwrap().len(), 1, "no #lang: Provable Lisp");
+    let e = read("#lang racket\n(f)", "t").unwrap_err();
+    assert_eq!((e.message.as_str(), e.at.map(|a| (a.line, a.col))), ("unknown dialect racket: this checker reads #lang provable-lisp", Some((1, 1))));
+    let e = read("(f)\n#lang provable-lisp", "t").unwrap_err();
+    assert_eq!(e.at.map(|a| (a.line, a.col)), Some((2, 1)));
+    assert_eq!(read("#lang", "t").unwrap_err().message, "#lang needs a dialect: #lang provable-lisp");
   }
 
   #[test]

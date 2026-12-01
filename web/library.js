@@ -1,5 +1,5 @@
 // The definitions a Canon file sees, for the editor's browser: the file's
-// own top-level declarations, Base's (src/canon/base.canon, which every file
+// own top-level declarations, Base's (src/canon/base.lisp, which every file
 // sees) and the built-in types, constructors, operators and forms
 // (guides/base.md, cannon-lisp-core.md). Read from the source text, so that
 // they are listed while the file does not check yet; the checker's own

@@ -30,13 +30,13 @@ import { library, search, rulesAbout, wordAt } from './library.js';
 import { MODES, MODE_HELP, queryOf, complete, atInInput, remember } from './query.js';
 
 const $ = (id) => document.getElementById(id);
-const MAIN = 'main.canon';
+const MAIN = 'main.lisp';
 const EXAMPLES = [
-  ['examples/rev.canon', 'rev-rev: no helper lemma'],
-  ['examples/sort.canon', 'insertion sort over an order'],
-  ['examples/rle.canon', 'run-length encoding'],
-  ['examples/merge.canon', 'merge of ordered lists'],
-  ['examples/broken.canon', 'a counterexample and a checkpoint'],
+  ['examples/rev.lisp', 'rev-rev: no helper lemma'],
+  ['examples/sort.lisp', 'insertion sort over an order'],
+  ['examples/rle.lisp', 'run-length encoding'],
+  ['examples/merge.lisp', 'merge of ordered lists'],
+  ['examples/broken.lisp', 'a counterexample and a checkpoint'],
   ['../bench/store/types.canon', 'AVL store: type lemmas'],
   ['../bench/compiler/01-remove-one-armed-if.canon', 'compiler pass 01 (mutual recursion)'],
 ];

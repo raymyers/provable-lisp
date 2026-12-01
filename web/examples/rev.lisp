@@ -1,3 +1,4 @@
+#lang provable-lisp
 ; rev-rev needs no helper lemma: the prover inducts, eliminates destructors,
 ; fertilizes with the induction hypothesis, generalizes and inducts again.
 (defun app ((xs (List A)) (ys (List A))) (List A)

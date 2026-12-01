@@ -62,6 +62,9 @@ export function read(text, file = '') {
     if (/^-?[0-9]+$/.test(tok)) { const r = { num: BigInt(tok) }; positions.set(r, start); return r; }
     return tok;
   };
+  // (a `#lang provable-lisp` line before the first form: the file's dialect, skipped)
+  skip();
+  if (text.startsWith('#lang', i)) { while (i < text.length && text[i] !== '\n') i++; }
   for (;;) {
     skip();
     if (i >= text.length) return out;

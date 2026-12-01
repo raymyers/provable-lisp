@@ -353,7 +353,7 @@ pub extern "C" fn canon_verify_end() -> u32 {
   cps.len() as u32
 }
 
-/// Base's source (`src/canon/base.canon`), emitted, for the editor's browser
+/// Base's source (`src/canon/base.lisp`), emitted, for the editor's browser
 /// of definitions.
 #[unsafe(no_mangle)]
 pub extern "C" fn canon_base() -> u32 {

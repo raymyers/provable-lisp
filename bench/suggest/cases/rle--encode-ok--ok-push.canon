@@ -1,4 +1,4 @@
-; web/examples/rle.canon up to encode-ok, without ok-push (bench/suggest/make.mjs)
+; web/examples/rle.lisp up to encode-ok, without ok-push (bench/suggest/make.mjs)
 (deftype Run (run (count Nat) (item Nat)))
 (defun repeat ((n Nat) (x Nat)) (List Nat)
   (if (= n 0) nil (cons x (repeat (- n 1) x))))

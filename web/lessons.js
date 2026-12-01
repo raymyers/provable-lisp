@@ -39,7 +39,7 @@ const dedent = (src, b) => {
   return src.slice(b.start, b.end).split('\n').map((l, k) => (k ? l.replace(new RegExp(`^ {0,${col}}`), '') : l)).join('\n');
 };
 const kept = (key) => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
-const MAIN = 'lesson.canon';
+const MAIN = 'lesson.lisp';
 const DIR = new URL('../lessons/typed/', import.meta.url);
 
 const index = await fetch(new URL('index.json', DIR)).then((r) => r.json());

@@ -4,7 +4,7 @@
 //   - add-comm over a MyNat without add-succ-right: the top suggestion is
 //     add-succ-right, which proves and makes add-comm prove; "Add lemma" makes
 //     the file prove, mm0-c accepting it;
-//   - web/examples/rle.canon without decode-push: likewise decode-push, and
+//   - web/examples/rle.lisp without decode-push: likewise decode-push, and
 //     Ctrl/Cmd-Z takes it back out;
 //   - a theorem whose :cases hint makes it prove: shown once checked, and
 //     merged into the entry for the same goal in its :hints ("Add hint").
@@ -72,7 +72,7 @@ if (!url) {
   process.exit(failed ? 1 : 0);
 }
 
-const rle = readFileSync(new URL('./examples/rle.canon', import.meta.url), 'utf8');
+const rle = readFileSync(new URL('./examples/rle.lisp', import.meta.url), 'utf8');
 const push = readAll(rle).find((f) => f.items?.[0]?.text === 'defthm' && f.items[1].text === 'decode-push');
 const noPush = rle.slice(0, push.start) + rle.slice(push.end).replace(/^\n/, '');
 // (17-port-07.canon's port-stuck-report-prints-nil: its checkpoint at Goal suggests :cases (xs))

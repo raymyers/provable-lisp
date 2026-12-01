@@ -20,13 +20,13 @@ fn load(file: &str) -> canon::syntax::Result<(Program, FileId)> {
 }
 
 fn check(args: &[String]) -> u8 {
-  // (`--steps` takes an optional list of names: the next argument, unless it is a flag or a .canon file)
+  // (`--steps` takes an optional list of names: the next argument, unless it is a flag or a source file)
   let steps_at = args.iter().position(|a| a == "--steps");
-  let steps_names = steps_at.and_then(|i| args.get(i + 1)).filter(|a| !a.starts_with('-') && !a.ends_with(".canon")).cloned();
+  let steps_names = steps_at.and_then(|i| args.get(i + 1)).filter(|a| !a.starts_with('-') && !a.ends_with(".lisp") && !a.ends_with(".canon")).cloned();
   let takes_value = |i: usize| ["-o", "--only", "--require", "--mm0", "--suggest", "--suggest-budget"].contains(&args[i - 1].as_str()) || (args[i - 1] == "--steps" && steps_names.is_some());
   let file = args.iter().enumerate().find(|(i, a)| !a.starts_with('-') && (*i == 0 || !takes_value(*i))).map(|(_, a)| a.clone());
   let Some(file) = file else {
-    eprintln!("usage: canon check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED.canon] [--steps [NAME,...]] [--mm0 NAME] [--suggest fast|full] [--suggest-budget STEPS]");
+    eprintln!("usage: canon check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED.lisp] [--steps [NAME,...]] [--mm0 NAME] [--suggest fast|full] [--suggest-budget STEPS]");
     return 2;
   };
   // (--suggest full: check a failed theorem's suggestions by trials, within --suggest-budget steps)

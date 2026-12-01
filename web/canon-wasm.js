@@ -116,7 +116,7 @@ export async function loadCanon(src) {
       x.canon_verify_end();
       return lines;
     },
-    /** Base's source (src/canon/base.canon), the library every file sees. */
+    /** Base's source (src/canon/base.lisp), the library every file sees. */
     base() {
       let out = '';
       sink = (l) => { out += l; };

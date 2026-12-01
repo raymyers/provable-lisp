@@ -1,3 +1,4 @@
+#lang provable-lisp
 ; Run-length encoding: decode undoes encode, and encode makes well-formed runs.
 
 (deftype Run (run (count Nat) (item Nat)))
@@ -27,4 +28,3 @@
 (in-theory (disable push))
 (defthm decode-encode ((xs (List Nat))) (= (decode (encode xs)) xs))
 (defthm encode-ok ((xs (List Nat))) (runs-ok (encode xs)))
-

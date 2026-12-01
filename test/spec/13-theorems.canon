@@ -560,7 +560,7 @@
 
 ;;;; case suggest-prints-the-defthm-to-add
 ;; feature: checkpoints
-;; web/examples/rle.canon without decode-push. The checkpoint at Goal
+;; web/examples/rle.lisp without decode-push. The checkpoint at Goal
 ;; suggests no split of xs, which the induction took apart, and points to the
 ;; induction's checkpoint. That one suggests the generalized lemma as a
 ;; complete defthm: named after the calls it is about, its parameters typed,

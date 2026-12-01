@@ -119,7 +119,7 @@ pub fn check(file: &str, required: &str, proven: bool, print: &mut dyn FnMut(&Se
     // the required statement, elaborated in FILE's scope under a fresh name
     let fresh = format!("required--{n}");
     let text = format!("(import {})\n(defthm {fresh} {} {} :rule-classes nil)\n", Sexp::str(&file_abs.to_string_lossy()), l[2], l[3]);
-    let vpath = file_abs.with_file_name(format!(".require-{n}.canon"));
+    let vpath = file_abs.with_file_name(format!(".require-{n}.lisp"));
     let src = Virtual { path: vpath.clone(), text };
     let mut prog = Program::new();
     let r = prog.load_base().and_then(|_| prog.load_file(&vpath, &src));

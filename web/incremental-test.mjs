@@ -21,7 +21,7 @@ const quick = args.includes('--quick');
 const measure = args.includes('--measure');
 const wasm = await readFile(new URL('web/canon.wasm', ROOT));
 // (the gate's run: the examples that check in well under a second)
-const QUICK = ['broken.canon', 'rev.canon', 'rle.canon'];
+const QUICK = ['broken.lisp', 'rev.lisp', 'rle.lisp'];
 // (errors found while proving, with an :at, in forms that are kept)
 const ERRORS = `(defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -44,9 +44,9 @@ const read = (p) => readFile(new URL(p, ROOT), 'utf8');
 // The files: {label, files: {name: text}, main}
 async function cases() {
   const out = [];
-  const ex = (await readdir(new URL('web/examples/', ROOT))).filter((f) => f.endsWith('.canon')).sort();
+  const ex = (await readdir(new URL('web/examples/', ROOT))).filter((f) => f.endsWith('.lisp')).sort();
   for (const f of quick ? QUICK : ex) {
-    out.push({ label: f, files: { 'main.canon': await read(`web/examples/${f}`) }, main: 'main.canon' });
+    out.push({ label: f, files: { 'main.lisp': await read(`web/examples/${f}`) }, main: 'main.lisp' });
   }
   out.push({ label: 'proof-time errors', files: { 'main.canon': ERRORS }, main: 'main.canon' });
   if (quick) return out;

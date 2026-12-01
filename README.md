@@ -6,6 +6,7 @@ Every proof the prover finds is emitted as an MM0 proof and re-checked by
 `mm0-c`; nothing in the prover is trusted.
 
 ```lisp
+#lang provable-lisp
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 
@@ -17,9 +18,9 @@ Every proof the prover finds is emitted as an MM0 proof and re-checked by
 ```
 
 ```
-$ canon check rev.canon --verdict
-(gate rev.canon (proven rev-rev) PROVEN)
-(verdict rev.canon PROVEN)
+$ canon check rev.lisp --verdict
+(gate rev.lisp (proven rev-rev) PROVEN)
+(verdict rev.lisp PROVEN)
 ```
 
 `rev-rev` needs no helper lemma: the prover inducts, eliminates destructors,
@@ -66,7 +67,7 @@ the path). The binary is `rust/target/release/canon`.
 | --- | --- |
 | `canon check FILE [--verdict] [--only NAME,..] [-o CERT]` | test and prove every item; `--verdict` re-checks the proofs with mm0-c |
 | `canon check FILE --steps [NAME,..]`, `--mm0 NAME` | also print how each proved theorem was proved, or the MM0 an item added |
-| `canon check FILE --require REQUIRED.canon` | a trial checker: FILE proves each required theorem with exactly its statement |
+| `canon check FILE --require REQUIRED.lisp` | a trial checker: FILE proves each required theorem with exactly its statement |
 | `canon advise FILE NAME` | proposes lemmas and hints for a failed theorem, and prints only those it has verified |
 | `canon ask FILE 'QUERY'` | `(eval ..)`, `(test ..)`, `(simp ..)`, `(rules f)` |
 | `canon audit FILE` | how strong the theorems are: mutation survivors, vacuous hypotheses, uncovered defs |
@@ -116,7 +117,7 @@ or takes the arrow keys, to resize it.
     check --steps` and `--mm0`, the guide's Feedback).
 - **Browse** lists every definition the file sees (`web/library.js`):
   - **The groups.** The file's own (with their markers), Base's
-    (`src/canon/base.canon`), and the built-in types, constructors,
+    (`src/canon/base.lisp`), and the built-in types, constructors,
     operators and forms.
   - **Search and filter.** A search box matches names, signatures and doc
     comments (the comment lines just above a form), and chips filter by

@@ -1,3 +1,4 @@
+#lang provable-lisp
 ; Merging two ordered lists keeps them ordered and keeps every element.
 
 (defun ordered ((xs (List Nat))) Bool
@@ -27,4 +28,3 @@
 (defthm merge-occ ((x Nat) (xs (List Nat)) (ys (List Nat)))
   (= (occ x (merge xs ys)) (+ (occ x xs) (occ x ys)))
   :hints (("Goal" :induct (merge xs ys))))
-

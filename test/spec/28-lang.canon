@@ -1,0 +1,45 @@
+; Files and their dialect. A Provable Lisp file has the extension .lisp and
+; starts with `#lang provable-lisp`, as a Racket file names its language, so
+; that other dialects of the family can sit beside it. Comments may come
+; before the line; a #lang naming another dialect, or one after the first
+; form, is E001 at the line. A file without it is read as Provable Lisp.
+
+;;;; case lang-line-and-lisp-extension
+;; feature: #lang
+;; $ canon check main.lisp --verdict
+;; expect: (gate main.lisp (proven app-nil) PROVEN)
+;; expect: (verdict main.lisp PROVEN)
+;;; file main.lisp
+; Append, and a theorem about it.
+#lang provable-lisp
+(import "lib.lisp")
+(defthm app-nil ((xs (List Nat))) (= (app xs nil) xs))
+;;; file lib.lisp
+#lang provable-lisp
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+
+;;;; case lang-another-dialect
+;; feature: #lang
+;; $ canon check main.lisp
+;; expect: (error main.lisp :code E001 "unknown dialect racket: this checker reads #lang provable-lisp" :at (1 1))
+;;; file main.lisp
+#lang racket
+(define (f x) x)
+
+;;;; case lang-after-a-form
+;; feature: #lang
+;; $ canon check main.lisp
+;; expect: (error main.lisp :code E001 "#lang declares the file's dialect, on its first line, before any form" :at (2 1))
+;;; file main.lisp
+(defun f () Nat 1)
+#lang provable-lisp
+
+;;;; case lang-optional
+;; feature: #lang
+;; A file without the line is read as Provable Lisp.
+;; $ canon check main.lisp
+;; expect: (gate main.lisp (proven one-one) PROVEN)
+;;; file main.lisp
+(defun one () Nat 1)
+(defthm one-one () (= (one) 1))

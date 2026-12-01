@@ -1,4 +1,4 @@
-; web/examples/sort.canon up to isort-count, without count-insert (bench/suggest/make.mjs)
+; web/examples/sort.lisp up to isort-count, without count-insert (bench/suggest/make.mjs)
 (defun sorted ((O (Order T)) (xs (List T))) Bool
   (match xs
     ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))

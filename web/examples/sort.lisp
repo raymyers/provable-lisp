@@ -1,3 +1,4 @@
+#lang provable-lisp
 ; Insertion sort over any order: an interface (Order T) and its law O.total.
 
 (defun sorted ((O (Order T)) (xs (List T))) Bool
@@ -34,4 +35,3 @@
   (sorted O (isort O xs)))
 (defthm isort-count ((O (Order T)) (x T) (xs (List T)))
   (= (count x (isort O xs)) (count x xs)))
-

@@ -1,3 +1,4 @@
+#lang provable-lisp
 ; A theorem that is false: the tester finds a counterexample before the
 ; prover runs. And one the prover cannot do alone: hover its marker for the
 ; key checkpoint, then try the lemma suggested in the comment.

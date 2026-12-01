@@ -50,7 +50,7 @@ eq(ds[0].doc, 'Append two lists.', 'the comment above a form is its doc');
 eq(ds[1].sig, 'Tree = leaf | (node (l Tree) (r Tree))', "a type's constructors");
 eq(ds[3].sig, '(node (l Tree) (r Tree)) : Tree', "a constructor's fields");
 eq([ds[7].of, ds[8].of], ['app', 'len'], 'the def a theorem is about: the head of its conclusion, under implies');
-const base = readFileSync(new URL('../src/canon/base.canon', import.meta.url), 'utf8');
+const base = readFileSync(new URL('../src/canon/base.lisp', import.meta.url), 'utf8');
 const all = library(file, base);
 check(['len', 'append', 'nth', 'Order', 'NatOrder'].every((n) => all.some((d) => d.group === 'base' && d.name === n)), "Base's defs, interface and impl are listed");
 check(['Nat', 'List', 'cons', '+', 'match'].every((n) => all.some((d) => d.group === 'builtin' && d.name === n)), 'the built-in types, constructors, operators and forms are listed');
@@ -99,7 +99,7 @@ try {
   await page.waitForFunction(() => window.canonEditor);
   const settled = () => page.waitForFunction(() => !/Edited|checking|Checking/.test(document.getElementById('status').textContent)
     && window.canonEditor.items().items.length && !window.canonEditor.items().items.some((e) => e.state === 'running' || e.state === 'proved'), null, { timeout: 300_000 });
-  await page.selectOption('#examples', 'examples/broken.canon');
+  await page.selectOption('#examples', 'examples/broken.lisp');
   await settled();
 
   // Problems: every item, with why the failed ones failed; a click opens the inspector

@@ -1,3 +1,4 @@
+#lang provable-lisp
 ; Base: the standard library every Provable Lisp file sees.
 ; List, Maybe, Unit, Nat, Int, Bool and String are built in.
 

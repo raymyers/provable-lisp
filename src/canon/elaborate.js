@@ -15,7 +15,7 @@ import {
 } from './types.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
-export const BASE_PATH = join(here, 'base.canon');
+export const BASE_PATH = join(here, 'base.lisp');
 
 const SPECIAL = new Set(['if', 'let', 'match', 'list', 'and', 'or', 'not', 'implies', '=', '+', '-', '*', '/', '%',
   '<', '<=', '>', '>=', '??', 'size', 'print', 'fn', 'do']);

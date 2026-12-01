@@ -14,7 +14,7 @@ most two cases a lemma. The sources:
   its lemmas with fertilization and generalization ruled out; the term
   language `Tm` (small steps against big steps, its key lemma
   `big-step-small-step`), also with fuel and a result type;
-- `web/examples/rle.canon` (`decode-encode` without `decode-push`), `sort.canon`, `merge.canon`;
+- `web/examples/rle.lisp` (`decode-encode` without `decode-push`), `sort.lisp`, `merge.lisp`;
 - the IsaPlanner lemma files `isaplanner/lemmas/A.canon` and `B.canon` (the
   agent trials' lemmas, `isaplanner/agents/`, as defthms);
 - the store benchmark `store/types.canon`;
