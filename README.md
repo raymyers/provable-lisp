@@ -165,7 +165,7 @@ has "Check", "Hint" and "Show answer", a prediction is compared with the
 value, as on the untyped page in `../nqthm-repl`. Clicking a marker opens a
 proved item's steps and MM0, or a failed theorem's suggestions. The cells
 run in order, by the rules the lesson checker uses
-(`src/lesson-session.js`, shared with `test/lessons.mjs --typed`): a cell is
+(`src/lesson-session.js`, shared with `test/lessons.mjs`): a cell is
 checked in the file of the session before it (the accepted events of the
 earlier cells, the reader's code where they ran their own) followed by its
 own events. One worker keeps one incremental checker, so a check redoes only
@@ -215,7 +215,7 @@ test/waterfall-gate.sh --bless  # also rewrite the benchmark baselines when more
 | A compiler pass over a mutual expression family (`compiler/01-remove-one-armed-if.canon`, one `:expand` hint) | 25 of 25 |
 
 `lessons/typed/` has the ACL2 tutorial lessons in Provable Lisp, and a sixth
-on proving a compiler correct, checked by `node test/lessons.mjs --typed`
+on proving a compiler correct, checked by `node test/lessons.mjs`
 (and run in the browser by `web/lessons.html`).
 
 **Store trial** (`docs/trials/2026-11-28-store-defthm/`): a fresh agent with
@@ -254,16 +254,9 @@ required theorems.
 - `docs/trials/`: agent trials against ACL2.
 - `rust/PORT.md`: the log of the Rust port.
 
-## The older JavaScript implementation
+## Building
 
-`src/` is the JavaScript prover this directory started from: a copy of
-`../nqthm-repl`, an untyped ACL2/Nqthm-syntax REPL checked by mm0-c through
-WebAssembly. `build.sh` rebuilds its assets (`acl2.mmb`, `nqthm.mmb`,
-`wasm/`).
-
-The Rust `canon` needs `acl2.mmb` too: it is a build input, gitignored, so
-run `build.sh` (or copy it) in a fresh checkout.
-
-The untyped lessons (`lessons/*.md`, `node test/lessons.mjs`) and the
-transcripts (`test/transcripts/`, `node test/transcript.mjs`) still run on
-it, outside the gate; the current lessons are the typed ones. It is no longer developed. Its documentation is in `../nqthm-repl`.
+`build.sh` rebuilds `acl2.mmb`, the compiled ACL2 base theory the Rust
+`canon` checks against, and mm0-c's wasm build (`wasm/`). `acl2.mmb` is a
+build input and gitignored, so run `build.sh` (or copy it) in a fresh
+checkout; it needs `mm0-rs`.

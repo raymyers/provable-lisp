@@ -2,7 +2,7 @@
 // Feature tests for Canon (cannon-lisp-core.md): node test/spec.mjs [options] [file.canon ...]
 //
 // Each case runs the `canon` command on a few files and matches its output.
-// The command is a black box: CANON (default `node src/canon.js`) can be any
+// The command is a black box: CANON (default rust/target/release/canon) can be any
 // implementation, in any language, as long as it takes the guide's
 // arguments. See test/spec/README.md for the case format.
 //
@@ -22,7 +22,7 @@ import { tmpdir } from 'node:os';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 const specDir = join(here, 'spec');
-const CANON = process.env.CANON ?? `node ${JSON.stringify(join(root, 'src', 'canon.js'))}`;
+const CANON = process.env.CANON ?? JSON.stringify(join(root, 'rust', 'target', 'release', 'canon'));
 
 // ---- s-expressions (Canon output and expectation patterns) ----
 

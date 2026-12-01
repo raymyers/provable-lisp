@@ -2,7 +2,7 @@
 # The gate every commit on the waterfall branch passes (docs/plans/0003-waterfall-plan.md):
 #   1. cargo build --release, cargo test
 #   2. the spec suite (test/spec/, all in defthm form since M7.2),
-#      and the typed-Canon lessons (lessons/typed/, node test/lessons.mjs --typed)
+#      and the lessons (lessons/typed/, node test/lessons.mjs)
 #   3. the defthm benchmarks against bench/baseline/*.tsv: nothing proven there may
 #      stop proving (a ratchet), and mm0-c must accept what is proven. A
 #      baseline that is the one word "all" requires every theorem of the
@@ -40,8 +40,8 @@ fail=0
 export CANON=$ROOT/rust/target/release/canon
 spec=$(node test/spec.mjs 2>&1 | tail -1); echo "spec: $spec"
 case "$spec" in *" 0 failed, 0 todo, 0 newly passing"*) ;; *) echo "FAIL: spec suite (run: CANON=\$PWD/rust/target/release/canon node test/spec.mjs | grep -v '^  pass')"; fail=1 ;; esac
-lessons=$(node test/lessons.mjs --typed 2>&1 | tail -1); echo "typed lessons: $lessons"
-case "$lessons" in "all typed lessons behave as written"*) ;; *) echo "FAIL: typed lessons (run: node test/lessons.mjs --typed)"; fail=1 ;; esac
+lessons=$(node test/lessons.mjs 2>&1 | tail -1); echo "typed lessons: $lessons"
+case "$lessons" in "all typed lessons behave as written"*) ;; *) echo "FAIL: typed lessons (run: node test/lessons.mjs)"; fail=1 ;; esac
 [ "$MODE" = --quick ] && exit $fail
 bench() {  # name, then the arguments of bench/defthm.sh
   local name=$1; shift

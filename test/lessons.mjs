@@ -1,33 +1,23 @@
 #!/usr/bin/env node
-// Checks the lessons against the prover: node test/lessons.mjs
+// Checks the lessons (lessons/typed/) against the Rust `canon` (CANON,
+// default rust/target/release/canon): node test/lessons.mjs [-v] [FILE.md ...]
 //
 // Each lesson is run as its reader would run it, with the answers the lesson
 // itself gives: `run` cells as written, `predict` forms, and the `:::answer`
-// of every exercise. All of it goes through the same Checker as the page (so
-// "accepted" means accepted by mm0-c), with failed cells skipped as there.
+// of every exercise (see typedLessons below for the rules).
 //   - a `run` or `predict` cell must be accepted, unless marked expect=fail,
 //     in which case it must fail;
 //   - an exercise must have an answer, and the answer must get its goal
 //     accepted;
 //   - an exercise's starting code must not already be accepted.
-// Exit status is 1 if a lesson does not behave as it says.
-//
-// node test/lessons.mjs --typed [-v] [FILE.md ...] checks the typed-Canon
-// lessons in lessons/typed/ against the Rust `canon` instead (CANON, default
-// rust/target/release/canon): see typedLessons below.
+// Exit status is 1 if a lesson does not behave as it says. (--typed, the old
+// name of this mode, is still accepted.)
 
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, relative, resolve } from 'node:path';
-import { readMMB } from '../src/mmb.js';
-import { Env } from '../src/env.js';
-import { Session } from '../src/prover.js';
-import { getLogic } from '../src/logic/index.js';
-import { Checker } from '../src/incremental.js';
-import { readEvents } from '../src/sexp.js';
-import { nodeLoader } from '../src/books.js';
 import { parseLesson, markdown, eventName, sameValue } from '../src/lesson-format.js';
 import { atInExpression } from '../web/forms.js';
 import { topForms, cellFile, eventsAccepted, valueAccepted, cellPasses, nextSession, readSexps } from '../src/lesson-session.js';
@@ -37,9 +27,8 @@ const verbose = process.argv.includes('-v');
 let failures = 0;
 const bad = (msg) => { failures++; console.log(`  FAIL  ${msg}`); };
 
-if (process.argv.includes('--typed')) process.exit(typedLessons());
 
-// ---- typed lessons, on the Rust canon ----
+// ---- the lessons, on the Rust canon ----
 //
 // A typed lesson has the same format (src/lesson-format.js), with Canon in its
 // cells. The steps run in order as one session, kept as a file (the rules are
@@ -54,8 +43,8 @@ if (process.argv.includes('--typed')) process.exit(typedLessons());
 //   - accepted events stay in the session, failed ones are dropped; an event
 //     with the name of an earlier one replaces it (the reader edits and
 //     resubmits a theorem);
-//   - a run or predict cell must be accepted unless it is expect=fail, an
-//     exercise's goal must be accepted, as for the untyped lessons;
+//   - a run or predict cell must be accepted unless it is expect=fail, and an
+//     exercise's goal must be accepted;
 //   - a fenced block marked `output` anywhere in the step (```lisp output) lists
 //     forms that must occur in what that step's cell printed, matched as in
 //     test/spec (`_` any form, `...` any run of forms), so the checkpoints a
@@ -181,59 +170,4 @@ function found(p, forms) {
   if (!ok) bad('parser or renderer self-check');
 }
 
-const index = JSON.parse(readFileSync(join(root, 'lessons/index.json'), 'utf8'));
-for (const entry of index.lessons) {
-  const lesson = parseLesson(readFileSync(join(root, 'lessons', entry.file), 'utf8'));
-  console.log(`\n${entry.file}: ${lesson.title} (${lesson.steps.length} steps)`);
-  const L = getLogic('acl2');
-  const env = new Env(readMMB(readFileSync(join(root, `${L.base}.mmb`))));
-  const checker = new Checker(env, new Session(env, L), readFileSync(join(root, `${L.base}.mm0`), 'utf8'), nodeLoader(root));
-  const texts = [], owner = [];
-  const forms = (src, n, what) => {
-    const { events, error } = readEvents(src);
-    if (error) bad(`step ${n}: syntax error in the ${what}: ${error.message}`);
-    return events.map((e) => src.slice(e.start, e.end));
-  };
-  lesson.steps.forEach((s, i) => {
-    const c = s.cell, n = i + 1;
-    if (!c || c.kind === 'choice') {
-      if (c && c.options.filter((o) => o.correct).length !== 1) bad(`step ${n}: a choice needs exactly one right option`);
-      if (c && c.options.some((o) => !o.feedback)) bad(`step ${n}: every option needs feedback`);
-      return;
-    }
-    if (c.kind === 'exercise' && !s.answer) { bad(`step ${n}: the exercise has no :::answer`); return; }
-    for (const t of forms(c.kind === 'exercise' ? s.answer : c.code, n, c.kind === 'exercise' ? 'answer' : 'code')) { texts.push(t); owner.push(i); }
-  });
-  const results = [];
-  const t0 = Date.now();
-  await checker.update(texts, (k, r) => { results[k] = r; }, () => false, { keepGoing: true });
-  lesson.steps.forEach((s, i) => {
-    const c = s.cell, n = i + 1;
-    if (!c || c.kind === 'choice' || (c.kind === 'exercise' && !s.answer)) return;
-    const mine = owner.flatMap((o, k) => (o === i ? [k] : []));
-    const acc = mine.map((k) => results[k]?.state === 'accepted');
-    const all = acc.length > 0 && acc.every(Boolean);
-    const show = () => mine.map((k) => `      ${texts[k].split('\n')[0]}\n        ${results[k]?.state}: ${(results[k]?.message ?? '').split('\n').join('\n        ')}`).join('\n');
-    let ok;
-    if (c.expect === 'fail') ok = !all;
-    else if (c.kind === 'exercise' && c.goal) ok = mine.some((k, j) => acc[j] && eventName(texts[k]) === c.goal.toLowerCase());
-    else ok = all;
-    if (!ok) bad(`step ${n} (${c.kind}${c.expect ? ', expect=' + c.expect : ''}${c.goal ? ', goal=' + c.goal : ''}):\n${show()}`);
-    else if (verbose) console.log(`  ok    step ${n} (${c.kind})\n${show()}`);
-  });
-  // an exercise's starting code must leave something to do
-  for (const [i, s] of lesson.steps.entries()) {
-    if (s.cell?.kind !== 'exercise' || !s.answer) continue;
-    const before = owner.findIndex((o) => o >= i);
-    const prefix = texts.slice(0, before < 0 ? texts.length : before);
-    const start = readEvents(s.cell.code).events.map((e) => s.cell.code.slice(e.start, e.end));
-    const res = [];
-    await checker.update([...prefix, ...start], (k, r) => { res[k] = r; }, () => false, { keepGoing: true });
-    const got = start.some((t, j) => res[prefix.length + j]?.state === 'accepted' && (!s.cell.goal || eventName(t) === s.cell.goal.toLowerCase()));
-    // (a step that says "submit it again" starts from the answer, on purpose)
-    if (got && s.cell.code.trim() !== s.answer.trim()) bad(`step ${i + 1}: the exercise's starting code is already accepted`);
-  }
-  console.log(`  ${lesson.steps.filter((s) => s.cell && s.cell.kind !== 'choice').length} cells checked in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-}
-console.log(failures ? `\n${failures} failure(s)` : '\nall lessons behave as written');
-process.exit(failures ? 1 : 0);
+process.exit(typedLessons() || failures ? 1 : 0);

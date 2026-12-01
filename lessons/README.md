@@ -1,52 +1,38 @@
 # ACL2 lessons
 
-A short course on using an ACL2-style prover. It starts from the tutorial
-pages of the ACL2 documentation.
+A short course on using an ACL2-style prover, in Provable Lisp. It starts
+from the tutorial pages of the ACL2 documentation.
 
-**The current lessons are the typed ones, in `typed/`** (listed in
-`typed/index.json`), for Canon and its Rust prover. They are what the lessons
-page of the Canon editor runs (`../web/lessons.html`, on canon's wasm build;
-see "The editor" in `../README.md`), and what the gate checks
-(`node test/lessons.mjs --typed`). `typed/` also has a sixth lesson,
-`06-compilers.md` (a compiler proved correct: generalizing a theorem, and an
-induction function), with no untyped version.
+The lessons are in `typed/`, listed in `typed/index.json`. They are what the
+lessons page runs (`../web/lessons.html`, on canon's wasm build; see "The
+editor" in `../README.md`), and what the gate checks (`node test/lessons.mjs`,
+in `test/waterfall-gate.sh`). Where Provable Lisp prints something other than
+ACL2 they say so, and the outputs they quote are checked against `canon`'s
+(blocks marked ```` ```lisp output ````). The differences are listed under P3
+in `../docs/plans/0003-waterfall-plan.md`. `notes/` holds reading notes on the
+source pages: what each lesson should cover.
 
-The untyped lessons below, for the older JavaScript prover in `../src/`, are
-kept for reference; only the untyped page in `../../nqthm-repl` runs them.
-
-- The untyped lessons are the numbered Markdown files here, listed in
-  `index.json`. In this copy they are run only as tests (`node
-  test/lessons.mjs`, not part of the gate).
-- `notes/` holds reading notes on the source pages: what each lesson should
-  cover and what the REPL can and cannot do for it today.
-
-## Lessons so far
+## Lessons
 
 | Lesson | From | Covers |
 | --- | --- | --- |
-| `01-walking-tour.md` | the Walking Tour | defining and running `app`; untyped, total functions; a theorem by induction; a false conjecture and its checkpoints; theorems as rewrite rules; `:rule-classes nil` |
+| `01-walking-tour.md` | the Walking Tour | defining and running `app`; typed, total functions; a theorem by induction; a false conjecture and its checkpoints; theorems as rewrite rules; `:rule-classes nil` |
 | `02-the-method.md` | topics 1 and 3, challenge problem 1 | The Method, twice around: `triple-rev` needs `rev-app`, which needs associativity; orientation of a rule |
-| `03-rewrite-rules.md` | topics 2 and 4 | match, relieve, fire; a conditional rule whose hypothesis cannot be relieved (`app-nil` on `(rev x)`); non-equations as rules; a non-recursive function in a left-hand side (`rot`), and disabling it; two rules that loop; normal forms |
-| `04-hints.md` | topic 6 | `:do-not-induct` to look; `:induct` with a poor and a good scheme; `:use`, the rule that rewrites its own instance away, and `:in-theory (disable ..)`; `:expand` on a disabled function |
-| `05-challenges.md` | challenge problems 2, 3 and 4 (first part) | generalizing a checkpoint (`subsetp-cdr`); a rule whose hypothesis is not relieved (`dupsp-append` until `member-rev`); `iff` rules; an incomplete specification (`collect-once`) |
+| `03-rewrite-rules.md` | topics 2 and 4 | match, relieve, fire; a conditional rule whose hypothesis cannot be relieved; non-equations as rules; a non-recursive function in a left-hand side (`rot`), and disabling it; two rules that loop; normal forms |
+| `04-hints.md` | topic 6 | `:do-not-induct` to look; `:induct` with a poor and a good scheme; `:use`, and `:in-theory (disable ..)`; `:expand` on a disabled function |
+| `05-challenges.md` | challenge problems 2, 3 and 4 (first part) | generalizing a checkpoint (`subsetp-cdr`); a rule whose hypothesis is not relieved; an incomplete specification (`collect-once`) |
+| `06-compilers.md` | (new) | a compiler proved correct: generalizing a theorem, and an induction function |
 
-`typed/` has the same five lessons in typed Canon, for the Rust `canon` and
-its waterfall (`node test/lessons.mjs --typed`, in `test/waterfall-gate.sh`).
-They keep the steps and questions; where Canon prints something other than
-ACL2 they say so, and the outputs they quote are checked against `canon`'s
-(blocks marked ```` ```lisp output ````). The differences are listed under P3
-in `../docs/plans/0003-waterfall-plan.md`.
+Lessons 1 to 5 began as the untyped lessons of `../../nqthm-repl`. These of
+their steps were changed or dropped here, since Provable Lisp is typed:
 
-Every untyped lesson has a typed version. These steps of the untyped ones
-were changed or dropped there:
-
-| Untyped step | Typed version | Why |
+| Untyped step (`../../nqthm-repl`) | Here | Why |
 | --- | --- | --- |
-| 01 "Not lists at all": `(app 7 27)` returns `27` | dropped; "Not a list" (`(app (list 1 2 3) 27)`) says it instead | Canon is typed: `7` is not a `(List A)`, so the call is a type error (E003), not a value. The step that remains shows the error and explains ACL2's untyped, total `app`. |
+| 01 "Not lists at all": `(app 7 27)` returns `27` | dropped; "Not a list" (`(app (list 1 2 3) 27)`) says it instead | Provable Lisp is typed: `7` is not a `(List A)`, so the call is a type error (E003), not a value. The step that remains shows the error and explains ACL2's untyped, total `app`. |
 | 03 "tlp-rev": a true-list lemma that fails at first | replaced by "allz-rev" (a list of zeros stays one when reversed) | Every `(List A)` is a true list, so `app-nil` needs no `tlp` hypothesis and there is nothing to relieve. The section's point, a rule whose hypothesis cannot be relieved, needed another hypothesis: `sum-allz` with `(allz x)`. |
-| 03 "A rule that can never fire": `len-rot` never fires, because `rot` is opened first | kept as "A rule about a non-recursive function", with "Why not, in ACL2?" | Canon tries `len-rot` on a call of `rot` written in the goal before opening `rot`, so the rule fires and the theorem proves (W002 still warns that a call produced by rewriting opens first). The question is asked about ACL2. |
-| 04 "Where did they go?": the `:use`d instance of `rev-rev` is rewritten away | "Where did they go, in ACL2?" | In Canon the `:use` hint works without `:in-theory (disable rev-rev)`: the instance is not rewritten to `true` first. The question is asked about ACL2. |
-| 05 "Why not?" (problem 2): `dupsp-append` does not fire, its hypothesis about `member` not relieved | dropped; `dupsp-app` is stated with no hypothesis, and `mem-rev` follows directly | In Canon a rule's hypothesis is relieved without other rules (no backchaining), so the tutorial's conditional lemmas do not help; a lemma that says what the term is goes further. `mem` returns a `Bool`, so `mem-rev` is an `=`, not an `iff`. |
+| 03 "A rule that can never fire": `len-rot` never fires, because `rot` is opened first | kept as "A rule about a non-recursive function", with "Why not, in ACL2?" | Provable Lisp tries `len-rot` on a call of `rot` written in the goal before opening `rot`, so the rule fires and the theorem proves (W002 still warns that a call produced by rewriting opens first). The question is asked about ACL2. |
+| 04 "Where did they go?": the `:use`d instance of `rev-rev` is rewritten away | "Where did they go, in ACL2?" | In Provable Lisp the `:use` hint works without `:in-theory (disable rev-rev)`: the instance is not rewritten to `true` first. The question is asked about ACL2. |
+| 05 "Why not?" (problem 2): `dupsp-append` does not fire, its hypothesis about `member` not relieved | dropped; `dupsp-app` is stated with no hypothesis, and `mem-rev` follows directly | In Provable Lisp a rule's hypothesis is relieved without other rules (no backchaining), so the tutorial's conditional lemmas do not help; a lemma that says what the term is goes further. `mem` returns a `Bool`, so `mem-rev` is an `=`, not an `iff`. |
 
 Not yet a lesson: the database (topic 5), and the second part of challenge
 problem 4 (the loop with an accumulator, about a dozen lemmas).

@@ -1,14 +1,12 @@
 #!/bin/sh
-# Rebuild the static assets of the REPL:
-#   nqthm.mmb / nqthm.mm0  - the Nqthm base theory, compiled from theories/nqthm.mm1
+# Rebuild the generated assets:
 #   acl2.mmb / acl2.mm0    - the ACL2 base theory, compiled from theories/acl2.mm1
+#                            (the Rust canon's trusted base; acl2.mmb is gitignored)
 #   wasm/mm0c-web.*        - mm0-c compiled to WebAssembly
 # Needs mm0-rs on PATH (or MM0RS=...), and emcc for the wasm step.
 set -e
 cd "$(dirname "$0")"
 MM0RS=${MM0RS:-mm0-rs}
-"$MM0RS" compile -q theories/nqthm.mm1 nqthm.mmb
-cp theories/nqthm.mm0 nqthm.mm0
 "$MM0RS" compile -q theories/acl2.mm1 acl2.mmb
 cp theories/acl2.mm0 acl2.mm0
 mkdir -p wasm

@@ -16,7 +16,7 @@ CANON=./target/canon node test/spec.mjs   # run another implementation
 
 Cases run the `canon` command as a separate process in a fresh temporary
 directory, so they don't depend on the implementation language. `CANON`
-defaults to `node src/canon.js`.
+defaults to the Rust build, `rust/target/release/canon`.
 
 ## Case format
 
