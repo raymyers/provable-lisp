@@ -1,6 +1,7 @@
 //! The `canon` command:
 //!   canon run FILE | check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED] [--steps [NAME,...]] [--mm0 NAME] [--suggest fast|full] [--suggest-budget STEPS] | ask FILE 'QUERY' | advise FILE NAME [--candidates] [--budget N]
 //!   | audit FILE | explain CODE | guide TOPIC | lsp
+//!   | extract FILE [LANG ...] [-o DIR]   (a file's #extract languages, or LANG; ADR 0008)
 
 use canon::ask::Answer;
 use canon::elab::{FileId, FsSource, Program};
@@ -135,10 +136,54 @@ fn advise_cmd(args: &[String]) -> Result<u8, CanonError> {
   Ok(if found { 0 } else { 1 })
 }
 
+fn extract_cmd(args: &[String]) -> Result<u8, CanonError> {
+  let pos: Vec<&String> = args.iter().enumerate().filter(|(i, a)| !a.starts_with('-') && (*i == 0 || args[i - 1] != "-o")).map(|(_, a)| a).collect();
+  let out_dir = args.iter().position(|a| a == "-o").and_then(|i| args.get(i + 1)).cloned();
+  let Some(file) = pos.first() else {
+    eprintln!("usage: canon extract FILE [LANG ...] [-o DIR]");
+    return Ok(2);
+  };
+  let langs = &pos[1..];
+  let (prog, id) = load(file)?;
+  // (no LANG: the file's #extract lines)
+  let langs: Vec<String> = if langs.is_empty() {
+    prog.file(id).extracts.iter().map(|s| s.to_string()).collect()
+  } else {
+    langs.iter().map(|s| s.to_string()).collect()
+  };
+  if langs.is_empty() {
+    return Err(CanonError::new(*file, "E001", format!("{file} declares no #extract language: canon extract {file} LANG, or add a #extract LANG line to it")));
+  }
+  for lang in &langs {
+    let files = canon::extract::extract(&prog, id, lang, out_dir.is_some())?;
+    match &out_dir {
+      Some(dir) => {
+        std::fs::create_dir_all(dir).map_err(|e| CanonError::new(*file, "E002", format!("cannot create {dir}: {e}")))?;
+        for f in &files {
+          let p = Path::new(dir).join(&f.name);
+          std::fs::write(&p, &f.text).map_err(|e| CanonError::new(*file, "E002", format!("cannot write {}: {e}", p.display())))?;
+          println!("wrote {}", p.display());
+        }
+      }
+      None => {
+        for (k, f) in files.iter().enumerate() {
+          if k > 0 {
+            println!();
+          }
+          print!("{}", f.text.trim_end());
+          println!();
+        }
+      }
+    }
+  }
+  Ok(0)
+}
+
 fn main_inner(args: Vec<String>) -> u8 {
   let res = match args.first().map(String::as_str) {
     Some("check") => Ok(check(&args[1..])),
     Some("run") => run(&args[1..]),
+    Some("extract") => extract_cmd(&args[1..]),
     Some("ask") => ask_cmd(&args[1..]),
     Some("advise") => advise_cmd(&args[1..]),
     // (a language server on stdin and stdout, for editors)
@@ -186,7 +231,7 @@ fn main_inner(args: Vec<String>) -> u8 {
       }
     }),
     _ => {
-      eprintln!("usage: canon (run|check|ask|advise|audit|explain|guide) ...");
+      eprintln!("usage: canon (run|check|ask|advise|audit|explain|guide|extract|lsp) ...");
       Ok(2)
     }
   };

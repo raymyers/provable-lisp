@@ -100,6 +100,45 @@ SBCL for Common Lisp — come the same way.
    step prints "skipped", like the browser tests without Playwright — not a
    failure.
 
+## As built (2026-12-01)
+
+Running the extracted code under SBCL against `canon run` settled points 5
+and 6 further:
+
+- **Packages.** The runtime is the package `canon-prelude`, emitted with the
+  base file. The code is in `canon-user`, which uses `common-lisp` and the
+  prelude and *shadows* every `common-lisp` symbol the extraction defines
+  (`rust/src/extract/cl-symbols.txt`, the 978 external symbols, from SBCL).
+  Base's `append` and `nth` keep their names, which a plain `defun` could
+  not do (SBCL's package locks). A `common-lisp` operator the code needs
+  under a shadowed name is written `cl:op`.
+- **Names.** Common Lisp reads names without case, and a struct defines
+  `make-c`, `c-p`, `copy-c` and `c-field`. Two Canon names that become one
+  Common Lisp name in one namespace, or one the prelude defines, are E040
+  (a new code, `canon explain E040`). Variables named by `common-lisp`
+  symbols (`t`, `list`) get a `%` suffix, since `t` cannot be bound.
+- **Constructors are positional:** `(:constructor make-point (x y))`.
+- **`=`, `size` and `print`.** `=` is `=` at numbers, `eq` (as Booleans) at
+  `Bool`, and else the prelude's generic `canon=`, with a method per struct:
+  `equalp` would compare strings without case. `nil` is false, the empty
+  list and `none`, so `print` shows a value by its static type, with a
+  `canon-show-..` function per type (taking the show functions of its type
+  parameters), as `canon run` prints it. `size` of a `Bool` is 0 where the
+  type says so; a `Bool` inside a polymorphic value counts as the empty
+  list (a known difference). `print` at a type variable shows the value
+  as Common Lisp does.
+- **Files.** With `-o DIR`, each file loads Base and its imports once,
+  relative to itself (`canon-load`, in `cl-user`), so it runs from any
+  directory and an import diamond loads once. The file asked for ends with
+  `(main)` when there is a `main`.
+- **The editors** read `#extract` lines as header lines too: the web
+  editor's `forms.js`, the language server's `library.rs` and the
+  tree-sitter grammar (`extract_line`).
+- **The gate's step** is `test/extract/run.sh`: the programs in
+  `test/extract/programs/` and the spec suite's `canon run` cases are
+  extracted with `-o`, run with `sbcl --script`, and their output compared
+  with `canon run`'s.
+
 ## Alternatives
 
 - **Extract from source text, not the elaborated `Program`.** That keeps the

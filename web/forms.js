@@ -38,10 +38,14 @@ export function readAll(text) {
     return { kind: 'atom', start, end: i, text: text.slice(start, i) };
   };
   const out = [];
-  // (a `#lang provable-lisp` line before the first form declares the dialect:
-  // skipped like a comment, as canon's reader does, so the forms are numbered alike)
-  skip();
-  if (text.startsWith('#lang', i)) { while (i < text.length && text[i] !== '\n') i++; }
+  // (the header lines before the first form, a `#lang provable-lisp` line
+  // and `#extract LANG` lines, ADR 0008: skipped like comments, as canon's
+  // reader does, so the forms are numbered alike)
+  for (;;) {
+    skip();
+    if (!text.startsWith('#lang', i) && !text.startsWith('#extract', i)) break;
+    while (i < text.length && text[i] !== '\n') i++;
+  }
   for (;;) {
     skip();
     if (i >= text.length) return out;

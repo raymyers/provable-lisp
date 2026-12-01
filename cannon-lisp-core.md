@@ -647,6 +647,21 @@ It ends PROVEN when FILE's verdict is PROVEN, each required theorem is proved in
 
 The kernel's rules are equality, instantiation, definition equations, constructor facts, induction, Bool reasoning, and the three arithmetic steps just named. The design target is about 1,500 lines, a third of it bignum and linear arithmetic, with a machine-checked soundness proof as Milawa had. `-o PROOF.cert` writes the expanded proof, in the same s-expression syntax.
 
+## Extraction
+
+A proved file can be extracted to run in another language. A file names its targets on its header lines, after `#lang`:
+
+```lisp
+#lang provable-lisp
+#extract common-lisp
+```
+
+`canon extract FILE` renders FILE and what it imports, Base first, to each target its `#extract` lines name (E001 when there is none). `canon extract FILE LANG` renders to LANG alone. The output goes to stdout as one text, or with `-o DIR` to one file per Canon file, each loading what it imports. An unknown language, or an `#extract` line after a form, is E001 at the line. The only target so far is `common-lisp`.
+
+What is extracted is the checked program, not its text: types, defs (a `mutual` group's members each), interfaces and impls. Theorems are proofs, not code, and are not extracted: the verdict stays `canon check`'s. A `main` def runs at the end of the file, so `sbcl --script out/main.lisp` prints what `canon run` prints.
+
+In Common Lisp each constructor is a struct with a positional constructor, `(make-point 1 2)`, a predicate `point-p` and accessors `point-x`. Lists are lists, `none` is `nil`, and `(some x)` is a struct. A function parameter is an ordinary function argument (`#'inc`, or a lambda), and an impl is a function returning a struct of its methods. Arithmetic, `=`, `size` and `print` keep Canon's meaning through a small prelude: Nat `-` stops at 0, `(/ x 0)` is 0, `=` compares strings with case, and `print` shows `(list 1 2)` and `(some 3)`. The code is in the package `canon-user`, which shadows the Common Lisp names it defines, so Base's `append` keeps its name. Common Lisp reads names without case, so two names that would be one there (a type `Leaf` and a constructor `leaf`, or a constructor `p` with a field `x` and a def `p-x`) are E040.
+
 ## Worked Example: Generic Insertion Sort
 
 `sort.lisp` holds the defs and then the theorems about them, each theorem after the lemmas it needs. `Order` and its witness `NatOrder` come from Base. `sorted` and `count` say what a sort must do; `insert` and `isort` do it:

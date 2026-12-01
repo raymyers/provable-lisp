@@ -9,6 +9,7 @@ pub mod clock;
 pub mod docs;
 pub mod elab;
 pub mod eval;
+pub mod extract;
 pub mod gate;
 pub mod hints;
 pub mod induct;

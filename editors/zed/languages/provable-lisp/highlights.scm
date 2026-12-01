@@ -3,6 +3,7 @@
 
 (comment) @comment
 (lang_line) @preproc
+(extract_line) @preproc
 (number) @number
 (string) @string
 (escape_sequence) @string.escape
