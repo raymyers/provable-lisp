@@ -1,0 +1,172 @@
+#!/usr/bin/env node
+// Test of the language server, `canon lsp` (rust/src/lsp.rs), driven as an
+// editor drives it:
+//   node test/lsp.test.mjs
+//
+//   1. web/examples/broken.lisp opened: a false theorem (app-comm, with its
+//      counterexample) and one not proved (length-rv-nil, stuck, with
+//      suggested lemmas), each on the theorem's name; nothing on what proved;
+//   2. a hover on length-rv-nil shows its checkpoints, and one on rev-rev
+//      (web/examples/rev.lisp) its proof steps;
+//   3. the quick fixes on length-rv-nil add a suggested lemma before it:
+//      at once the checkpoint's suggestions, then, after the trials, those
+//      that make it prove; applying the first, length-rv-nil proves;
+//   4. a type error lands at its :at, and a read error is reported; in a
+//      file that imports another, the results land on the file's own forms;
+//   5. shutdown and exit end the server with code 0.
+
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const canon = join(root, 'rust/target/release/canon');
+let failures = 0;
+const check = (ok, what) => {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);
+  if (!ok) failures++;
+};
+
+// --- a client over stdio
+const server = spawn(canon, ['lsp'], { stdio: ['pipe', 'pipe', 'inherit'] });
+let buf = Buffer.alloc(0);
+const waiting = new Map();
+const diags = new Map(); // uri -> [diagnostic lists published, in order]
+const diagWaiters = [];
+server.stdout.on('data', (d) => {
+  buf = Buffer.concat([buf, d]);
+  for (;;) {
+    const sep = buf.indexOf('\r\n\r\n');
+    if (sep < 0) return;
+    const len = Number(/Content-Length: (\d+)/i.exec(buf.subarray(0, sep).toString())[1]);
+    if (buf.length < sep + 4 + len) return;
+    const msg = JSON.parse(buf.subarray(sep + 4, sep + 4 + len).toString());
+    buf = buf.subarray(sep + 4 + len);
+    if (msg.id !== undefined && waiting.has(msg.id)) {
+      waiting.get(msg.id)(msg);
+      waiting.delete(msg.id);
+    } else if (msg.method === 'textDocument/publishDiagnostics') {
+      const l = diags.get(msg.params.uri) ?? [];
+      l.push(msg.params);
+      diags.set(msg.params.uri, l);
+      for (const w of [...diagWaiters]) w();
+    }
+  }
+});
+const write = (m) => {
+  const s = JSON.stringify({ jsonrpc: '2.0', ...m });
+  server.stdin.write(`Content-Length: ${Buffer.byteLength(s)}\r\n\r\n${s}`);
+};
+let nextId = 1;
+const request = (method, params) => new Promise((res) => {
+  const id = nextId++;
+  waiting.set(id, res);
+  write({ id, method, params });
+});
+const notify = (method, params) => write({ method, params });
+
+// The diagnostics of `uri` at `version` once that version is checked to the end
+// (the server publishes after each form; the last publication for a version
+// comes after its final form: wait until nothing new arrives for a while).
+async function settled(uri, version, quiet = 1500) {
+  const deadline = Date.now() + 120000;
+  let last = -1, since = Date.now();
+  for (;;) {
+    const l = (diags.get(uri) ?? []).filter((p) => p.version === version);
+    if (l.length !== last) { last = l.length; since = Date.now(); }
+    if (last > 0 && Date.now() - since > quiet) return l[l.length - 1].diagnostics;
+    if (Date.now() > deadline) return null;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+const open = (file, text, version = 1) => {
+  const uri = pathToFileURL(file).href;
+  notify('textDocument/didOpen', { textDocument: { uri, languageId: 'provable-lisp', version, text } });
+  return uri;
+};
+const posOf = (text, needle, k = 0) => {
+  const i = text.indexOf(needle) + k;
+  const before = text.slice(0, i).split('\n');
+  return { line: before.length - 1, character: before[before.length - 1].length };
+};
+
+// --- the test
+const init = await request('initialize', { processId: process.pid, rootUri: pathToFileURL(root).href, capabilities: {} });
+check(init.result?.capabilities?.hoverProvider === true, 'initialize: hover and code actions offered');
+notify('initialized', {});
+
+// 1. broken.lisp
+const brokenFile = join(root, 'web/examples/broken.lisp');
+const broken = readFileSync(brokenFile, 'utf8');
+const bu = open(brokenFile, broken);
+const bd = await settled(bu, 1);
+const at = (d) => broken.split('\n')[d.range.start.line].slice(d.range.start.character, d.range.end.character);
+const comm = bd?.find((d) => at(d) === 'app-comm');
+check(comm && /false/.test(comm.message) && /xs = \(list 0\)/.test(comm.message), `false theorem on its name, with its counterexample: ${comm?.message}`);
+const stuck = bd?.find((d) => at(d) === 'length-rv-nil');
+check(stuck && /stuck at/.test(stuck.message) && stuck.code === 'E021', `theorem not proved on its name, with its checkpoint: ${stuck?.message?.split('\n')[0]}`);
+check(bd?.length === 2, `nothing else: ${bd?.length} diagnostics`);
+
+// 2. hovers
+const h1 = await request('textDocument/hover', { textDocument: { uri: bu }, position: posOf(broken, '(defthm length-rv-nil', 9) });
+check(/checkpoint/.test(h1.result?.contents?.value ?? ''), 'hover on a theorem not proved: its checkpoints');
+const revFile = join(root, 'web/examples/rev.lisp');
+const rev = readFileSync(revFile, 'utf8');
+const ru = open(revFile, rev);
+const rd = await settled(ru, 1);
+check(rd?.length === 0, `rev.lisp: no diagnostics (${rd?.length})`);
+const h2 = await request('textDocument/hover', { textDocument: { uri: ru }, position: posOf(rev, '(defthm rev-rev', 9) });
+check(/is proved/.test(h2.result?.contents?.value ?? '') && /induct/.test(h2.result?.contents?.value ?? ''), 'hover on a proved theorem: its steps');
+
+// 3. quick fixes: the suggestions as they are at once, then, after the
+// trials, those that make the theorem prove
+const acts0 = await request('textDocument/codeAction', { textDocument: { uri: bu }, range: stuck.range, context: { diagnostics: [stuck] } });
+check(acts0.result?.length > 0, `quick fixes before the trials: ${acts0.result?.map((a) => a.title).join('; ')}`);
+let acts;
+for (const t0 = Date.now(); Date.now() - t0 < 120000; await new Promise((r) => setTimeout(r, 250))) {
+  acts = await request('textDocument/codeAction', { textDocument: { uri: bu }, range: stuck.range, context: { diagnostics: [stuck] } });
+  if (acts.result?.some((a) => / makes length-rv-nil prove/.test(a.title))) break;
+}
+const fix = acts.result?.[0];
+check(fix && /makes length-rv-nil prove/.test(fix.title), `after the trials: ${acts.result?.map((a) => a.title).join('; ')}`);
+const tried = (diags.get(bu) ?? []).filter((p) => p.version === 1).at(-1)?.diagnostics?.find((d) => at(d) === 'length-rv-nil');
+check(/make(s)? it prove/.test(tried?.message ?? ''), `the diagnostic says so: ${tried?.message?.split('\n').at(-1)}`);
+const edit = fix?.edit?.changes?.[bu]?.[0];
+if (edit) {
+  const lines = broken.split('\n');
+  const off = lines.slice(0, edit.range.start.line).join('\n').length + (edit.range.start.line ? 1 : 0) + edit.range.start.character;
+  const fixed = broken.slice(0, off) + edit.newText + broken.slice(off);
+  notify('textDocument/didChange', { textDocument: { uri: bu, version: 2 }, contentChanges: [{ text: fixed }] });
+  const fd = await settled(bu, 2);
+  check(fd && !fd.some((d) => d.message.includes('length-rv-nil')), `after the fix, length-rv-nil proves (left: ${fd?.map((d) => d.message.split('\n')[0]).join('; ')})`);
+}
+
+// 4. errors
+const typeText = '#lang provable-lisp\n(defun f ((n Nat)) Nat (+ n "x"))\n';
+const tu = open(join(root, 'web/examples/__lsp_type.lisp'), typeText);
+const td = await settled(tu, 1);
+check(td?.length === 1 && td[0].range.start.line === 1 && td[0].range.start.character === 28 && td[0].code === 'E003', `type error at its :at: ${JSON.stringify(td?.[0]?.range?.start)} ${td?.[0]?.message}`);
+const ru2 = open(join(root, 'web/examples/__lsp_read.lisp'), '(defun f ((n Nat)) Nat (+ n 1)\n');
+const rd2 = await settled(ru2, 1);
+check(rd2?.length === 1 && /unclosed/.test(rd2[0].message), `read error: ${rd2?.[0]?.message}`);
+
+// 4b. a file that imports another: the results land on its own forms
+const dir = mkdtempSync(join(tmpdir(), 'canon-lsp-'));
+writeFileSync(join(dir, 'lib.lisp'), '#lang provable-lisp\n(defun app ((xs (List A)) (ys (List A))) (List A)\n  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))\n(defthm app-nil ((xs (List A))) (= (app xs nil) xs))\n');
+const mainText = '#lang provable-lisp\n(import "lib.lisp")\n(defthm app-comm ((xs (List A)) (ys (List A))) (= (app xs ys) (app ys xs)))\n';
+writeFileSync(join(dir, 'main.lisp'), mainText);
+const mu = open(join(dir, 'main.lisp'), mainText);
+const md = await settled(mu, 1);
+check(md?.length === 1 && md[0].range.start.line === 2 && mainText.split('\n')[2].slice(md[0].range.start.character, md[0].range.end.character) === 'app-comm', `with an import: on the file's own theorem (${md?.map((d) => `${d.range.start.line}: ${d.message}`).join('; ')})`);
+rmSync(dir, { recursive: true, force: true });
+
+// 5. the end
+await request('shutdown', null);
+notify('exit', null);
+const code = await new Promise((r) => server.on('exit', r));
+check(code === 0, `exit code ${code}`);
+console.log(failures ? `${failures} failed` : 'all passed');
+process.exit(failures ? 1 : 0);

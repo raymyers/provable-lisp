@@ -816,6 +816,13 @@ impl Checker {
     printed
   }
 
+  /// The first unit of the file itself: the forms of the files it imports
+  /// come before its own ([`units_of`]), so its form `k` is unit `main_start() + k`.
+  pub fn main_start(&self) -> usize {
+    let Some((prog, file)) = &self.prog else { return 0 };
+    prog.closure(*file).iter().filter(|&&f| f < *file && !prog.file(f).base).map(|&f| prog.file(f).forms.len()).sum()
+  }
+
   /// The number of units of the file (0 when it did not load).
   pub fn len(&self) -> usize { if self.prog.is_some() { self.st.as_ref().map_or(0, Stepper::len) } else { 0 } }
   pub fn is_empty(&self) -> bool { self.len() == 0 }

@@ -1,6 +1,17 @@
 # Provable Lisp for Zed
 
-Syntax highlighting, an outline (each `defun`, `defthm`, `deftype`, ..., and
+Checking as you type, from canon's language server (`canon lsp`):
+
+- errors and warnings where they are;
+- a false theorem with its counterexample, and a stuck theorem with its key
+  checkpoint, on the theorem's name.
+
+Hovering a theorem's name shows its proof steps, or its checkpoints. The
+quick fixes (`cmd-.`) add a suggested lemma. Once the file is checked, the
+server tries each suggestion and lists first the lemmas that make the theorem
+prove.
+
+Also: syntax highlighting, an outline (each `defun`, `defthm`, `deftype`, ..., and
 the members of a `mutual` group), bracket matching, indentation, comment
 toggling and a run button on every `defthm`.
 
@@ -38,7 +49,17 @@ file (with and without `--verdict`); the other two are tagged
 `provable-lisp-defthm`, so they run from the button beside a theorem:
 `canon check FILE --only NAME --steps` and `canon advise FILE NAME`.
 
-## Not yet
+## The language server
 
-No diagnostics or hover: those need a language server, and canon has none
-yet.
+The extension's Rust code (`src/lib.rs`) starts `canon lsp`. It finds
+`canon` at `lsp.canon.binary.path` in Zed's settings, then on the PATH, then
+built in the worktree (`cannon-lisp/rust/target/release/canon`). Build it
+with `cd cannon-lisp/rust && cargo build --release`, and run
+`editor: restart language server` after rebuilding. Building the extension
+needs rustup on the PATH, for the `wasm32-wasip2` target.
+
+```json
+{ "lsp": { "canon": { "binary": { "path": "/path/to/canon" } } } }
+```
+
+`test/lsp.test.mjs` tests the server as an editor drives it.

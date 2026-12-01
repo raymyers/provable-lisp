@@ -3,8 +3,12 @@ name = "Provable Lisp"
 version = "0.1.0"
 schema_version = 1
 authors = ["Ray Myers"]
-description = "Provable Lisp (cannon-lisp): syntax highlighting, outline, brackets and run buttons for theorems."
+description = "Provable Lisp (cannon-lisp): checking as you type (canon lsp), highlighting, outline and run buttons for theorems."
 repository = "https://github.com/raymyers/provable-lisp"
+
+[language_servers.canon]
+name = "Canon"
+languages = ["Provable Lisp"]
 
 # The grammar lives in this repository, in editors/tree-sitter-provable-lisp,
 # and `rev` is a commit that contains it. After changing the grammar, commit

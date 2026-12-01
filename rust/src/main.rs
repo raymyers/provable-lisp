@@ -1,6 +1,6 @@
 //! The `canon` command:
 //!   canon run FILE | check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED] [--steps [NAME,...]] [--mm0 NAME] [--suggest fast|full] [--suggest-budget STEPS] | ask FILE 'QUERY' | advise FILE NAME [--candidates] [--budget N]
-//!   | audit FILE | explain CODE | guide TOPIC
+//!   | audit FILE | explain CODE | guide TOPIC | lsp
 
 use canon::ask::Answer;
 use canon::elab::{FileId, FsSource, Program};
@@ -141,6 +141,8 @@ fn main_inner(args: Vec<String>) -> u8 {
     Some("run") => run(&args[1..]),
     Some("ask") => ask_cmd(&args[1..]),
     Some("advise") => advise_cmd(&args[1..]),
+    // (a language server on stdin and stdout, for editors)
+    Some("lsp") => Ok(canon::lsp::serve()),
     // (the advisor's child process: a check of a scratch copy, read from stdin)
     Some("advise-check") => Ok(canon::advise::check_child(&args[1..])),
     Some("audit") => load(args.get(1).map(String::as_str).unwrap_or("")).and_then(|(mut prog, id)| {

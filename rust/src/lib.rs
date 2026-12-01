@@ -15,6 +15,8 @@ pub mod induct;
 pub mod kernel;
 pub mod linear;
 pub mod logic;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod lsp;
 pub mod mm0view;
 pub mod lossy;
 pub mod proofs;

@@ -72,6 +72,25 @@ the path). The binary is `rust/target/release/canon`.
 | `canon ask FILE 'QUERY'` | `(eval ..)`, `(test ..)`, `(simp ..)`, `(rules f)` |
 | `canon audit FILE` | how strong the theorems are: mutation survivors, vacuous hypotheses, uncovered defs |
 | `canon run FILE`, `canon explain CODE`, `canon guide TOPIC` | run `main`, explain an error code, print a subguide |
+| `canon lsp` | a language server on stdin and stdout, for editors (below) |
+
+## Editors: Zed and the language server
+
+`canon lsp` (`rust/src/lsp.rs`) checks each open file as you type, with the
+editor's incremental checker (ADR 0005), and reports:
+
+- errors and warnings where they are;
+- a false theorem with its counterexample, and a stuck theorem with its
+  key checkpoint, on the theorem's name.
+
+Hovering a theorem's name shows its proof steps, or its checkpoints. The
+quick fixes add a suggested lemma: once the file is checked, the suggestions
+are tried, and the fixes list first the lemmas that make the theorem prove.
+ADR `docs/adr/0007-language-server.md` describes the design.
+
+`editors/zed` is a Zed extension that uses it, with a tree-sitter grammar
+(`editors/tree-sitter-provable-lisp`) for highlighting and the outline. See
+`editors/zed/README.md` to install it.
 
 ## The editor
 

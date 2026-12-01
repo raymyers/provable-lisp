@@ -12,6 +12,8 @@
 #   4. test/to-defthm.test.mjs: agent A's proof converted to defthm still checks.
 #   5. test/require-store.test.mjs: the trial checker (canon check --require) on
 #      the store trial's REQUIRED.canon.
+#      test/lsp.test.mjs: the language server (canon lsp) driven as an editor
+#      drives it: diagnostics, hovers, quick fixes after the trials.
 #      web/suggest-test.mjs: the edits that accept suggestions (without the
 #      page; with a URL it tests the page in headless Chromium).
 #      web/errors-test.mjs: the reading of an error's :at for the editor's
@@ -86,6 +88,7 @@ sg=$(node web/suggest-test.mjs) || { echo "FAIL: web/suggest-test.mjs"; fail=1; 
 er=$(node web/errors-test.mjs) || { echo "FAIL: web/errors-test.mjs"; fail=1; }; echo "errors: $(echo "$er" | tail -1)"
 pn=$(node web/panel-test.mjs) || { echo "FAIL: web/panel-test.mjs"; fail=1; }; echo "panel: $(echo "$pn" | tail -1)"
 rq=$(node test/require-store.test.mjs) || { echo "FAIL: test/require-store.test.mjs"; fail=1; }; echo "$rq" | tail -1
+ls=$(node test/lsp.test.mjs) || { echo "FAIL: test/lsp.test.mjs (run: node test/lsp.test.mjs)"; fail=1; }; echo "lsp: $(echo "$ls" | tail -1)"
 # the store trial's proven file (M7.3) against its requirements (M8.2)
 rq=$(cd docs/trials/2026-11-28-store-defthm && "$CANON" check store.canon --require REQUIRED.canon 2>&1 | tail -1)
 case "$rq" in *"(require REQUIRED.canon store.canon PROVEN)"*) echo "require-store-proven: ok" ;; *) echo "FAIL: require-store-proven: $rq"; fail=1 ;; esac

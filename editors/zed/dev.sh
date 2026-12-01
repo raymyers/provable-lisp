@@ -34,7 +34,7 @@ rev=$(git rev-parse HEAD)
 
 # the extension copy, its grammar entry pointed at the snapshot
 mkdir -p "$dev/extension"
-rsync -a --delete --exclude /dev --exclude grammars --exclude extension.wasm --exclude dev.sh "$here/" "$dev/extension/"
+rsync -a --delete --exclude /dev --exclude /target --exclude grammars --exclude extension.wasm --exclude dev.sh "$here/" "$dev/extension/"
 sed -n '/^\[grammars\.provable_lisp\]/q;p' "$here/extension.toml" > "$dev/extension/extension.toml"
 cat >> "$dev/extension/extension.toml" <<TOML
 [grammars.provable_lisp]
