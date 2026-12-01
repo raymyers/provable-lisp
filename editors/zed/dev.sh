@@ -3,7 +3,7 @@
 #
 # Zed fetches a grammar from a git commit, so this snapshots the working-tree
 # grammar (../tree-sitter-provable-lisp) into a private git repo and writes a
-# copy of the extension, pointed at that snapshot, to .dev/extension:
+# copy of the extension, pointed at that snapshot, to dev/extension:
 #
 #   editors/zed/dev.sh          # regenerate, test, snapshot, write the copy
 #
