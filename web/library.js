@@ -6,7 +6,7 @@
 // reading is the one that counts.
 //
 // An entry: {kind, name, sig, doc, src, from, to, group, parent?, of?}
-//   kind  'type' | 'constructor' | 'alias' | 'function' | 'theorem' | 'interface' | 'method' | 'impl' | 'operator' | 'form'
+//   kind  'type' | 'constructor' | 'alias' | 'function' | 'constant' | 'theorem' | 'interface' | 'method' | 'impl' | 'operator' | 'form'
 //   sig   one line: a function's parameters and result, a theorem's statement, a type's constructors
 //   doc   the comment lines just above its form (or a built-in's description)
 //   src   its form's text (null for a built-in); from/to: its offsets in its text
@@ -52,7 +52,11 @@ export function declarations(text, group = 'file') {
     const base = { group, src: src(text, f), from: f.start, to: f.end, doc };
     const xs = f.items;
     if (head === 'mutual') { xs.slice(1).forEach((m) => add(m, m === xs[1] ? outer : m)); return; }
-    if (head === 'defun') {
+    if (head === 'defconstant') {
+      // (defconstant name value), or (defconstant name Type value)
+      const name = atom(xs[1]);
+      out.push({ ...base, kind: 'constant', name, sig: xs.length >= 4 ? `${name} : ${one(text, xs[2])} = ${one(text, xs[3])}` : `${name} = ${one(text, xs[2])}` });
+    } else if (head === 'defun') {
       const name = atom(xs[1]);
       // (a :measure, or other keywords, may come between the result type and the body)
       out.push({ ...base, kind: 'function', name, sig: `(${name} ${params(text, xs[2])}) → ${one(text, xs[3])}`.replace(/ \)/, ')') });
@@ -136,6 +140,7 @@ export const BUILTINS = [
 // one line.
 export const FORMS = [
   B('form', 'defun', '(defun name ((x T) ...) R [:measure m] body)', 'A definition. A recursive one needs a :measure unless an argument gets structurally smaller.'),
+  B('form', 'defconstant', '(defconstant name [Type] value)', 'A named value, used by its bare name: limit, not (limit). Without a Type, the value\'s own.'),
   B('form', 'defthm', '(defthm name ((x T) ...) statement [:hints ..] [:rule-classes ..])', 'A theorem: tested, then proved by the waterfall, and used as a rewrite rule after it.'),
   B('form', 'deftype', '(deftype Name (ctor (field T) ...) ...)', 'A type: its constructors, each with its fields.'),
   B('form', 'defalias', '(defalias (Name A ...) type)', 'Another name for a type.'),
@@ -150,7 +155,7 @@ export const FORMS = [
   B('form', ':measure', ':measure (size x)', 'What gets smaller at each recursive call of a defun.'),
 ];
 
-const KIND_WORDS = { type: 'type', constructor: 'constructor', alias: 'type alias', function: 'def', theorem: 'theorem', interface: 'interface', method: 'method', impl: 'impl', operator: 'built-in operator', form: 'form' };
+const KIND_WORDS = { type: 'type', constructor: 'constructor', alias: 'type alias', function: 'def', constant: 'constant', theorem: 'theorem', interface: 'interface', method: 'method', impl: 'impl', operator: 'built-in operator', form: 'form' };
 const GROUP_WORDS = { file: 'this file', base: 'Base library', builtin: 'built in' };
 
 /** What a hover shows of `e`: {sig, about, doc} (about: its kind, where it is, and the theorems about a def, of `entries`). */

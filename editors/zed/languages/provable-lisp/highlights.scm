@@ -15,8 +15,16 @@
   .
   (symbol) @keyword
   (#any-of? @keyword
-    "defun" "defthm" "deftype" "defalias" "definterface" "defimpl" "defprop"
+    "defun" "defconstant" "defthm" "deftype" "defalias" "definterface" "defimpl" "defprop"
     "defproof" "axiom" "declare" "mutual" "import" "in-theory"))
+
+; (defconstant limit ..): the name is a constant
+(list
+  .
+  (symbol) @_def
+  (#eq? @_def "defconstant")
+  .
+  (symbol) @constant)
 
 (list
   .
@@ -53,7 +61,7 @@
   .
   (symbol) @function.call
   (#not-any-of? @function.call
-    "defun" "defthm" "deftype" "defalias" "definterface" "defimpl" "defprop"
+    "defun" "defconstant" "defthm" "deftype" "defalias" "definterface" "defimpl" "defprop"
     "defproof" "axiom" "declare" "mutual" "import" "in-theory"
     "match" "if" "let" "fn" "do" "implies" "and" "or" "not" "use"
     "=" "+" "-" "*" "/" "<" "<=" ">" ">=" "/="

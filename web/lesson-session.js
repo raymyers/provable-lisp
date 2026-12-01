@@ -17,7 +17,7 @@
 //   - A run or predict cell must be accepted (all of its forms) unless it is
 //     expect=fail; an exercise when its goal is accepted (cellPasses).
 
-export const EVENTS = new Set(['defun', 'defthm', 'defprop', 'defproof', 'deftype', 'defalias', 'definterface', 'defimpl', 'in-theory', 'import']);
+export const EVENTS = new Set(['defun', 'defconstant', 'defthm', 'defprop', 'defproof', 'deftype', 'defalias', 'definterface', 'defimpl', 'in-theory', 'import']);
 
 /** The top-level forms of a cell: [{text, head, event, name, start, end}] (offsets in `src`). */
 export function topForms(src) {

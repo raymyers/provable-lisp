@@ -203,7 +203,7 @@ const findItem = (view, s) => s && (view.state.field(itemsField).items.find((x) 
 const isBad = (e) => e.state === 'failed' || e.state === 'rejected';
 /** What the Problems tab lists: what failed, and what proved with warnings. */
 const isListed = (e) => isBad(e) || e.warned;
-const HEADS = { defun: 'def', defthm: 'theorem', deftype: 'type', defalias: 'alias', definterface: 'interface', defimpl: 'impl', import: 'import', 'in-theory': 'theory' };
+const HEADS = { defun: 'def', defconstant: 'constant', defthm: 'theorem', deftype: 'type', defalias: 'alias', definterface: 'interface', defimpl: 'impl', import: 'import', 'in-theory': 'theory' };
 const STATE_WORDS = { pending: 'not checked', running: 'checking', proved: 'proved; mm0-c is checking', accepted: 'proved', failed: 'not proved', rejected: 'rejected by mm0-c' };
 
 /** Open item `e` in the Problems tab: what stopped it and its suggestions, or its proof. */
@@ -764,11 +764,11 @@ let browseQuery = '';
 const KINDS = {
   all: null,
   types: new Set(['type', 'constructor', 'alias']),
-  functions: new Set(['function', 'method', 'operator', 'form']),
+  functions: new Set(['function', 'constant', 'method', 'operator', 'form']),
   theorems: new Set(['theorem']),
   interfaces: new Set(['interface', 'impl', 'method']),
 };
-const KIND_LABEL = { type: 'type', constructor: 'ctor', alias: 'alias', function: 'def', theorem: 'thm', interface: 'iface', method: 'method', impl: 'impl', operator: 'op', form: 'form' };
+const KIND_LABEL = { type: 'type', constructor: 'ctor', alias: 'alias', function: 'def', constant: 'const', theorem: 'thm', interface: 'iface', method: 'method', impl: 'impl', operator: 'op', form: 'form' };
 const GROUPS = [['file', 'This file'], ['base', 'Base library'], ['builtin', 'Built in']];
 const defKey = (d) => `${d.group} ${d.kind} ${d.name}`;
 
@@ -1141,7 +1141,7 @@ const nameHover = hoverTooltip((view, pos) => {
   return { pos: from, above: true, create: () => ({ dom: Object.assign(describeDom(e, entries), { className: 'cm-ev-tip tip-name name-doc' }) }) };
 });
 
-const KIND_TYPE = { type: 'type', alias: 'type', constructor: 'enum', function: 'function', method: 'method', operator: 'function', form: 'keyword', theorem: 'variable', interface: 'class', impl: 'namespace' };
+const KIND_TYPE = { type: 'type', alias: 'type', constructor: 'enum', function: 'function', constant: 'constant', method: 'method', operator: 'function', form: 'keyword', theorem: 'variable', interface: 'class', impl: 'namespace' };
 
 function completeNames(ctx) {
   const word = ctx.matchBefore(/[^\s()";]+/);

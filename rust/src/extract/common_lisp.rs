@@ -25,6 +25,8 @@
 //!   list and `none` alike: each type gets a `canon-show-..` function.
 //! - **Arithmetic.** Nat `-` truncates at 0; `/` and `%` are `floor` and
 //!   `mod`, with `(/ x 0) = 0` and `(% x 0) = x`.
+//! - **Constants** are functions of no arguments, `(limit)`, whose value is
+//!   computed once, when the file loads (`load-time-value`).
 //! - **Files.** With `-o DIR`, each file loads what it imports (once,
 //!   relative to itself). The file asked for ends with `(main)` when the
 //!   closure has a `main`, so `sbcl --script DIR/main.lisp` runs what
@@ -509,6 +511,18 @@ impl Target for CommonLisp {
   }
 
   fn emit_def(&self, prog: &Program, d: &Def, out: &mut String) {
+    // (a constant: a function of no arguments whose value is computed once,
+    // when the file loads; it uses only what comes before it)
+    if d.constant {
+      out.push_str(&self.comment(&format!("(defconstant {} {})", d.name, show_ty(&d.ret))));
+      out.push('\n');
+      out.push_str(&format!("({} {} () ({} ", cl("defun"), d.name, cl("load-time-value")));
+      if let Some(b) = &d.body {
+        self.expr(prog, b, out);
+      }
+      out.push_str(&format!(" {}))\n\n", cl("t")));
+      return;
+    }
     let sig = d.params.iter().map(|p| format!("({} {})", p.name, show_ty(&p.ty))).collect::<Vec<_>>().join(" ");
     out.push_str(&self.comment(&format!("(defun {} ({sig}) {}){}", d.name, show_ty(&d.ret), if d.io { " ; IO" } else { "" })));
     out.push('\n');

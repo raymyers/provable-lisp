@@ -181,6 +181,16 @@ pub fn subst(t: &Ty, m: &HashMap<Sym, Ty>) -> Ty {
 }
 
 /// The type variables of a type (types here are already zonked where it matters).
+/// Whether `t` still has an unsolved inference variable.
+pub fn has_meta(t: &Ty) -> bool {
+  match t {
+    Ty::Meta(_) => true,
+    Ty::Con(_, a) | Ty::Iface(_, a) => a.iter().any(has_meta),
+    Ty::Fn(a, r) => a.iter().any(has_meta) || has_meta(r),
+    Ty::Tv(_) => false,
+  }
+}
+
 pub fn type_vars(t: &Ty, acc: &mut BTreeSet<Sym>) {
   match t {
     Ty::Tv(n) => {

@@ -351,6 +351,7 @@ fn completion_kind(kind: &str) -> u8 {
     "interface" => 8,
     "impl" => 9,
     "theorem" => 18,
+    "constant" => 21,
     "operator" => 24,
     _ => 14,
   }

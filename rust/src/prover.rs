@@ -586,14 +586,40 @@ fn int_proof(k: &mut Known<'_>, cx: &mut Ctx, c: &Context, t: E, depth: usize) -
   if let Some(p) = c.find(hi) {
     return Ok(Some(p));
   }
-  if depth > 30 {
-    return Ok(None);
-  }
-  let Node::App(h, xs) = cx.node(t).clone() else { return Ok(None) };
   let closed = |cx: &mut Ctx, name: &str, sub: &[(&str, E)]| -> KResult<P> {
     let p = env.use_thm(cx, name, &[], sub, None)?;
     pf::a1i(env, cx, p, c.g)
   };
+  // (a numeral is a unary chain (+ 1 (+ 1 .. 1)), as deep as the number is
+  // large: it is proved link by link from the inside, in a loop, so that
+  // neither the depth limit below nor the stack bounds the numerals)
+  let one_t = env.term_id("ONE");
+  let plus_t = env.term_id("BINARY_PLUS");
+  let mut chain = vec![t];
+  let mut cur = t;
+  while let Node::App(h, xs) = cx.node(cur).clone() {
+    if h != plus_t || !matches!(cx.node(xs[0]), Node::App(o, ys) if *o == one_t && ys.is_empty()) {
+      break;
+    }
+    cur = xs[1];
+    chain.push(cur);
+  }
+  if chain.len() > 1 && matches!(cx.node(cur), Node::App(o, ys) if *o == one_t && ys.is_empty()) {
+    let one = cur;
+    let one_p = closed(cx, "INTEGERP_1", &[])?;
+    let mut p = one_p;
+    for &outer in chain.iter().rev().skip(1) {
+      let Node::App(_, xs) = cx.node(outer).clone() else { unreachable!() };
+      let ax = closed(cx, "INTEGERP_PLUS", &[("a", one), ("b", xs[1])])?;
+      let both = env.use_thm(cx, "AND_i", &[one_p, p], &[], None)?;
+      p = env.use_thm(cx, "IMPLIES_mp", &[ax, both], &[], None)?;
+    }
+    return Ok(Some(p));
+  }
+  if depth > 30 {
+    return Ok(None);
+  }
+  let Node::App(h, xs) = cx.node(t).clone() else { return Ok(None) };
   match env.terms[h as usize].name.as_str() {
     "ZERO" => Ok(Some(closed(cx, "INTEGERP_0", &[])?)),
     "ONE" => Ok(Some(closed(cx, "INTEGERP_1", &[])?)),

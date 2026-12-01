@@ -126,6 +126,12 @@ fn add(text: &str, f: &Node, outer: &Node, group: &Group, out: &mut Vec<Entry>) 
       let sig = if ps.is_empty() { format!("({name}) → {}", one(3)) } else { format!("({name} {ps}) → {}", one(3)) };
       out.push(entry("function", name, at, sig));
     }
+    "defconstant" => {
+      let Some((name, at)) = pattern_name(text, xs.get(1)) else { return };
+      // (defconstant name value), or (defconstant name Type value)
+      let sig = if xs.len() >= 4 { format!("{name} : {} = {}", one(2), one(3)) } else { format!("{name} = {}", one(2)) };
+      out.push(entry("constant", name, at, sig));
+    }
     "deftype" => {
       let Some((name, at)) = pattern_name(text, xs.get(1)) else { return };
       let pat = one(1);
@@ -264,6 +270,7 @@ pub fn describe(e: &Entry, entries: &[Entry]) -> String {
   let kind = match e.kind.as_str() {
     "function" => "def",
     "alias" => "type alias",
+    "constant" => "constant",
     "operator" => "built-in operator",
     k => k,
   };

@@ -432,6 +432,8 @@ pub struct Def {
   /// order (empty for a def of its own). `self_calls` counts the calls of
   /// any of them.
   pub group: Vec<Sym>,
+  /// A `defconstant`: a def without parameters that a bare name refers to.
+  pub constant: bool,
 }
 
 impl Def {
@@ -968,6 +970,7 @@ impl Program {
       "deftype" => self.deftype(l, file),
       "defalias" => self.defalias(l, file),
       "defun" => self.defun(l, file),
+      "defconstant" => self.defconstant(l, file),
       "mutual" => self.mutual(l, file),
       // (M8: a file is a file; there is no signature without a definition)
       "declare" => {
@@ -1319,6 +1322,7 @@ impl Program {
       templates: vec![],
       impl_of: None,
       group: vec![],
+      constant: false,
     };
     let def = self.elab_def(def, &f[i], measure_s.as_ref())?;
     let n = def.self_calls;
@@ -1330,6 +1334,53 @@ impl Program {
         self.items.push(Item { kind: ItemKind::Measure { def: name.clone(), call: k }, name: format!("{name}.measure.{}", k + 1).into(), file, form: 0 });
       }
     }
+    Ok(())
+  }
+
+  /// `(defconstant name value)` or `(defconstant name Type value)`: a named
+  /// value, as Common Lisp's `defconstant`. It is a def without parameters
+  /// (so the logic, the evaluator and extraction treat it as one) that a bare
+  /// name refers to: `limit`, not `(limit)`. Without a type, the value's own,
+  /// which must be a closed type. It cannot refer to itself, nor be an action.
+  fn defconstant(&mut self, f: &[Sexp], file: FileId) -> Result<()> {
+    let name = self.check_fresh(f.get(1).unwrap_or(&Sexp::sym("?")), "defconstant")?;
+    let usage = format!("(defconstant {name} value) or (defconstant {name} Type value)");
+    let (ty_s, body_s) = match f.len() {
+      3 => (None, &f[2]),
+      4 => (Some(&f[2]), &f[3]),
+      _ => return Err(err(&name, "E001", format!("defconstant {name}: expected {usage}"))),
+    };
+    fn mentions(x: &Sexp, n: &str) -> bool {
+      x.is_sym(n) || x.as_list().is_some_and(|l| l.iter().any(|y| mentions(y, n)))
+    }
+    if mentions(body_s, &name) {
+      return Err(err(&name, "E001", format!("the constant {name} refers to itself: a constant is a value, not a recursive def (write (defun {name} (params) Ret body))")).about(body_s));
+    }
+    let ret = match ty_s {
+      Some(t) => self.ptype(t, &name)?,
+      None => {
+        // (the value's type, elaborated once on its own)
+        self.matches.clear();
+        let cx = Cx { where_: name.clone(), self_: None, io: false, iface: None, in_prop: false, group: vec![], lams: vec![] };
+        let mut e = self.ex(body_s, &Scope::default(), &cx)?;
+        self.finish(&mut e);
+        let mut tvs = BTreeSet::new();
+        type_vars(&e.ty, &mut tvs);
+        if has_meta(&e.ty) || !tvs.is_empty() {
+          return Err(err(&name, "E003", format!("the type of {name} is not determined by its value ({}): give it, (defconstant {name} Type value)", self.metas.show(&e.ty))).about(body_s));
+        }
+        e.ty
+      }
+    };
+    if is_io(&ret) {
+      return Err(err(&name, "E001", format!("the constant {name} is an action ({}): a constant is a value; write (defun {name} () {} body)", self.metas.show(&ret), self.metas.show(&ret))));
+    }
+    let mut tvs = BTreeSet::new();
+    type_vars(&ret, &mut tvs);
+    let def = Def { name: name.clone(), params: vec![], ret, tvs, body: None, measure: None, file, io: false, self_calls: 0, src_body: Some(body_s.clone()), templates: vec![], impl_of: None, group: vec![], constant: true };
+    let def = self.elab_def(def, body_s, None)?;
+    self.defs.insert(name.clone(), def);
+    self.def_order.push(name);
     Ok(())
   }
 
@@ -1386,7 +1437,7 @@ impl Program {
       }
       names.push(name.clone());
       let body = if measured { &l[6] } else { &l[4] };
-      let def = Def { name: name.clone(), params, ret, tvs, body: None, measure: None, file, io: false, self_calls: 0, src_body: Some(body.clone()), templates: vec![], impl_of: None, group: vec![] };
+      let def = Def { name: name.clone(), params, ret, tvs, body: None, measure: None, file, io: false, self_calls: 0, src_body: Some(body.clone()), templates: vec![], impl_of: None, group: vec![], constant: false };
       defs.push((def, body, measured.then(|| &l[5])));
     }
     if defs.iter().any(|d| d.2.is_some()) && !defs.iter().all(|d| d.2.is_some()) {
@@ -1679,6 +1730,7 @@ impl Program {
         templates: vec![],
         impl_of: Some(name.clone()),
         group: vec![],
+        constant: false,
       };
       let missing = Sexp::sym("?");
       let def = self.elab_def(def, l.get(3).unwrap_or(&missing), None)?;
@@ -2001,6 +2053,10 @@ impl Program {
     }
     if self.ctors.contains_key(s) {
       return self.ctor_app(s, &[], scope, cx);
+    }
+    // (a constant: its def, called)
+    if let Some(d) = self.defs.get(s).filter(|d| d.constant) {
+      return Ok(mk(ExprK::Call { name: s.into(), targs: vec![], args: vec![] }, d.ret.clone()));
     }
     if self.defs.contains_key(s) {
       return Err(err(where_, "E003", format!("{s} is a def; call it as ({s} ...)")));

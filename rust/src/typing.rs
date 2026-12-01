@@ -309,7 +309,16 @@ fn form(e: &Expr) -> String {
 /// - a callee's lemma absent for one of these reasons.
 fn absent(p: &Prover<'_, '_>, name: &str, why: &str) -> bool {
   let has_funs = p.lg.prog.defs.get(name).is_some_and(|d| d.params.iter().any(|q| q.ty.is_template()) || !d.templates.is_empty());
-  (has_funs && why.contains("no type fact")) || why.starts_with("the fixed lemma prim/") || why.starts_with("the string ") || why.contains("not in the Rust logic yet") || why.contains("no lemma for the callee")
+  // (a large literal is a unary numeral as deep as it is large: past what
+  // the simplifier recurses into, or past the logic's numerals, the def gets
+  // no type lemma, and a theorem that needs one is not proved)
+  (has_funs && why.contains("no type fact"))
+    || why.starts_with("the fixed lemma prim/")
+    || why.starts_with("the string ")
+    || why.contains("not in the Rust logic yet")
+    || why.contains("no lemma for the callee")
+    || why.contains("recursed too deeply")
+    || why.contains("too large for the logic's unary numerals")
 }
 
 /// A walk in progress: the def whose lemma is proved, at an instance.

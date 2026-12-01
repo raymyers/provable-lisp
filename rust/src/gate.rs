@@ -229,7 +229,7 @@ fn defined_by(f: &Sexp, out: &mut Vec<Sym>) {
   };
   match f.head() {
     Some("mutual") => l[1..].iter().for_each(|m| defined_by(m, out)),
-    Some("defun") | Some("defthm") | Some("defalias") => out.extend(name(l.get(1))),
+    Some("defun") | Some("defconstant") | Some("defthm") | Some("defalias") => out.extend(name(l.get(1))),
     Some("deftype") => {
       out.extend(name(l.get(1)));
       out.extend(l.iter().skip(2).filter_map(|c| name(Some(c))));

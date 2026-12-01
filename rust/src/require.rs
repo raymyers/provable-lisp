@@ -53,7 +53,7 @@ fn def_name(f: &Sexp) -> Option<String> {
   x.as_sym().or_else(|| x.as_list()?.first()?.as_sym()).map(str::to_string)
 }
 
-const DEFS: &[&str] = &["deftype", "defalias", "defun", "definterface", "defimpl"];
+const DEFS: &[&str] = &["deftype", "defalias", "defun", "defconstant", "definterface", "defimpl"];
 
 /// A theorem's statement in a form two of them compare by: the parameters
 /// sorted by name, with their types, and the elaborated body.

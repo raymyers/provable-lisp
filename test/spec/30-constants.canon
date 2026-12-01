@@ -1,0 +1,59 @@
+;;;; case constant-by-bare-name
+;; feature: constants
+;; (defconstant name value): a named value, used by its bare name; its type
+;; is its value's. It computes in proofs and in canon run.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven twice) (proven three) (proven under-50) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(defconstant limit 100)
+(defconstant primes (List Nat) (list 2 3 5))
+(defconstant twice-limit (* 2 limit))
+(defun ln ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun under ((n Nat)) Bool (< n limit))
+(defthm twice () (= twice-limit 200))
+(defthm three () (= (ln primes) 3))
+(defthm under-50 () (under 50))
+
+;;;; case constant-runs
+;; feature: constants
+;; $ canon run main.canon
+;; output: (list 2 3 5)
+(defconstant primes (List Nat) (list 2 3 5))
+(defun main () (IO Unit) (print primes))
+
+;;;; case constant-type-not-determined
+;; feature: constants
+;; nil could be a list of anything: the type is needed.
+;; $ canon check main.canon
+;; expect: (error none-yet :code E003 _ ...)
+(defconstant none-yet nil)
+
+;;;; case constant-refers-to-itself
+;; feature: constants
+;; $ canon check main.canon
+;; expect: (error x :code E001 _ ...)
+(defconstant x Nat (+ x 1))
+
+;;;; case constant-is-no-action
+;; feature: constants
+;; $ canon check main.canon
+;; expect: (error hello :code E001 _ ...)
+(defconstant hello (IO Unit) (print "hello"))
+
+;;;; case constant-before-use
+;; feature: constants
+;; A constant comes before its uses, as a def does.
+;; $ canon check main.canon
+;; expect: (error f :code E006 _ ...)
+(defun f () Nat limit)
+(defconstant limit 100)
+
+;;;; case constant-extracts
+;; feature: constants
+;; In Common Lisp a constant is a function of no arguments, whose value is
+;; computed once, when the file loads.
+;; $ canon extract main.canon
+;; contains: (defun limit () (load-time-value 100 t))
+;; contains: (defun under (n) (< n (limit)))
+(defconstant limit 100)
+(defun under ((n Nat)) Bool (< n limit))
