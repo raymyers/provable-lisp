@@ -83,11 +83,17 @@ The code is `rust/src/elab/fields.rs`. The cases are
 - Checkpoints show the elaborated `match`, not `get` or `change`: the forms
   do not survive elaboration. Printing them back would need the source form
   kept on the `Expr`.
-- `(= (change s :pc (get s :pc)) s)` is stuck: the prover does not use
-  `s = (state pc regs halted)` inside the case that took `s` apart. The same
-  theorem written with a plain `match`, or with an accessor def, is stuck
-  without this ADR too. It is a prover gap (ADR 0006), not a gap in the
-  sugar.
+- `(= (change s :pc (get s :pc)) s)` was stuck at first, and so was the
+  same theorem written with a plain `match`. The cause was the type
+  predicate of a tagged type: it checked the tag, the field types and the
+  final NIL, but not that the inner cells are conses. So
+  `(cons 'state (cons 5 nil))` passed as a `State`, with its missing fields
+  read as NIL, a valid Bool or List, and the value rebuilt from its fields
+  differs from it. A type whose fields are all `Nat` did not show this,
+  since `(integerp (car y))` makes `y` a cons. Tagged predicates now require
+  each field's cell to be a cons (`pred_body`, `rust/src/logic.rs`), as
+  nilcons predicates already did. Such theorems prove, and every benchmark
+  holds its baseline.
 - There is no nested update (Clojure's `assoc-in`). Nested `change` calls do
   it.
 - `get` is a name agents reach for (a map lookup, in all three store

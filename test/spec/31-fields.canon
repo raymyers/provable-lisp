@@ -103,3 +103,17 @@
 ;; expect: (error f :code E001 ":w is not a pattern: a pattern gives all its fields by position, or names each, as (c :f p ..)" ...)
 (deftype Shape (circle (id Nat) (r Nat)) (rect (id Nat) (w Nat) (h Nat)))
 (defun f ((s Shape)) Nat (match s ((rect i :w w) w) (_ 0)))
+
+;;;; case change-to-own-value
+;; feature: fields
+;; A value with a field replaced by its own value is the value, also when
+;; a field's type admits nil (Bool, List): a value of a tagged type has
+;; every field's cell, so it is the value rebuilt from its fields.
+;; $ canon check main.canon --verdict
+;; expect: (gate main.canon (proven change-get) (proven change-get-union) (proven rebuild) PROVEN)
+;; expect: (verdict main.canon PROVEN)
+(deftype State (state (pc Nat) (regs (List Nat)) (halted Bool)))
+(deftype Shape (circle (id Nat) (tags (List Nat))) (rect (id Nat) (w Nat) (on Bool)))
+(defthm change-get ((s State)) (= (change s :pc (get s :pc)) s))
+(defthm change-get-union ((s Shape)) (= (change s :id (get s :id)) s))
+(defthm rebuild ((s State)) (= (state (get s :pc) (get s :regs) (get s :halted)) s))

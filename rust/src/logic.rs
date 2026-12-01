@@ -977,13 +977,19 @@ impl<'p> Logic<'p> {
     let hyps_of = |lg: &mut Logic<'_>, cx: &mut Ctx, c: &crate::elab::Ctor| -> KResult<E> {
       let n = c.fields.len();
       let mut hs = vec![];
-      if shape == Shape::NilCons {
-        // the inner cells of a value with three or more fields are conses
-        let mut y = x;
-        for _ in 1..n.saturating_sub(1) {
-          y = cx.app_n(&lg.env, "CDR", &[y])?;
-          hs.push(cx.app_n(&lg.env, "CONSP", &[y])?);
-        }
+      // the inner cells are conses: a nilcons value with three or more fields
+      // has n - 2 of them; a tagged one, (tag f1 .. fn), has n, one per
+      // field. Without them a value missing a field whose type admits NIL
+      // (a Bool, a List) has the type, and is no constructor's value: the
+      // value rebuilt from its fields would differ from it.
+      let inner = match shape {
+        Shape::NilCons => n.saturating_sub(2),
+        Shape::Tagged => n,
+      };
+      let mut y = x;
+      for _ in 0..inner {
+        y = cx.app_n(&lg.env, "CDR", &[y])?;
+        hs.push(cx.app_n(&lg.env, "CONSP", &[y])?);
       }
       for (k, f) in c.fields.iter().enumerate() {
         let ft = crate::types::subst(&f.ty, &m);
