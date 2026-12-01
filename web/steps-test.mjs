@@ -6,7 +6,7 @@
 // still shown, from the kept form; the edited theorem's are its new ones.
 //
 //   node web/serve.js 8793 &
-//   PLAYWRIGHT=.../playwright/index.mjs CHROMIUM=.../Chromium node web/steps-test.mjs http://127.0.0.1:8793/web/
+//   PLAYWRIGHT=.../playwright/index.mjs CHROMIUM=.../Chromium node web/steps-test.mjs http://127.0.0.1:8793/
 import { readFileSync } from 'node:fs';
 
 let failed = 0;

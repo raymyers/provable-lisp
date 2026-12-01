@@ -1,7 +1,8 @@
 // Run the wasm build of mm0-c on in-memory .mmb / .mm0 data.
 // Works in Node and in the browser (the module is an emscripten ES6 module).
 
-import createMM0C from '../wasm/mm0c-web.mjs';
+// (wasm/: mm0-c's wasm build, ../wasm/ copied in by build.sh)
+import createMM0C from './wasm/mm0c-web.mjs';
 
 /** Returns {ok, output}. A fresh module instance is used for each check,
  *  since mm0-c reports failure by exiting. */

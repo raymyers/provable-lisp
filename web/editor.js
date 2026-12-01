@@ -37,8 +37,8 @@ const EXAMPLES = [
   ['examples/rle.lisp', 'run-length encoding'],
   ['examples/merge.lisp', 'merge of ordered lists'],
   ['examples/broken.lisp', 'a counterexample and a checkpoint'],
-  ['../bench/store/types.canon', 'AVL store: type lemmas'],
-  ['../bench/compiler/01-remove-one-armed-if.canon', 'compiler pass 01 (mutual recursion)'],
+  ['examples/store-types.lisp', 'AVL store: type lemmas'],
+  ['examples/compiler-01.lisp', 'compiler pass 01 (mutual recursion)'],
 ];
 const SAVED = 'canon-editor-text';
 const UI = 'canon-editor-ui'; // {tab, width, closed, mode, kinds, file}

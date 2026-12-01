@@ -18,9 +18,9 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, relative, resolve } from 'node:path';
-import { parseLesson, markdown, eventName, sameValue } from '../src/lesson-format.js';
+import { parseLesson, markdown, eventName, sameValue } from '../web/lesson-format.js';
 import { atInExpression } from '../web/forms.js';
-import { topForms, cellFile, eventsAccepted, valueAccepted, cellPasses, nextSession, readSexps } from '../src/lesson-session.js';
+import { topForms, cellFile, eventsAccepted, valueAccepted, cellPasses, nextSession, readSexps } from '../web/lesson-session.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const verbose = process.argv.includes('-v');
@@ -30,9 +30,9 @@ const bad = (msg) => { failures++; console.log(`  FAIL  ${msg}`); };
 
 // ---- the lessons, on the Rust canon ----
 //
-// A typed lesson has the same format (src/lesson-format.js), with Canon in its
+// A typed lesson has the same format (web/lesson-format.js), with Canon in its
 // cells. The steps run in order as one session, kept as a file (the rules are
-// src/lesson-session.js, shared with the lessons page, web/lessons.js):
+// web/lesson-session.js, shared with the lessons page, web/lessons.js):
 //   - a cell's events (defun, defthm, in-theory, ...) are appended to the file
 //     and checked with `canon check FILE --only` the cell's theorems (which
 //     proves the earlier ones silently, H5); its other forms are expressions,

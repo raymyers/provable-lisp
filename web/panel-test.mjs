@@ -8,7 +8,7 @@
 //
 //   node web/panel-test.mjs
 //   node web/serve.js 8795 &
-//   PLAYWRIGHT=.../playwright/index.mjs CHROMIUM=.../Chromium node web/panel-test.mjs http://127.0.0.1:8795/web/
+//   PLAYWRIGHT=.../playwright/index.mjs CHROMIUM=.../Chromium node web/panel-test.mjs http://127.0.0.1:8795/
 
 import { readFileSync } from 'node:fs';
 import { pretty } from './render.js';

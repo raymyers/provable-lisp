@@ -1,12 +1,12 @@
-// The lessons page: the typed-Canon lessons (../lessons/typed/*.md, the format
-// of ../src/lesson-format.js) one level at a time, every cell checked by canon
+// The lessons page: the lessons (../lessons/typed/*.md, copied to lessons/; the format
+// of lesson-format.js) one level at a time, every cell checked by canon
 // (wasm, in the editor's worker) and its proof by mm0-c. Modelled on the
 // untyped page of ../../nqthm-repl (lessons.html, src/lessons.js): the level
 // in hand at the top, an outline of its sections and levels on the left, a side panel of what
 // has been proved and defined so far.
 //
 // The cells run in order, as test/lessons.mjs --typed runs them, by the rules
-// of ../src/lesson-session.js: the session before level k is the accepted
+// of lesson-session.js: the session before level k is the accepted
 // events of the levels before it (the reader's code where they ran it, or
 // the exercise's answer where they did not solve it), and a cell's events are
 // checked in the file cellFile(session, forms). One worker keeps one canon
@@ -27,8 +27,8 @@ import { readAll, atInExpression } from './forms.js';
 import { setItems, itemsField, statusGutter, decorations, details, markTheme, PROVED, LABEL, applyUnit, noteLine } from './marks.js';
 import { suggestions, addLemma, addHint } from './suggest.js';
 import { renderSteps } from './steps.js';
-import { parseLesson, markdown, inline, sameValue, sections, levelTitle } from '../src/lesson-format.js';
-import { topForms, cellFile, eventsAccepted, valueAccepted, cellPasses, nextSession, readSexps } from '../src/lesson-session.js';
+import { parseLesson, markdown, inline, sameValue, sections, levelTitle } from './lesson-format.js';
+import { topForms, cellFile, eventsAccepted, valueAccepted, cellPasses, nextSession, readSexps } from './lesson-session.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, html) => { const d = document.createElement(tag); if (cls) d.className = cls; if (html !== undefined) d.innerHTML = html; return d; };
@@ -40,7 +40,8 @@ const dedent = (src, b) => {
 };
 const kept = (key) => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
 const MAIN = 'lesson.lisp';
-const DIR = new URL('../lessons/typed/', import.meta.url);
+// (lessons/: the lessons, ../lessons/typed/ copied in by build.sh)
+const DIR = new URL('./lessons/', import.meta.url);
 
 const index = await fetch(new URL('index.json', DIR)).then((r) => r.json());
 

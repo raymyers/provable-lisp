@@ -7,13 +7,13 @@
 // when it is revisited, and after a reload.
 //
 //   node web/serve.js 8812 &
-//   PLAYWRIGHT=.../playwright/index.mjs CHROMIUM=.../Chromium node web/lessons-test.mjs http://127.0.0.1:8812/web/ [SHOTS-DIR]
+//   PLAYWRIGHT=.../playwright/index.mjs CHROMIUM=.../Chromium node web/lessons-test.mjs http://127.0.0.1:8812/ [SHOTS-DIR]
 //
 // With SHOTS-DIR, it saves screenshots of the map and of the levels it checks.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const url = process.argv[2] ?? 'http://127.0.0.1:8000/web/';
+const url = process.argv[2] ?? 'http://127.0.0.1:8000/';
 const shots = process.argv[3] ?? null;
 const index = JSON.parse(readFileSync(fileURLToPath(new URL('../lessons/typed/index.json', import.meta.url)), 'utf8'));
 const { chromium } = await import(process.env.PLAYWRIGHT ?? 'playwright');

@@ -10,7 +10,7 @@
 //
 //   node web/errors-test.mjs                  the reading only
 //   node web/serve.js 8794 &
-//   PLAYWRIGHT=.../playwright/index.mjs CHROMIUM=.../Chromium node web/errors-test.mjs http://127.0.0.1:8794/web/
+//   PLAYWRIGHT=.../playwright/index.mjs CHROMIUM=.../Chromium node web/errors-test.mjs http://127.0.0.1:8794/
 import { errorAt, extentAt, fileItems, moveAt, movePos, importsOf } from './forms.js';
 
 let failed = 0;

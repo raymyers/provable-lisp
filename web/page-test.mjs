@@ -5,11 +5,11 @@
 // keeps every form.
 //
 //   node web/serve.js 8790 &
-//   PLAYWRIGHT=.../playwright/index.mjs CHROMIUM=.../Chromium node web/page-test.mjs http://127.0.0.1:8790/web/ [EXAMPLE]
+//   PLAYWRIGHT=.../playwright/index.mjs CHROMIUM=.../Chromium node web/page-test.mjs http://127.0.0.1:8790/ [EXAMPLE]
 //
-// EXAMPLE is a value of the example menu (default ../bench/store/types.canon).
-const url = process.argv[2] ?? 'http://127.0.0.1:8000/web/';
-const example = process.argv[3] ?? '../bench/store/types.canon';
+// EXAMPLE is a value of the example menu (default examples/store-types.lisp).
+const url = process.argv[2] ?? 'http://127.0.0.1:8000/';
+const example = process.argv[3] ?? 'examples/store-types.lisp';
 const { chromium } = await import(process.env.PLAYWRIGHT ?? 'playwright');
 const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
 let failed = 0;

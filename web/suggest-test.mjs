@@ -11,7 +11,7 @@
 //
 //   node web/suggest-test.mjs                  the text edits only
 //   node web/serve.js 8792 &
-//   PLAYWRIGHT=.../playwright/index.mjs CHROMIUM=.../Chromium node web/suggest-test.mjs http://127.0.0.1:8792/web/
+//   PLAYWRIGHT=.../playwright/index.mjs CHROMIUM=.../Chromium node web/suggest-test.mjs http://127.0.0.1:8792/
 import { readFileSync } from 'node:fs';
 import { readAll } from './forms.js';
 import { suggestions, addLemma, addHint, apply, checkedText } from './suggest.js';

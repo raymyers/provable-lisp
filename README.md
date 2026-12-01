@@ -165,7 +165,7 @@ has "Check", "Hint" and "Show answer", a prediction is compared with the
 value, as on the untyped page in `../nqthm-repl`. Clicking a marker opens a
 proved item's steps and MM0, or a failed theorem's suggestions. The cells
 run in order, by the rules the lesson checker uses
-(`src/lesson-session.js`, shared with `test/lessons.mjs`): a cell is
+(`web/lesson-session.js`, shared with `test/lessons.mjs`): a cell is
 checked in the file of the session before it (the accepted events of the
 earlier cells, the reader's code where they ran their own) followed by its
 own events. One worker keeps one incremental checker, so a check redoes only
@@ -173,9 +173,15 @@ the cell; what the earlier levels contribute is taken from the lesson where
 the gate's checker settles it, and checked level by level after a reader's
 own code.
 
+**Deploying.** `web/` is the whole site. `web/build.sh` builds `canon.wasm`
+and copies in what the pages need from outside it (mm0-c's wasm build, the
+lessons, two examples from `bench/`, the CodeMirror bundle); then publish
+`web/` as it is on any static host. The editor is its `index.html`, the
+lessons its `lessons.html`.
+
 ```sh
-web/build.sh                # web/canon.wasm, and web/vendor/ from ../nqthm-repl
-node web/serve.js 8000      # http://127.0.0.1:8000/web/
+web/build.sh                # web/canon.wasm, web/vendor/, and web/wasm/, lessons/, two examples copied in
+node web/serve.js 8000      # http://127.0.0.1:8000/ (web/, as a static host serves it)
 node web/cli.mjs FILE       # the wasm build in Node, like canon check FILE --verdict
 node web/incremental-test.mjs   # resumed checks against fresh ones, after edits
 node web/suggest-test.mjs URL    # accepting suggestions on the page (headless Chromium)
