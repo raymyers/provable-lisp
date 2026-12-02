@@ -179,7 +179,7 @@ export function applyUnit(view, items, syntax, unit, printed, status, main, toDo
     const c = parseLine(t);
     for (const e of items.filter((x) => ownsItem(x, c.name))) {
       // (a def's measure items: the def failed if one of them did)
-      if (e.name === c.name || e.state !== 'failed') e.state = c.head === 'proven' ? 'proved' : 'failed';
+      if (e.name === c.name || e.state !== 'failed') e.state = c.head === 'proven' || c.head === 'passed' ? 'proved' : 'failed';
       e.lines.unshift(c.text);
     }
   }

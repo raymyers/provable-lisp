@@ -489,6 +489,8 @@ pub enum ItemKind {
   Type,
   Iface,
   Prop,
+  /// A `deftest`: run, not proved.
+  Test,
   /// The termination obligation of a def's `call`-th recursive call.
   Measure { def: Sym, call: usize },
   /// An impl's obligation to satisfy an interface property.
@@ -546,6 +548,18 @@ pub struct Program {
   /// a variable bound from one): the error a proof that needs the def's
   /// equation is open with (E016, at the first such lambda). The def runs.
   pub capture_errors: HashMap<Sym, CanonError>,
+  /// The `deftest`s: statements that are run (on random values of their
+  /// parameters, or once without any) and never proved, so they are no rules.
+  pub tests: HashMap<Sym, Prop>,
+  /// The editor's loading: a top-level form in error is left out (its error
+  /// in `form_errors`), and the forms after it are loaded.
+  pub tolerant: bool,
+  /// The errors of the forms left out: the file, the form's index, the names it would define.
+  pub form_errors: Vec<(FileId, usize, CanonError)>,
+  /// The main file's reading error (an unclosed parenthesis, a stray one),
+  /// when loading is tolerant: the forms before it are loaded.
+  pub read_error: Option<CanonError>,
+  broken: HashSet<Sym>,
   /// The names disabled by the `in-theory` events so far (each `defthm`
   /// keeps a copy in its `ThmSpec`).
   pub theory: std::collections::BTreeSet<String>,
@@ -784,7 +798,32 @@ impl Program {
     let imported = !self.loading.is_empty();
     let shown = imported.then(|| name.clone());
     self.loading.insert(path.clone());
-    let (forms, spans) = read_spans(text, &name).map_err(|mut e| {
+    let read = read_spans(text, &name).or_else(|e| {
+      // (the editor's loading: the forms before a reading error of the file itself)
+      let at = e.at.clone().filter(|_| self.tolerant && !imported && !base);
+      let Some(mut at) = at else { return Err(e) };
+      // (an unclosed parenthesis is reported innermost first: back to the one that opens the form)
+      let mut end = text.len();
+      loop {
+        let line_start: usize = text.split_inclusive('\n').take(at.line.saturating_sub(1)).map(str::len).sum();
+        let off = text[line_start..].char_indices().nth(at.col.saturating_sub(1)).map_or(text.len(), |(i, _)| line_start + i);
+        if off >= end {
+          return Err(e);
+        }
+        end = off;
+        match read_spans(&text[..end], &name) {
+          Ok(r) => {
+            self.read_error = Some(e);
+            return Ok(r);
+          }
+          Err(e2) => match e2.at {
+            Some(a) => at = a,
+            None => return Err(e),
+          },
+        }
+      }
+    });
+    let (forms, spans) = read.map_err(|mut e| {
       if let Some(a) = &mut e.at {
         a.file = shown.clone();
       }
@@ -835,7 +874,23 @@ impl Program {
       let capture_errors = self.capture_errors.len();
       if let Err(mut e) = self.top_form(f, id) {
         locate(&mut e, &spans, f, shown.as_deref());
-        return Err(e);
+        if !self.tolerant || base {
+          return Err(e);
+        }
+        // (a name whose own definition was left out is not one defined later)
+        if e.code == "E006" {
+          if let Some(n) = e.message.split(' ').next().filter(|n| self.broken.contains(*n)) {
+            e.message = format!("{n} is not defined: its definition, above, has an error");
+            e.code = "E002";
+          }
+        }
+        if let Some(n) = f.as_list().and_then(|l| l.get(1)).and_then(Sexp::as_sym) {
+          self.broken.insert(n.into());
+        }
+        self.items.truncate(n);
+        self.matches.clear();
+        self.form_errors.push((id, i, e));
+        continue;
       }
       if self.thm_errors.len() != thm_errors {
         for e in self.thm_errors.values_mut() {
@@ -988,6 +1043,7 @@ impl Program {
       "definterface" => self.definterface(l, file),
       "defimpl" => self.defimpl(l, file),
       "defthm" => self.defthm(l, file),
+      "deftest" => self.defprop_as(l, file, None, "deftest").map(|_| ()),
       "in-theory" => self.in_theory(l),
       "defaxiom" | "axiom" => {
         let n = l.get(1).and_then(Sexp::as_sym).unwrap_or(head);
@@ -1006,7 +1062,7 @@ impl Program {
     if self.defs.contains_key(n) {
       return Err(err(n, "E011", format!("{n} is already defined")).about(name));
     }
-    if self.ctors.contains_key(n) || self.types.contains_key(n) || self.aliases.contains_key(n) || self.props.contains_key(n) || self.ifaces.contains_key(n) || self.impls.contains_key(n) {
+    if self.ctors.contains_key(n) || self.types.contains_key(n) || self.aliases.contains_key(n) || self.props.contains_key(n) || self.tests.contains_key(n) || self.ifaces.contains_key(n) || self.impls.contains_key(n) {
       return Err(err(n, "E011", format!("{n} is already defined")).about(name));
     }
     Ok(n.into())
@@ -1571,8 +1627,10 @@ impl Program {
 
   /// A property: a `defthm`'s statement, or (`iface`) an interface's law,
   /// `(defprop name (params) body)` inside `definterface`.
-  fn defprop(&mut self, f: &[Sexp], file: FileId, iface: Option<&Iface>) -> Result<Prop> {
-    let what = if iface.is_some() { "defprop" } else { "defthm" };
+  fn defprop(&mut self, f: &[Sexp], file: FileId, iface: Option<&Iface>) -> Result<Prop> { self.defprop_as(f, file, iface, if iface.is_some() { "defprop" } else { "defthm" }) }
+
+  /// A statement over parameters: an interface's `defprop`, a `defthm`, or a `deftest` (`what`).
+  fn defprop_as(&mut self, f: &[Sexp], file: FileId, iface: Option<&Iface>, what: &str) -> Result<Prop> {
     let short_s = f.get(1).cloned().unwrap_or(Sexp::sym("?"));
     let short: Sym = short_s.as_sym().unwrap_or("?").into();
     let name: Sym = match iface {
@@ -1586,7 +1644,8 @@ impl Program {
     let Some(body_s) = f.get(3) else { return Err(err(&name, "E001", format!("{what} {name} has no body"))) };
 
     if let Some(o) = f.get(4) {
-      return Err(err(&name, "E001", format!("{what} {name}: unknown option {o}")));
+      let none = if what == "deftest" { " (a deftest is run, not proved: it takes no hints)" } else { "" };
+      return Err(err(&name, "E001", format!("{what} {name}: unknown option {o}{none}")).about(o));
     }
     let mut scope = Scope::default();
     for p in &params {
@@ -1613,7 +1672,12 @@ impl Program {
       iface: iface.map(|i| i.name.clone()),
       src: Sexp::list(f.to_vec()),
     };
-    if iface.is_none() {
+    if what == "deftest" {
+      self.tests.insert(name.clone(), prop.clone());
+      if !self.files[file].base {
+        self.items.push(Item { kind: ItemKind::Test, name, file, form: 0 });
+      }
+    } else if iface.is_none() {
       self.props.insert(name.clone(), prop.clone());
       if !self.files[file].base {
         self.items.push(Item { kind: ItemKind::Prop, name, file, form: 0 });

@@ -645,10 +645,12 @@ fn unit_mark(o: &StepOutput, form: &Node, text: &str) -> (String, String) {
     return ("✗ error".into(), "not accepted: see the error".into());
   }
   let mut waits = None;
+  let mut passed = false;
   for l in &o.status {
     let code = l.as_list().and_then(|v| key(v, ":code")).and_then(Sexp::as_sym);
     match l.head() {
       Some("proven") => {}
+      Some("passed") => passed = true,
       Some("false") => return ("✗ false".into(), format!("{} is false: a counterexample is on its name", name_of(l))),
       Some("blocked") => waits = Some(name_of(l)),
       _ if code == Some("E030") => return ("✗ measure not proved".into(), format!("{}: a recursive call's measure is not proved to decrease", name_of(l))),
@@ -660,6 +662,9 @@ fn unit_mark(o: &StepOutput, form: &Node, text: &str) -> (String, String) {
   }
   let thm = form.items(text).first().is_some_and(|(h, ..)| h == "defthm");
   let warn = o.printed.iter().any(|l| l.head() == Some("warning"));
+  if passed {
+    return ("✓ passed".into(), "the test passed (it is run, not proved)".into());
+  }
   match (thm, warn) {
     (true, false) => ("✓ proved".into(), "proved, in the logic's proof file".into()),
     (true, true) => ("✓ proved, with a warning".into(), "proved; see the warning".into()),
@@ -746,7 +751,7 @@ fn unit_report(f: &mut Found, checker: &Checker, out: &StepOutput, form: &Node, 
   for l in &out.status {
     let Some(v) = l.as_list() else { continue };
     let (Some(head), Some(name)) = (l.head(), v.get(1).and_then(Sexp::as_sym)) else { continue };
-    if head == "proven" {
+    if head == "proven" || head == "passed" {
       continue;
     }
     let range = name_range(name);
@@ -754,7 +759,11 @@ fn unit_report(f: &mut Found, checker: &Checker, out: &StepOutput, form: &Node, 
       "false" => {
         let cex = key(v, ":counterexample").and_then(Sexp::as_list).unwrap_or(&[]);
         let binds: Vec<String> = cex.iter().filter_map(|b| b.as_list()).filter(|b| b.len() == 2).map(|b| format!("{} = {}", show_flat(&b[0]), show_flat(&b[1]))).collect();
-        if binds.is_empty() { format!("{name} is false: a counterexample") } else { format!("{name} is false, for {}", binds.join(", ")) }
+        if let (Some(l), Some(r)) = (key(v, ":left"), key(v, ":right")) {
+          format!("{name} is false: the left side is {}, the right side is {}", show_flat(l), show_flat(r))
+        } else if binds.is_empty() {
+          format!("{name} is false")
+        } else { format!("{name} is false, for {}", binds.join(", ")) }
       }
       _ => {
         let code = key(v, ":code").and_then(Sexp::as_sym);

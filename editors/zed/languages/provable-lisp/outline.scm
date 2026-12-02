@@ -5,7 +5,7 @@
     .
     (symbol) @context
     (#any-of? @context
-      "defun" "defconstant" "defthm" "deftype" "defalias" "definterface" "defimpl" "defprop"
+      "defun" "defconstant" "defthm" "deftest" "deftype" "defalias" "definterface" "defimpl" "defprop"
       "defproof" "axiom" "declare" "import")
     .
     [

@@ -162,10 +162,31 @@ try {
   eq(await underlined(), ['(nope xs)', 'rv-rv', 'range'], 'after an edit above that keeps every form, the same expressions are underlined');
   check(/expected a theorem name/.test(await hover('(nope xs)')), 'and hovering the :use item shows the error');
 
+  // 4c. a form in error is left out: the forms before and after it are
+  // checked and marked, and the console evaluates with them
+  await setText('(defun inc ((n Nat)) Nat (+ n 1))\n\n(defun g ((n Nat)) Nat (+ n "x"))\n\n(defthm n-id ((n Nat)) (= (+ n 0) n))\n\n(defthm g-pos ((n Nat)) (> (g n) 0))\n');
+  await page.waitForFunction(() => window.canonEditor.items().items.some((e) => e.name === 'n-id' && e.state === 'accepted'), null, { timeout: 300_000 });
+  const midStates = await page.evaluate(() => window.canonEditor.items().items.map((e) => `${e.name} ${e.state}`));
+  eq(midStates, ['inc accepted', 'g failed', 'n-id accepted', 'g-pos failed'], 'a form in error: the forms before and after it are accepted');
+  eq(await underlined(), ['"x"', 'g'], 'its error, and the use of what it would define, are underlined');
+  await page.keyboard.press(`${await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform)) ? 'Control' : 'Alt'}+Digit3`);
+  await page.fill('#query', '(inc 41)');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.canonEditor.console().length === 1 && window.canonEditor.console()[0].ok !== null);
+  check(/42/.test(await page.textContent('#console-log .entry >> nth=0')), `the console evaluates with the forms that are accepted: ${await page.textContent('#console-log .entry >> nth=0')}`);
+
   // 5. a reading error: from its position to the end of the line
   await setText(reading);
   await page.waitForFunction(() => window.canonEditor.items().syntax, null, { timeout: 300_000 });
-  eq(await underlined(), [')'], 'the stray ) is underlined');
+  eq(await underlined(), ['1', ')'], 'the stray ) is underlined, and the error of the form before it (g has no return type)');
+  // 5b. an unclosed form, as while typing: the forms above it are checked and marked, and the console evaluates with them
+  await setText('(defun inc ((n Nat)) Nat (+ n 1))\n\n(defthm n-id ((n Nat)) (= (+ n 0) n))\n\n(defun h ((n Nat)) Nat (+ n\n');
+  await page.waitForFunction(() => window.canonEditor.items().syntax && window.canonEditor.items().items.some((e) => e.name === 'n-id' && e.state === 'accepted'), null, { timeout: 300_000 });
+  eq((await page.evaluate(() => window.canonEditor.items().items.map((e) => `${e.name} ${e.state}`))).slice(0, 2), ['inc accepted', 'n-id accepted'], 'above an unclosed form: the forms are accepted');
+  await page.fill('#query', '(inc 1)');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.canonEditor.console().length === 2 && window.canonEditor.console()[1].ok !== null);
+  check(/edit2/.test(await page.textContent('#console-log .entry >> nth=1')), `and the console evaluates with them: ${await page.textContent('#console-log .entry >> nth=1')}`);
 } finally {
   await browser.close();
 }

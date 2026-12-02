@@ -182,6 +182,21 @@ const ru2 = open(join(root, 'web/examples/__lsp_read.lisp'), '(defun f ((n Nat))
 const rd2 = await settled(ru2, 1);
 check(rd2?.length === 1 && /unclosed/.test(rd2[0].message), `read error: ${rd2?.[0]?.message}`);
 
+// 4a. a form in error is left out: the forms before and after it are checked
+const midText = '#lang provable-lisp\n(defun f ((n Nat)) Nat (+ n 1))\n(defun g ((n Nat)) Nat (+ n "x"))\n(defthm n-id ((n Nat)) (= (+ n 0) n))\n(defthm g-pos ((n Nat)) (> (g n) 0))\n';
+const mid = open(join(root, 'web/examples/__lsp_mid.lisp'), midText);
+const midD = await settled(mid, 1);
+const midM = (await request('textDocument/inlayHint', { textDocument: { uri: mid }, range: whole })).result ?? [];
+check(midM.map((m) => m.label).join(' | ') === '✓ | ✗ error | ✓ proved | ✗ error', `a form in error: the others are checked (${midM.map((m) => m.label).join(' | ')})`);
+check(midD?.length === 2 && midD[0].code === 'E003' && /g is not defined: its definition, above, has an error/.test(midD[1].message), `its error, and one on the form that uses it: ${midD?.map((d) => d.message).join('; ')}`);
+
+// 4a'. an unclosed form, as while typing: the forms above it are checked
+const openText = '#lang provable-lisp\n(defun f ((n Nat)) Nat (+ n 1))\n(defthm n-id ((n Nat)) (= (+ n 0) n))\n(defun h ((n Nat)) Nat (+ n\n';
+const ou = open(join(root, 'web/examples/__lsp_open.lisp'), openText);
+const od = await settled(ou, 1);
+const om = (await request('textDocument/inlayHint', { textDocument: { uri: ou }, range: whole })).result ?? [];
+check(om.map((m) => m.label).join(' | ') === '✓ | ✓ proved' && od?.length === 1 && /unclosed/.test(od[0].message), `above an unclosed form: ${om.map((m) => m.label).join(' | ')}; ${od?.map((d) => d.message).join('; ')}`);
+
 // 4b. a file that imports another: the results land on its own forms
 const dir = mkdtempSync(join(tmpdir(), 'canon-lsp-'));
 writeFileSync(join(dir, 'lib.lisp'), '#lang provable-lisp\n(defun app ((xs (List A)) (ys (List A))) (List A)\n  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))\n(defthm app-nil ((xs (List A))) (= (app xs nil) xs))\n');

@@ -133,6 +133,19 @@ There is no `exists`. State existence by writing the function that finds the wit
 
 A "for all" inside a hypothesis becomes a predicate such as `(all (fn (x) (> x 0)) xs)` from Base, or your own recursive one.
 
+### Tests
+
+A `deftest` is a property that is run and never proved:
+
+```lisp
+(deftest rev-example () (= (rev (list 1 2 3)) (list 3 2 1)))
+(deftest rev-twice ((xs (List Nat))) (= (rev (rev xs)) xs))
+```
+
+- **Without parameters it is evaluated once.** It prints `(passed rev-example)`, or `(false rev-example :left (list 3 2 1) :right (list 1 2 3))` with the value of each side when the statement is an equation (`(false name)` otherwise). Running out of steps is an error (E018), not a pass.
+- **With parameters it is tried on random values,** exactly as a `defthm` is before its proof: `(passed rev-twice :tested 2000)`, or `(false rev-twice :counterexample ((xs (list 0 1))))`.
+- **A test is evidence, not proof.** It takes no `:hints` or other options, it is no rule for the theorems after it, and nothing can cite it. A passed test leaves the gate's verdict as it is; a false one opens it. Use a test to pin an example or to try a statement before proving it; when the statement should hold for every value, make it a `defthm`.
+
 (`defprop` with a `defproof` of proof steps, the forms before ADR 0003, are gone: either is an E001 error naming `defthm`. `bench/to-defthm.mjs` converts a file that uses them.)
 
 ## The simplifier

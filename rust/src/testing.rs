@@ -207,6 +207,20 @@ impl<'p> Tester<'p> {
   }
 
   /// Test a Bool term over `params`.
+  /// Evaluate a statement without parameters, once: its value. Running out
+  /// of steps is an error here (a random case that does says nothing).
+  /// When an equation is false, the values of its two sides.
+  pub fn once(&self, body: &'p Expr) -> Result<(bool, Option<(Sexp, Sexp)>)> {
+    let mut interp = Interp::quiet(self.prog);
+    let (env, tenv) = (Rc::new(vec![]), Rc::new(vec![]));
+    let ok = interp.ev(body, &env, &tenv)?.as_bool();
+    let sides = match &body.k {
+      crate::elab::ExprK::Prim { op: crate::elab::Prim::Eq, args, .. } if !ok && args.len() == 2 => Some((value_sexp(&interp.ev(&args[0], &env, &tenv)?), value_sexp(&interp.ev(&args[1], &env, &tenv)?))),
+      _ => None,
+    };
+    Ok((ok, sides))
+  }
+
   pub fn test(&self, params: &[Param], body: &'p Expr, opts: Options<'p>) -> Result<TestResult> {
     let mut r = Rng::new(opts.seed);
     let vals: Vec<&Param> = params.iter().filter(|p| !p.ty.is_template()).collect();

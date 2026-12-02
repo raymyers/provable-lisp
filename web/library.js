@@ -144,6 +144,7 @@ export const FORMS = [
   B('form', 'defun', '(defun name ((x T) ...) R [:measure m] body)', 'A definition. A recursive one needs a :measure unless an argument gets structurally smaller.'),
   B('form', 'defconstant', '(defconstant name [Type] value)', 'A named value, used by its bare name: limit, not (limit). Without a Type, the value\'s own.'),
   B('form', 'defthm', '(defthm name ((x T) ...) statement [:hints ..] [:rule-classes ..])', 'A theorem: tested, then proved by the waterfall, and used as a rewrite rule after it.'),
+  B('form', 'deftest', '(deftest name ((x T) ...) statement)', 'A test: run, never proved, and no rule. With parameters it is tried on random values, as a theorem is before its proof; with () it is evaluated once.'),
   B('form', 'deftype', '(deftype Name (ctor (field T) ...) ...)', 'A type: its constructors, each with its fields.'),
   B('form', 'defalias', '(defalias (Name A ...) type)', 'Another name for a type.'),
   B('form', 'definterface', '(definterface (Name T) (method ((a T) ...) R) ... (defprop law ((a T) ...) statement) ...)', 'Methods and the laws every impl must satisfy.'),

@@ -142,6 +142,8 @@ export function renderLine(text, ctx = {}) {
     const info = c && ctx.codes?.get(c);
     if (c === 'E021') card.append(el('p', 'muted', 'The waterfall stopped: the checkpoints below show the goals it could not prove.'));
     else if (info) card.append(el('p', 'muted', info.what));
+  } else if (r.head === 'passed') {
+    title(el('span', 'rkind ok', 'Passed'));
   } else if (r.head === 'proven') {
     const h = title(el('span', 'rkind ok', 'Proved'));
     const uses = listItems(r.keys[':uses']);
@@ -150,7 +152,7 @@ export function renderLine(text, ctx = {}) {
     card.append(block(text));
   }
   // (the line as canon printed it)
-  if (r.head && r.head !== 'proven') {
+  if (r.head && r.head !== 'proven' && r.head !== 'passed') {
     const raw = el('details', 'raw');
     raw.append(el('summary', null, 'as printed'), el('pre', 'rawtext', text));
     card.append(raw);

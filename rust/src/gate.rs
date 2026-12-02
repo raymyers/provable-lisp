@@ -146,6 +146,8 @@ struct Unit {
   names: Vec<Sym>,
   /// The chained hash of the forms up to this one ([`units_of`]).
   hash: u64,
+  /// Its form: the file and the form's index in it (a form in error is left out of the program, `Program::tolerant`).
+  form: Option<(usize, usize)>,
 }
 
 /// Everything the checker grows besides the `Env`. Each part is an owned
@@ -350,7 +352,7 @@ fn units_of(prog: &Program, file: usize) -> (u64, Vec<Unit>) {
     h = hash_of((h, &prog.file(f).name, show(x), &ahead));
     let mut names = vec![];
     defined_by(x, &mut names);
-    units.push(Unit { items: by_form.remove(&(f, i)).unwrap_or_default(), names, hash: h });
+    units.push(Unit { items: by_form.remove(&(f, i)).unwrap_or_default(), names, hash: h, form: Some((f, i)) });
   }
   (seed, units)
 }
@@ -364,8 +366,8 @@ fn only_units(prog: &Program, file: usize, only: &[String]) -> Vec<Unit> {
   let wanted = |n: &Sym| only.iter().any(|x| x.as_str() == &**n);
   let mine: Vec<usize> = (0..prog.items.len()).filter(|&i| files.contains(&prog.items[i].file)).collect();
   let before = mine.iter().rposition(|&i| wanted(&prog.items[i].name) && prog.thms.contains_key(&prog.items[i].name)).unwrap_or(0);
-  let mut units = vec![Unit { items: mine[..before].iter().filter(|&&i| !wanted(&prog.items[i].name)).map(|&i| (i, true)).collect(), names: vec![], hash: 0 }];
-  units.extend(mine.iter().filter(|&&i| wanted(&prog.items[i].name)).map(|&i| Unit { items: vec![(i, false)], names: vec![], hash: 0 }));
+  let mut units = vec![Unit { items: mine[..before].iter().filter(|&&i| !wanted(&prog.items[i].name)).map(|&i| (i, true)).collect(), names: vec![], hash: 0, form: None }];
+  units.extend(mine.iter().filter(|&&i| wanted(&prog.items[i].name)).map(|&i| Unit { items: vec![(i, false)], names: vec![], hash: 0, form: None }));
   units
 }
 
@@ -533,6 +535,11 @@ impl Stepper {
         out.steps.extend(st);
       }
     }
+    // (a form left out for its error: the error, and an open line for the gate)
+    for (_, _, e) in prog.form_errors.iter().filter(|(f, i, _)| unit.form == Some((*f, *i))) {
+      pr(&e.to_sexp());
+      lines.push(line("open", &Sym::from(e.name.as_str()), code(e.code)));
+    }
     let tester = tester.state();
     let (mut prover, sprog, session) = sess.into_parts();
     prover.forget_contexts();
@@ -545,7 +552,7 @@ impl Stepper {
     if let Some(b) = self.full.clone() {
       // each theorem of the unit that failed: its suggestions checked, by
       // trials on the checker as it is now, which put everything back
-      let failed: Vec<Sym> = out.status.iter().filter(|l| !l.as_list().is_some_and(|v| v[0].is_sym("proven") || v[0].is_sym("false"))).filter_map(|l| l.as_list().and_then(|v| v.get(1)).and_then(Sexp::as_sym).map(Sym::from)).collect();
+      let failed: Vec<Sym> = out.status.iter().filter(|l| !l.as_list().is_some_and(|v| v[0].is_sym("proven") || v[0].is_sym("passed") || v[0].is_sym("false"))).filter_map(|l| l.as_list().and_then(|v| v.get(1)).and_then(Sexp::as_sym).map(Sym::from)).collect();
       for n in failed {
         crate::suggest::verify(self, prog, &n, &mut out.printed, &b);
       }
@@ -588,11 +595,23 @@ impl Stepper {
     k
   }
 
+  /// With marks on: the number of units of `prog`, when each is a unit
+  /// checked here already, in order from the first (nothing is changed).
+  pub fn kept_prefix(&self, prog: &Program, file: usize) -> Option<usize> {
+    let (seed, units) = units_of(prog, file);
+    if !self.incremental || self.marks[0].hash != seed {
+      return None;
+    }
+    let all = units.len() < self.marks.len() && units.iter().enumerate().all(|(k, u)| self.marks[k + 1].hash == u.hash);
+    all.then_some(units.len())
+  }
+
   /// The gate's line, and whether every item is proven. Before the last
   /// unit, the lines of the items checked so far.
   pub fn gate_line(&self, prog: &Program) -> (Sexp, bool) {
     let lines = &self.live.as_ref().unwrap().snap.lines;
-    let proven = lines.iter().all(|l| l.as_list().unwrap()[0].is_sym("proven"));
+    // (a test that passed leaves the gate as it is)
+    let proven = lines.iter().all(|l| l.as_list().unwrap()[0].is_sym("proven") || l.as_list().unwrap()[0].is_sym("passed"));
     let mut g = vec![Sexp::sym("gate"), Sexp::sym(&prog.file(self.file).name)];
     g.extend(lines.iter().cloned());
     if self.only {
@@ -683,6 +702,31 @@ fn item_line(prog: &Program, main: usize, tester: &Tester<'_>, sess: &mut Sessio
         Ok(Some(st)) => status_line(&it.name, &st),
       }
     }
+    // (a deftest is run, never proved: once without parameters, else on random values as a defthm is before its proof)
+    ItemKind::Test => {
+      let p = &prog.tests[&it.name];
+      if p.params.is_empty() {
+        match tester.once(&p.body) {
+          Err(mut e) => {
+            e.name = it.name.to_string();
+            error_line(prog, main, it, e, print)
+          }
+          // (an equation that is false: what each side is)
+          Ok((false, Some((l, r)))) => line("false", &it.name, vec![Sexp::sym(":left"), l, Sexp::sym(":right"), r]),
+          Ok((false, None)) => line("false", &it.name, vec![]),
+          Ok((true, _)) => line("passed", &it.name, vec![]),
+        }
+      } else {
+        match tester.test(&p.params, &p.body, Options::default()) {
+          Err(e) => error_line(prog, main, it, e, print),
+          Ok(t) if !t.ok => line("false", &it.name, counterexample(&t.counterexample)),
+          Ok(t) => match t.untestable {
+            Some(why) => error_line(prog, main, it, CanonError::new(&*it.name, "E019", format!("deftest {}: cannot test: {why}", it.name)), print),
+            None => line("passed", &it.name, vec![Sexp::sym(":tested"), Sexp::Num(num_bigint::BigInt::from(t.tested))]),
+          },
+        }
+      }
+    }
     ItemKind::Type | ItemKind::Iface => return None,
   })
 }
@@ -704,6 +748,11 @@ pub struct Checker {
   /// mode, and the trials of one theorem in progress.
   full: bool,
   verifier: Option<(crate::suggest::Verifier, Vec<Sexp>)>,
+  /// The text has a reading error (an unclosed parenthesis, while typing)
+  /// and every form before it was checked already: those forms' results
+  /// stand (so many units), nothing is checked, and what was checked of
+  /// the forms after it is kept for when the text reads again.
+  frozen: Option<(usize, CanonError, String)>,
 }
 
 /// The end of a check: the lines to print (a load error, the gate's line),
@@ -719,21 +768,45 @@ impl Checker {
   pub fn new() -> Checker { Checker { record: true, ..Checker::default() } }
 
   /// The proof record of a theorem of a form checked so far, if it was proved.
-  pub fn steps_of(&self, name: &str) -> Option<&Sexp> { self.st.as_ref().filter(|_| self.prog.is_some())?.steps_of(name) }
+  pub fn steps_of(&self, name: &str) -> Option<&Sexp> { self.st.as_ref().filter(|_| self.prog.is_some() && self.shown(name))?.steps_of(name) }
+
+  /// Whether `name`'s form is one whose results stand (with a reading error: a form before it).
+  fn shown(&self, name: &str) -> bool {
+    match (&self.frozen, &self.prog, &self.st) {
+      (Some((k, ..)), Some((prog, _)), Some(st)) => st.unit_named(prog, name).is_some_and(|u| u < *k),
+      _ => true,
+    }
+  }
 
   /// The MM0 view of an item of a form checked so far (`Stepper::mm0_view`).
   pub fn mm0_of(&self, name: &str, cap: usize) -> Option<String> {
-    let (prog, _) = self.prog.as_ref()?;
+    let (prog, _) = self.prog.as_ref().filter(|_| self.shown(name))?;
     self.st.as_ref()?.mm0_view(prog, name, cap)
   }
 
   /// Load `main` (and what it imports) from `src`, and [`Checker::update_program`].
   pub fn update(&mut self, main: &str, src: &impl crate::elab::Source) -> usize {
     let mut prog = Program::new();
-    let r = prog.load_base().and_then(|_| prog.load_file(std::path::Path::new(main), src));
+    // (a form in error is left out, and the rest of the file is checked)
+    let r = prog.load_base().and_then(|_| {
+      prog.tolerant = true;
+      prog.load_file(std::path::Path::new(main), src)
+    });
     match r {
-      Ok(id) => self.update_program(prog, id),
+      Ok(id) => {
+        // (a reading error after forms all checked before: nothing to do, and nothing is lost)
+        if let (Some(e), Some(st), true) = (&prog.read_error, &self.st, self.prog.is_some()) {
+          if let Some(k) = st.kept_prefix(&prog, id) {
+            self.frozen = Some((k, e.clone(), prog.file(id).name.clone()));
+            self.error = None;
+            self.verifier = None;
+            return k;
+          }
+        }
+        self.update_program(prog, id)
+      }
       Err(e) => {
+        self.frozen = None;
         self.prog = None;
         self.error = Some((e, main.to_string()));
         0
@@ -744,6 +817,7 @@ impl Checker {
   /// Take the edited program: the units before the first changed one are
   /// kept, their output in [`Checker::kept`]; returns how many.
   pub fn update_program(&mut self, prog: Program, file: usize) -> usize {
+    self.frozen = None;
     self.error = None;
     self.verifier = None;
     let k = match &mut self.st {
@@ -774,7 +848,7 @@ impl Checker {
   /// Some(false) after checking one more form (call again), None when the
   /// file has no such theorem. A form after it checked before is rolled back.
   pub fn seek(&mut self, name: &str) -> Option<bool> {
-    let (prog, _) = self.prog.as_ref()?;
+    let (prog, _) = self.prog.as_ref().filter(|_| self.frozen.is_none())?;
     let st = self.st.as_mut()?;
     let k = st.unit_named(prog, name)?;
     if st.done() > k + 1 {
@@ -824,14 +898,29 @@ impl Checker {
   }
 
   /// The number of units of the file (0 when it did not load).
-  pub fn len(&self) -> usize { if self.prog.is_some() { self.st.as_ref().map_or(0, Stepper::len) } else { 0 } }
+  pub fn len(&self) -> usize {
+    match &self.frozen {
+      Some((k, ..)) => *k,
+      None if self.prog.is_some() => self.st.as_ref().map_or(0, Stepper::len),
+      None => 0,
+    }
+  }
   pub fn is_empty(&self) -> bool { self.len() == 0 }
 
   /// What the units checked so far printed, in order.
-  pub fn kept(&self) -> &[StepOutput] { self.st.as_ref().filter(|_| self.prog.is_some()).map_or(&[], |s| s.outputs()) }
+  pub fn kept(&self) -> &[StepOutput] {
+    let outs = self.st.as_ref().filter(|_| self.prog.is_some()).map_or(&[][..], |s| s.outputs());
+    match &self.frozen {
+      Some((k, ..)) => &outs[..*k.min(&outs.len())],
+      None => outs,
+    }
+  }
 
   /// Check the next unit: what it printed. None when every unit is checked.
   pub fn step(&mut self) -> Option<StepOutput> {
+    if self.frozen.is_some() {
+      return None;
+    }
     let (prog, _) = self.prog.as_ref()?;
     self.st.as_mut()?.step(prog, &mut |_| {})
   }
@@ -839,12 +928,28 @@ impl Checker {
   /// The gate's line (after a load error: the error and an open gate), and
   /// the proof. Every unit must have been checked.
   pub fn finish(&self) -> Finish {
+    if let (Some((_, e, main)), Some(st)) = (&self.frozen, &self.st) {
+      let env = st.env();
+      return Finish { lines: vec![e.to_sexp(), Sexp::list(vec![Sexp::sym("gate"), Sexp::sym(main), Sexp::sym("OPEN")])], proven: false, proof: Some((env.mmb_bytes(), env.mm0_text())) };
+    }
     match (&self.prog, &self.st) {
       (Some((prog, _)), Some(st)) => {
         debug_assert_eq!(st.done(), st.len(), "Checker::finish before the last step");
-        let (g, proven) = st.gate_line(prog);
+        let (mut g, mut proven) = st.gate_line(prog);
         let env = st.env();
-        Finish { lines: vec![g], proven, proof: Some((env.mmb_bytes(), env.mm0_text())) }
+        let mut lines = vec![];
+        // (a reading error: the forms before it were checked, and the gate is open)
+        if let Some(e) = &prog.read_error {
+          lines.push(e.to_sexp());
+          proven = false;
+          if let Sexp::List(v) = &mut g {
+            if let Some(last) = std::rc::Rc::make_mut(v).last_mut() {
+              *last = Sexp::sym("OPEN");
+            }
+          }
+        }
+        lines.push(g);
+        Finish { lines, proven, proof: Some((env.mmb_bytes(), env.mm0_text())) }
       }
       _ => {
         let (e, main) = self.error.clone().unwrap_or_else(|| (CanonError::new("check", "E002", "nothing to check"), String::new()));

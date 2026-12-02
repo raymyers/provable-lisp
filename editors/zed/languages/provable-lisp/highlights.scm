@@ -15,7 +15,7 @@
   .
   (symbol) @keyword
   (#any-of? @keyword
-    "defun" "defconstant" "defthm" "deftype" "defalias" "definterface" "defimpl" "defprop"
+    "defun" "defconstant" "defthm" "deftest" "deftype" "defalias" "definterface" "defimpl" "defprop"
     "defproof" "axiom" "declare" "mutual" "import" "in-theory"))
 
 ; (defconstant limit ..): the name is a constant
@@ -29,7 +29,7 @@
 (list
   .
   (symbol) @_def
-  (#any-of? @_def "defun" "defthm" "defprop" "defproof" "axiom" "declare")
+  (#any-of? @_def "defun" "defthm" "deftest" "defprop" "defproof" "axiom" "declare")
   .
   (symbol) @function)
 
@@ -61,7 +61,7 @@
   .
   (symbol) @function.call
   (#not-any-of? @function.call
-    "defun" "defconstant" "defthm" "deftype" "defalias" "definterface" "defimpl" "defprop"
+    "defun" "defconstant" "defthm" "deftest" "deftype" "defalias" "definterface" "defimpl" "defprop"
     "defproof" "axiom" "declare" "mutual" "import" "in-theory"
     "match" "get" "change" "if" "let" "fn" "do" "implies" "and" "or" "not" "use"
     "=" "+" "-" "*" "/" "<" "<=" ">" ">=" "/="

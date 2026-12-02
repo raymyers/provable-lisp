@@ -203,7 +203,7 @@ const findItem = (view, s) => s && (view.state.field(itemsField).items.find((x) 
 const isBad = (e) => e.state === 'failed' || e.state === 'rejected';
 /** What the Problems tab lists: what failed, and what proved with warnings. */
 const isListed = (e) => isBad(e) || e.warned;
-const HEADS = { defun: 'def', defconstant: 'constant', defthm: 'theorem', deftype: 'type', defalias: 'alias', definterface: 'interface', defimpl: 'impl', import: 'import', 'in-theory': 'theory' };
+const HEADS = { defun: 'def', defconstant: 'constant', defthm: 'theorem', deftest: 'test', deftype: 'type', defalias: 'alias', definterface: 'interface', defimpl: 'impl', import: 'import', 'in-theory': 'theory' };
 const STATE_WORDS = { pending: 'not checked', running: 'checking', proved: 'proved; mm0-c is checking', accepted: 'proved', failed: 'not proved', rejected: 'rejected by mm0-c' };
 
 /** Open item `e` in the Problems tab: what stopped it and its suggestions, or its proof. */
@@ -331,7 +331,10 @@ function renderInspector(view) {
     for (const { l, r } of rs) {
       if (r.head === 'false') {
         const s = el('section');
-        s.append(el('h2', null, 'False: the tester found a counterexample'), bindingsTable(bindings(r.keys[':counterexample'])));
+        // (a deftest without parameters: the two sides of its equation, when it is one)
+        if (r.keys[':left'] != null) s.append(el('h2', null, 'False: the two sides differ'), bindingsTable([['left', r.keys[':left']], ['right', r.keys[':right']]]));
+        else if (r.keys[':counterexample'] == null) s.append(el('h2', null, 'False: the test evaluates to false'));
+        else s.append(el('h2', null, 'False: the tester found a counterexample'), bindingsTable(bindings(r.keys[':counterexample'])));
         rep.append(s); shown++;
       } else if (r.head === 'error' || r.head === 'warning') {
         rep.append(problemBox(view, r)); shown++;
@@ -340,6 +343,8 @@ function renderInspector(view) {
         p.append('Proved using ');
         listItems(r.keys[':uses']).forEach((u, i) => { if (i) p.append(', '); p.append(refButton(view, u)); });
         rep.append(p); shown++;
+      } else if (r.head === 'passed') {
+        rep.append(el('p', 'note', r.keys[':tested'] ? `Passed: ${r.keys[':tested']} random cases. A deftest is run, not proved.` : 'Passed: evaluated once. A deftest is run, not proved.')); shown++;
       } else if (r.head !== 'checkpoint' && r.head !== 'proven') more.push(l);
     }
     if (cps.length) {

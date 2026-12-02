@@ -3,7 +3,7 @@
 // lines `canon check` prints. (canon's own reader is the one that counts.)
 
 /** Read `text`: [{start, end, kind: 'list'|'atom'|'str', text?, items?}], or throws {pos, message}. */
-export function readAll(text) {
+export function readAll(text, sink) {
   let i = 0;
   const skip = () => {
     for (;;) {
@@ -37,7 +37,8 @@ export function readAll(text) {
     while (i < text.length && !/[\s()";]/.test(text[i])) i++;
     return { kind: 'atom', start, end: i, text: text.slice(start, i) };
   };
-  const out = [];
+  // (`sink`: the forms read so far are in it when a reading error is thrown)
+  const out = sink ?? [];
   // (a `#lang provable-lisp` line before the first form declares the dialect:
   // skipped like a comment, as canon's reader does, so the forms are numbered alike)
   skip();
@@ -54,8 +55,10 @@ const atom = (x) => (x?.kind === 'atom' ? x.text : null);
 
 /** The named items of a file: [{name, head, from, to, form}], members of a `mutual` group each on their own (form: the index of the top-level form). */
 export function fileItems(text) {
-  let forms, error = null;
-  try { forms = readAll(text); } catch (e) { forms = []; error = e; }
+  // (after a reading error: the forms before it, which canon checks too)
+  const forms = [];
+  let error = null;
+  try { readAll(text, forms); } catch (e) { error = e; }
   const items = [];
   const add = (f, form) => {
     const head = atom(f.items?.[0]);
