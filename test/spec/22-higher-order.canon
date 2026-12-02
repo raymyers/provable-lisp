@@ -289,3 +289,29 @@
   (match xs (nil nil) ((cons h t) (mymap (fn (x) (+ x h)) t))))
 (defthm rec-lam-nil ((k Nat)) (= (rec-lam k nil) nil))
 (defthm shift-nil () (= (shift nil) nil))
+
+;;;; case function-parameter-with-a-counter
+;; feature: higher-order
+;; A def with a function parameter may recurse on a Nat that counts down, as a def without one may.
+;; $ canon check main.canon
+;; expect: (gate main.canon (proven cnt-le) (proven cnt-test) (proven cnt-fn) PROVEN)
+(defun cnt ((n Nat) (p (-> Nat Bool))) Nat
+  (if (< n 1) 0 (if (p n) (+ 1 (cnt (- n 1) p)) (cnt (- n 1) p))))
+(defthm cnt-le ((n Nat) (p (-> Nat Bool))) (<= (cnt n p) n))
+(defun big ((n Nat)) Bool (> n 2))
+(defthm cnt-test () (= (cnt 5 big) 3) :rule-classes nil)
+(defthm cnt-fn () (= (cnt 5 (fn (k) (> k 3))) 2))
+
+;;;; case function-parameter-with-a-measure
+;; feature: higher-order
+;; A def with a function parameter may give a :measure.
+;; $ canon check main.canon
+;; expect: (gate main.canon (proven up.measure.1) (proven up.measure.2) (proven up-len) (proven up-test) PROVEN)
+(defun up ((p (-> Nat Bool)) (lo Nat) (hi Nat)) (List Nat)
+  :measure (- hi lo)
+  (if (>= lo hi) nil (if (p lo) (cons lo (up p (+ lo 1) hi)) (up p (+ lo 1) hi))))
+(defun ln ((xs (List Nat))) Nat (match xs (nil 0) ((cons h t) (+ 1 (ln t)))))
+(defthm up-len ((p (-> Nat Bool)) (lo Nat) (hi Nat))
+  (<= (ln (up p lo hi)) (- hi lo)))
+(defun small ((n Nat)) Bool (< n 3))
+(defthm up-test () (= (up small 0 5) (list 0 1 2)) :rule-classes nil)

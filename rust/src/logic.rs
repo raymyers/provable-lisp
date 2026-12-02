@@ -1687,9 +1687,6 @@ impl<'p> Logic<'p> {
   fn try_admit_rec(&mut self, name: &str, mname: &str, fn_name: &str, params: &[Sym], meas: &Measure, nats: &[bool], n: usize, obj: u8, fun: u8, body: &Body<'_>) -> KResult<DefInfo> {
     let k = meas.k();
     let nk = self.st.rec_keys.len();
-    if nk > 0 && meas.fixed() {
-      return kerr(format!("{name}: a def with function or interface parameters and a Nat or explicit measure is not in the Rust logic yet"));
-    }
     // 1. F_fn
     let mut c0 = Ctx::new(&self.env, self.rec_fun_vars());
     let g = c0.dummy(fun);
@@ -2040,7 +2037,7 @@ impl<'p> Logic<'p> {
         let d: &'p Def = &self.prog.defs[def];
         let Some(me) = &d.measure else { return kerr(format!("{def} has no :measure")) };
         let mut sc: Scope = vec![];
-        for (i, p) in d.params.iter().enumerate() {
+        for (i, p) in d.params.iter().filter(|p| !p.ty.is_template()).enumerate() {
           let e = self.proj(cx, v, i, n)?;
           let e = self.fix_param(cx, meas, &[], i, e)?;
           sc.push((p.name.clone(), e));
@@ -2156,7 +2153,7 @@ impl<'p> Logic<'p> {
       return Ok(e);
     }
     if let Measure::Expr { def, .. } = meas {
-      let ty = self.prog.defs[def].params[i].ty.clone();
+      let Some(ty) = self.prog.defs[def].params.iter().filter(|p| !p.ty.is_template()).nth(i).map(|p| p.ty.clone()) else { return Ok(e) };
       let Some(h) = self.type_hyp(cx, &ty, e)? else { return Ok(e) };
       let Some(d) = self.inhabitant(cx, &ty, &mut vec![])? else { return Ok(e) };
       return cx.app_n(&self.env, "IF", &[h, e, d]);
@@ -2223,9 +2220,14 @@ impl<'p> Logic<'p> {
   pub fn measure_obligations(&mut self, name: &str, meas: &Measure) -> KResult<(Ctx, Vec<E>)> {
     let d: &'p Def = &self.prog.defs[name];
     let body = d.body.as_ref().unwrap();
-    let params: Vec<Sym> = d.params.iter().map(|p| p.name.clone()).collect();
-    let nats: Vec<bool> = d.params.iter().map(|p| matches!(&p.ty, Ty::Con(t, a) if a.is_empty() && &**t == "Nat")).collect();
-    self.measure_obligations_of(name, &params, &nats, &Body::Canon(body), meas)
+    // (function and interface parameters are function variables of the statement, not places of `x`)
+    let params: Vec<Sym> = d.params.iter().filter(|p| !p.ty.is_template()).map(|p| p.name.clone()).collect();
+    let nats: Vec<bool> = d.params.iter().filter(|p| !p.ty.is_template()).map(|p| matches!(&p.ty, Ty::Con(t, a) if a.is_empty() && &**t == "Nat")).collect();
+    let keys = self.template_keys(&d.params);
+    let saved = std::mem::replace(&mut self.st.rec_keys, keys);
+    let r = self.measure_obligations_of(name, &params, &nats, &Body::Canon(body), meas);
+    self.st.rec_keys = saved;
+    r
   }
 
   /// As [`Logic::measure_obligations`], for a def given by its parameters and body.
@@ -2238,14 +2240,16 @@ impl<'p> Logic<'p> {
       Body::Canon(e) => crate::elab::fun_depth(e),
       Body::Built(_) => 0,
     };
-    let mut vars = vec![VarInfo { name: "x".into(), sort: obj, bound: false }];
+    let mut vars = self.rec_fun_vars();
+    let nk = vars.len();
+    vars.push(VarInfo { name: "x".into(), sort: obj, bound: false });
     if nl > 0 {
       vars.extend(Logic::lam_var_infos(nl, obj));
     }
     let mut cx = Ctx::new(&self.env, vars);
-    let x = cx.var(0);
+    let x = cx.var(nk);
     let g = cx.dummy(fun);
-    let mut sc: Scope = vec![];
+    let (mut sc, _) = self.rec_scope(&cx);
     for (i, p) in params.iter().enumerate() {
       let e = self.proj(&mut cx, x, i, n)?;
       let e = self.fix_param(&mut cx, meas, nats, i, e)?;
@@ -2292,13 +2296,17 @@ impl<'p> Logic<'p> {
   pub fn admit_measured(&mut self, name: &str, meas: Measure) -> KResult<DefInfo> {
     let d: &'p Def = &self.prog.defs[name];
     let body = d.body.as_ref().unwrap();
-    let params: Vec<Sym> = d.params.iter().map(|p| p.name.clone()).collect();
-    let nats: Vec<bool> = d.params.iter().map(|p| matches!(&p.ty, Ty::Con(t, a) if a.is_empty() && &**t == "Nat")).collect();
+    let params: Vec<Sym> = d.params.iter().filter(|p| !p.ty.is_template()).map(|p| p.name.clone()).collect();
+    let nats: Vec<bool> = d.params.iter().filter(|p| !p.ty.is_template()).map(|p| matches!(&p.ty, Ty::Con(t, a) if a.is_empty() && &**t == "Nat")).collect();
     let mname = format!("c_{}", mangle(name));
     let fn_name = format!("{mname}_fn");
     let obj = self.obj();
     let fun = self.env.sort_id("fun");
-    let info = self.try_admit_rec(name, &mname, &fn_name, &params, &meas, &nats, params.len(), obj, fun, &Body::Canon(body))?;
+    let keys = self.template_keys(&d.params);
+    let saved = std::mem::replace(&mut self.st.rec_keys, keys);
+    let info = self.try_admit_rec(name, &mname, &fn_name, &params, &meas, &nats, params.len(), obj, fun, &Body::Canon(body));
+    self.st.rec_keys = saved;
+    let info = info?;
     self.st.defs.insert(name.into(), info.clone());
     Ok(info)
   }
@@ -2394,6 +2402,14 @@ impl<'p> Logic<'p> {
       // (the binders of function terms in its tests: those of this context)
       let th = &env.thms[id as usize];
       let mut sub: Vec<(&str, E)> = vec![("x", xx)];
+      // (its function variables, a def's function and interface parameters: those of this context, by name)
+      for (i, n) in th.var_names.iter().enumerate() {
+        if n != "x" && !th.args[i].bound {
+          if let Some(j) = cx.vars.iter().position(|v| v.name == *n) {
+            sub.push((n.as_str(), cx.var(j)));
+          }
+        }
+      }
       if let Some((_, w)) = self.st.lam_var.filter(|(cid, _)| *cid == cx.id) {
         for (i, n) in th.var_names.iter().enumerate() {
           if let Some(k) = th.lam_var(i) {

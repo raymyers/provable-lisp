@@ -163,3 +163,147 @@
 ;; expect: (error query :code E002 "unknown function nope" :at (1 1))
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+
+;;;; case error-defun-without-return-type
+;; feature: errors
+;; A defun whose return type is left out says so, rather than reading its body as a type.
+;; $ canon check main.canon
+;; expect: (error g :code E001 "g has no return type: write it between the parameters and the body, as (defun g (params) Ret body)" :at (3 3))
+(defun f ((x Nat)) Nat (+ x 1))
+(defun g ((x Nat))
+  (f x))
+
+;;;; case error-function-where-a-value-goes
+;; feature: errors
+;; A function's name in a value's place says what the place needs.
+;; $ canon check main.canon
+;; expect: (error g :code E003 "> is a function, but the type of argument n of ap is Nat; call it as (> ...)" :at (2 29))
+(defun ap ((n Nat) (f (-> Nat Nat Bool))) Bool (f n n))
+(defun g ((x Nat)) Bool (ap > 3))
+
+;;;; case error-defun-without-body
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error f :code E001 "f has no body: write (defun f (params) Ret body)" :at (1 20))
+(defun f ((x Nat)) Nat)
+
+;;;; case error-defun-shape-1
+;; feature: errors
+;; A defun that is not (defun name (params) Ret [:measure m] body) says which part is wrong.
+;; $ canon check main.canon
+;; expect: (error f :code E001 "f: the return type follows the parameters with no -> before it, as (defun f (params) Ret body)" :at (1 20))
+(defun f ((x Nat)) -> Nat x)
+
+;;;; case error-defun-shape-2
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error f :code E001 "defun f: :measure goes before the body, as (defun f (params) Ret [:measure m] body)" :at (1 51))
+(defun f ((x Nat)) Nat (if (< x 1) 0 (f (- x 1))) :measure x)
+
+;;;; case error-defun-shape-3
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error f :code E001 "defun f: unknown option :mesure (the only option is :measure), as (defun f (params) Ret [:measure m] body)" :at (1 24))
+(defun f ((x Nat)) Nat :mesure x (if (< x 1) 0 (f (- x 1))))
+
+;;;; case error-defun-shape-4
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error f :code E001 "defun f has 2 forms for a body, and a body is one expression, as (defun f (params) Ret [:measure m] body)" :at (1 32))
+(defun f ((x Nat)) Nat (+ x 1) (+ x 2))
+
+;;;; case error-defun-shape-5
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error f :code E001 "expected a parameter list, got Nat: the parameters are a list of (name Type), or () for none" :at (1 10))
+(defun f Nat 1)
+
+;;;; case error-defthm-shape-1
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error t1 :code E001 "defthm t1 has no parameter list: write (defthm t1 ((x Type) ..) statement), with () for no parameters" :at (1 12))
+(defthm t1 (= 1 1))
+
+;;;; case error-defthm-shape-2
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error t2 :code E001 "defthm t2: a defthm has no return type (its statement is a Bool): remove Bool" :at (1 22))
+(defthm t2 ((x Nat)) Bool (= x x))
+
+;;;; case error-forms-of-other-lisps-1
+;; feature: errors
+;; A form of another Lisp that is not Canon's names what to write instead.
+;; $ canon check main.canon
+;; expect: (error f :code E002 "unknown function cond: write nested ifs, as (if a x (if b y z))" :at (1 25))
+(defun f ((x Nat)) Nat (cond ((< x 1) 0) (true 1)))
+
+;;;; case error-forms-of-other-lisps-2
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error f :code E002 "unknown function car: take a list apart with (match xs (nil ..) ((cons h t) ..))" :at (1 33))
+(defun f ((xs (List Nat))) Nat (car xs))
+
+;;;; case error-forms-of-other-lisps-3
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error f :code E001 "defun f: there is no quote: write a list as (list 1 2 3), and nil for the empty list" :at (1 31))
+(defun f ((x Nat)) (List Nat) '(1 2 3))
+
+;;;; case error-forms-of-other-lisps-4
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error f :code E001 "there is no quote: write a list as (list 1 2 3), and nil for the empty list" :at (1 39))
+(defun f ((x Nat)) (List Nat) (cons x 'nil))
+
+;;;; case error-types-written-wrongly-1
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error ap :code E001 "a function type has -> first, then the argument types and the result: write (-> A B), not (Nat -> Nat)" :at (1 15))
+(defun ap ((f (Nat -> Nat)) (x Nat)) Nat (f x))
+
+;;;; case error-types-written-wrongly-2
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error f :code E003 "List takes 1 type argument, but List gives it 0" :at (1 14))
+(defun f ((x List)) Nat 1)
+
+;;;; case error-patterns-1
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error f :code E001 "cons has 2 fields, but the pattern (cons h) gives 1" :at (1 51))
+(defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons h) h)))
+
+;;;; case error-patterns-2
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error f :code E001 "0 is not a pattern: a pattern is a constructor with its fields, or a name; compare a number or a string with if and =" :at (1 34))
+(defun f ((x Nat)) Nat (match x (0 1) (n n)))
+
+;;;; case error-match-case-never-reached-1
+;; feature: errors
+;; A match case that the cases before it cover is an error, at the case.
+;; $ canon check main.canon
+;; expect: (error f :code E022 "the case nil is never reached: the cases before it cover every value it matches" :at (1 51))
+(defun f ((xs (List Nat))) Nat (match xs (nil 0) (nil 1) ((cons h t) h)))
+
+;;;; case error-match-case-never-reached-2
+;; feature: errors
+;; $ canon check main.canon
+;; expect: (error f :code E022 "the case _ is never reached: the cases before it cover every value it matches" :at (6 6))
+(defun f ((xs (List (Maybe Nat)))) Nat
+  (match xs
+    (nil 0)
+    ((cons (some x) t) x)
+    ((cons none t) 0)
+    (_ 2)))
+
+;;;; case match-cases-that-overlap-are-reached
+;; feature: errors
+;; A case that overlaps the ones before it, and matches a value they do not, is no error.
+;; $ canon check main.canon
+;; expect: (gate main.canon PROVEN)
+(defun f ((xs (List (Maybe Nat))) (ys (List Nat))) Nat
+  (match xs
+    ((cons (some x) t) x)
+    ((cons h (cons none t)) 1)
+    (other (match ys ((cons y (cons z r)) z) ((cons y r) y) (nil 0)))))

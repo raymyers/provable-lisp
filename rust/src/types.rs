@@ -250,7 +250,7 @@ pub fn parse_type(x: &Sexp, sc: &impl TypeScope, where_: &str) -> Result<Ty> {
     }
     if let Some(n) = sc.type_arity(s) {
       if n > 0 {
-        return Err(bad());
+        return Err(arity_error(s, n, x, 0, where_));
       }
       return Ok(con(s, vec![]));
     }
@@ -260,6 +260,9 @@ pub fn parse_type(x: &Sexp, sc: &impl TypeScope, where_: &str) -> Result<Ty> {
     return Err(unknown(s, sc, where_, x));
   }
   let items = x.as_list().filter(|l| !l.is_empty()).ok_or_else(bad)?;
+  if !items[0].is_sym("->") && items.iter().any(|y| y.is_sym("->")) {
+    return Err(CanonError::new(where_, "E001", format!("a function type has -> first, then the argument types and the result: write (-> A B), not {x}")).about(x));
+  }
   let head = items[0].as_sym().ok_or_else(bad)?;
   if head == "->" {
     if items.len() < 3 {

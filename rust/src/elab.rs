@@ -582,7 +582,7 @@ pub struct Program {
   pub suggested: HashMap<String, Sym>,
   /// The matches elaborated in the current def, theorem or term (scrutinee
   /// type, patterns, source form), for `check_matches`.
-  matches: Vec<(Ty, Vec<Pat>, usize)>,
+  matches: Vec<(Ty, Vec<Pat>, usize, Vec<(usize, String)>)>,
 }
 
 impl TypeScope for Program {
@@ -1260,7 +1260,7 @@ impl Program {
   // signatures and defun
 
   fn params(&self, list: &Sexp, where_: &str, allow_templates: bool) -> Result<Vec<Param>> {
-    let Some(items) = list.as_list() else { return Err(err(where_, "E001", format!("expected a parameter list, got {list}"))) };
+    let Some(items) = list.as_list() else { return Err(err(where_, "E001", format!("expected a parameter list, got {list}: the parameters are a list of (name Type), or () for none")).about(list)) };
     let mut out = vec![];
     for p in items {
       if let Some(s) = p.as_sym() {
@@ -1283,6 +1283,18 @@ impl Program {
   fn signature(&self, name: &str, f: &[Sexp], start: usize) -> Result<(Vec<Param>, Ty, BTreeSet<Sym>)> {
     let params = self.params(f.get(start).unwrap_or(&Sexp::sym("?")), name, true)?;
     let Some(ret_s) = f.get(start + 1) else { return Err(err(name, "E001", format!("{name}: missing return type"))) };
+    // (the form after the parameters is the last: it is the body, and the return type is missing)
+    let shape = format!("({}{name} (params) Ret body)", if start == 2 { "defun " } else { "" });
+    if let Some(s) = ret_s.as_sym().filter(|s| matches!(*s, "->" | ":" | "=>")) {
+      return Err(err(name, "E001", format!("{name}: the return type follows the parameters with no {s} before it, as {shape}")).about(ret_s));
+    }
+    if f.len() == start + 2 {
+      // (one form after the parameters: a type, and the body is missing; else the body, and the type is)
+      if self.ptype(ret_s, name).is_ok() {
+        return Err(err(name, "E001", format!("{name} has no body: write {shape}")).about(ret_s));
+      }
+      return Err(err(name, "E001", format!("{name} has no return type: write it between the parameters and the body, as {shape}")).about(ret_s));
+    }
     let ret = self.ptype(ret_s, name)?;
     let mut tvs = BTreeSet::new();
     for p in &params {
@@ -1307,7 +1319,20 @@ impl Program {
       i += 2;
     }
     if f.len() != i + 1 {
-      return Err(err(&name, "E001", format!("defun {name}: expected (defun {name} (params) Ret [:measure m] body)")));
+      let shape = format!("(defun {name} (params) Ret [:measure m] body)");
+      if let Some(q) = f[2..].iter().find(|x| x.as_sym().is_some_and(|s| s.starts_with('\''))) {
+        return Err(err(&name, "E001", format!("defun {name}: there is no quote: write a list as (list 1 2 3), and nil for the empty list")).about(q));
+      }
+      if let Some(k) = f.iter().skip(i).find(|x| x.is_sym(":measure")) {
+        return Err(err(&name, "E001", format!("defun {name}: :measure goes before the body, as {shape}")).about(k));
+      }
+      if let Some(k) = f.get(i).filter(|x| x.as_sym().is_some_and(|s| s.starts_with(':'))) {
+        return Err(err(&name, "E001", format!("defun {name}: unknown option {k} (the only option is :measure), as {shape}")).about(k));
+      }
+      if f.len() > i + 1 {
+        return Err(err(&name, "E001", format!("defun {name} has {} forms for a body, and a body is one expression, as {shape}", f.len() - i)).about(&f[i + 1]));
+      }
+      return Err(err(&name, "E001", format!("defun {name}: expected {shape}")));
     }
     let io = is_io(&ret);
     let def = Def {
@@ -1554,8 +1579,12 @@ impl Program {
       Some(i) => format!("{}.{short}", i.name).into(),
       None => self.check_fresh(&short_s, what)?,
     };
+    if f.len() == 3 {
+      return Err(err(&name, "E001", format!("{what} {name} has no parameter list: write ({what} {name} ((x Type) ..) statement), with () for no parameters")).about(&f[2]));
+    }
     let params = self.params(f.get(2).unwrap_or(&Sexp::sym("?")), &name, true)?;
     let Some(body_s) = f.get(3) else { return Err(err(&name, "E001", format!("{what} {name} has no body"))) };
+
     if let Some(o) = f.get(4) {
       return Err(err(&name, "E001", format!("{what} {name}: unknown option {o}")));
     }
@@ -1633,6 +1662,9 @@ impl Program {
       crate::hints::ThmSpec { rule_classes: vec![], ..Default::default() }
     });
     spec.disabled = self.theory.clone();
+    if let Some(t) = f.get(3).filter(|t| f.len() > 4 && t.as_sym().is_some_and(|s| s != "true" && s != "false" && !s.starts_with(':')) && self.ptype(t, &name).is_ok() && !f[4].as_sym().is_some_and(|s| s.starts_with(':'))) {
+      return Err(err(&name, "E001", format!("defthm {name}: a defthm has no return type (its statement is a Bool): remove {t}")).about(t));
+    }
     let prop = self.defprop(&f[..4.min(f.len())], file, None)?;
     self.thms.insert(prop.name.clone(), spec);
     Ok(())
@@ -1827,7 +1859,15 @@ impl Program {
         return Ok(mk(ExprK::Num(n.clone()), ty));
       }
       Sexp::Str(s) => return Ok(mk(ExprK::Str(s.clone()), string())),
-      Sexp::Sym(s) => return self.symbol(s, scope, cx),
+      Sexp::Sym(s) => {
+        // (a function's name where a value goes: say so, with the type the place needs)
+        let is_fn = scope.get(s).is_none() && !self.ctors.contains_key(&**s) && (OPS.iter().any(|o| o.0 == &**s) || self.defs.get(&**s).is_some_and(|d| !d.constant));
+        if is_fn {
+          let place = match want { Some(w) => format!("{} is {}", w.why, self.metas.show(&w.ty)), None => "this place needs a value".to_string() };
+          return Err(err(where_, "E003", format!("{s} is a function, but {place}; call it as ({s} ...)")));
+        }
+        return self.symbol(s, scope, cx);
+      }
       Sexp::List(_) => {}
     }
     let items = x.as_list().unwrap();
@@ -2024,6 +2064,20 @@ impl Program {
     if self.all_names.contains(h) {
       return Err(err(where_, "E006", format!("{h} is used before its definition (definitions come before use)")).about(&items[0]));
     }
+    let other = match h {
+      "cond" => Some("write nested ifs, as (if a x (if b y z))"),
+      "lambda" => Some("a function passed to a def is (fn (x) ..)"),
+      "let*" => Some("let binds in order, so (let ((x 1) (y x)) ..) does it"),
+      "equal" | "eq" | "eql" | "==" => Some("equality is ="),
+      "car" | "cdr" | "first" | "rest" | "null" | "endp" | "consp" => Some("take a list apart with (match xs (nil ..) ((cons h t) ..))"),
+      "when" | "unless" => Some("an if has both branches: (if test then else)"),
+      "case" => Some("take a value apart with match"),
+      "quote" => Some("write a list as (list 1 2 3)"),
+      _ => None,
+    };
+    if let Some(o) = other {
+      return Err(err(where_, "E002", format!("unknown function {h}: {o}")).about(&items[0]));
+    }
     Err(err(where_, "E002", format!("unknown function {h}{}", self.near_name(h, scope, true))).about(&items[0]))
   }
 
@@ -2067,6 +2121,9 @@ impl Program {
     }
     if self.all_names.contains(s) {
       return Err(err(where_, "E006", format!("{s} is used before its definition (definitions come before use)")));
+    }
+    if s.starts_with('\'') {
+      return Err(err(where_, "E001", format!("there is no quote: write a list as (list 1 2 3), and nil for the empty list")));
     }
     Err(err(where_, "E002", format!("unknown name {s}{}", self.near_name(s, scope, false))))
   }
@@ -2328,7 +2385,7 @@ impl Program {
       clauses.push(Clause { pat, body });
     }
     // (exhaustiveness is checked once the def's types are known: check_matches)
-    self.matches.push((scrut.ty.clone(), clauses.iter().map(|c| c.pat.clone()).collect(), node_key(x)));
+    self.matches.push((scrut.ty.clone(), clauses.iter().map(|c| c.pat.clone()).collect(), node_key(x), items[2..].iter().map(|cl| (node_key(&cl.as_list().unwrap()[0]), short(&cl.as_list().unwrap()[0]))).collect()));
     Ok(mk(ExprK::Match { scrut: Box::new(scrut), clauses }, res))
   }
 
@@ -2352,6 +2409,9 @@ impl Program {
       Some(l) if !l.is_empty() => (l[0].clone(), &l[1..]),
       _ => (p.clone(), &[]),
     };
+    if matches!(p, Sexp::Num(_) | Sexp::Str(_)) {
+      return Err(err(&where_, "E001", format!("{p} is not a pattern: a pattern is a constructor with its fields, or a name; compare a number or a string with if and =")).about(p));
+    }
     let Some(c) = cn.as_sym().filter(|c| self.ctors.contains_key(*c)) else {
       return Err(err(&where_, "E002", format!("unknown constructor {cn} in a pattern{}", self.near_name(&cn.to_string(), &Scope::default(), false))).about(p));
     };
@@ -2366,7 +2426,7 @@ impl Program {
     }
     if ps.len() != fields.len() {
       let n = fields.len();
-      return Err(err(&where_, "E001", format!("{c} has {n} field{}", if n == 1 { "" } else { "s" })));
+      return Err(err(&where_, "E001", format!("{c} has {n} field{}, but the pattern {} gives {}", if n == 1 { "" } else { "s" }, short(p), ps.len())).about(p));
     }
     let mut args = vec![];
     for (k, q) in ps.iter().enumerate() {
@@ -2379,8 +2439,17 @@ impl Program {
   /// (once types are known); an error is about the match.
   fn check_matches(&mut self, where_: &str) -> Result<()> {
     let ms = std::mem::take(&mut self.matches);
-    for (ty, pats, key) in ms {
+    for (ty, pats, key, cases) in ms {
       let rows: Vec<Vec<Pat>> = pats.into_iter().map(|p| vec![p]).collect();
+      // (a case that the cases before it cover never runs: E022)
+      for k in 1..rows.len() {
+        if !self.useful(&rows[..k], &rows[k], std::slice::from_ref(&ty)) {
+          let (ckey, text) = &cases[k];
+          let mut e = err(where_, "E022", format!("the case {text} is never reached: the cases before it cover every value it matches"));
+          e.node = Some(*ckey);
+          return Err(e);
+        }
+      }
       if let Some(missing) = self.uncovered(&rows, &[ty]) {
         let m = missing[0].clone();
         let mut e = err(where_, "E004", format!("match is not exhaustive: {} is not covered", show(&m))).with_extra(vec![Sexp::sym(":missing"), m]);
@@ -2389,6 +2458,48 @@ impl Program {
       }
     }
     Ok(())
+  }
+
+  /// Whether some value matches the row `q` and none of `rows`.
+  fn useful(&self, rows: &[Vec<Pat>], q: &[Pat], tys: &[Ty]) -> bool {
+    if tys.is_empty() {
+      return rows.is_empty();
+    }
+    let t = self.metas.prune(&tys[0]);
+    let d = t.con_name().and_then(|n| self.types.get(n)).filter(|d| !d.opaque);
+    let on = |cname: &Sym, d: &TypeDef| -> bool {
+      let Ty::Con(_, targs) = &t else { unreachable!() };
+      let m: HashMap<Sym, Ty> = d.params.iter().cloned().zip(targs.iter().cloned()).collect();
+      let ftys: Vec<Ty> = self.ctors[cname].fields.iter().map(|f| subst(&f.ty, &m)).collect();
+      let spec = |r: &[Pat]| -> Option<Vec<Pat>> {
+        let mut row = match &r[0] {
+          Pat::Ctor(n, args, _) => {
+            if n != cname {
+              return None;
+            }
+            args.clone()
+          }
+          _ => ftys.iter().map(|t| Pat::Wild(t.clone())).collect(),
+        };
+        row.extend(r[1..].iter().cloned());
+        Some(row)
+      };
+      let sub: Vec<Vec<Pat>> = rows.iter().filter_map(|r| spec(r)).collect();
+      let Some(q2) = spec(q) else { return false };
+      let mut tys2 = ftys.clone();
+      tys2.extend(tys[1..].iter().cloned());
+      self.useful(&sub, &q2, &tys2)
+    };
+    if let Some(d) = d {
+      if let Pat::Ctor(c, ..) = &q[0] {
+        return on(c, d);
+      }
+      if rows.iter().any(|r| matches!(r[0], Pat::Ctor(..))) {
+        return d.ctors.iter().any(|c| on(c, d));
+      }
+    }
+    let rest: Vec<Vec<Pat>> = rows.iter().filter(|r| !matches!(r[0], Pat::Ctor(..))).map(|r| r[1..].to_vec()).collect();
+    self.useful(&rest, &q[1..], &tys[1..])
   }
 
   /// A row of patterns (as s-expressions) that `rows` do not cover, or None.

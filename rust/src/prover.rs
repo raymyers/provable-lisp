@@ -1018,7 +1018,7 @@ impl<'a, 'p> Prover<'a, 'p> {
   /// `(nfix n)`, each call's decrease proved by the closing step.
   fn admit_nat(&mut self, name: &str) -> KResult<Option<crate::logic::DefInfo>> {
     let d = &self.lg.prog.defs[name];
-    let nats: Vec<usize> = d.params.iter().enumerate().filter(|(_, p)| matches!(&p.ty, crate::types::Ty::Con(t, a) if a.is_empty() && &**t == "Nat")).map(|(i, _)| i).collect();
+    let nats: Vec<usize> = d.params.iter().filter(|p| !p.ty.is_template()).enumerate().filter(|(_, p)| matches!(&p.ty, crate::types::Ty::Con(t, a) if a.is_empty() && &**t == "Nat")).map(|(i, _)| i).collect();
     let saved = (std::mem::take(&mut self.st.rules), std::mem::take(&mut self.st.insts), std::mem::take(&mut self.st.splits), std::mem::take(&mut self.st.subst_var), std::mem::take(&mut self.st.pending), std::mem::take(&mut self.st.ih_cites));
     let budget = std::mem::replace(&mut self.st.budget, 50_000);
     let mut out = None;
