@@ -573,7 +573,7 @@ impl<'a, 'p> Session<'a, 'p> {
       let terms: Vec<Sexp> = trees.iter().flat_map(|(_, a, b)| [a.clone(), b.clone()]).collect();
       let mut fields = HashMap::new();
       let taken: HashSet<Sym> = plan.prop.params.iter().map(|q| q.name.clone()).collect();
-      let sh = rp::shape_names(&names, &terms, &mut fields, &taken);
+      let sh = rp::shape_names(&names, &terms, None, &mut fields, &taken);
       names.types.extend(sh.types.clone());
       let show = |t: &Sexp| rp::at_patterns(&names.decode(t, &fields), &sh.where_);
       let mut w: Vec<Sexp> = sh.where_.iter().map(|(v, p)| Sexp::list(vec![Sexp::Sym(v.clone()), p.clone()])).collect();
@@ -729,7 +729,7 @@ impl<'a, 'p> Session<'a, 'p> {
     let mut terms = htrees.to_vec();
     terms.push(gtree.clone());
     let taken: HashSet<Sym> = plan.prop.params.iter().map(|q| q.name.clone()).collect();
-    let sh = rp::shape_names(&names, &terms, &mut fields, &taken);
+    let sh = rp::shape_names(&names, &terms, Some(htrees.len()), &mut fields, &taken);
     names.types.extend(sh.types.clone());
     let mut nats = sh.nats.clone();
     nats.extend(plan.vars.iter().filter(|(_, _, t)| t.is_con("Nat")).map(|(n, _, _)| n.clone()));

@@ -157,6 +157,66 @@ pub fn constant_concl(env: &Env, thm: u32) -> bool {
   }
 }
 
+/// What a side of an equation is, for [`orient`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Side {
+  /// A value ([`is_value`]): never rewritten.
+  Value,
+  Var,
+  Term,
+}
+
+/// The direction an equation `(= a b)` rewrites in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Orient {
+  /// a to b, as written.
+  Forward,
+  /// b to a.
+  Backward,
+  /// It rewrites nothing.
+  Neither,
+}
+
+/// The one place an equation `(= a b)` is given its direction: a theorem's,
+/// as a rule (`rule`), and a hypothesis's, as an equation of the context.
+/// `a_in_b`: b contains a and is not a.
+///
+/// - Nothing rewrites a value, so `(= c t)` rewrites t to c.
+/// - `(= t (f t))` rewrites `(f t)` to its part t: the other way round it
+///   would apply to its own result (H3).
+/// - A rule's left side is matched, so it is no variable: `(= x (f x))`
+///   rewrites `(f x)` to x, and `(= x y)` is no rule (H22). A hypothesis
+///   `(= x t)` substitutes t for x.
+/// - Otherwise left to right, as written.
+pub fn orient(a: Side, b: Side, a_in_b: bool, rule: bool) -> Orient {
+  use Side::*;
+  match (a, b) {
+    // (a rule between values rewrites nothing; as a hypothesis the two are
+    // compared part by part, for the contradiction)
+    (Value, Value) if rule => Orient::Neither,
+    (Value, Value) => Orient::Forward,
+    (Var, Var) if rule => Orient::Neither,
+    (Var, Value) if rule => Orient::Neither,
+    // (as a rule its left side is the value, and the variable is reported unbound)
+    (Value, Var) if rule => Orient::Forward,
+    (Value, _) => Orient::Backward,
+    _ if a_in_b => Orient::Backward,
+    (Var, Term) if rule => Orient::Backward,
+    _ => Orient::Forward,
+  }
+}
+
+/// [`Side`] of a rule's template.
+fn side_of(env: &Env, t: &Tmpl) -> Side {
+  match t {
+    _ if is_value(env, t) => Side::Value,
+    Tmpl::App(..) => Side::Term,
+    _ => Side::Var,
+  }
+}
+
+fn tmpl_contains(t: &Tmpl, x: &Tmpl) -> bool { t == x || matches!(t, Tmpl::App(_, ys) if ys.iter().any(|y| tmpl_contains(y, x))) }
+
 /// The rule of `thm` and the variables its pattern leaves unbound.
 fn rule_parts(env: &Env, thm: u32, name: &str) -> Option<(Rule, Vec<u32>)> {
   let th = &env.thms[thm as usize];
@@ -168,10 +228,14 @@ fn rule_parts(env: &Env, thm: u32, name: &str) -> Option<(Rule, Vec<u32>)> {
     return None;
   }
   let (eq, flip, neg) = match &c {
-    // (= c term), c a value: the term rewrites to c, as for a variable
-    Tmpl::App(t, ys) if *t == env.term_id("EQUAL") && is_value(env, &ys[0]) && matches!(ys[1], Tmpl::App(..)) => (Some((ys[1].clone(), ys[0].clone())), true, false),
-    Tmpl::App(t, ys) if *t == env.term_id("EQUAL") && matches!(ys[0], Tmpl::App(..)) => (Some((ys[0].clone(), ys[1].clone())), false, false),
-    Tmpl::App(t, ys) if *t == env.term_id("EQUAL") && matches!(ys[0], Tmpl::Var(_)) && matches!(ys[1], Tmpl::App(..)) => (Some((ys[1].clone(), ys[0].clone())), true, false),
+    Tmpl::App(t, ys) if *t == env.term_id("EQUAL") => {
+      let a_in_b = ys[0] != ys[1] && tmpl_contains(&ys[1], &ys[0]);
+      match orient(side_of(env, &ys[0]), side_of(env, &ys[1]), a_in_b, true) {
+        Orient::Forward => (Some((ys[0].clone(), ys[1].clone())), false, false),
+        Orient::Backward => (Some((ys[1].clone(), ys[0].clone())), true, false),
+        Orient::Neither => (None, false, false),
+      }
+    }
     Tmpl::App(t, ys) if *t == env.term_id("NOT") && matches!(ys[0], Tmpl::App(..)) && !is_value(env, &ys[0]) => (Some((ys[0].clone(), Tmpl::App(env.term_id("NIL"), vec![].into()))), false, true),
     _ => (None, false, false),
   };
@@ -390,6 +454,25 @@ mod tests {
   use crate::kernel::Tmpl;
 
   fn app(h: u32, xs: Vec<Tmpl>) -> Tmpl { Tmpl::App(h, xs.into()) }
+
+  #[test]
+  fn orientation() {
+    use super::{orient, Orient::*, Side::*};
+    // a value is never the side rewritten
+    assert_eq!(orient(Value, Term, false, true), Backward);
+    assert_eq!(orient(Value, Term, false, false), Backward);
+    assert_eq!(orient(Value, Var, false, false), Backward);
+    assert_eq!(orient(Term, Value, false, false), Forward);
+    // a term goes to its part, never the part to the term
+    assert_eq!(orient(Var, Term, true, false), Backward);
+    assert_eq!(orient(Term, Term, true, true), Backward);
+    // a rule's left side is no variable; a hypothesis substitutes for one
+    assert_eq!(orient(Var, Term, false, true), Backward);
+    assert_eq!(orient(Var, Term, false, false), Forward);
+    assert_eq!(orient(Var, Var, false, true), Neither);
+    assert_eq!(orient(Value, Value, false, true), Neither);
+    assert_eq!(orient(Term, Term, false, true), Forward);
+  }
 
   #[test]
   fn permutative_sides() {

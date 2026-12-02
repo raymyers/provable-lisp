@@ -332,7 +332,7 @@ impl Dec<'_> {
   /// Name the parts of the terms' destructured values (`report::shape_names`).
   fn shapes(&mut self, terms: &[Sexp]) -> rp::Shapes {
     let ts: Vec<Sexp> = terms.iter().map(strip_types).collect();
-    let sh = rp::shape_names(&self.names, &ts, &mut self.fields, &self.taken);
+    let sh = rp::shape_names(&self.names, &ts, None, &mut self.fields, &self.taken);
     self.names.types.extend(sh.types.clone());
     self.nats.extend(sh.nats.clone());
     sh

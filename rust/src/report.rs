@@ -820,7 +820,15 @@ pub struct Shapes {
 /// CAR/CDR: the constructor it was built by and a name for each field
 /// (`fields`, logic text to Canon, is extended in place, keeping the names
 /// already in it). Fields that are taken apart in turn become nested patterns.
-pub fn shape_names(names: &Names<'_>, terms: &[Sexp], fields: &mut HashMap<String, Sexp>, taken: &HashSet<Sym>) -> Shapes {
+///
+/// `hyps`: how many of the terms, the first ones, are hypotheses (a
+/// checkpoint's; None for terms that are no clause). A variable of a type
+/// with a constant constructor, as a list, is then shown as its constructor
+/// with fields only where a hypothesis says so, `(CONSP x)` or
+/// `(NOT (EQUAL x NIL))`. Its fields alone do not: `(CAR x)` in a clause
+/// whose shape fact was dropped, or under a test of the shape, would print
+/// `:where ((x (cons h t)))` for an x that may be nil.
+pub fn shape_names(names: &Names<'_>, terms: &[Sexp], hyps: Option<usize>, fields: &mut HashMap<String, Sexp>, taken: &HashSet<Sym>) -> Shapes {
   let prog = names.prog;
   let mut keys = HashSet::new();
   let mut eqs = vec![];
@@ -848,6 +856,36 @@ pub fn shape_names(names: &Names<'_>, terms: &[Sexp], fields: &mut HashMap<Strin
     });
     positive_eqs(t, &mut eqs);
   }
+  // the values a hypothesis says are built by a constructor with fields
+  fn conses(x: &Sexp, out: &mut HashSet<String>) {
+    let Some(l) = x.as_list() else { return };
+    match x.head() {
+      Some("CONSP") if l.len() == 2 => {
+        out.insert(key(&l[1]));
+      }
+      Some("NOT") if l.len() == 2 && l[1].head() == Some("EQUAL") => {
+        if let Some([_, a, b]) = l[1].as_list() {
+          if b.is_sym("NIL") {
+            out.insert(key(a));
+          } else if a.is_sym("NIL") {
+            out.insert(key(b));
+          }
+        }
+      }
+      Some("AND") => l.iter().skip(1).for_each(|y| conses(y, out)),
+      Some("IF") if l.len() == 4 && l[3].is_sym("NIL") => {
+        conses(&l[1], out);
+        conses(&l[2], out);
+      }
+      _ => {}
+    }
+  }
+  let known: Option<HashSet<String>> = hyps.map(|n| {
+    let mut out = HashSet::new();
+    terms.iter().take(n).for_each(|t| conses(t, &mut out));
+    out
+  });
+  let known = known.as_ref();
   let mut used: HashSet<Sym> = taken.clone();
   for v in fields.values() {
     if let Some(s) = v.as_sym() {
@@ -877,7 +915,7 @@ pub fn shape_names(names: &Names<'_>, terms: &[Sexp], fields: &mut HashMap<Strin
   }
   for r in &roots {
     let (n, t) = names.vars[r].clone();
-    if let Some(p) = expand(names, &sym(r), &t, 0, &keys, &eqs, fields, &mut used, &mut sh) {
+    if let Some(p) = expand(names, &sym(r), &t, 0, &keys, &eqs, known, fields, &mut used, &mut sh) {
       sh.where_.push((n, p));
     }
   }
@@ -898,7 +936,7 @@ pub fn shape_names(names: &Names<'_>, terms: &[Sexp], fields: &mut HashMap<Strin
       continue;
     }
     let Some(t) = names.var_ty(&c).cloned() else { continue };
-    if let Some(p) = expand(names, &c, &t, 0, &keys, &eqs, fields, &mut used, &mut sh) {
+    if let Some(p) = expand(names, &c, &t, 0, &keys, &eqs, known, fields, &mut used, &mut sh) {
       sh.calls.push((c, p));
     }
   }
@@ -938,7 +976,7 @@ pub fn match_call(call: &Sexp, pattern: &Sexp, t: Sexp) -> Sexp {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn expand(names: &Names<'_>, y: &Sexp, t: &Ty, depth: usize, keys: &HashSet<String>, eqs: &[Sexp], fields: &mut HashMap<String, Sexp>, used: &mut HashSet<Sym>, sh: &mut Shapes) -> Option<Sexp> {
+fn expand(names: &Names<'_>, y: &Sexp, t: &Ty, depth: usize, keys: &HashSet<String>, eqs: &[Sexp], known: Option<&HashSet<String>>, fields: &mut HashMap<String, Sexp>, used: &mut HashSet<Sym>, sh: &mut Shapes) -> Option<Sexp> {
   let prog = names.prog;
   let Ty::Con(tn, _) = t else { return None };
   if depth > 4 {
@@ -957,6 +995,10 @@ fn expand(names: &Names<'_>, y: &Sexp, t: &Ty, depth: usize, keys: &HashSet<Stri
     // the shape fact is gone, say nothing of its constructor)
     let tested = ["(CONSP {})", "(EQUAL {} NIL)", "(EQUAL NIL {})"].iter().any(|f| keys.contains(&f.replace("{}", &ky)));
     if with_fields.len() < td.ctors.len() && depth == 0 && y.as_sym().is_none() && !tested {
+      return None;
+    }
+    // (in a clause: a variable too, and by a hypothesis)
+    if with_fields.len() < td.ctors.len() && depth == 0 && known.is_some_and(|k| !k.contains(&ky)) {
       return None;
     }
     with_fields[0].clone()
@@ -983,7 +1025,7 @@ fn expand(names: &Names<'_>, y: &Sexp, t: &Ty, depth: usize, keys: &HashSet<Stri
     let path = field_path(prog, &c, k, y);
     let kp = key(&path);
     sh.types.insert(kp.clone(), fts[k].clone());
-    if let Some(sub) = expand(names, &path, &fts[k], depth + 1, keys, eqs, fields, used, sh) {
+    if let Some(sub) = expand(names, &path, &fts[k], depth + 1, keys, eqs, known, fields, used, sh) {
       fields.insert(kp, sub.clone());
       pat.push(sub);
       continue;

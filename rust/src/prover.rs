@@ -21,7 +21,7 @@ use crate::proofs::{self as pf, Context};
 use std::collections::HashMap;
 
 pub use crate::rules::{rule_of, Rule};
-use crate::rules::RuleSet;
+use crate::rules::{Orient, RuleSet, Side};
 
 fn kerr<T>(msg: impl Into<String>) -> KResult<T> { Err(KernelError(msg.into())) }
 
@@ -187,6 +187,8 @@ pub struct ProverState {
   pub(crate) quiet: bool,
   /// While a stuck goal is assumed false (`prove1`): not again inside.
   refuting: bool,
+  /// Inside [`Prover::settle`]: the facts it simplifies do not settle in turn.
+  settling: bool,
   /// Recursive defs proved to return numbers: term to the theorem `holds (ACL2_NUMBERP (f xs))`.
   num_thms: HashMap<u32, u32>,
   /// Nested case splits on disjunctions among the facts.
@@ -724,7 +726,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         None => panic!("internal: built-in rule {n} is not of a table rule's shape"),
       }
     }
-    let mut p = Prover { lg, st: ProverState { measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, refuting: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, ancestors: vec![], type_hyp: false, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ind_test_calls: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), disabled: Default::default(), expand: vec![], nonrec_tried: Default::default(), walk: Default::default(), leaf_top: None, call_preds: Default::default(), call_types: HashMap::new(), call_types_failed: Default::default() } };
+    let mut p = Prover { lg, st: ProverState { measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, refuting: false, settling: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, ancestors: vec![], type_hyp: false, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ind_test_calls: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), disabled: Default::default(), expand: vec![], nonrec_tried: Default::default(), walk: Default::default(), leaf_top: None, call_preds: Default::default(), call_types: HashMap::new(), call_types_failed: Default::default() } };
     p.refresh_defs();
     // (division and remainder, when the program uses them: admitted by the prover, as their measure needs proofs)
     let prog = p.lg.prog;
@@ -1828,7 +1830,7 @@ impl<'a, 'p> Prover<'a, 'p> {
             }
             // (not (= c x)), c a constant: also (not (= x c)), the form the
             // facts about x's shape are looked up in
-            if eqt == self.tid("EQUAL") && matches!(cx.node(ab[0]), Node::App(_, a) if a.is_empty()) && !matches!(cx.node(ab[1]), Node::App(_, a) if a.is_empty()) {
+            if eqt == self.tid("EQUAL") && self.side(cx, ab[0]) == Side::Value && self.orient(cx, ab[0], ab[1]) == Orient::Backward {
               let env = &self.lg.env;
               let es = env.use_thm(cx, "EQUAL_symm", &[], &[("a", ab[0]), ("b", ab[1])], None)?;
               let es = pf::a1i(env, cx, es, c.g)?;
@@ -1917,7 +1919,7 @@ impl<'a, 'p> Prover<'a, 'p> {
           let q = env.use_thm(cx, "NOT_hd", &[p], &[], None)?;
           let fq = consequent(cx, q);
           self.add_fact(cx, c, fq, q, depth)?;
-        } else if t == env.term_id("EQUAL") && matches!(cx.node(ys[0]), Node::App(_, a) if a.is_empty()) && !matches!(cx.node(ys[1]), Node::App(_, a) if a.is_empty()) {
+        } else if t == env.term_id("EQUAL") && self.side(cx, ys[0]) == Side::Value && self.orient(cx, ys[0], ys[1]) == Orient::Backward {
           // (= c x), c a constant: the fact (= x c), which gives the equation
           // x = c (a constant is never rewritten, so as it stood the fact was
           // used by nothing: `(= nil ys)` did not prove `(= ys nil)`)
@@ -1926,7 +1928,7 @@ impl<'a, 'p> Prover<'a, 'p> {
           let hb = env.use_thm(cx, "holds_eq", &[es, p], &[], None)?;
           let fb = consequent(cx, hb);
           return self.add_fact(cx, c, fb, hb, depth);
-        } else if t == env.term_id("EQUAL") && !pf::contains(cx, ys[1], ys[0]) && !matches!(cx.node(ys[0]), Node::App(_, a) if a.is_empty()) {
+        } else if t == env.term_id("EQUAL") && self.orient(cx, ys[0], ys[1]) == Orient::Forward {
           // a side that holds: the other holds too (rather than an equation
           // rewriting the fact away, as `(ordered ys) = (AND (lb y yt) ..)`)
           if let Some(ha) = c.holds_fact(env, cx, ys[0])? {
@@ -1939,7 +1941,7 @@ impl<'a, 'p> Prover<'a, 'p> {
           let q = env.use_thm(cx, "holds_EQUAL", &[p], &[], None)?;
           let fq = consequent(cx, q);
           self.add_fact(cx, c, fq, q, depth)?;
-        } else if t == env.term_id("EQUAL") && ys[0] != ys[1] && pf::contains(cx, ys[1], ys[0]) {
+        } else if t == env.term_id("EQUAL") && self.orient(cx, ys[0], ys[1]) == Orient::Backward {
           // (= x (f x)), as an induction hypothesis of (= xs (id xs)): the
           // term rewrites to its part, never the part into the term (H3)
           let q = env.use_thm(cx, "holds_EQUAL", &[p], &[], None)?;
@@ -3666,6 +3668,33 @@ impl<'a, 'p> Prover<'a, 'p> {
     Ok(false)
   }
 
+  /// What `e` is as a side of an equation ([`crate::rules::orient`]).
+  fn side(&self, cx: &Ctx, e: E) -> Side {
+    fn value(env: &crate::kernel::Env, cx: &Ctx, e: E) -> bool {
+      let Node::App(h, xs) = cx.node(e) else { return false };
+      let n = env.terms[*h as usize].name.as_str();
+      match n {
+        "CONS" | "BINARY_PLUS" | "UNARY_MINUS" => xs.iter().all(|&x| value(env, cx, x)),
+        "ZERO" | "ONE" | "NIL" | "T" => xs.is_empty(),
+        // (any constant: a tag, a literal, and a constant of the theory)
+        _ => xs.is_empty(),
+      }
+    }
+    match cx.node(e) {
+      _ if value(&self.lg.env, cx, e) => Side::Value,
+      Node::App(..) => Side::Term,
+      _ => Side::Var,
+    }
+  }
+
+  /// The direction a hypothesis `(= a b)` rewrites in, as an equation of the context.
+  fn orient(&self, cx: &Ctx, a: E, b: E) -> Orient {
+    if a == b {
+      return Orient::Neither;
+    }
+    crate::rules::orient(self.side(cx, a), self.side(cx, b), pf::contains(cx, b, a), false)
+  }
+
   /// Is `t` a constructor test: CONSP, a tag comparison, and their combinations?
   pub(crate) fn is_shape_test(&self, cx: &Ctx, t: E) -> bool { self.shape_test(cx, t) }
 
@@ -4578,8 +4607,69 @@ impl Prover<'_, '_> {
     }
   }
 
-  /// After splitting on `t`: the facts of `old` that contain `t`, simplified again in `c2`.
+  /// After splitting on `t`: the facts of `old` that contain `t`, simplified
+  /// again in `c2`. And to a fixpoint: a constructor test that this decides
+  /// (a fact `holds a` or `~ holds a` it adds, a `(CONSP y)` or a tag's
+  /// equation) is a split in its turn, for the facts about it. (Only those:
+  /// they open calls. Every decided test taken so costs more steps than it
+  /// wins, `cnt-bal` of the spec ran out of them.) As it stood a fact that needed two steps, the split deciding
+  /// a test that opens a call in another fact, stayed stale, and the case
+  /// proved or not by the order of the hypotheses.
   fn resimplify_with(&mut self, cx: &mut Ctx, old: &Context, c2: &mut Context, t: E) -> KResult<()> {
+    let from = c2.facts.len();
+    self.resimplify_pass(cx, old, c2, t)?;
+    self.settle(cx, c2, from, vec![t])
+  }
+
+  /// The facts of `c2` from index `from` on are new. Each that decides a
+  /// constructor test (not one of `done`) is taken as a split, the older
+  /// facts about its subject simplified again; and so for the facts that
+  /// adds, a few rounds.
+  ///
+  /// (Tried and not taken, 2026-12-01: the same at every assumption
+  /// ([`Prover::assume`]), where an `if` fact's test is decided without a
+  /// split, kept or only looked at for a contradiction. It proves statements
+  /// as `(implies (and (< (ln ys) 1) (if (= xs nil) true (not (= ys nil))))
+  /// (= xs nil))`, and loses proofs of the spec and the lessons to the step
+  /// budget, `cnt-bal`, `compile-append`.)
+  fn settle(&mut self, cx: &mut Ctx, c2: &mut Context, mut from: usize, mut done: Vec<E>) -> KResult<()> {
+    /// How many times the facts added are themselves taken as splits.
+    const ROUNDS: usize = 3;
+    if self.st.settling {
+      return Ok(());
+    }
+    let (holds_t, not_t) = (self.tid("holds"), self.tid("not"));
+    for _ in 0..ROUNDS {
+      if c2.absurd {
+        break;
+      }
+      let mut tests = vec![];
+      for &(f, _) in &c2.facts[from.min(c2.facts.len())..] {
+        let Node::App(h, xs) = cx.node(f) else { continue };
+        let a = match cx.node(xs[0]) {
+          _ if *h == holds_t => xs[0],
+          Node::App(h2, ys) if *h == not_t && *h2 == holds_t => ys[0],
+          _ => continue,
+        };
+        if matches!(cx.node(a), Node::App(_, zs) if !zs.is_empty()) && !done.contains(&a) && self.shape_test(cx, a) {
+          tests.push(a);
+          done.push(a);
+        }
+      }
+      from = c2.facts.len();
+      if tests.is_empty() {
+        break;
+      }
+      let snap = c2.clone();
+      self.st.settling = true;
+      let r = tests.into_iter().try_for_each(|a| self.resimplify_pass(cx, &snap, c2, a));
+      self.st.settling = false;
+      r?;
+    }
+    Ok(())
+  }
+
+  fn resimplify_pass(&mut self, cx: &mut Ctx, old: &Context, c2: &mut Context, t: E) -> KResult<()> {
     let env = &self.lg.env;
     let (holds_t, not_t) = (env.term_id("holds"), env.term_id("not"));
     // the test and its subjects (as y of (CONSP y)): facts about them may simplify now

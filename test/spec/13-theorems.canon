@@ -705,3 +705,24 @@
 ;; expect: (error px :code E002 "unknown function x" :at (2 28))
 (deftype Point (point (x Nat) (y Nat)))
 (defun px ((p Point)) Nat (x p))
+
+;;;; case rule-rewrites-a-term-to-its-part
+;; feature: rewrite rules
+;; (= t (f t)) as a rule rewrites (f t) to t, as (= x (f x)) does for a
+;; variable (H3): left to right it would apply to its own result. One function
+;; decides the direction of a theorem's rule and of a hypothesis's equation
+;; (rules::orient). Before, app-idl rewrote (app xs ys) to (idl (app xs ys)),
+;; and ln-idl-app was not proved.
+;; $ canon check main.canon --verdict
+;; expect: (verdict main.canon PROVEN)
+(defun app ((x (List Nat)) (y (List Nat))) (List Nat)
+  (match x (nil y) ((cons h t) (cons h (app t y)))))
+(defun idl ((xs (List Nat))) (List Nat)
+  (match xs (nil nil) ((cons h t) (cons h (idl t)))))
+(defun ln ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defthm idl-id ((xs (List Nat))) (= xs (idl xs)) :rule-classes nil)
+(defthm app-idl ((xs (List Nat)) (ys (List Nat))) (= (app xs ys) (idl (app xs ys)))
+  :hints (("Goal" :use ((:instance idl-id (xs (app xs ys)))))))
+(defthm ln-idl-app ((a (List Nat)) (b (List Nat))) (= (ln (idl (app a b))) (ln (app a b)))
+  :hints (("Goal" :do-not-induct t)))
