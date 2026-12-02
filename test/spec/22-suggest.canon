@@ -206,9 +206,11 @@
 ;; $ canon check main.canon
 ;; expect: (checkpoint p ... :suggest () ...)
 ;; expect-not: (hint ...)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun ln ((xs (List Nat))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
-(defthm p ((xs (List Nat))) (implies (not (= xs nil)) (>= (ln xs) 1))
+(defthm p ((xs (List Nat)) (ys (List Nat))) (implies (not (= ys nil)) (>= (ln (app xs ys)) 1))
   :hints (("Goal" :do-not-induct t)))
 
 ;;;; case suggest-default-is-fast

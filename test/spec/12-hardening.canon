@@ -490,3 +490,104 @@
 (deftype BExp
   (bool (b Bool))
   (not (a BExp)))
+
+;;;; case list-not-nil-is-a-cons
+;; feature: simplifier
+;; A variable whose facts exclude all constructors of its type but one is
+;; that one, by its type hypothesis, as a call is by its type lemma (ADR
+;; 0006, 3.1): a list that is not nil is a cons, and ln opens. Before, this
+;; needed :cases (xs) or an induction; and a case left with (not (= xs nil))
+;; by an induction on another def stayed stuck on (ln xs).
+;; $ canon check main.canon --verdict
+;; expect: (verdict main.canon PROVEN)
+(deftype Tr lf (nd (l Tr) (r Tr)))
+(defun ln ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun ht ((t Tr)) Nat
+  (match t (lf 0) ((nd l r) (+ 1 (+ (ht l) (ht r))))))
+(defun drop ((n Nat) (xs (List Nat))) (List Nat)
+  (if (= n 0) xs (match xs (nil nil) ((cons h t) (drop (- n 1) t)))))
+(defthm not-nil ((xs (List Nat))) (implies (not (= xs nil)) (>= (ln xs) 1))
+  :hints (("Goal" :do-not-induct t)) :rule-classes nil)
+(defthm not-nil-left ((xs (List Nat))) (implies (not (= nil xs)) (>= (ln xs) 1))
+  :hints (("Goal" :do-not-induct t)) :rule-classes nil)
+(defthm not-leaf ((t Tr)) (implies (not (= t lf)) (< 0 (ht t)))
+  :hints (("Goal" :do-not-induct t)) :rule-classes nil)
+(defthm after-drop ((n Nat) (xs (List Nat)))
+  (implies (and (not (= (drop n xs) nil)) (= n 0)) (< 0 (ln xs)))
+  :rule-classes nil)
+
+;;;; case equation-fact-with-constant-on-the-left
+;; feature: simplifier
+;; A fact (= c x), c a constant, was used by nothing: a constant is not
+;; rewritten, and the fact was not turned round, as a rule's conclusion
+;; (= c term) is. The hypothesis (= (take n xs) ys) becomes (= nil ys) once
+;; n is 0, and did not prove (= ys nil).
+;; $ canon check main.canon --verdict
+;; expect: (verdict main.canon PROVEN)
+(defun take ((n Nat) (xs (List Nat))) (List Nat)
+  (if (= n 0) nil (match xs (nil nil) ((cons h t) (cons h (take (- n 1) t))))))
+(defthm take-0 ((n Nat) (xs (List Nat)) (ys (List Nat)))
+  (implies (and (= (take n xs) ys) (= n 0)) (= ys nil))
+  :rule-classes nil)
+(defthm nil-left ((ys (List Nat)) (zs (List Nat)))
+  (implies (= nil ys) (= (append ys zs) zs))
+  :hints (("Goal" :do-not-induct t)) :rule-classes nil)
+
+;;;; case statement-turned-round-proves-the-same
+;; feature: waterfall
+;; A theorem with the sides of its conclusion exchanged proves as the
+;; theorem does (found by rewriting the benchmarks' theorems into equivalent
+;; forms). Cross-fertilization replaced only in the conclusion's right side,
+;; whichever side of the hypothesis it replaced: with (= t (butlast ..)) for
+;; (= (butlast ..) t) it then only dropped the hypothesis. And of the calls
+;; that suggest one merged induction, the first in the statement gave the
+;; case structure, drop before zip, and drop's leaves ys's shape open.
+;; $ canon check main.canon --verdict
+;; expect: (verdict main.canon PROVEN)
+(defun butlast ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons _ nil) nil) ((cons x t) (cons x (butlast t)))))
+(defun drop ((n Nat) (xs (List A))) (List A)
+  (if (= n 0) xs (match xs (nil nil) ((cons h t) (drop (- n 1) t)))))
+(defun zip ((xs (List Nat)) (ys (List Nat))) (List Nat)
+  (match xs (nil nil) ((cons x xt) (match ys (nil nil) ((cons y yt) (cons (+ x y) (zip xt yt)))))))
+(defthm butlast-snoc ((xs (List Nat)) (x Nat))
+  (= (butlast (append xs (list x))) xs) :rule-classes nil)
+(defthm butlast-snoc-turned ((xs (List Nat)) (x Nat))
+  (= xs (butlast (append xs (list x)))) :rule-classes nil)
+(defthm drop-zip ((n Nat) (xs (List Nat)) (ys (List Nat)))
+  (= (drop n (zip xs ys)) (zip (drop n xs) (drop n ys))) :rule-classes nil)
+(defthm drop-zip-turned ((n Nat) (xs (List Nat)) (ys (List Nat)))
+  (= (zip (drop n xs) (drop n ys)) (drop n (zip xs ys))) :rule-classes nil)
+
+;;;; case double-negation-proves-as-the-plain-statement
+;; feature: simplifier
+;; A conclusion (not (not P)) is proved as P is: the statement with P is
+;; proved, and gives the one written. Before, P was assumed false and only a
+;; contradiction closed a case, and the induction hypothesis was an equality
+;; under two negations, which nothing rewrote or fertilized with.
+;; $ canon check main.canon --verdict
+;; expect: (verdict main.canon PROVEN)
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defthm ln-rev ((xs (List Nat))) (not (not (= (ln (rev xs)) (ln xs)))) :rule-classes nil)
+
+;;;; case stuck-goal-is-assumed-false
+;; feature: simplifier
+;; A goal the simplifier is stuck at is assumed false once, before it is
+;; pushed, and the facts may then contradict (ACL2 rewrites every literal
+;; with the others' negations assumed). So a statement proves as its
+;; contrapositive does: with (> n (ln a)) for a conclusion this one was
+;; stuck, and with (not (<= n (ln a))), where n <= (ln a) was assumed, it
+;; proved.
+;; $ canon check main.canon --verdict
+;; expect: (verdict main.canon PROVEN)
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun take ((n Nat) (xs (List A))) (List A)
+  (if (= n 0) nil (match xs (nil nil) ((cons h t) (cons h (take (- n 1) t))))))
+(defthm take-append-long ((n Nat) (a (List Nat)) (b (List Nat)))
+  (implies (not (= (take n (append a b)) (take n a))) (> n (ln a)))
+  :rule-classes nil)

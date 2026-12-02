@@ -48,6 +48,9 @@ pub struct Cand {
   pub k: usize,
   /// Position of the (first) call in the goal.
   pub pos: usize,
+  /// How many changed variable arguments the primary def's constructor
+  /// tests look at: the cases of the scheme decide their shapes.
+  pub shapes: usize,
 }
 
 impl Cand {
@@ -160,7 +163,12 @@ impl<'a, 'p> Prover<'a, 'p> {
     for (i, (f, args)) in out.into_iter().enumerate() {
       cands.push(self.cand(cx, f, args, i)?);
     }
-    let by_score = |a: &Cand, b: &Cand| b.score.cmp(&a.score).then(b.k.cmp(&a.k)).then(a.pos.cmp(&b.pos));
+    // (equal scores: the def whose constructor tests look at more of the
+    // changed variables is the primary, as its cases decide their shapes;
+    // a def's calls on a variable whose shape no case decides stay closed.
+    // Position comes last, so that the order of the statement's sides
+    // rarely decides the scheme: zip before drop in p58, either way round)
+    let by_score = |a: &Cand, b: &Cand| b.score.cmp(&a.score).then(b.k.cmp(&a.k)).then(b.shapes.cmp(&a.shapes)).then(a.pos.cmp(&b.pos));
     cands.sort_by(by_score);
     // merge, best first: the better candidate is the primary
     'merge: loop {
@@ -172,6 +180,7 @@ impl<'a, 'p> Prover<'a, 'p> {
             // (a scheme's case structure is a measured def's: swap in the other if needed)
             if !self.lg.st.measured.contains_key(&a.f) && self.lg.st.measured.contains_key(&b.f) {
               a.merged.push((std::mem::replace(&mut a.f, b.f), std::mem::replace(&mut a.args, b.args)));
+              a.shapes = b.shapes;
             } else {
               a.merged.push((b.f, b.args));
             }
@@ -231,7 +240,43 @@ impl<'a, 'p> Prover<'a, 'p> {
     fixed.retain(|v| !changed.contains(v));
     let k = (nf..args.len()).filter(|&j| changes(j) && is_var(cx, args[j])).count();
     let subst = self.recursion_subst(cx, f, &args, &ch)?;
-    Ok(Cand { f, args, merged: vec![], subst, changed, fixed, flawed: false, score: k * 1000 / nv, k, pos })
+    let tested = self.shape_tested(f)?;
+    let shapes = (nf..args.len()).filter(|&j| changes(j) && is_var(cx, args[j]) && tested.get(j).copied().unwrap_or(false)).count();
+    Ok(Cand { f, args, merged: vec![], subst, changed, fixed, flawed: false, score: k * 1000 / nv, k, pos, shapes })
+  }
+
+  /// For recursive def `f`: per argument position, whether a constructor
+  /// test of its body (`(CONSP x)`, a tag comparison) looks at that argument.
+  pub fn shape_tested(&mut self, f: u32) -> KResult<Vec<bool>> {
+    self.refresh_defs();
+    let Some(&def_thm) = self.st.rec_defs.get(&f) else { return Ok(vec![]) };
+    let env = &self.lg.env;
+    let thm = &env.thms[def_thm as usize];
+    let n = thm.nfree();
+    let vars: Vec<VarInfo> = thm.var_names[..n].iter().enumerate().map(|(i, nm)| VarInfo { name: nm.clone(), sort: thm.args[i].sort, bound: false }).collect();
+    let mut cx2 = Ctx::new(env, vars);
+    let formals: Vec<E> = (0..n).map(|i| cx2.var(i)).collect();
+    let sub: Vec<(&str, E)> = thm.var_names.iter().map(|s| s.as_str()).zip(formals.iter().copied()).collect();
+    let eqn = env.use_thm(&mut cx2, &thm.name.clone(), &[], &sub, None)?;
+    let body = cx2.concl_rhs(eqn, env);
+    let if_t = env.term_id("IF");
+    let mut tests = vec![];
+    fn ifs(cx: &Ctx, e: E, if_t: u32, out: &mut Vec<E>) {
+      if let Node::App(t, xs) = cx.node(e) {
+        if *t == if_t {
+          out.push(xs[0]);
+        }
+        xs.iter().for_each(|&a| ifs(cx, a, if_t, out));
+      }
+    }
+    ifs(&cx2, body, if_t, &mut tests);
+    let mut seen = vec![];
+    for t in tests {
+      if self.is_shape_test(&cx2, t) {
+        vars_of(&cx2, t, &mut seen);
+      }
+    }
+    Ok(formals.iter().map(|v| seen.contains(v)).collect())
   }
 
   /// When `f` recurses once: each changed variable argument of `(f args)` to

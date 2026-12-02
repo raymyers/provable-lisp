@@ -260,7 +260,19 @@ impl<'a, 'p> Session<'a, 'p> {
     self.pr.st.wf.do_not.clear();
     // (a theorem proved on demand inside this one records its own steps)
     let saved_rec = std::mem::replace(&mut self.pr.st.wf.rec, crate::steps::Rec::new(self.st.record_steps));
-    let r = self.waterfall1(cx, plan, goal, spec);
+    // A conclusion `(NOT (NOT P))`: the statement with P is proved, and gives
+    // this one by simplification. So the induction hypothesis is P's, an
+    // equality to rewrite and fertilize with, not one under two negations.
+    let r = match self.plain_statement(cx, goal)? {
+      Some(plain) => match self.waterfall1(cx, plan, plain, spec) {
+        Ok(p) => match self.from_plain(cx, plain, p, goal)? {
+          Some(q) => Ok(q),
+          None => self.waterfall1(cx, plan, goal, spec),
+        },
+        Err(e) => Err(e),
+      },
+      None => self.waterfall1(cx, plan, goal, spec),
+    };
     self.pr.st.wf.steps = budget - self.pr.st.budget;
     if debug() {
       eprintln!("[wf] {} steps {} of {budget}, {}", plan.prop.name, self.pr.st.wf.steps, if r.is_ok() { "proved" } else { "failed" });
@@ -282,6 +294,56 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     }
     r
+  }
+
+  /// `goal`, an `(IMPLIES h .. c)` chain, with the double negations taken
+  /// off its conclusion: None when it has none.
+  fn plain_statement(&mut self, cx: &mut Ctx, goal: E) -> R<Option<E>> {
+    let (imp, not_t) = (self.pr.tid("IMPLIES"), self.pr.tid("NOT"));
+    let (mut hyps, mut g) = (vec![], goal);
+    while let Node::App(t, xs) = cx.node(g).clone() {
+      if t != imp || xs.len() != 2 {
+        break;
+      }
+      hyps.push(xs[0]);
+      g = xs[1];
+    }
+    let mut c = g;
+    loop {
+      match cx.node(c).clone() {
+        Node::App(t, xs) if t == not_t => match cx.node(xs[0]).clone() {
+          Node::App(t2, ys) if t2 == not_t => c = ys[0],
+          _ => break,
+        },
+        _ => break,
+      }
+    }
+    if c == g {
+      return Ok(None);
+    }
+    for &h in hyps.iter().rev() {
+      c = cx.app_n(&self.pr.lg.env, "IMPLIES", &[h, c])?;
+    }
+    Ok(Some(c))
+  }
+
+  /// `holds goal` from `p: holds plain` ([`Self::plain_statement`]): `goal`
+  /// simplified with `plain` a fact. None when that does not prove it.
+  fn from_plain(&mut self, cx: &mut Ctx, plain: E, p: P, goal: E) -> R<Option<P>> {
+    let env = &self.pr.lg.env;
+    let tru = cx.app_n(env, "tru", &[])?;
+    let hp = pf::holds(env, cx, plain)?;
+    let c0 = Context::of(env, cx, tru)?;
+    let c1 = self.pr.assume(cx, &c0, hp)?;
+    let on = std::mem::replace(&mut self.pr.st.wf.on, false);
+    let r = self.pr.prove_leaf(cx, &c1, goal);
+    self.pr.st.wf.on = on;
+    let Ok(Ok(q)) = r else { return Ok(None) };
+    let env = &self.pr.lg.env;
+    let q = env.use_thm(cx, "exp", &[q], &[], None)?;
+    let p = pf::a1i(env, cx, p, tru)?;
+    let q = env.use_thm(cx, "mpd", &[p, q], &[], None)?;
+    Ok(Some(env.use_thm(cx, "trud", &[q], &[], None)?))
   }
 
   fn waterfall1(&mut self, cx: &mut Ctx, plan: &mut Plan, goal: E, spec: &ThmSpec) -> R<P> {
@@ -355,7 +417,7 @@ impl<'a, 'p> Session<'a, 'p> {
         },
         Some(a) => {
           let (_, f, args, _) = self.induction(cx, plan, a)?;
-          Cand { f, args, merged: vec![], subst: None, changed: vec![], fixed: vec![], flawed: false, score: 0, k: 0, pos: 0 }
+          Cand { f, args, merged: vec![], subst: None, changed: vec![], fixed: vec![], flawed: false, score: 0, k: 0, pos: 0, shapes: 0 }
         }
       };
       early = Some(vec![cand]);
@@ -950,7 +1012,7 @@ impl<'a, 'p> Session<'a, 'p> {
     }
     let cand = match self.pr.st.wf.cand.clone().filter(|c| c.f == *f && c.args == *args) {
       Some(c) => c,
-      None => Cand { f: *f, args: args.clone(), merged: vec![], subst: None, changed: changed.clone(), fixed: vec![], flawed: false, score: 0, k: 0, pos: 0 },
+      None => Cand { f: *f, args: args.clone(), merged: vec![], subst: None, changed: changed.clone(), fixed: vec![], flawed: false, score: 0, k: 0, pos: 0, shapes: 0 },
     };
     let mut takes: Vec<E> = changed;
     takes.extend(cand.changed.iter().copied());

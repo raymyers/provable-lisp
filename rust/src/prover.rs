@@ -185,6 +185,8 @@ pub struct ProverState {
   last_open: Option<u32>,
   /// While deciding a guard: recursive defs do not open.
   pub(crate) quiet: bool,
+  /// While a stuck goal is assumed false (`prove1`): not again inside.
+  refuting: bool,
   /// Recursive defs proved to return numbers: term to the theorem `holds (ACL2_NUMBERP (f xs))`.
   num_thms: HashMap<u32, u32>,
   /// Nested case splits on disjunctions among the facts.
@@ -722,7 +724,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         None => panic!("internal: built-in rule {n} is not of a table rule's shape"),
       }
     }
-    let mut p = Prover { lg, st: ProverState { measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, ancestors: vec![], type_hyp: false, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ind_test_calls: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), disabled: Default::default(), expand: vec![], nonrec_tried: Default::default(), walk: Default::default(), leaf_top: None, call_preds: Default::default(), call_types: HashMap::new(), call_types_failed: Default::default() } };
+    let mut p = Prover { lg, st: ProverState { measure_rules: HashMap::new(), unadmitted: HashMap::new(), shell, rec_defs: HashMap::new(), budget: 200_000, depth: 0, opened: HashMap::new(), last_open: None, quiet: false, refuting: false, num_thms: HashMap::new(), bool_thms: HashMap::new(), goal_simp: false, fact_splits: 0, typed: Default::default(), instanced: Default::default(), subtyped: Default::default(), rules: Default::default(), type_rules: vec![], relieving: 0, ancestors: vec![], type_hyp: false, insts: vec![], recent_rules: vec![], recent_rewrites: vec![], open_counts: HashMap::new(), split_count: 0, near: vec![], law_hyps: vec![], law_insts: vec![], splits: vec![], subst_var: vec![], last_stuck: None, stuck_at: None, renames: vec![], pending: vec![], ind_test_calls: vec![], ih_cites: vec![], ih_vars: vec![], arith_failed: Default::default(), relieve_failed: Default::default(), relieve_ok: HashMap::new(), simp_memo: HashMap::new(), simp_gen: 0, wf: Default::default(), held: Default::default(), disabled: Default::default(), expand: vec![], nonrec_tried: Default::default(), walk: Default::default(), leaf_top: None, call_preds: Default::default(), call_types: HashMap::new(), call_types_failed: Default::default() } };
     p.refresh_defs();
     // (division and remainder, when the program uses them: admitted by the prover, as their measure needs proofs)
     let prog = p.lg.prog;
@@ -1824,6 +1826,16 @@ impl<'a, 'p> Prover<'a, 'p> {
                 self.add_fact(cx, c, lt, q, depth + 1)?;
               }
             }
+            // (not (= c x)), c a constant: also (not (= x c)), the form the
+            // facts about x's shape are looked up in
+            if eqt == self.tid("EQUAL") && matches!(cx.node(ab[0]), Node::App(_, a) if a.is_empty()) && !matches!(cx.node(ab[1]), Node::App(_, a) if a.is_empty()) {
+              let env = &self.lg.env;
+              let es = env.use_thm(cx, "EQUAL_symm", &[], &[("a", ab[0]), ("b", ab[1])], None)?;
+              let es = pf::a1i(env, cx, es, c.g)?;
+              let q = env.use_thm(cx, "nhd_eq", &[es, p], &[], None)?;
+              let fq = consequent(cx, q);
+              self.add_fact(cx, c, fq, q, depth + 1)?;
+            }
           }
         }
       }
@@ -1905,6 +1917,15 @@ impl<'a, 'p> Prover<'a, 'p> {
           let q = env.use_thm(cx, "NOT_hd", &[p], &[], None)?;
           let fq = consequent(cx, q);
           self.add_fact(cx, c, fq, q, depth)?;
+        } else if t == env.term_id("EQUAL") && matches!(cx.node(ys[0]), Node::App(_, a) if a.is_empty()) && !matches!(cx.node(ys[1]), Node::App(_, a) if a.is_empty()) {
+          // (= c x), c a constant: the fact (= x c), which gives the equation
+          // x = c (a constant is never rewritten, so as it stood the fact was
+          // used by nothing: `(= nil ys)` did not prove `(= ys nil)`)
+          let es = env.use_thm(cx, "EQUAL_symm", &[], &[("a", ys[1]), ("b", ys[0])], None)?;
+          let es = pf::a1i(env, cx, es, c.g)?;
+          let hb = env.use_thm(cx, "holds_eq", &[es, p], &[], None)?;
+          let fb = consequent(cx, hb);
+          return self.add_fact(cx, c, fb, hb, depth);
         } else if t == env.term_id("EQUAL") && !pf::contains(cx, ys[1], ys[0]) && !matches!(cx.node(ys[0]), Node::App(_, a) if a.is_empty()) {
           // a side that holds: the other holds too (rather than an equation
           // rewriting the fact away, as `(ordered ys) = (AND (lb y yt) ..)`)
@@ -2075,12 +2096,34 @@ impl<'a, 'p> Prover<'a, 'p> {
         Node::App(t2, zs) if *t2 == car_t => zs[0],
         _ => ys[0],
       },
+      // (`(EQUAL x NIL)`: the nullary constructor of a nil/cons type)
+      Node::App(t, ys) if t == equal_t && self.is(cx, ys[1], "NIL") => ys[0],
       _ => return Ok(()),
     };
-    if !self.tname(cx, x).starts_with("c_") {
-      return Ok(());
-    }
-    let Some((ty, px)) = self.call_type(cx, c, x)? else { return Ok(()) };
+    // a call, by its type lemma; or a variable, by its type hypothesis (so
+    // a list that is not nil is a cons, as a call's value is)
+    let typed = if self.tname(cx, x).starts_with("c_") {
+      self.call_type(cx, c, x)?
+    } else if matches!(cx.node(x), Node::Var(_)) {
+      let mut found = None;
+      for &(g, q) in &c.facts {
+        let Node::App(gh, gx) = cx.node(g) else { continue };
+        if *gh != holds_t {
+          continue;
+        }
+        let Node::App(pr, pa) = cx.node(gx[0]) else { continue };
+        if pa.len() == 1 && pa[0] == x {
+          if let Some((ty, _)) = self.lg.st.pred_types.iter().find(|(_, id)| id == pr) {
+            found = Some((ty.clone(), q));
+            break;
+          }
+        }
+      }
+      found
+    } else {
+      None
+    };
+    let Some((ty, px)) = typed else { return Ok(()) };
     let crate::types::Ty::Con(tname, _) = &ty else { return Ok(()) };
     if self.lg.prog.types.get(tname).is_none_or(|d| d.opaque) {
       return Ok(());
@@ -2117,9 +2160,24 @@ impl<'a, 'p> Prover<'a, 'p> {
           }
           let ha = pf::holds(env, cx, ys[0])?;
           let na = pf::not(env, cx, ha)?;
-          let Some(pn) = c.find(na) else { return Ok(()) };
-          q = env.use_thm(cx, "IF_nmp", &[q, pn], &[], None)?;
-          cur = ys[2];
+          if let Some(pn) = c.find(na) {
+            q = env.use_thm(cx, "IF_nmp", &[q, pn], &[], None)?;
+            cur = ys[2];
+            continue;
+          }
+          // the test is open. When the facts refute the else branch (the
+          // last constructor: `(EQUAL x NIL)`, or none), the test holds:
+          // under its negation the else branch would
+          let hc = pf::holds(env, cx, ys[2])?;
+          let nc = pf::not(env, cx, hc)?;
+          let Some(pnc) = c.find(nc) else { return Ok(()) };
+          let pw = env.use_thm(cx, "anwl", &[q], &[("b", na)], None)?;
+          let nr = env.use_thm(cx, "anr", &[], &[("a", c.g), ("b", na)], None)?;
+          let h2 = env.use_thm(cx, "IF_nmp", &[pw, nr], &[], None)?;
+          let h2 = env.use_thm(cx, "exp", &[h2], &[], None)?;
+          let h2 = env.use_thm(cx, "con1d", &[h2], &[], None)?;
+          let pa = env.use_thm(cx, "mpd", &[pnc, h2], &[], None)?;
+          return self.add_fact(cx, c, ha, pa, depth + 1);
         }
         // all constructors excluded
         Node::App(t, _) if t == nil_t => break,
@@ -3609,6 +3667,8 @@ impl<'a, 'p> Prover<'a, 'p> {
   }
 
   /// Is `t` a constructor test: CONSP, a tag comparison, and their combinations?
+  pub(crate) fn is_shape_test(&self, cx: &Ctx, t: E) -> bool { self.shape_test(cx, t) }
+
   fn shape_test(&self, cx: &Ctx, t: E) -> bool {
     let Node::App(h, xs) = cx.node(t) else { return false };
     match self.lg.env.terms[*h as usize].name.as_str() {
@@ -3633,6 +3693,45 @@ impl<'a, 'p> Prover<'a, 'p> {
 
   /// `G -> holds goal`, by simplifying it to `T` or to a fact; or the stuck form.
   pub fn prove(&mut self, cx: &mut Ctx, c: &Context, goal: E) -> KResult<Result<P, E>> {
+    // (NOT (NOT a)): a is proved, as it is when stated plainly (otherwise
+    // a is assumed false and only a contradiction closes the case: its
+    // inner tests are not split on, and an induction hypothesis does not
+    // rewrite it)
+    if let Node::App(t, xs) = cx.node(goal).clone() {
+      if t == self.tid("NOT") {
+        if let Node::App(t2, ys) = cx.node(xs[0]).clone() {
+          if t2 == t {
+            let before = (self.st.wf.clone(), self.st.stuck_at.clone(), self.st.last_stuck);
+            return Ok(match self.prove(cx, c, ys[0])? {
+              Ok(p) => {
+                let env = &self.lg.env;
+                let q = env.use_thm(cx, "NOT_of_hd", &[p], &[], None)?;
+                Ok(env.use_thm(cx, "nhd_NOT", &[q], &[], None)?)
+              }
+              // (failing that, as it stands: a assumed false, its pushed
+              // clauses with `(NOT a)` a hypothesis, which the other
+              // hypotheses are rewritten against; the checkpoints, should
+              // this fail too, are the plain statement's)
+              Err(s) => {
+                let after = (std::mem::replace(&mut self.st.wf, before.0), std::mem::replace(&mut self.st.stuck_at, before.1), std::mem::replace(&mut self.st.last_stuck, before.2));
+                match self.prove1(cx, c, goal)? {
+                  Ok(p) => Ok(p),
+                  Err(_) => {
+                    (self.st.wf, self.st.stuck_at, self.st.last_stuck) = after;
+                    Err(s)
+                  }
+                }
+              }
+            });
+          }
+        }
+      }
+    }
+    self.prove1(cx, c, goal)
+  }
+
+  /// [`Prover::prove`], of a goal as it stands.
+  fn prove1(&mut self, cx: &mut Ctx, c: &Context, goal: E) -> KResult<Result<P, E>> {
     let hg = pf::holds(&self.lg.env, cx, goal)?;
     if let Some(p) = self.contradiction(cx, c, hg)? {
       return Ok(Ok(p));
@@ -3665,6 +3764,39 @@ impl<'a, 'p> Prover<'a, 'p> {
     let found = match found {
       Some(f) => Some(f),
       None => self.prove_stuck(cx, c, g2)?,
+    };
+    // By contradiction: the goal assumed false, the facts must contradict.
+    // A hypothesis that the goal's negation decides (an inequality for the
+    // arithmetic, the two sides of a disequality) is then used, as when the
+    // statement is written by its contrapositive; in ACL2 every literal is
+    // rewritten with the others' negations assumed. Once, at the stuck
+    // goal, before it is pushed.
+    let found = match found {
+      Some(f) => Some(f),
+      None if !self.st.refuting && self.st.relieving == 0 && !self.st.quiet && !c.absurd && matches!(cx.node(g2), Node::App(h, _) if *h != self.tid("IF") && *h != self.tid("NIL") && *h != self.tid("NOT")) => {
+        let env = &self.lg.env;
+        let n1 = cx.app_n(env, "NOT", &[g2])?;
+        let n2 = cx.app_n(env, "NOT", &[n1])?;
+        let saved = (self.st.stuck_at.clone(), self.st.last_stuck, std::mem::replace(&mut self.st.wf.on, false), self.st.split_count);
+        self.st.refuting = true;
+        let r = self.prove1(cx, c, n2);
+        self.st.refuting = false;
+        self.st.wf.on = saved.2;
+        match r {
+          Ok(Ok(q)) => {
+            let env = &self.lg.env;
+            let q = env.use_thm(cx, "NOT_hd", &[q], &[], None)?;
+            Some(env.use_thm(cx, "NOT_nhd", &[q], &[], None)?)
+          }
+          // (stuck, or an error of the attempt, as its depth limit: the
+          // goal is stuck as it was)
+          Ok(Err(_)) | Err(_) => {
+            (self.st.stuck_at, self.st.last_stuck, self.st.split_count) = (saved.0, saved.1, saved.3);
+            None
+          }
+        }
+      }
+      None => None,
     };
     let found = match found {
       Some(f) => Some(f),

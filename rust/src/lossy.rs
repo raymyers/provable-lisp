@@ -700,7 +700,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     }
     // M5.2 fertilize: an equality hypothesis (EQUAL a b) whose side `x` occurs
     // in the conclusion and whose other side `y` does not: `x` is replaced by
-    // `y` (in the right side only, when the conclusion is an equality with `x`
+    // `y` (in one side only, when the conclusion is an equality with `x`
     // on both sides: ACL2's cross-fertilization), and the hypothesis is
     // dropped, with every hypothesis that contains it
     let g1 = concl_f;
@@ -716,9 +716,18 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
         let env = &self.lg.env;
         let gf = match cx.node(g1).clone() {
+          // (cross-fertilization: the hypothesis's right side is replaced in
+          // the conclusion's right side, its left side in the left side, so
+          // a theorem stated the other way round, hypothesis and conclusion
+          // both turned, is fertilized the same way)
           Node::App(t, ys) if t == eq_t && pf::contains(cx, ys[0], x) && pf::contains(cx, ys[1], x) => {
-            let b = pf::replace(env, cx, ys[1], x, y, &mut HashMap::new())?;
-            cx.app(env, t, &[ys[0], b])?
+            if x == xs[1] {
+              let b = pf::replace(env, cx, ys[1], x, y, &mut HashMap::new())?;
+              cx.app(env, t, &[ys[0], b])?
+            } else {
+              let a = pf::replace(env, cx, ys[0], x, y, &mut HashMap::new())?;
+              cx.app(env, t, &[a, ys[1]])?
+            }
           }
           _ => pf::replace(env, cx, g1, x, y, &mut HashMap::new())?,
         };

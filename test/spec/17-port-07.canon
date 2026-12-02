@@ -197,16 +197,20 @@
 ;; feature: checkpoints
 ;; Mechanical, with :do-not-induct t. The empty list in a hypothesis prints
 ;; as nil, not false.
-;; expect: (checkpoint p ... :hyps (... (not (= xs nil)) ...) ...)
-;; expect-not: (= xs false)
-;; With the goal false, the blocked calls are the hypotheses'. The split on
-;; xs they suggest proves the theorem in the full check's trial.
+;; expect: (checkpoint p ... :hyps (... (not (= ys nil)) ...) ...)
+;; expect-not: (= ys false)
+;; The blocked call waits on xs. The split on xs it suggests proves the
+;; theorem in the full check's trial.
+;; (The case was (implies (not (= xs nil)) (>= (ln xs) 1)), which now proves
+;; without the split: list-not-nil-is-a-cons, 12-hardening.)
 ;; $ canon check main.canon --suggest full
-;; expect: (checkpoint p ... :suggest ((hint ("Goal" :cases (xs)) :checked (makes-theorem-prove))))
+;; expect: (checkpoint p ... :suggest ((hint ("Goal" :cases (xs)) :checked (makes-theorem-prove)) ...))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun ln ((xs (List Nat))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
 
-(defthm p ((xs (List Nat))) (implies (not (= xs nil)) (>= (ln xs) 1))
+(defthm p ((xs (List Nat)) (ys (List Nat))) (implies (not (= ys nil)) (>= (ln (app xs ys)) 1))
   :hints (("Goal" :do-not-induct t)))
 
 ;;;; case port-stuck-report-shows-failing-case

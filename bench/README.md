@@ -85,6 +85,18 @@ CANON_WF_DEBUG=1 bench/defthm.sh iso bench/isaplanner # the third column says ho
 
 Output: one tab-separated line per theorem (name, `proven`/`open`/`false`/`rejected`, how), then a count on stderr. `TIMEOUT` (seconds per file, default 60) bounds each run.
 
+## Statement variants (`variants/`)
+
+A measure of how much the proof search depends on the way a statement is written. `variants/run.mjs` rewrites each theorem of the benchmarks into equivalent forms (the conclusion's sides exchanged, hypotheses reordered or curried, variables renamed, parameters reversed, `+` and `*` commuted, order relations flipped or negated, a true hypothesis added, the conclusion under `(not (not ..))`, the contrapositive) and checks each one. A variant should prove where the theorem does. With `--defs` the definitions are rewritten too (`match` cases reversed, `if` tests negated, pattern variables renamed).
+
+```sh
+node bench/variants/run.mjs                              # the default targets (about 2 minutes, 1024 variants)
+node bench/variants/run.mjs bench/isaplanner --only contrapos,not-not --keep /tmp/v   # one target, two variants, files kept
+node bench/variants/run.mjs --bless                      # rewrite variants/known.tsv
+```
+
+Output: one line per variant that does not prove where its theorem does (target, variant, theorem, result). `variants/known.tsv` lists the known ones (4 as of 2026-12-01, from 25 before that day's fixes); the exit status is 1 when a line is not in it. It is not part of `test/waterfall-gate.sh`.
+
 ## Suggestions (`suggest/`)
 
 Failing theorems with a known missing lemma (40 cases, made by deleting a helper lemma from files that prove), to measure `:suggest` and `canon advise`: whether a suggestion is the deleted lemma, whether accepting the first one proves the theorem, and whether three rounds of that prove the file. See `suggest/README.md`. The gate runs a subset, against `baseline/suggest.tsv`.

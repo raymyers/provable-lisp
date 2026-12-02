@@ -76,10 +76,12 @@ const rle = readFileSync(new URL('./examples/rle.lisp', import.meta.url), 'utf8'
 const push = readAll(rle).find((f) => f.items?.[0]?.text === 'defthm' && f.items[1].text === 'decode-push');
 const noPush = rle.slice(0, push.start) + rle.slice(push.end).replace(/^\n/, '');
 // (17-port-07.canon's port-stuck-report-prints-nil: its checkpoint at Goal suggests :cases (xs))
-const casesFile = `(defun ln ((xs (List Nat))) Nat
+const casesFile = `(defun app ((xs (List Nat)) (ys (List Nat))) (List Nat)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List Nat))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
 
-(defthm p ((xs (List Nat))) (implies (not (= xs nil)) (>= (ln xs) 1))
+(defthm p ((xs (List Nat)) (ys (List Nat))) (implies (not (= ys nil)) (>= (ln (app xs ys)) 1))
   :hints (("Goal" :do-not-induct t)))
 `;
 
@@ -169,7 +171,7 @@ try {
   await page.waitForSelector('#suggest:not([hidden])');
   await verified('p');
   const hcards = await cardsOf();
-  check(hcards.length === 1 && /\("Goal" :cases \(xs\)\)/.test(hcards[0]) && /makes p prove/.test(hcards[0]) && /Add hint/.test(hcards[0]), 'p\'s checked suggestion is ("Goal" :cases (xs)), which makes p prove, with an Add hint button');
+  check(/\("Goal" :cases \(xs\)\)/.test(hcards[0]) && /makes p prove/.test(hcards[0]) && /Add hint/.test(hcards[0]) && hcards.every((c) => /makes p prove/.test(c)), 'p\'s first checked suggestion is ("Goal" :cases (xs)), which makes p prove, with an Add hint button; each one shown makes p prove');
   await page.click('#suggest .card button');
   check((await doc()).includes(':hints (("Goal" :do-not-induct t :cases (xs)))'), 'Add hint merges :cases (xs) into the "Goal" entry of its :hints');
   check(/Added :cases \(xs\) on "Goal" to the hints of p/.test(await page.textContent('#suggest .applied')), 'the panel says which hint was added');
