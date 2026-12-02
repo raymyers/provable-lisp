@@ -15,6 +15,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 CANON=${CANON:-$ROOT/rust/target/release/canon}
 TIMEOUT=${TIMEOUT:-60}
 NORULE=${NORULE:-p04,p52,p53}
+JOBS=${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
 WORK=$(mktemp -d)
 run() { (cd "$(dirname "$1")" && perl -e "alarm $2; exec @ARGV" "$CANON" check "$(basename "$1")" --verdict 2>"$1.err"); }
 status() {  # $1 output, $2 name, $3 the kernel's verdict was PROVEN for the whole file
@@ -28,13 +29,20 @@ case $MODE in
 iso)
   SET=$(cd "$ARG" && pwd); cp "$SET/defs.canon" "$WORK/"
   perl -0ne 'while (/(\(defthm (\S+) \(.*?)(?=\n\(defthm |\n*\z)/sg) { my ($t,$n)=($1,$2); open F, ">", "'"$WORK"'/$n.canon"; print F "(import \"defs.canon\")\n$t\n"; close F }' "$SET/props.canon"
-  for f in "$WORK"/p*.canon; do
-    n=$(basename "$f" .canon); out=$(run "$f" "$TIMEOUT")
+  # (the files are independent: JOBS of them at a time, printed in order)
+  one() {
+    local f=$1 n out r; n=$(basename "$f" .canon); out=$(run "$f" "$TIMEOUT")
     r=$(status "$out" "$n")
     # (alone in its file: proven only with the kernel's verdict)
     if [ "$r" = proven ] && ! printf '%s' "$out" | grep -q "(verdict $n.canon PROVEN)"; then r=rejected; fi
-    printf '%s\t%s\t%s\n' "$n" "$r" "$(how "$n" "$f.err")"
-  done ;;
+    printf '%s\t%s\t%s\n' "$n" "$r" "$(how "$n" "$f.err")" > "$f.res"
+  }
+  k=0
+  for f in "$WORK"/p*.canon; do
+    one "$f" & k=$((k + 1)); [ $((k % JOBS)) = 0 ] && wait
+  done
+  wait
+  cat "$WORK"/p*.canon.res ;;
 cum|file)
   if [ "$MODE" = cum ]; then
     SET=$(cd "$ARG" && pwd); cp "$SET/defs.canon" "$WORK/"; f="$WORK/all.canon"

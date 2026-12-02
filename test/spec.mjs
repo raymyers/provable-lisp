@@ -9,15 +9,16 @@
 //   --list        print the feature checklist ([x] passing, [ ] todo) and exit 0
 //   --verbose     show the output of failing and todo cases
 //   --grep TEXT   only cases whose name or feature contains TEXT
+//   --jobs N      run N cases at a time (default: one per core; also JOBS=N)
 //
 // Exit status is 1 if a case without `todo` fails, or a `todo` case passes
 // (delete its `todo` line to tick it off).
 
 import { readFileSync, readdirSync, mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, basename } from 'node:path';
-import { tmpdir } from 'node:os';
+import { tmpdir, cpus } from 'node:os';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
@@ -146,7 +147,7 @@ function depth(text) {
   return d;
 }
 
-function runCase(c) {
+async function runCase(c) {
   const dir = mkdtempSync(join(tmpdir(), 'canon-spec-'));
   try {
     for (const [name, text] of Object.entries(c.files)) {
@@ -155,8 +156,16 @@ function runCase(c) {
     }
     // (leading VAR=value assignments are allowed before canon)
     const cmd = c.cmd.replace(/^((?:\w+=\S*\s+)*)canon\b/, (_, env) => env + CANON);
-    const r = spawnSync('sh', ['-c', cmd], { cwd: dir, encoding: 'utf8', timeout: 60000 });
-    const stdout = r.stdout ?? '', stderr = (r.stderr ?? '') + (r.error ? String(r.error) : '');
+    const r = await new Promise((done) => {
+      const p = spawn('sh', ['-c', cmd], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+      let stdout = '', stderr = '', error = null;
+      p.stdout.setEncoding('utf8').on('data', (d) => stdout += d);
+      p.stderr.setEncoding('utf8').on('data', (d) => stderr += d);
+      const timer = setTimeout(() => { error = 'Error: timed out after 60 s'; p.kill('SIGKILL'); }, 60000);
+      p.on('error', (e) => { error = String(e); });
+      p.on('close', () => { clearTimeout(timer); done({ stdout, stderr, error }); });
+    });
+    const stdout = r.stdout, stderr = r.stderr + (r.error ?? '');
     let forms = null, parseError = null;
     try { forms = readSexps(stdout); } catch (e) { parseError = e.message; }
     const failures = [];
@@ -180,17 +189,23 @@ const args = process.argv.slice(2);
 const list = args.includes('--list'), verbose = args.includes('--verbose');
 const gi = args.indexOf('--grep');
 const grep = gi >= 0 ? args[gi + 1] : null;
-const files = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--grep');
+const files = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--grep' && args[i - 1] !== '--jobs');
 const paths = files.length ? files : readdirSync(specDir).filter((f) => f.endsWith('.canon')).sort().map((f) => join(specDir, f));
 
 let pass = 0, fail = 0, todo = 0, newly = 0;
-const parsed = paths.map((path) => [path, parseFile(path)]);
-for (const [path, all] of parsed) {
-  const cases = all.filter((c) => !grep || c.name.includes(grep) || c.feature.includes(grep));
+const parsed = paths.map((path) => [path, parseFile(path).filter((c) => !grep || c.name.includes(grep) || c.feature.includes(grep))]);
+// the cases run JOBS at a time (each in its own directory); the report is in the files' order
+const ji = args.indexOf('--jobs');
+const JOBS = Math.max(1, Number(ji >= 0 ? args[ji + 1] : process.env.JOBS) || cpus().length);
+const queue = parsed.flatMap(([, cases]) => cases);
+const results = new Map();
+let next = 0;
+await Promise.all(Array.from({ length: JOBS }, async () => { while (next < queue.length) { const c = queue[next++]; results.set(c, await runCase(c)); } }));
+for (const [path, cases] of parsed) {
   if (!cases.length) continue;
   console.log(`\n${basename(path)}`);
   for (const c of cases) {
-    const r = runCase(c);
+    const r = results.get(c);
     const label = `${c.name}${c.feature ? `  [${c.feature}]` : ''}`;
     if (list) { console.log(`  [${r.ok ? 'x' : ' '}] ${label}`); if (r.ok) pass++; else todo++; continue; }
     if (r.ok && !c.todo) { pass++; console.log(`  pass  ${label}`); continue; }

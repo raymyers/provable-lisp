@@ -32,7 +32,11 @@
 #      served on a free port; "skipped", not a failure, without Playwright
 #      and its Chromium (about 45 s).
 #
-#   test/waterfall-gate.sh            all of it (about 3 minutes)
+# After the build and cargo test, the steps run side by side (their output is
+# printed in the order above); the browser tests run last, alone, since they
+# have timeouts. JOBS=N bounds the spec suite's and the iso benchmark's workers.
+#
+#   test/waterfall-gate.sh            all of it
 #   test/waterfall-gate.sh --quick    1 and 2 only
 #   test/waterfall-gate.sh --bless    all of it, then rewrite the baselines when nothing regressed
 set -u
@@ -40,17 +44,30 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 export PATH="$(rust/toolchain.sh):/nix/store/y4h6rziz1rs4cnxk0jq7q0yqs7vhbrfw-nodejs-18.12.0/bin:/nix/var/nix/profiles/default/bin:$PATH"
 MODE=${1:-}
 fail=0
+OUT=$(mktemp -d); trap 'rm -rf "$OUT"' EXIT
 (cd rust && cargo build --release 2>&1 | tail -1) || exit 1
-(cd rust && cargo test --release 2>&1 | grep -E "^test result|FAILED|panicked" | sort | uniq -c)
-(cd rust && cargo test --release >/dev/null 2>&1) || { echo "FAIL: cargo test"; fail=1; }
+ct=$(cd rust && cargo test --release 2>&1); ctrc=$?
+echo "$ct" | grep -E "^test result|FAILED|panicked" | sort | uniq -c
+[ $ctrc = 0 ] || { echo "FAIL: cargo test"; fail=1; }
 export CANON=$ROOT/rust/target/release/canon
-spec=$(node test/spec.mjs 2>&1 | tail -1); echo "spec: $spec"
-case "$spec" in *" 0 failed, 0 todo, 0 newly passing"*) ;; *) echo "FAIL: spec suite (run: CANON=\$PWD/rust/target/release/canon node test/spec.mjs | grep -v '^  pass')"; fail=1 ;; esac
-lessons=$(node test/lessons.mjs 2>&1 | tail -1); echo "typed lessons: $lessons"
-case "$lessons" in "all typed lessons behave as written"*) ;; *) echo "FAIL: typed lessons (run: node test/lessons.mjs)"; fail=1 ;; esac
-[ "$MODE" = --quick ] && exit $fail
+# job NAME COMMAND..: run it in the background; its output and status are kept
+# for `show NAME`, which waits for it, prints the output and records a failure.
+job() { local name=$1; shift; ( "$@" > "$OUT/$name.out" 2>&1; echo $? > "$OUT/$name.rc" ) & eval "pid_$name=$!"; }
+show() { local name=$1; eval "wait \$pid_$name"; cat "$OUT/$name.out"; [ "$(cat "$OUT/$name.rc" 2>/dev/null)" = 0 ] || fail=1; }
+spec() {
+  local spec; spec=$(node test/spec.mjs 2>&1 | tail -1); echo "spec: $spec"
+  case "$spec" in *" 0 failed, 0 todo, 0 newly passing"*) ;; *) echo "FAIL: spec suite (run: CANON=\$PWD/rust/target/release/canon node test/spec.mjs | grep -v '^  pass')"; return 1 ;; esac
+}
+lessons() {
+  local lessons; lessons=$(node test/lessons.mjs 2>&1 | tail -1); echo "typed lessons: $lessons"
+  case "$lessons" in "all typed lessons behave as written"*) ;; *) echo "FAIL: typed lessons (run: node test/lessons.mjs)"; return 1 ;; esac
+}
+job spec spec; job lessons lessons
+if [ "$MODE" = --quick ]; then show spec; show lessons; exit $fail; fi
+# (the wasm build, for steps 6 and 7: it needs cargo's lock, free since the tests ended)
+job wasm web/build.sh
 bench() {  # name, then the arguments of bench/defthm.sh
-  local name=$1; shift
+  local fail=0 name=$1; shift
   local base=bench/baseline/$name.tsv new; new=$(mktemp)
   bench/defthm.sh "$@" 2>"$new.err" | cut -f1,2 > "$new"
   local rej=; grep -q REJECTED "$new.err" && { echo "FAIL: $name: mm0-c rejected a proof"; fail=1; rej=1; }
@@ -62,7 +79,7 @@ bench() {  # name, then the arguments of bench/defthm.sh
     echo "$name: $proven of $total proven (baseline all)${open:+; NOT PROVEN: $open}"
     [ -n "$open" ] && fail=1
     [ "$total" = 0 ] && { echo "FAIL: $name: no theorems"; fail=1; }
-    rm -f "$new" "$new.err"; return
+    rm -f "$new" "$new.err"; return $fail
   fi
   local lost; lost=$(join -t$'\t' <(sort "$base") <(sort "$new") | awk -F'\t' '$2=="proven" && $3!="proven"{print $1}' | tr '\n' ' ')
   local won; won=$(join -t$'\t' <(sort "$base") <(sort "$new") | awk -F'\t' '$2!="proven" && $3=="proven"{print $1}' | tr '\n' ' ')
@@ -73,32 +90,42 @@ bench() {  # name, then the arguments of bench/defthm.sh
   if [ "$MODE" = --bless ] && [ -z "$lost" ] && [ -z "$rej" ]; then
     if [ "$proven" = "$total" ]; then echo all > "$base"; else cp "$new" "$base"; fi
   fi
-  rm -f "$new" "$new.err"
+  rm -f "$new" "$new.err"; return $fail
 }
-bench isaplanner-iso iso bench/isaplanner
-bench isaplanner-cum cum bench/isaplanner
-bench lemmas-A file bench/isaplanner/lemmas/A.canon
-bench lemmas-B file bench/isaplanner/lemmas/B.canon
-bench store-types file bench/store/types.canon
-bench generalize file bench/generalize/rev.canon
-bench compiler-01 file bench/compiler/01-remove-one-armed-if.canon
-bench stack file bench/stack/compile.canon
-bench stack-nested file bench/stack/compile-nested.canon
 # the suggestion benchmark's subset (bench/suggest/README.md): a ratchet on the
 # cases whose top suggestion, or three rounds of them, made the file prove
-sb=$(node bench/suggest/run.mjs --gate $([ "$MODE" = --bless ] && echo --bless) 2>/dev/null) || { echo "FAIL: bench/suggest (run: node bench/suggest/run.mjs --gate)"; fail=1; }; echo "$sb" | tail -1
-td=$(node test/to-defthm.test.mjs) || { echo "FAIL: test/to-defthm.test.mjs"; fail=1; }; echo "$td" | head -1
-sg=$(node web/suggest-test.mjs) || { echo "FAIL: web/suggest-test.mjs"; fail=1; }; echo "suggest: $(echo "$sg" | tail -1)"
-er=$(node web/errors-test.mjs) || { echo "FAIL: web/errors-test.mjs"; fail=1; }; echo "errors: $(echo "$er" | tail -1)"
-pn=$(node web/panel-test.mjs) || { echo "FAIL: web/panel-test.mjs"; fail=1; }; echo "panel: $(echo "$pn" | tail -1)"
-rq=$(node test/require-store.test.mjs) || { echo "FAIL: test/require-store.test.mjs"; fail=1; }; echo "$rq" | tail -1
-ls=$(node test/lsp.test.mjs) || { echo "FAIL: test/lsp.test.mjs (run: node test/lsp.test.mjs)"; fail=1; }; echo "lsp: $(echo "$ls" | tail -1)"
-ex=$(test/extract/run.sh) || { echo "FAIL: test/extract/run.sh"; echo "$ex" | grep FAIL; fail=1; }; echo "$ex" | tail -1
-# the store trial's proven file (M7.3) against its requirements (M8.2)
-rq=$(cd docs/trials/2026-11-28-store-defthm && "$CANON" check store.canon --require REQUIRED.canon 2>&1 | tail -1)
-case "$rq" in *"(require REQUIRED.canon store.canon PROVEN)"*) echo "require-store-proven: ok" ;; *) echo "FAIL: require-store-proven: $rq"; fail=1 ;; esac
+suggest_bench() {
+  local sb rc=0; sb=$(node bench/suggest/run.mjs --gate $([ "$MODE" = --bless ] && echo --bless) 2>/dev/null) || { echo "FAIL: bench/suggest (run: node bench/suggest/run.mjs --gate)"; rc=1; }; echo "$sb" | tail -1; return $rc
+}
+others() {
+  local fail=0 td sg er pn rq ls ex
+  td=$(node test/to-defthm.test.mjs) || { echo "FAIL: test/to-defthm.test.mjs"; fail=1; }; echo "$td" | head -1
+  sg=$(node web/suggest-test.mjs) || { echo "FAIL: web/suggest-test.mjs"; fail=1; }; echo "suggest: $(echo "$sg" | tail -1)"
+  er=$(node web/errors-test.mjs) || { echo "FAIL: web/errors-test.mjs"; fail=1; }; echo "errors: $(echo "$er" | tail -1)"
+  pn=$(node web/panel-test.mjs) || { echo "FAIL: web/panel-test.mjs"; fail=1; }; echo "panel: $(echo "$pn" | tail -1)"
+  rq=$(node test/require-store.test.mjs) || { echo "FAIL: test/require-store.test.mjs"; fail=1; }; echo "$rq" | tail -1
+  ls=$(node test/lsp.test.mjs) || { echo "FAIL: test/lsp.test.mjs (run: node test/lsp.test.mjs)"; fail=1; }; echo "lsp: $(echo "$ls" | tail -1)"
+  ex=$(test/extract/run.sh) || { echo "FAIL: test/extract/run.sh"; echo "$ex" | grep FAIL; fail=1; }; echo "$ex" | tail -1
+  # the store trial's proven file (M7.3) against its requirements (M8.2)
+  rq=$(cd docs/trials/2026-11-28-store-defthm && "$CANON" check store.canon --require REQUIRED.canon 2>&1 | tail -1)
+  case "$rq" in *"(require REQUIRED.canon store.canon PROVEN)"*) echo "require-store-proven: ok" ;; *) echo "FAIL: require-store-proven: $rq"; fail=1 ;; esac
+  return $fail
+}
+show spec; show lessons
+job b1 bench isaplanner-iso iso bench/isaplanner
+job b2 bench isaplanner-cum cum bench/isaplanner
+job b3 bench lemmas-A file bench/isaplanner/lemmas/A.canon
+job b4 bench lemmas-B file bench/isaplanner/lemmas/B.canon
+job b5 bench store-types file bench/store/types.canon
+job b6 bench generalize file bench/generalize/rev.canon
+job b7 bench compiler-01 file bench/compiler/01-remove-one-armed-if.canon
+job b8 bench stack file bench/stack/compile.canon
+job b9 bench stack-nested file bench/stack/compile-nested.canon
+job sb suggest_bench; job others others
+for j in b1 b2 b3 b4 b5 b6 b7 b8 b9 sb others; do show $j; done
 # the editor's incremental checker against fresh checks (docs/adr/0005-incremental-checking.md)
-if web/build.sh >/dev/null 2>&1; then
+eval "wait \$pid_wasm"
+if [ "$(cat "$OUT/wasm.rc" 2>/dev/null)" = 0 ]; then
   inc=$(node web/incremental-test.mjs --quick 2>&1 | tail -1); echo "incremental: $inc"
   case "$inc" in "incremental checks agree"*) ;; *) echo "FAIL: incremental (run: node web/incremental-test.mjs --quick)"; fail=1 ;; esac
   # the pages in headless Chromium, on the wasm build just made
