@@ -71,6 +71,17 @@ Language Server Protocol.
    looks for `canon` at `lsp.canon.binary.path` in the settings, then on
    the PATH, then built in the worktree.
 
+9. **A mark on every form** (added 2026-12-02), as the web editor's gutter
+   has: accepted, false, not proved, an error, waiting on an item before it,
+   being checked, not reached yet. The protocol has no gutter, and a
+   diagnostic on each accepted form would fill the editor's list of
+   problems, so the marks are inlay hints (`textDocument/inlayHint`) at the
+   end of each form's first line. The server publishes once before the first
+   form is checked (what an edit kept is marked at once), and asks the
+   editor to fetch the hints again (`workspace/inlayHint/refresh`) whenever
+   a mark changes. Zed shows inlay hints only where the settings turn them
+   on; the repository's `.zed/settings.json` does.
+
 ## Alternatives
 
 - **Run `canon check` as a process on save, and parse its output.** That

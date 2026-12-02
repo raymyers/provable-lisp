@@ -6,6 +6,18 @@ Checking as you type, from canon's language server (`canon lsp`):
 - a false theorem with its counterexample, and a stuck theorem with its key
   checkpoint, on the theorem's name.
 
+Every form has a mark at the end of its first line, as the web editor has
+in its gutter: `✓` accepted (`✓ proved` for a theorem), `✗ false`,
+`✗ not proved`, `✗ error`, `– waits` (on an item before it that is not
+proved), `… checking`, and `·` for a form not reached yet. The marks are
+inlay hints (Zed has no way for a server to draw in the gutter), and Zed
+shows inlay hints only where they are on. This repository's
+`.zed/settings.json` turns them on; elsewhere add this to your settings:
+
+```json
+{ "languages": { "Provable Lisp": { "inlay_hints": { "enabled": true, "show_background": true, "edit_debounce_ms": 0 } } } }
+```
+
 Hovering a theorem's name shows its proof steps, or its checkpoints; any
 other name, its signature, where it is defined, its doc and, for a def, the
 theorems about it. Completion and go-to-definition (F12) cover the file, the

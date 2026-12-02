@@ -56,7 +56,15 @@ pub fn serve() -> u8 {
     let id = msg.get("id").cloned();
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
     match (method, id) {
-      ("initialize", Some(id)) => reply(&out, id, capabilities()),
+      ("initialize", Some(id)) => {
+        // (the marks are inlay hints: an editor that says it can ask for them again is told when they change)
+        let refresh = params["capabilities"]["workspace"]["inlayHint"]["refreshSupport"].as_bool().unwrap_or(false);
+        shared.refresh.store(refresh, std::sync::atomic::Ordering::Relaxed);
+        reply(&out, id, capabilities())
+      }
+      // (an answer to a request of ours, the refresh: nothing to do)
+      ("", _) => {}
+      ("textDocument/inlayHint", Some(id)) => reply(&out, id, shared.inlay_hints(&params)),
       ("shutdown", Some(id)) => {
         shut_down = true;
         reply(&out, id, Value::Null);
@@ -106,6 +114,7 @@ fn capabilities() -> Value {
       "codeActionProvider": { "codeActionKinds": ["quickfix"] },
       "completionProvider": {},
       "definitionProvider": true,
+      "inlayHintProvider": true,
     },
     "serverInfo": { "name": "canon", "version": env!("CARGO_PKG_VERSION") },
   })
@@ -163,6 +172,8 @@ fn notify(out: &Out, method: &str, params: Value) { send(out, &json!({ "jsonrpc"
 struct Shared {
   state: Mutex<State>,
   wake: Condvar,
+  /// Whether the editor takes `workspace/inlayHint/refresh`.
+  refresh: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Default)]
@@ -311,6 +322,17 @@ impl Shared {
     let d = s.docs.get(uri)?;
     let open: HashMap<PathBuf, String> = s.docs.values().map(|d| (d.path.clone(), d.text.clone())).collect();
     Some((d.text.clone(), d.path.clone(), Box::new(move |p: &Path| open.get(p).cloned().or_else(|| std::fs::read_to_string(p).ok()))))
+  }
+
+  /// Each form's mark, as an inlay hint at the end of the form's first line.
+  fn inlay_hints(&self, params: &Value) -> Value {
+    let s = self.state.lock().unwrap();
+    let uri = params["textDocument"]["uri"].as_str().unwrap_or("");
+    let Some(r) = s.reports.get(uri) else { return json!([]) };
+    let from = r.lines.offset(&params["range"]["start"]).unwrap_or(0);
+    let to = r.lines.offset(&params["range"]["end"]).unwrap_or(usize::MAX);
+    let hints: Vec<Value> = r.marks.iter().filter(|m| from <= m.at && m.at <= to).map(|m| json!({ "position": r.lines.position(m.at), "label": m.label, "paddingLeft": true, "tooltip": m.tip })).collect();
+    json!(hints)
   }
 
   fn code_actions(&self, params: &Value) -> Value {
@@ -477,6 +499,8 @@ fn work(shared: &Shared, out: &Out) {
         checker.update(&path.to_string_lossy(), &overlay);
         let newer = || shared.state.lock().unwrap().queue.iter().any(|u| *u == uri);
         let mut done = true;
+        // (at once: what is kept from before the edit is marked, the rest is waiting)
+        publish(shared, out, &uri, checker, &path, &text, version, None, &HashMap::new());
         while checker.step().is_some() {
           if newer() {
             done = false;
@@ -575,7 +599,73 @@ fn publish(shared: &Shared, out: &Out, uri: &str, checker: &Checker, path: &Path
   let lines = Lines::new(text);
   let r = report(checker, &top_forms(text), text, &lines, path, finish, tried);
   notify(out, "textDocument/publishDiagnostics", json!({ "uri": uri, "version": version, "diagnostics": r.diagnostics }));
-  shared.state.lock().unwrap().reports.insert(uri.to_string(), Report { lines, hovers: r.hovers, fixes: r.fixes });
+  let marks = marks(checker, &top_forms(text), text, finish.is_some());
+  let changed = {
+    let mut s = shared.state.lock().unwrap();
+    let changed = s.reports.get(uri).is_none_or(|old| old.marks != marks);
+    s.reports.insert(uri.to_string(), Report { lines, hovers: r.hovers, fixes: r.fixes, marks });
+    changed
+  };
+  if changed && shared.refresh.load(std::sync::atomic::Ordering::Relaxed) {
+    send(out, &json!({ "jsonrpc": "2.0", "id": "canon/marks", "method": "workspace/inlayHint/refresh" }));
+  }
+}
+
+/// A form's mark: where (a byte offset, the end of the form's first line), what it shows, and its tooltip.
+#[derive(PartialEq)]
+struct Mark {
+  at: usize,
+  label: String,
+  tip: String,
+}
+
+/// The mark of each form of the file, as the web editor's gutter has them:
+/// accepted, not accepted, being checked, or waiting (none for a form left
+/// unchecked at the end, after a load error).
+fn marks(checker: &Checker, forms: &[Node], text: &str, finished: bool) -> Vec<Mark> {
+  let start = checker.main_start();
+  let kept = checker.kept();
+  let mut out = vec![];
+  for (k, form) in forms.iter().enumerate() {
+    let at = text[form.start..form.end].find('\n').map_or(form.end, |i| form.start + i);
+    let (label, tip) = match kept.get(start + k) {
+      Some(o) => unit_mark(o, form, text),
+      None if finished => continue,
+      None if start + k == kept.len() => ("… checking".to_string(), "canon is checking this form".to_string()),
+      None => ("·".to_string(), "not checked yet: canon checks the forms in order".to_string()),
+    };
+    out.push(Mark { at, label, tip });
+  }
+  out
+}
+
+fn unit_mark(o: &StepOutput, form: &Node, text: &str) -> (String, String) {
+  let name_of = |l: &Sexp| l.as_list().and_then(|v| v.get(1)).and_then(Sexp::as_sym).unwrap_or("").to_string();
+  if o.printed.iter().any(|l| l.head() == Some("error")) {
+    return ("✗ error".into(), "not accepted: see the error".into());
+  }
+  let mut waits = None;
+  for l in &o.status {
+    let code = l.as_list().and_then(|v| key(v, ":code")).and_then(Sexp::as_sym);
+    match l.head() {
+      Some("proven") => {}
+      Some("false") => return ("✗ false".into(), format!("{} is false: a counterexample is on its name", name_of(l))),
+      Some("blocked") => waits = Some(name_of(l)),
+      _ if code == Some("E030") => return ("✗ measure not proved".into(), format!("{}: a recursive call's measure is not proved to decrease", name_of(l))),
+      _ => return ("✗ not proved".into(), format!("{} is not proved: its checkpoint is on its name", name_of(l))),
+    }
+  }
+  if let Some(n) = waits {
+    return ("– waits".into(), format!("{n} waits on an item before it that is not proved"));
+  }
+  let thm = form.items(text).first().is_some_and(|(h, ..)| h == "defthm");
+  let warn = o.printed.iter().any(|l| l.head() == Some("warning"));
+  match (thm, warn) {
+    (true, false) => ("✓ proved".into(), "proved, in the logic's proof file".into()),
+    (true, true) => ("✓ proved, with a warning".into(), "proved; see the warning".into()),
+    (false, false) => ("✓".into(), "accepted".into()),
+    (false, true) => ("✓ with a warning".into(), "accepted; see the warning".into()),
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -586,6 +676,7 @@ struct Report {
   lines: Lines,
   hovers: Vec<Hover>,
   fixes: Vec<Fix>,
+  marks: Vec<Mark>,
 }
 
 /// A hover: a byte range of the text, and markdown.

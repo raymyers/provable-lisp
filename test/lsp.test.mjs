@@ -37,6 +37,7 @@ let buf = Buffer.alloc(0);
 const waiting = new Map();
 const diags = new Map(); // uri -> [diagnostic lists published, in order]
 const diagWaiters = [];
+let refreshes = 0; // the server's requests to ask for the marks again
 server.stdout.on('data', (d) => {
   buf = Buffer.concat([buf, d]);
   for (;;) {
@@ -49,6 +50,9 @@ server.stdout.on('data', (d) => {
     if (msg.id !== undefined && waiting.has(msg.id)) {
       waiting.get(msg.id)(msg);
       waiting.delete(msg.id);
+    } else if (msg.method === 'workspace/inlayHint/refresh') {
+      refreshes++;
+      write({ id: msg.id, result: null });
     } else if (msg.method === 'textDocument/publishDiagnostics') {
       const l = diags.get(msg.params.uri) ?? [];
       l.push(msg.params);
@@ -96,7 +100,7 @@ const posOf = (text, needle, k = 0) => {
 };
 
 // --- the test
-const init = await request('initialize', { processId: process.pid, rootUri: pathToFileURL(root).href, capabilities: {} });
+const init = await request('initialize', { processId: process.pid, rootUri: pathToFileURL(root).href, capabilities: { workspace: { inlayHint: { refreshSupport: true } } } });
 check(init.result?.capabilities?.hoverProvider === true, 'initialize: hover and code actions offered');
 notify('initialized', {});
 
@@ -112,6 +116,14 @@ const stuck = bd?.find((d) => at(d) === 'length-rv-nil');
 check(stuck && /stuck at/.test(stuck.message) && stuck.code === 'E021', `theorem not proved on its name, with its checkpoint: ${stuck?.message?.split('\n')[0]}`);
 check(bd?.length === 2, `nothing else: ${bd?.length} diagnostics`);
 
+// 1b. the marks: every form of the file has one, as an inlay hint at the end of its first line
+const whole = { start: { line: 0, character: 0 }, end: { line: 100000, character: 0 } };
+const bm = (await request('textDocument/inlayHint', { textDocument: { uri: bu }, range: whole })).result ?? [];
+const markOn = (text, marks, needle) => marks.find((m) => m.position.line === posOf(text, needle).line)?.label;
+check(markOn(broken, bm, '(defun app') === '✓' && markOn(broken, bm, '(defthm app-comm') === '✗ false' && markOn(broken, bm, '(defthm length-rv-nil') === '✗ not proved', `marks: a def accepted, a false theorem, one not proved (${bm.map((m) => m.label).join(' | ')})`);
+check(bm.every((m) => broken.split('\n')[m.position.line].length === m.position.character), 'each mark is at the end of a line');
+check(refreshes > 0, `the editor is told when the marks change (${refreshes} times)`);
+
 // 2. hovers
 const h1 = await request('textDocument/hover', { textDocument: { uri: bu }, position: posOf(broken, '(defthm length-rv-nil', 9) });
 check(/checkpoint/.test(h1.result?.contents?.value ?? ''), 'hover on a theorem not proved: its checkpoints');
@@ -120,6 +132,8 @@ const rev = readFileSync(revFile, 'utf8');
 const ru = open(revFile, rev);
 const rd = await settled(ru, 1);
 check(rd?.length === 0, `rev.lisp: no diagnostics (${rd?.length})`);
+const rm = (await request('textDocument/inlayHint', { textDocument: { uri: ru }, range: whole })).result ?? [];
+check(rm.length > 0 && rm.every((m) => m.label === '✓' || m.label === '✓ proved') && rm.some((m) => m.label === '✓ proved'), `rev.lisp: every form accepted (${rm.map((m) => m.label).join(' | ')})`);
 const h2 = await request('textDocument/hover', { textDocument: { uri: ru }, position: posOf(rev, '(defthm rev-rev', 9) });
 check(/is proved/.test(h2.result?.contents?.value ?? '') && /induct/.test(h2.result?.contents?.value ?? ''), 'hover on a proved theorem: its steps');
 

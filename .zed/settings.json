@@ -1,0 +1,15 @@
+// Provable Lisp: each form's mark from `canon lsp` (✓ proved, ✗ not proved,
+// … checking) is an inlay hint, and Zed shows inlay hints only where they are
+// turned on.
+{
+  "languages": {
+    "Provable Lisp": {
+      "inlay_hints": {
+        "enabled": true,
+        "show_background": true,
+        "edit_debounce_ms": 0,
+        "scroll_debounce_ms": 0
+      }
+    }
+  }
+}
