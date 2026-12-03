@@ -3642,26 +3642,43 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
         // (a call under a test decided against it is no call: `(drop n nil)`
         // opens, its calls being under `(consp nil)`)
-        Ok(self.live_call(cx, c, b, f)? || self.live_call(cx, c, d, f)?)
+        // (nor is a call that the test itself is about, as in `(match (f xs) ..)`
+        // whose cases use the parts of `(f xs)`: the test does not guard
+        // it, it is evaluated whatever the test says)
+        let mut tested = vec![];
+        fn calls_in(cx: &Ctx, y: E, fs: &[u32], out: &mut Vec<E>) {
+          if let Node::App(t, xs) = cx.node(y) {
+            if fs.contains(t) {
+              out.push(y);
+            }
+            xs.iter().for_each(|&a| calls_in(cx, a, fs, out));
+          }
+        }
+        calls_in(cx, test, &fs, &mut tested);
+        Ok(self.live_call(cx, c, b, f, &tested)? || self.live_call(cx, c, d, f, &tested)?)
       }
     }
   }
 
   /// Does `y` contain a call of `f` that is not under a test decided against it?
-  fn live_call(&mut self, cx: &mut Ctx, c: &Context, y: E, f: u32) -> KResult<bool> {
+  /// (`tested`: calls to leave out, those the guarding test is about.)
+  fn live_call(&mut self, cx: &mut Ctx, c: &Context, y: E, f: u32, tested: &[E]) -> KResult<bool> {
     let Node::App(t, xs) = cx.node(y).clone() else { return Ok(false) };
+    if tested.contains(&y) {
+      return Ok(false);
+    }
     if t == f || self.open_key(t) == self.open_key(f) {
       return Ok(true);
     }
     if t == self.tid("IF") {
       match self.test_value(cx, c, xs[0])? {
-        Some(true) => return self.live_call(cx, c, xs[1], f),
-        Some(false) => return self.live_call(cx, c, xs[2], f),
+        Some(true) => return self.live_call(cx, c, xs[1], f, tested),
+        Some(false) => return self.live_call(cx, c, xs[2], f, tested),
         None => {}
       }
     }
     for a in xs.iter() {
-      if self.live_call(cx, c, *a, f)? {
+      if self.live_call(cx, c, *a, f, tested)? {
         return Ok(true);
       }
     }

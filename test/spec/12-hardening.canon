@@ -591,3 +591,29 @@
 (defthm take-append-long ((n Nat) (a (List Nat)) (b (List Nat)))
   (implies (not (= (take n (append a b)) (take n a))) (> n (ln a)))
   :rule-classes nil)
+
+;;;; case def-that-matches-on-its-own-call-opens
+;; feature: hardening
+;; A def whose match is on its own recursive call opens on a value, as any def does
+;; (the test on the call does not guard the call).
+;; $ canon check main.canon
+;; expect: (gate main.canon (proven m1) (proven m3) (proven h3) (proven mtf-len) PROVEN)
+(defun mtf ((li (List Nat))) (List Nat)
+  (match li
+    (nil nil)
+    ((cons x xs)
+     (match (mtf xs)
+       (nil li)
+       ((cons m rest) (if (> m x) (cons m (cons x rest)) (cons x (cons m rest))))))))
+(defun mtf-by ((cmp (-> E E Bool)) (li (List E))) (List E)
+  (match li
+    (nil nil)
+    ((cons x xs)
+     (match (mtf-by cmp xs)
+       (nil li)
+       ((cons m rest) (if (cmp m x) (cons m (cons x rest)) (cons x (cons m rest))))))))
+(defun ln ((xs (List Nat))) Nat (match xs (nil 0) ((cons h t) (+ 1 (ln t)))))
+(defthm m1 () (= (mtf (list 1)) (list 1)) :rule-classes nil)
+(defthm m3 () (= (mtf (list 1 2 3)) (list 3 1 2)) :rule-classes nil)
+(defthm h3 () (= (mtf-by > (list 1 2 3)) (list 3 1 2)) :rule-classes nil)
+(defthm mtf-len ((li (List Nat))) (= (ln (mtf li)) (ln li)))
