@@ -83,23 +83,31 @@ Decisions (2026-12-03):
       passed (GATE OK, spec 505 of 505, all benchmarks at baseline, 8 browser
       tests). `python3` was added to the dev shell for `test/extract/run.sh`.
 
-## 6. Publish (with the user)
+## 6. Publish (done, 2026-12-03)
 
-- [ ] Rename the fork `raymyers/provable-lisp` (e.g. to
-      `mm0-provable-lisp-fork`) and archive it. This frees the name, and a new
-      repo of the same name ends GitHub's redirect.
-- [ ] Create a non-fork `raymyers/provable-lisp`, add it as `origin`, push
-      `main`
-- [ ] GitHub Pages: source "GitHub Actions"; run the workflow; check the site
-- [x] Zed extension: set the grammar `rev` in
-      `apps/editors/zed/extension.toml` to a pushed commit of the new repo
-      (the old rev's hash was rewritten by the filter)
+- [x] The old repo's Pages site was turned off; the fork was renamed
+      `raymyers/mm0-provable-lisp-fork` and archived. `~/dev/mm0`'s `origin`
+      points at the new name.
+- [x] A non-fork `raymyers/provable-lisp` was created and `main` pushed
+- [x] GitHub Pages deploys by Actions at the same URL,
+      https://raymyers.github.io/provable-lisp/. The first push started no
+      run (the path filter had no earlier commit to compare with), so the
+      workflow was started by hand. Build and deploy passed, and the editor,
+      lessons, wasm and CodeMirror bundle all load.
+- [x] Zed extension: the grammar `rev` in `apps/editors/zed/extension.toml`
+      is `d26d900`, a pushed commit of the new repo (the old rev's hash was
+      rewritten by the filter)
+- [x] Pages workflow actions bumped to their Node 24 releases (checkout v7,
+      cache v6, setup-node v7 with Node 24, setup-emsdk v16,
+      upload-pages-artifact v5, deploy-pages v5). The `.nojekyll` step was
+      dropped, since Actions deployments don't run Jekyll and the artifact
+      now leaves out hidden files.
 - [ ] Optional: a CI workflow that runs `test/waterfall-gate.sh --quick`
 
 ## 7. Afterwards
 
-- [ ] Work from `~/dev/provable-lisp`. `~/dev/mm0` stays as the archive.
-- [ ] Claude memory for `~/dev/mm0` points here. Durable context goes in
+- [x] Work from `~/dev/provable-lisp`. `~/dev/mm0` stays as the archive.
+- [x] Claude memory for `~/dev/mm0` points here. Durable context goes in
       `AGENTS.md`, not memory.
 - [ ] Bumping mm0 later: change the rev in `src/canon/Cargo.toml`,
       `flake.nix` (then `nix flake lock`), `build.sh` and the Pages workflow

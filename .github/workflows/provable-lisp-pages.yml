@@ -35,8 +35,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: digama0/mm0
           ref: ${{ env.MM0_REV }}
@@ -47,14 +47,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src/canon
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: .deps/target
           key: mm0-rs-${{ runner.os }}-${{ env.MM0_REV }}
-      - uses: mymindstorm/setup-emsdk@v14
-      - uses: actions/setup-node@v4
+      - uses: mymindstorm/setup-emsdk@v16
+      - uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 24
       - name: The ACL2 base theory (mm0-rs), and mm0-c's wasm build
         run: MM0_SRC="$PWD/.deps/mm0" ./build.sh
       - name: The site
@@ -63,9 +63,8 @@ jobs:
         run: |
           mkdir _site
           rsync -a --exclude '*-test.mjs' --exclude serve.js --exclude cli.mjs --exclude build.sh --exclude .gitignore --exclude vendor-src apps/web/ _site/
-          touch _site/.nojekyll
           du -sh _site
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
 
@@ -80,4 +79,4 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
