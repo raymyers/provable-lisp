@@ -14,7 +14,7 @@
 import {
   StateField, StateEffect, RangeSet, EditorView, Decoration, GutterMarker, gutter, hoverTooltip,
 } from './vendor/codemirror.js';
-import { parseLine, errorAt, extentAt, readAll, importsOf } from './forms.js';
+import { parseLine, errorAt, extentAt, readAll, importsOf, ownsItem, lineTargets } from './forms.js';
 
 export const setItems = StateEffect.define(); // {items, syntax}
 export const itemsField = StateField.define({
@@ -140,8 +140,14 @@ export function atRange(view, text, main, toDoc) {
   return { from, to: extentAt(doc.toString(), from) };
 }
 
-/** A line canon printed about an item (a report, an error, a warning): noted on the items it names. */
-export function noteLine(view, items, syntax, text, main, toDoc) {
+/**
+ * A line canon printed about an item (a report, an error, a warning): noted
+ * on the items it names. `unit`: the form whose check printed it, if any. An
+ * error or warning that names none of that form's items (a constructor's
+ * clash, an impl's method) is that form's too (`lineTargets`), and the :at
+ * underline goes on it when it is inside the form.
+ */
+export function noteLine(view, items, syntax, text, main, toDoc, unit = null) {
   const l = parseLine(text);
   if (l.head === 'error' && l.name === main) {
     // (E001: a reading error, at :at; marked to the end of its line)
@@ -162,11 +168,12 @@ export function noteLine(view, items, syntax, text, main, toDoc) {
       e.at = { from: imp.from, to: imp.to };
     }
   }
-  for (const e of items.filter((x) => x.name === l.name)) {
+  const flagged = l.head === 'error' || l.head === 'warning';
+  for (const { e, named } of lineTargets(items, l.name, flagged ? unit : null, flagged ? at?.from : null)) {
     e.lines.push(l.text);
     if (l.head === 'warning') e.warned = true;
     if (l.head === 'error') e.state = 'failed';
-    if (at) e.at = at;
+    if (at && (named || (e.from <= at.from && at.from < e.to))) e.at = at;
   }
   return syntax;
 }
@@ -174,7 +181,7 @@ export function noteLine(view, items, syntax, text, main, toDoc) {
 /** One form's output (a step's, or a kept form's): its items' results. */
 export function applyUnit(view, items, syntax, unit, printed, status, main, toDoc) {
   for (const e of items) if (e.form === unit) { e.state = 'running'; e.lines = []; e.warned = false; e.at = null; }
-  for (const t of printed) syntax = noteLine(view, items, syntax, t, main, toDoc);
+  for (const t of printed) syntax = noteLine(view, items, syntax, t, main, toDoc, unit);
   for (const t of status) {
     const c = parseLine(t);
     for (const e of items.filter((x) => ownsItem(x, c.name))) {
@@ -188,15 +195,6 @@ export function applyUnit(view, items, syntax, unit, printed, status, main, toDo
   // (an item that failed with no :at: its name is underlined)
   for (const e of items) if (e.form === unit && e.state === 'failed' && !e.at) e.at = nameRange(view, e);
   return syntax;
-}
-
-/** Whether the gate's item `name` is item `e`'s: its own, or a measure of its def (`f.measure.1`) or a law of its impl (`NatLe.refl`). */
-function ownsItem(e, name) {
-  if (!name || !e.name) return false;
-  if (e.name === name) return true;
-  if (e.head === 'defun') return name.startsWith(`${e.name}.measure.`);
-  if (e.head === 'defimpl') return name.startsWith(`${e.name}.`);
-  return false;
 }
 
 /** The range of item `e`'s name in `view` ({from, to, name: true}), or null. */

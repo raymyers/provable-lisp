@@ -72,6 +72,34 @@ export function fileItems(text) {
   return { items, error };
 }
 
+/** Whether the gate's item `name` is item `e`'s: its own, or a measure of its def (`f.measure.1`) or a law or method of its impl (`NatLe.refl`). */
+export function ownsItem(e, name) {
+  if (!name || !e.name) return false;
+  if (e.name === name) return true;
+  if (e.head === 'defun') return name.startsWith(`${e.name}.measure.`);
+  if (e.head === 'defimpl') return name.startsWith(`${e.name}.`);
+  return false;
+}
+
+/**
+ * The items a line printed while checking form `unit` is noted on, as
+ * [{e, named}]: the items it names, and, when it names none of form
+ * `unit`'s own, that form's items too (named: false). An error can name a
+ * part of the form rather than the form: a constructor that clashes with
+ * another type's, an impl's method, the unnamed (in-theory ..). It is still
+ * that form's error, and the form must show it. `unit` null: no form (the
+ * finished check's lines). `pos`: where the line's :at is in the file, if
+ * anywhere; a line that still has no item (an import of a file that is not
+ * there, named by the file) goes on the form at `pos`.
+ */
+export function lineTargets(items, name, unit, pos = null) {
+  const named = items.filter((e) => ownsItem(e, name)).map((e) => ({ e, named: true }));
+  let out = named;
+  if (unit != null && !named.some(({ e }) => e.form === unit)) out = [...named, ...items.filter((e) => e.form === unit).map((e) => ({ e, named: false }))];
+  if (!out.length && pos != null) out = items.filter((e) => e.from <= pos && pos < e.to).map((e) => ({ e, named: false }));
+  return out;
+}
+
 /** One printed line: {head, name, text, children} (children: the gate's results, as {head, name, text}). */
 export function parseLine(text) {
   let x;

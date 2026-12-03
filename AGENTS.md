@@ -64,6 +64,13 @@ cases can time out under load. Benchmarks are ratchets against
 `test/bench/baseline/*.tsv`: nothing proven may stop proving. Use `--bless`
 only when the user agrees that a baseline changes.
 
+Feedback in the editor: every error, warning and gate line a form prints
+must reach a mark on the page. `test/feedback-sweep.mjs` (in the gate) checks
+this over the spec cases. An error may name a part of its form rather than the
+form (a constructor, an impl's method). `lineTargets` in `apps/web/forms.js`
+puts it on its form; keep new errors within that rule, or extend it. The
+language server marks by form (`unit_report` in `src/canon/src/lsp.rs`).
+
 Spec cases (`test/spec/*.canon`, format in `test/spec/README.md`) are the
 feature contract. A new feature comes with a case. A `todo` case that starts
 passing fails the run until its `todo` line is removed.

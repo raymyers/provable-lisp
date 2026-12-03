@@ -6,12 +6,16 @@
 // too, and stay on their expression when an edit above the form keeps it
 // (its :at moved, apps/web/worker.js); a theorem the waterfall could not prove
 // (E021) and a def whose measure is open (E030) have their names
-// underlined. An error in an imported file is on its import.
+// underlined. An error in an imported file is on its import. An error that
+// names a part of its form (a constructor that clashes with another type's,
+// an impl's method, an in-theory's unknown name) fails that form and is
+// underlined there (lineTargets), and an import of a file the page does not
+// have fails the import.
 //
 //   node apps/web/errors-test.mjs                  the reading only
 //   node apps/web/serve.js 8794 &
 //   PLAYWRIGHT=.../playwright/index.mjs CHROMIUM=.../Chromium node apps/web/errors-test.mjs http://127.0.0.1:8794/
-import { errorAt, extentAt, fileItems, moveAt, movePos, importsOf } from './forms.js';
+import { errorAt, extentAt, fileItems, moveAt, movePos, importsOf, lineTargets } from './forms.js';
 
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
@@ -46,6 +50,26 @@ eq(importsOf('(import "lib/lib.canon")\n(defun f () Nat 1)'), [{ file: 'lib.cano
 
 const items = fileItems('(deftype (Entry K V) (entry (key K) (val V)))\n(defalias (Map K V) (List (Entry K V)))\n(defalias Env (Map Nat Nat))').items;
 eq(items.map((e) => [e.head, e.name, e.form]), [['deftype', 'Entry', 0], ['defalias', 'Map', 1], ['defalias', 'Env', 2]], 'deftype and defalias items');
+
+// ---------------------------------------------------------------------------
+// Which items a line is noted on (lineTargets): an error that names a part of
+// its form, not the form, is still on the form whose check printed it
+
+const parts = fileItems(`(deftype Color (red) (green))
+(deftype Light (red) (off))
+(definterface (Sz T) (size ((x T)) Nat))
+(defimpl NatSz (Sz Nat) (size ((x Int)) Nat 0))
+(in-theory (disable nosuch))
+(import "lib.canon")`).items;
+const on = (name, unit, pos) => lineTargets(parts, name, unit, pos).map(({ e, named }) => `${e.form}${named ? '' : '*'}`);
+eq(on('red', 1), ['1*'], 'a constructor that clashes with another type\'s (E011, named red): on the deftype that declares it');
+eq(on('NatSz.size', 3), ['3'], 'an impl\'s method (E010, named NatSz.size): on the impl');
+eq(on('in-theory', 4), ['4*'], 'an (in-theory ..) (E020, named in-theory): on that form, which has no name');
+eq(on('NatSz.law', 3), ['3'], 'an impl\'s law (W002): on the impl');
+eq(on('Color', 1), ['0', '1*'], 'a line printed by a form that names another form\'s item: on both');
+eq(on('Light', 1), ['1'], 'a form\'s own error: on it alone');
+eq(on('lib.canon', null, parts[5].from + 2), ['5*'], 'a file that does not load, named by the import (E002): on the form at its :at');
+eq(on('red', null), [], 'no form and no :at: nowhere');
 
 // ---------------------------------------------------------------------------
 // The page
@@ -187,6 +211,22 @@ try {
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => window.canonEditor.console().length === 2 && window.canonEditor.console()[1].ok !== null);
   check(/edit2/.test(await page.textContent('#console-log .entry >> nth=1')), `and the console evaluates with them: ${await page.textContent('#console-log .entry >> nth=1')}`);
+
+  // 5. errors that name a part of a form: the form fails, where the error is
+  // (a constructor clashing with another type's, an impl's method, an in-theory)
+  await setText('(deftype Color (red) (green))\n(deftype Light (red) (off))\n(definterface (Sz T) (size ((x T)) Nat))\n(defimpl NatSz (Sz Nat) (size ((x Int)) Nat 0))\n(in-theory (disable nosuch))\n(defthm n-id ((n Nat)) (= (+ n 0) n))\n');
+  await page.waitForFunction(() => { const xs = window.canonEditor.items().items; return xs.some((e) => e.name === 'NatSz') && xs.some((e) => e.name === 'n-id' && e.state === 'accepted'); }, null, { timeout: 300_000 });
+  eq(await page.evaluate(() => window.canonEditor.items().items.map((e) => `${e.head} ${e.name} ${e.state}`)),
+    ['deftype Color accepted', 'deftype Light failed', 'definterface Sz accepted', 'defimpl NatSz failed', 'in-theory disable failed', 'defthm n-id accepted'],
+    'a clashing constructor, an impl method\'s type and an in-theory\'s unknown name fail their forms');
+  check((await underlined()).includes('red'), `the clashing constructor is underlined: ${JSON.stringify(await underlined())}`);
+  const clashTip = await hover('red) (off)');
+  check(/already defined as a constructor of Color/.test(clashTip), `hovering it shows the error: ${JSON.stringify(clashTip.slice(0, 160))}`);
+
+  // 5b. an import of a file the page does not have: the import fails
+  await setText('(import "lib.canon")\n(defthm n-id ((n Nat)) (= (+ n 0) n))\n');
+  await page.waitForFunction(() => window.canonEditor.items().items.some((e) => e.head === 'import' && e.state === 'failed'), null, { timeout: 300_000 });
+  check((await underlined()).some((u) => u.includes('import')), `the import is underlined: ${JSON.stringify(await underlined())}`);
 } finally {
   await browser.close();
 }

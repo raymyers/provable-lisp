@@ -682,10 +682,13 @@ function onMessage(view, m) {
       for (const e of items) if (e.state === 'running') e.state = m.size ? 'proved' : 'pending';
       // (the check is complete: an underline stays only on an item this
       // check's output reports an error for; one left by an older check,
-      // or by a step that arrived after an edit, is cleared)
+      // or by a step that arrived after an edit, is cleared. An item's own
+      // error may name a part of it, as a constructor that clashes: the
+      // item holds that error among its lines.)
       const errs = new Set([...outs.flat(), ...m.lines].map(parseLine).filter((l) => l.head === 'error').map((l) => l.name));
+      const holdsError = (e) => e.lines.some((t) => /^\(error\b/.test(t));
       // (an item that failed with no error of its own keeps its name underlined)
-      for (const e of items) if (e.at && !errs.has(e.name) && !(e.at.name && e.state === 'failed')) e.at = null;
+      for (const e of items) if (e.at && !errs.has(e.name) && !holdsError(e) && !(e.at.name && e.state === 'failed')) e.at = null;
       return syntax;
     });
     showOut();
@@ -1137,7 +1140,11 @@ const nameHover = hoverTooltip((view, pos) => {
   const word = wordAt(text, pos);
   if (!word) return null;
   // (an item's own head and name: its status tip says that)
-  if (view.state.field(itemsField).items.some((x) => pos >= x.from && pos <= x.to && view.state.doc.lineAt(x.from).number === line.number && (word === x.head || word === x.name))) return null;
+  const { items } = view.state.field(itemsField);
+  if (items.some((x) => pos >= x.from && pos <= x.to && view.state.doc.lineAt(x.from).number === line.number && (word === x.head || word === x.name))) return null;
+  // (an underlined error: its tip alone, as a name's doc there, such as a
+  // clashing constructor's "constructor of Color", would read as all is well)
+  if (items.some((x) => x.at && pos >= x.at.from && pos <= x.at.to)) return null;
   const entries = library(text, baseText);
   const e = lookup(entries, word) ?? lookup(FORMS, word);
   if (!e) return null;

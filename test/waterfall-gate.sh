@@ -18,6 +18,8 @@
 #      page; with a URL it tests the page in headless Chromium).
 #      apps/web/errors-test.mjs: the reading of an error's :at for the editor's
 #      underline (likewise).
+#      test/feedback-sweep.mjs: every error, warning and gate line a form
+#      prints while the editor checks it reaches a mark on the page.
 #      apps/web/panel-test.mjs: the editor panel's pieces: layout of printed
 #      forms, the definitions Browse lists, one-line reasons, queries
 #      (likewise).
@@ -128,6 +130,8 @@ eval "wait \$pid_wasm"
 if [ "$(cat "$OUT/wasm.rc" 2>/dev/null)" = 0 ]; then
   inc=$(node apps/web/incremental-test.mjs --quick 2>&1 | tail -1); echo "incremental: $inc"
   case "$inc" in "incremental checks agree"*) ;; *) echo "FAIL: incremental (run: node apps/web/incremental-test.mjs --quick)"; fail=1 ;; esac
+  # every line a form prints reaches a mark on the page (test/feedback-sweep.mjs)
+  fs=$(node test/feedback-sweep.mjs 2>&1) || { echo "$fs" | grep '^FAIL' | head -10; fail=1; }; echo "$fs" | tail -1
   # the pages in headless Chromium, on the wasm build just made
   bt=$(test/browser-tests.sh 2>&1) || { echo "$bt" | grep -v '^  ok' | sed '$d'; fail=1; }; echo "$bt" | tail -1
 else echo "FAIL: apps/web/build.sh"; fail=1; fi

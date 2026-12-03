@@ -190,6 +190,18 @@ const midM = (await request('textDocument/inlayHint', { textDocument: { uri: mid
 check(midM.map((m) => m.label).join(' | ') === '✓ | ✗ error | ✓ proved | ✗ error', `a form in error: the others are checked (${midM.map((m) => m.label).join(' | ')})`);
 check(midD?.length === 2 && midD[0].code === 'E003' && /g is not defined: its definition, above, has an error/.test(midD[1].message), `its error, and one on the form that uses it: ${midD?.map((d) => d.message).join('; ')}`);
 
+// 4a''. errors that name a part of their form, not the form: a constructor
+// that clashes with another type's, an impl's method, an in-theory. Each is a
+// diagnostic at its :at, and its form's mark is an error.
+const partText = '#lang provable-lisp\n(deftype Color (red) (green))\n(deftype Light (red) (off))\n(definterface (Sz T) (size ((x T)) Nat))\n(defimpl NatSz (Sz Nat) (size ((x Int)) Nat 0))\n(in-theory (disable nosuch))\n(defthm n-id ((n Nat)) (= (+ n 0) n))\n';
+const pu = open(join(root, 'apps/web/examples/__lsp_part.lisp'), partText);
+const pd = await settled(pu, 1);
+const pm = (await request('textDocument/inlayHint', { textDocument: { uri: pu }, range: whole })).result ?? [];
+check(pm.map((m) => m.label).join(' | ') === '✓ | ✗ error | ✓ | ✗ error | ✗ error | ✓ proved', `parts of forms: each form in error is marked (${pm.map((m) => m.label).join(' | ')})`);
+const clash = pd?.find((d) => d.code === 'E011');
+check(clash && clash.range.start.line === 2 && partText.split('\n')[2].slice(clash.range.start.character, clash.range.end.character) === 'red', `the clashing constructor is the diagnostic's range: ${JSON.stringify(clash?.range)}`);
+check(['E011', 'E010', 'E020'].every((c) => pd?.some((d) => d.code === c)), `each error is a diagnostic: ${pd?.map((d) => d.code).join(', ')}`);
+
 // 4a'. an unclosed form, as while typing: the forms above it are checked
 const openText = '#lang provable-lisp\n(defun f ((n Nat)) Nat (+ n 1))\n(defthm n-id ((n Nat)) (= (+ n 0) n))\n(defun h ((n Nat)) Nat (+ n\n';
 const ou = open(join(root, 'apps/web/examples/__lsp_open.lisp'), openText);
