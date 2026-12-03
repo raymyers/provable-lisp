@@ -91,7 +91,7 @@ Decisions (2026-12-03):
 - [ ] Create a non-fork `raymyers/provable-lisp`, add it as `origin`, push
       `main`
 - [ ] GitHub Pages: source "GitHub Actions"; run the workflow; check the site
-- [ ] Zed extension: set the grammar `rev` in
+- [x] Zed extension: set the grammar `rev` in
       `apps/editors/zed/extension.toml` to a pushed commit of the new repo
       (the old rev's hash was rewritten by the filter)
 - [ ] Optional: a CI workflow that runs `test/waterfall-gate.sh --quick`
