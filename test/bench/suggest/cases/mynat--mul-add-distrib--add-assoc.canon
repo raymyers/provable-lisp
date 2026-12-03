@@ -1,0 +1,14 @@
+; test/bench/suggest/textbook/mynat.canon up to mul-add-distrib, without add-assoc (test/bench/suggest/make.mjs)
+(deftype MyNat zero (succ (n MyNat)))
+(defun add ((a MyNat) (b MyNat)) MyNat
+  (match a (zero b) ((succ a-prev) (succ (add a-prev b)))))
+(defun mul ((a MyNat) (b MyNat)) MyNat
+  (match a (zero zero) ((succ a-prev) (add b (mul a-prev b)))))
+(defthm add-zero-right ((a MyNat)) (= (add a zero) a))
+(defthm add-succ-right ((a MyNat) (b MyNat)) (= (add a (succ b)) (succ (add a b))))
+(defthm add-comm ((a MyNat) (b MyNat)) (= (add a b) (add b a)))
+(defthm add-left-comm ((a MyNat) (b MyNat) (c MyNat)) (= (add a (add b c)) (add b (add a c))))
+(defthm mul-zero-right ((a MyNat)) (= (mul a zero) zero))
+(defthm mul-succ-right ((a MyNat) (b MyNat)) (= (mul a (succ b)) (add a (mul a b))))
+(defthm mul-comm ((a MyNat) (b MyNat)) (= (mul a b) (mul b a)))
+(defthm mul-add-distrib ((a MyNat) (b MyNat) (c MyNat)) (= (mul (add a b) c) (add (mul a c) (mul b c))))

@@ -1,4 +1,4 @@
-; Fields by name (cannon-lisp-core.md, Terms and Definitions; ADR 0009):
+; Fields by name (docs/language.md, Terms and Definitions; ADR 0009):
 ; (get e :f), (change e :f v ..) and keyword patterns (ctor :f p ..).
 ; Each is sugar for the constructor and match it stands for.
 

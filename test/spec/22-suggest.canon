@@ -1,5 +1,5 @@
 ; Terms printed in a datatype's own constructors, and the suggestions of a
-; failed theorem's checkpoints (cannon-lisp-core.md, Feedback: "Checkpoints",
+; failed theorem's checkpoints (docs/language.md, Feedback: "Checkpoints",
 ; `:suggest`; Theorems: "Advice: canon advise").
 
 ;;;; case display-one-field-constructor

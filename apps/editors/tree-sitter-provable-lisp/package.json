@@ -1,0 +1,15 @@
+{
+  "name": "tree-sitter-provable-lisp",
+  "version": "0.1.0",
+  "description": "Tree-sitter grammar for Provable Lisp",
+  "private": true,
+  "main": "bindings/node",
+  "tree-sitter": [
+    {
+      "scope": "source.provable-lisp",
+      "file-types": ["lisp"],
+      "first-line-regex": "^#lang provable-lisp",
+      "highlights": "queries/highlights.scm"
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-; Errors (cannon-lisp-core.md, "Codes and the gate"): a type error names
+; Errors (docs/language.md, "Codes and the gate"): a type error names
 ; the expression, its type and the type its place needs, and every error
 ; says where with :at (LINE COL), or :at ("FILE" LINE COL) in an imported
 ; file. Lines and columns count from 1.

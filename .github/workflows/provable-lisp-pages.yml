@@ -1,18 +1,22 @@
-# The Provable Lisp site (cannon-lisp/web/: the editor and the lessons) on
-# GitHub Pages. It builds what web/ needs and is gitignored: mm0-rs (to
-# compile the ACL2 base theory canon embeds), mm0-c's wasm build (emcc), the
-# CodeMirror bundle (npm), and canon's wasm build; then publishes web/ as it
-# is, less its tests and local tools.
+# The Provable Lisp site (apps/web/: the editor and the lessons) on
+# GitHub Pages. It builds what apps/web/ needs and is gitignored: mm0-rs (to
+# compile the ACL2 base theory canon embeds) and mm0-c's wasm build (emcc),
+# both from mm0 at the pinned revision; the CodeMirror bundle (npm); and
+# canon's wasm build. Then it publishes apps/web/ as it is, less its tests and
+# local tools.
 name: Provable Lisp site
 
 on:
   push:
-    branches: [waterfall]
+    branches: [main]
     paths:
-      - 'cannon-lisp/**'
-      - 'mm0-c/**'
-      - 'mm0-rs/components/**'
-      - 'nqthm-repl/vendor-src/**'
+      - 'src/**'
+      - 'apps/web/**'
+      - 'docs/guides/**'
+      - 'docs/lessons/**'
+      - 'test/bench/store/**'
+      - 'test/bench/compiler/**'
+      - 'build.sh'
       - '.github/workflows/provable-lisp-pages.yml'
   workflow_dispatch:
 
@@ -23,35 +27,42 @@ concurrency:
   group: provable-lisp-pages
   cancel-in-progress: true
 
+env:
+  # keep the same as MM0_REV in build.sh, src/canon/Cargo.toml and flake.nix
+  MM0_REV: 0d414c0bfdaaeb7fea571895127abc1fa5a3d956
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: digama0/mm0
+          ref: ${{ env.MM0_REV }}
+          path: .deps/mm0
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            mm0-rs
-            cannon-lisp/rust
-      - name: mm0-rs
-        run: cargo build --release --manifest-path mm0-rs/Cargo.toml --bin mm0-rs
+          workspaces: src/canon
+      - uses: actions/cache@v4
+        with:
+          path: .deps/target
+          key: mm0-rs-${{ runner.os }}-${{ env.MM0_REV }}
       - uses: mymindstorm/setup-emsdk@v14
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: The CodeMirror bundle
-        run: cd nqthm-repl/vendor-src && npm ci --no-audit --no-fund && npm run build
-      - name: The ACL2 base theory, and mm0-c's wasm build
-        run: MM0RS="$PWD/mm0-rs/target/release/mm0-rs" cannon-lisp/build.sh
+      - name: The ACL2 base theory (mm0-rs), and mm0-c's wasm build
+        run: MM0_SRC="$PWD/.deps/mm0" ./build.sh
       - name: The site
-        run: cannon-lisp/web/build.sh
-      - name: Stage web/
+        run: MM0_SRC="$PWD/.deps/mm0" apps/web/build.sh
+      - name: Stage apps/web/
         run: |
           mkdir _site
-          rsync -a --exclude '*-test.mjs' --exclude serve.js --exclude cli.mjs --exclude build.sh --exclude .gitignore cannon-lisp/web/ _site/
+          rsync -a --exclude '*-test.mjs' --exclude serve.js --exclude cli.mjs --exclude build.sh --exclude .gitignore --exclude vendor-src apps/web/ _site/
           touch _site/.nojekyll
           du -sh _site
       - uses: actions/upload-pages-artifact@v3

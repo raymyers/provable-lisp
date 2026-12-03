@@ -1,0 +1,15 @@
+{
+  "name": "provable-lisp-web-vendor",
+  "private": true,
+  "description": "Builds vendor/codemirror.js, a single ES module bundle of CodeMirror 6 for the editor and lessons pages.",
+  "scripts": { "build": "esbuild codemirror-entry.js --bundle --format=esm --minify --outfile=../vendor/codemirror.js" },
+  "dependencies": {
+    "codemirror": "6.0.1",
+    "@codemirror/legacy-modes": "6.4.1",
+    "@codemirror/language": "6.10.2",
+    "@codemirror/state": "6.4.1",
+    "@codemirror/view": "6.28.1",
+    "@codemirror/commands": "6.6.0"
+  },
+  "devDependencies": { "esbuild": "0.21.5" }
+}

@@ -1,9 +1,0 @@
-; A run button on every theorem: the tasks tagged `provable-lisp-defthm` get
-; its name as $ZED_CUSTOM_NAME (see editors/zed/README.md).
-(list
-  .
-  (symbol) @run @_head
-  (#eq? @_head "defthm")
-  .
-  (symbol) @NAME
-  (#set! tag provable-lisp-defthm))

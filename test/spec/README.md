@@ -1,6 +1,6 @@
 # Canon feature tests
 
-One case per feature of `../../cannon-lisp-core.md`, grouped by the guide's
+One case per feature of `../../docs/language.md`, grouped by the guide's
 sections. Every case starts as `todo`. When a feature is implemented and its
 case passes, the runner reports it as `NEW` and fails until the `todo`
 line is deleted, so a passing feature is ticked off on purpose and cannot
@@ -16,7 +16,7 @@ CANON=./target/canon node test/spec.mjs   # run another implementation
 
 Cases run the `canon` command as a separate process in a fresh temporary
 directory, so they don't depend on the implementation language. `CANON`
-defaults to the Rust build, `rust/target/release/canon`.
+defaults to the Rust build, `src/canon/target/release/canon`.
 
 ## Case format
 

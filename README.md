@@ -1,4 +1,4 @@
-# cannon-lisp
+# Provable Lisp
 
 Provable Lisp is a typed Lisp whose programs and theorems are checked, with an
 ACL2-style automatic prover and Metamath Zero (`mm0-c`) as the final judge.
@@ -27,7 +27,7 @@ $ canon check rev.lisp --verdict
 fertilizes with the induction hypothesis, generalizes and inducts again, as
 ACL2 does.
 
-The language is described in the guide, `cannon-lisp-core.md`.
+The language is described in the guide, `docs/language.md`.
 
 ## The prover
 
@@ -60,8 +60,8 @@ can use only what comes before it.
 
 ## Commands
 
-Build: `cd rust && cargo build --release` (`rust/toolchain.sh` puts cargo on
-the path). The binary is `rust/target/release/canon`.
+Build: `cd src/canon && cargo build --release` (`src/canon/toolchain.sh` puts cargo on
+the path). The binary is `src/canon/target/release/canon`.
 
 | Command | |
 | --- | --- |
@@ -77,7 +77,7 @@ the path). The binary is `rust/target/release/canon`.
 
 ## Editors: Zed and the language server
 
-`canon lsp` (`rust/src/lsp.rs`) checks each open file as you type, with the
+`canon lsp` (`src/canon/src/lsp.rs`) checks each open file as you type, with the
 editor's incremental checker (ADR 0005), and reports:
 
 - errors and warnings where they are;
@@ -91,17 +91,17 @@ quick fixes add a suggested lemma: once the file is checked, the suggestions
 are tried, and the fixes list first the lemmas that make the theorem prove.
 ADR `docs/adr/0007-language-server.md` describes the design.
 
-`editors/zed` is a Zed extension that uses it, with a tree-sitter grammar
-(`editors/tree-sitter-provable-lisp`) for highlighting and the outline. See
-`editors/zed/README.md` to install it.
+`apps/editors/zed` is a Zed extension that uses it, with a tree-sitter grammar
+(`apps/editors/tree-sitter-provable-lisp`) for highlighting and the outline. See
+`apps/editors/zed/README.md` to install it.
 
 ## The editor
 
-`web/` is a CodeMirror editor that runs `canon` in the browser. It is built
-for `wasm32-unknown-unknown` (`rust/src/web.rs`; 2.5 MB, 0.8 MB gzipped). The
+`apps/web/` is a CodeMirror editor that runs `canon` in the browser. It is built
+for `wasm32-unknown-unknown` (`src/canon/src/web.rs`; 2.5 MB, 0.8 MB gzipped). The
 proof is then re-checked by mm0-c's own wasm build, and the header says so
 ("verified by mm0-c"). Each item gets a gutter marker, read by shape as well
-as colour (`web/marks.css`): ✓ proved (green once mm0-c accepts it), ✗ not
+as colour (`apps/web/marks.css`): ✓ proved (green once mm0-c accepts it), ✗ not
 proved or an error, a dashed ring while it is not checked yet, and "!" for
 warnings. Hovering a marker shows what `canon check` printed about it.
 
@@ -117,7 +117,7 @@ or takes the arrow keys, to resize it.
   "E002 · unknown function lenn". The tab counts the problems, and "All" /
   "Problems" filters the list. F8 and Shift-F8 in the code move to the
   next or previous problem. Opening an item (its row, its marker, or F8)
-  shows only what is needed (`web/editor.js`):
+  shows only what is needed (`apps/web/editor.js`):
   - **Why it stopped.** For a stuck theorem, the goal it is stuck at
     (`where`, `given`, `prove`) and the call that cannot open ("(rv t
     (cons head nil)) can't open: t is unknown"). For a false one, the
@@ -137,9 +137,9 @@ or takes the arrow keys, to resize it.
   - **A proved item's details.** "Steps" shows how the waterfall proved a
     theorem, and "MM0" the statements and proof the item added (`canon
     check --steps` and `--mm0`, the guide's Feedback).
-- **Browse** lists every definition the file sees (`web/library.js`):
+- **Browse** lists every definition the file sees (`apps/web/library.js`):
   - **The groups.** The file's own (with their markers), Base's
-    (`src/canon/base.lisp`), and the built-in types, constructors,
+    (`src/lib/base.lisp`), and the built-in types, constructors,
     operators and forms.
   - **Search and filter.** A search box matches names, signatures and doc
     comments (the comment lines just above a form), and chips filter by
@@ -177,20 +177,20 @@ work for every top-level form above the first changed one and checks the
 rest one form at a time. Comments and layout do not count as changes. mm0-c
 still checks the whole proof at the end.
 
-**Lessons.** `web/lessons.html` (linked as "Lessons" from the editor's
-header) runs the typed lessons, `lessons/typed/*.md`, on the same wasm
+**Lessons.** `apps/web/lessons.html` (linked as "Lessons" from the editor's
+header) runs the typed lessons, `docs/lessons/typed/*.md`, on the same wasm
 `canon`: a map of the six lessons, then each lesson one level at a time,
 with an outline of its sections on the left (the current one open on its
 levels, a ✓ on each one done), the Markdown text, and a side panel of the
 theorems and definitions so far. It shares the editor's palette and status
 markers. Run and exercise cells are
 editable CodeMirror editors with the editor's gutter markers, `:at`
-underlines and hovers (`web/marks.js`, shared with the editor); an exercise
+underlines and hovers (`apps/web/marks.js`, shared with the editor); an exercise
 has "Check", "Hint" and "Show answer", a prediction is compared with the
-value, as on the untyped page in `../nqthm-repl`. Clicking a marker opens a
+value, as on the untyped lessons page of nqthm-repl, its predecessor. Clicking a marker opens a
 proved item's steps and MM0, or a failed theorem's suggestions. The cells
 run in order, by the rules the lesson checker uses
-(`web/lesson-session.js`, shared with `test/lessons.mjs`): a cell is
+(`apps/web/lesson-session.js`, shared with `test/lessons.mjs`): a cell is
 checked in the file of the session before it (the accepted events of the
 earlier cells, the reader's code where they ran their own) followed by its
 own events. One worker keeps one incremental checker, so a check redoes only
@@ -198,24 +198,24 @@ the cell; what the earlier levels contribute is taken from the lesson where
 the gate's checker settles it, and checked level by level after a reader's
 own code.
 
-**Deploying.** `web/` is the whole site. `web/build.sh` builds `canon.wasm`
+**Deploying.** `apps/web/` is the whole site. `apps/web/build.sh` builds `canon.wasm`
 and copies in what the pages need from outside it (mm0-c's wasm build, the
-lessons, two examples from `bench/`, the CodeMirror bundle); then publish
-`web/` as it is on any static host. The editor is its `index.html`, the
+lessons, two examples from `test/bench/`, the CodeMirror bundle); then publish
+`apps/web/` as it is on any static host. The editor is its `index.html`, the
 lessons its `lessons.html`.
 
 ```sh
-web/build.sh                # web/canon.wasm, web/vendor/, and web/wasm/, lessons/, two examples copied in
-node web/serve.js 8000      # http://127.0.0.1:8000/ (web/, as a static host serves it)
-node web/cli.mjs FILE       # the wasm build in Node, like canon check FILE --verdict
-node web/incremental-test.mjs   # resumed checks against fresh ones, after edits
-node web/suggest-test.mjs URL    # accepting suggestions on the page (headless Chromium)
-node web/steps-test.mjs URL      # proof steps and MM0 on the page, after incremental checks too
-node web/lessons-test.mjs URL    # the lessons page: each lesson loads, cells and exercises check
+apps/web/build.sh                # apps/web/canon.wasm, apps/web/vendor/, and apps/web/wasm/, lessons/, two examples copied in
+node apps/web/serve.js 8000      # http://127.0.0.1:8000/ (apps/web/, as a static host serves it)
+node apps/web/cli.mjs FILE       # the wasm build in Node, like canon check FILE --verdict
+node apps/web/incremental-test.mjs   # resumed checks against fresh ones, after edits
+node apps/web/suggest-test.mjs URL    # accepting suggestions on the page (headless Chromium)
+node apps/web/steps-test.mjs URL      # proof steps and MM0 on the page, after incremental checks too
+node apps/web/lessons-test.mjs URL    # the lessons page: each lesson loads, cells and exercises check
 ```
 
 The wasm build prints what the CLI prints. It runs about 1.5 times slower:
-compiler pass 01 (`bench/compiler/`) takes 6 s to prove, and mm0-c checks
+compiler pass 01 (`test/bench/compiler/`) takes 6 s to prove, and mm0-c checks
 its 96 MB proof in 0.4 s. After an edit to its last theorem, the re-check
 takes 0.1 s. The editor checks one file, so `import` is not available there.
 
@@ -228,15 +228,15 @@ test/waterfall-gate.sh --bless  # also rewrite the benchmark baselines when more
 ```
 
 - `test/spec/` holds one case per feature of the guide, run with
-  `CANON=rust/target/release/canon node test/spec.mjs`.
+  `CANON=src/canon/target/release/canon node test/spec.mjs`.
 - The benchmarks are a ratchet: a theorem listed `proven` in
-  `bench/baseline/*.tsv` may not stop proving, and mm0-c must accept every
+  `test/bench/baseline/*.tsv` may not stop proving, and mm0-c must accept every
   proof. A baseline that is just `all` means every theorem in that benchmark
   must prove, including ones added later; `--bless` writes `all` once a
   benchmark proves everything.
 - No benchmark uses hints but the compiler pass (one, ACL2's). Results at the time of writing:
 
-| Benchmark (`bench/`) | Proven |
+| Benchmark (`test/bench/`) | Proven |
 | --- | --- |
 | IsaPlanner, each property alone | 80 of 86 |
 | IsaPlanner, in one file, earlier theorems as rules | 80 of 86 |
@@ -245,9 +245,9 @@ test/waterfall-gate.sh --bless  # also rewrite the benchmark baselines when more
 | Agents' IsaPlanner lemma files (`isaplanner/lemmas/A`, `B`) | 20 of 22, 8 of 10 |
 | A compiler pass over a mutual expression family (`compiler/01-remove-one-armed-if.canon`, one `:expand` hint) | 25 of 25 |
 
-`lessons/typed/` has the ACL2 tutorial lessons in Provable Lisp, and a sixth
+`docs/lessons/typed/` has the ACL2 tutorial lessons in Provable Lisp, and a sixth
 on proving a compiler correct, checked by `node test/lessons.mjs`
-(and run in the browser by `web/lessons.html`).
+(and run in the browser by `apps/web/lessons.html`).
 
 **Store trial** (`docs/trials/2026-11-28-store-defthm/`): a fresh agent with
 only the guide and the binary wrote and proved an AVL store against 12
@@ -260,37 +260,61 @@ required theorems.
 
 ## Layout
 
-- `rust/src/`, the `canon` command:
-  - front end and tools: `syntax`, `types`, `elab`, `eval`, `testing`,
-    `gate`, `ask`, `audit`, `advise`, `require`, `web` (the browser
-    build's exports);
-  - kernel and its MM0 encoding: `kernel`, `verify`, `logic`, `proofs`;
-  - prover: `prover` (the simplifier), `waterfall` (the driver, goal names,
-    checkpoints, hints on cases), `rules`, `hints`, `induct`, `lossy`
-    (destructor elimination, fertilize, generalize, irrelevance, the tester
-    gate), `typing` (type lemmas from the typing derivation), `linear`,
-    `report`.
-- `theories/acl2.mm0`, `.mm1`: the base logic, Kaufmann and Moore's ACL2
-  logic. With `mm0-c` (`../mm0-c`), these are all that is trusted.
-- `docs/adr/`: decisions.
-  - 0001: the proof core.
-  - 0002: the Rust rewrite.
-  - 0003: the committed waterfall.
-  - 0004: mutual recursion (a flag function, flag induction).
-  - 0005: incremental checking in the editor (form hashes, marks, rollback).
-  - 0006 (in progress): known prover gaps, and the decisions pending on
-    lambda capture (the trusted base) and string operations.
-  - 0007: the language server.
-  - 0008: extraction.
-  - 0009: fields by name (`get`, `change`, keyword patterns).
-- `docs/plans/0003-waterfall-plan.md`: the work plan for 0003, with what
-  was done and what is open.
-- `docs/trials/`: agent trials against ACL2.
-- `rust/PORT.md`: the log of the Rust port.
+- `src/`: what runs and what is trusted.
+  - `src/canon/`, the `canon` command (a Rust crate); its `src/`:
+    - front end and tools: `syntax`, `types`, `elab`, `eval`, `testing`,
+      `gate`, `ask`, `audit`, `advise`, `require`, `web` (the browser
+      build's exports);
+    - kernel and its MM0 encoding: `kernel`, `verify`, `logic`, `proofs`;
+    - prover: `prover` (the simplifier), `waterfall` (the driver, goal names,
+      checkpoints, hints on cases), `rules`, `hints`, `induct`, `lossy`
+      (destructor elimination, fertilize, generalize, irrelevance, the tester
+      gate), `typing` (type lemmas from the typing derivation), `linear`,
+      `report`.
+  - `src/theories/acl2.mm0`, `.mm1`: the base logic, Kaufmann and Moore's
+    ACL2 logic. With `mm0-c` (from mm0, see Building), these are all that is
+    trusted.
+  - `src/lib/base.lisp`: Base, the library every file sees.
+- `apps/`: front ends. `apps/web/` (the editor and the lessons page) and
+  `apps/editors/` (the Zed extension and the tree-sitter grammar).
+- `docs/`: `language.md` (the guide), `guides/` (Base's libraries),
+  `lessons/`, `notes/` (research notes), and the project's records:
+  - `docs/adr/`: decisions.
+    - 0001: the proof core.
+    - 0002: the Rust rewrite.
+    - 0003: the committed waterfall.
+    - 0004: mutual recursion (a flag function, flag induction).
+    - 0005: incremental checking in the editor (form hashes, marks, rollback).
+    - 0006 (in progress): known prover gaps, and the decisions pending on
+      lambda capture (the trusted base) and string operations.
+    - 0007: the language server.
+    - 0008: extraction.
+    - 0009: fields by name (`get`, `change`, keyword patterns).
+  - `docs/plans/`: work plans, with what was done and what is open.
+  - `docs/trials/`: agent trials against ACL2.
+- `test/`: the spec cases, the gate, and `test/bench/` (benchmarks).
+- `examples/`: programs written in Provable Lisp (Advent of Code 2026).
+- `src/canon/PORT.md`: the log of the Rust port.
 
 ## Building
 
-`build.sh` rebuilds `acl2.mmb`, the compiled ACL2 base theory the Rust
-`canon` checks against, and mm0-c's wasm build (`wasm/`). `acl2.mmb` is a
-build input and gitignored, so run `build.sh` (or copy it) in a fresh
-checkout; it needs `mm0-rs`.
+Provable Lisp uses [Metamath Zero](https://github.com/digama0/mm0) as a
+dependency, pinned to one revision in three places that change together:
+`src/canon/Cargo.toml` (the `mm0b_parser` and `mm0_util` crates),
+`flake.nix` (the `mm0` input) and `build.sh` (`MM0_REV`).
+
+`build.sh` rebuilds `src/theories/acl2.mmb`, the compiled ACL2 base theory
+`canon` checks against, and mm0-c's wasm build (`apps/web/wasm/`). Both are
+gitignored, so run it in a fresh checkout. It takes mm0's source from
+`MM0_SRC` (`nix develop` sets it), or else fetches the pinned revision
+into `.deps/mm0`; it uses `mm0-rs` from `MM0RS` or the PATH, or else builds it
+from that source; the wasm step needs `emcc` (in `nix develop`). Building
+`canon` needs the same mm0 source for mm0-c, so run `build.sh` first.
+
+```sh
+nix develop          # rust (with wasm32), node, emcc, mm0-rs, MM0_SRC
+./build.sh           # src/theories/acl2.mmb, apps/web/wasm/
+(cd src/canon && cargo build --release)
+apps/web/build.sh    # the site
+test/waterfall-gate.sh
+```

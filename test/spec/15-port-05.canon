@@ -1,7 +1,7 @@
 ; M7.1 (docs/plans/0003-waterfall-plan.md): the cases of 05-properties.canon
 ; ported to defthm, each named after its source case with a port- prefix, so
 ; that the suite still covers their features when M7.2 deletes defprop and
-; defproof. "Mechanical" means bench/to-defthm.mjs wrote the theorems and only
+; defproof. "Mechanical" means test/bench/to-defthm.mjs wrote the theorems and only
 ; the expectations changed (defprop's stuck report is a defthm's checkpoint);
 ; "by hand" says what was changed. A case of 05 with no port is listed, with
 ; the reason, under M7.1 in the plan.

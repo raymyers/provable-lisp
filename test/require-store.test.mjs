@@ -30,7 +30,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const CANON = process.env.CANON ?? join(root, 'rust/target/release/canon');
+const CANON = process.env.CANON ?? join(root, 'src/canon/target/release/canon');
 const dir = join(root, 'docs/trials/2026-11-28-store-defthm');
 const required = readFileSync(join(dir, 'REQUIRED.canon'), 'utf8');
 const impl = readFileSync(join(root, 'docs/trials/2026-11-27-store/rerun/store.canon'), 'utf8').replace(/^\(import "SPEC.canon"\)\n/m, '');

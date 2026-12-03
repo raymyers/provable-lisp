@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Test of bench/to-defthm.mjs (plan task P1): node test/to-defthm.test.mjs
+// Test of test/bench/to-defthm.mjs (plan task P1): node test/to-defthm.test.mjs
 //
-// Converts agent A's IsaPlanner proof (bench/isaplanner/agents/A/PROOF.canon,
+// Converts agent A's IsaPlanner proof (test/bench/isaplanner/agents/A/PROOF.canon,
 // with its SPEC.canon) with and without --bare, and checks both outputs with
-// canon (CANON, default rust/target/release/canon): no error, no defprop or
+// canon (CANON, default src/canon/target/release/canon): no error, no defprop or
 // defproof left, the expected split between mechanical and needs-a-person,
 // and at least MIN proven (18 of 22 on 2026-11-28: rev-drop and rev-take
 // needed their case-level hints, and p72 and p74 cite them; 22 of 22 since R2,
@@ -18,9 +18,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const CANON = process.env.CANON ?? join(root, 'rust/target/release/canon');
+const CANON = process.env.CANON ?? join(root, 'src/canon/target/release/canon');
 const MIN = 22;
-const src = join(root, 'bench/isaplanner/agents/A/PROOF.canon');
+const src = join(root, 'test/bench/isaplanner/agents/A/PROOF.canon');
 const work = mkdtempSync(join(tmpdir(), 'to-defthm-'));
 let fail = 0;
 const bad = (m) => { fail++; console.log(`FAIL ${m}`); };
@@ -35,7 +35,7 @@ const run = (cmd, args, cwd) => new Promise((ok) => {
 
 const results = await Promise.all(['--bare', null].map(async (flag) => {
   const dir = join(work, flag ? 'bare' : 'hints');
-  const conv = spawnSync(process.execPath, [join(root, 'bench/to-defthm.mjs'), ...(flag ? [flag] : []), '-o', dir, src], { encoding: 'utf8' });
+  const conv = spawnSync(process.execPath, [join(root, 'test/bench/to-defthm.mjs'), ...(flag ? [flag] : []), '-o', dir, src], { encoding: 'utf8' });
   const label = flag ?? 'with hints';
   if (conv.status !== 0) { bad(`${label}: to-defthm exited ${conv.status}: ${conv.stderr}`); return; }
   if (!/converted 22 theorems: 17 mechanically, 5 need a person, 0 obligations kept/.test(conv.stderr)) bad(`${label}: counts: ${conv.stderr.trim().split('\n').pop()}`);
@@ -61,7 +61,7 @@ const results = await Promise.all(['--bare', null].map(async (flag) => {
     '(defprop quad-def ((x Nat)) (= (quad x) (* 4 x)))', ''].join('\n'));
   writeFileSync(join(d, 'code.canon'), '(import "SPEC.canon")\n(defun double ((x Nat)) Nat (* 2 x))\n');
   writeFileSync(join(d, 'PROOF.canon'), '(import "SPEC.canon")\n(import "code.canon")\n(defproof quad-def)\n');
-  const conv = spawnSync(process.execPath, [join(root, 'bench/to-defthm.mjs'), '-o', o, join(d, 'PROOF.canon')], { encoding: 'utf8' });
+  const conv = spawnSync(process.execPath, [join(root, 'test/bench/to-defthm.mjs'), '-o', o, join(d, 'PROOF.canon')], { encoding: 'utf8' });
   if (conv.status !== 0) bad(`declare: to-defthm exited ${conv.status}: ${conv.stderr}`);
   const text = ['SPEC.canon', 'code.canon', 'PROOF.canon'].map((f) => readFileSync(join(o, f), 'utf8')).join('');
   if (/\(declare /.test(text)) bad('declare: a declare is left');

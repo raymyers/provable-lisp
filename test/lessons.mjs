@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Checks the lessons (lessons/typed/) against the Rust `canon` (CANON,
-// default rust/target/release/canon): node test/lessons.mjs [-v] [FILE.md ...]
+// Checks the lessons (docs/lessons/typed/) against the Rust `canon` (CANON,
+// default src/canon/target/release/canon): node test/lessons.mjs [-v] [FILE.md ...]
 //
 // Each lesson is run as its reader would run it, with the answers the lesson
 // itself gives: `run` cells as written, `predict` forms, and the `:::answer`
@@ -18,9 +18,9 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, relative, resolve } from 'node:path';
-import { parseLesson, markdown, eventName, sameValue } from '../web/lesson-format.js';
-import { atInExpression } from '../web/forms.js';
-import { topForms, cellFile, eventsAccepted, valueAccepted, cellPasses, nextSession, readSexps } from '../web/lesson-session.js';
+import { parseLesson, markdown, eventName, sameValue } from '../apps/web/lesson-format.js';
+import { atInExpression } from '../apps/web/forms.js';
+import { topForms, cellFile, eventsAccepted, valueAccepted, cellPasses, nextSession, readSexps } from '../apps/web/lesson-session.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const verbose = process.argv.includes('-v');
@@ -30,9 +30,9 @@ const bad = (msg) => { failures++; console.log(`  FAIL  ${msg}`); };
 
 // ---- the lessons, on the Rust canon ----
 //
-// A typed lesson has the same format (web/lesson-format.js), with Canon in its
+// A typed lesson has the same format (apps/web/lesson-format.js), with Canon in its
 // cells. The steps run in order as one session, kept as a file (the rules are
-// web/lesson-session.js, shared with the lessons page, web/lessons.js):
+// apps/web/lesson-session.js, shared with the lessons page, apps/web/lessons.js):
 //   - a cell's events (defun, defthm, in-theory, ...) are appended to the file
 //     and checked with `canon check FILE --only` the cell's theorems (which
 //     proves the earlier ones silently, H5); its other forms are expressions,
@@ -50,8 +50,8 @@ const bad = (msg) => { failures++; console.log(`  FAIL  ${msg}`); };
 //     test/spec (`_` any form, `...` any run of forms), so the checkpoints a
 //     lesson quotes are the ones Canon prints.
 function typedLessons() {
-  const CANON = process.env.CANON ?? join(root, 'rust/target/release/canon');
-  const dir = join(root, 'lessons/typed');
+  const CANON = process.env.CANON ?? join(root, 'src/canon/target/release/canon');
+  const dir = join(root, 'docs/lessons/typed');
   const args = process.argv.slice(2).filter((a) => !a.startsWith('-'));
   const files = args.length ? args : JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8')).lessons.map((e) => join(dir, e.file));
   const tmp = mkdtempSync(join(tmpdir(), 'typed-lessons-'));

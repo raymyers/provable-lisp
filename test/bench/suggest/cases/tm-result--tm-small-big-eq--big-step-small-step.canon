@@ -1,0 +1,17 @@
+; test/bench/suggest/textbook/tm-result.canon up to tm-small-big-eq, without big-step-small-step (test/bench/suggest/make.mjs)
+(deftype Tm (const (n Nat)) (plus (a Tm) (b Tm)))
+(defun tm-big-step ((s Tm)) Nat
+  (match s ((const n) n) ((plus a b) (+ (tm-big-step a) (tm-big-step b)))))
+(defun tm-small-step ((s Tm)) Tm
+  (match s
+    ((const n) (const n))
+    ((plus (const a) (const b)) (const (+ a b)))
+    ((plus (const a) bexpr) (plus (const a) (tm-small-step bexpr)))
+    ((plus aexpr bexpr) (plus (tm-small-step aexpr) bexpr))))
+(deftype TmResult out-of-fuel (ok (n Nat)))
+(defun tm-small-eval ((s Tm) (fuel Nat)) TmResult
+  (if (< fuel 1) out-of-fuel
+      (match s ((const n) (ok n)) (_ (tm-small-eval (tm-small-step s) (- fuel 1))))))
+(defthm tm-small-big-eq ((s Tm) (fuel Nat))
+  (or (= (tm-small-eval s fuel) out-of-fuel)
+      (= (tm-small-eval s fuel) (ok (tm-big-step s)))))

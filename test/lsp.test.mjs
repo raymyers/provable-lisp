@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-// Test of the language server, `canon lsp` (rust/src/lsp.rs), driven as an
+// Test of the language server, `canon lsp` (src/canon/src/lsp.rs), driven as an
 // editor drives it:
 //   node test/lsp.test.mjs
 //
-//   1. web/examples/broken.lisp opened: a false theorem (app-comm, with its
+//   1. apps/web/examples/broken.lisp opened: a false theorem (app-comm, with its
 //      counterexample) and one not proved (length-rv-nil, stuck, with
 //      suggested lemmas), each on the theorem's name; nothing on what proved;
 //   2. a hover on length-rv-nil shows its checkpoints, and one on rev-rev
-//      (web/examples/rev.lisp) its proof steps; a hover on any other name
+//      (apps/web/examples/rev.lisp) its proof steps; a hover on any other name
 //      says what it is; completion offers the file's names first; go to
 //      definition finds a def, in the file or in one it imports;
 //   3. the quick fixes on length-rv-nil add a suggested lemma before it:
@@ -24,7 +24,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const canon = join(root, 'rust/target/release/canon');
+const canon = join(root, 'src/canon/target/release/canon');
 let failures = 0;
 const check = (ok, what) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);
@@ -105,7 +105,7 @@ check(init.result?.capabilities?.hoverProvider === true, 'initialize: hover and 
 notify('initialized', {});
 
 // 1. broken.lisp
-const brokenFile = join(root, 'web/examples/broken.lisp');
+const brokenFile = join(root, 'apps/web/examples/broken.lisp');
 const broken = readFileSync(brokenFile, 'utf8');
 const bu = open(brokenFile, broken);
 const bd = await settled(bu, 1);
@@ -127,7 +127,7 @@ check(refreshes > 0, `the editor is told when the marks change (${refreshes} tim
 // 2. hovers
 const h1 = await request('textDocument/hover', { textDocument: { uri: bu }, position: posOf(broken, '(defthm length-rv-nil', 9) });
 check(/checkpoint/.test(h1.result?.contents?.value ?? ''), 'hover on a theorem not proved: its checkpoints');
-const revFile = join(root, 'web/examples/rev.lisp');
+const revFile = join(root, 'apps/web/examples/rev.lisp');
 const rev = readFileSync(revFile, 'utf8');
 const ru = open(revFile, rev);
 const rd = await settled(ru, 1);
@@ -175,16 +175,16 @@ if (edit) {
 
 // 4. errors
 const typeText = '#lang provable-lisp\n(defun f ((n Nat)) Nat (+ n "x"))\n';
-const tu = open(join(root, 'web/examples/__lsp_type.lisp'), typeText);
+const tu = open(join(root, 'apps/web/examples/__lsp_type.lisp'), typeText);
 const td = await settled(tu, 1);
 check(td?.length === 1 && td[0].range.start.line === 1 && td[0].range.start.character === 28 && td[0].code === 'E003', `type error at its :at: ${JSON.stringify(td?.[0]?.range?.start)} ${td?.[0]?.message}`);
-const ru2 = open(join(root, 'web/examples/__lsp_read.lisp'), '(defun f ((n Nat)) Nat (+ n 1)\n');
+const ru2 = open(join(root, 'apps/web/examples/__lsp_read.lisp'), '(defun f ((n Nat)) Nat (+ n 1)\n');
 const rd2 = await settled(ru2, 1);
 check(rd2?.length === 1 && /unclosed/.test(rd2[0].message), `read error: ${rd2?.[0]?.message}`);
 
 // 4a. a form in error is left out: the forms before and after it are checked
 const midText = '#lang provable-lisp\n(defun f ((n Nat)) Nat (+ n 1))\n(defun g ((n Nat)) Nat (+ n "x"))\n(defthm n-id ((n Nat)) (= (+ n 0) n))\n(defthm g-pos ((n Nat)) (> (g n) 0))\n';
-const mid = open(join(root, 'web/examples/__lsp_mid.lisp'), midText);
+const mid = open(join(root, 'apps/web/examples/__lsp_mid.lisp'), midText);
 const midD = await settled(mid, 1);
 const midM = (await request('textDocument/inlayHint', { textDocument: { uri: mid }, range: whole })).result ?? [];
 check(midM.map((m) => m.label).join(' | ') === '✓ | ✗ error | ✓ proved | ✗ error', `a form in error: the others are checked (${midM.map((m) => m.label).join(' | ')})`);
@@ -192,7 +192,7 @@ check(midD?.length === 2 && midD[0].code === 'E003' && /g is not defined: its de
 
 // 4a'. an unclosed form, as while typing: the forms above it are checked
 const openText = '#lang provable-lisp\n(defun f ((n Nat)) Nat (+ n 1))\n(defthm n-id ((n Nat)) (= (+ n 0) n))\n(defun h ((n Nat)) Nat (+ n\n';
-const ou = open(join(root, 'web/examples/__lsp_open.lisp'), openText);
+const ou = open(join(root, 'apps/web/examples/__lsp_open.lisp'), openText);
 const od = await settled(ou, 1);
 const om = (await request('textDocument/inlayHint', { textDocument: { uri: ou }, range: whole })).result ?? [];
 check(om.map((m) => m.label).join(' | ') === '✓ | ✓ proved' && od?.length === 1 && /unclosed/.test(od[0].message), `above an unclosed form: ${om.map((m) => m.label).join(' | ')}; ${od?.map((d) => d.message).join('; ')}`);

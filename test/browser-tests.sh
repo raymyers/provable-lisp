@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The browser tests (web/*-test.mjs with the page's URL) in headless
-# Chromium, against web/serve.js on a free port (so that gates running at
+# The browser tests (apps/web/*-test.mjs with the page's URL) in headless
+# Chromium, against apps/web/serve.js on a free port (so that gates running at
 # once do not clash). They need Playwright, a Node it runs on (20 or later)
 # and its Chromium. Found from:
 #   PLAYWRIGHT (the module's index.mjs), PLAYWRIGHT_NODE, and either CHROMIUM
@@ -43,18 +43,18 @@ export PLAYWRIGHT=$mod
 
 # --- the server, on a free port
 log=$(mktemp)
-"$pnode" web/serve.js 0 > "$log" 2>&1 &
+"$pnode" apps/web/serve.js 0 > "$log" 2>&1 &
 server=$!
 disown $server
 trap 'kill $server 2>/dev/null; rm -f "$log"' EXIT
 url=
 for _ in $(seq 50); do url=$(head -1 "$log" | grep '^http' || true); [ -n "$url" ] && break; sleep 0.1; done
-[ -n "$url" ] || { echo "browser tests: FAILED: web/serve.js did not start: $(cat "$log")"; exit 1; }
+[ -n "$url" ] || { echo "browser tests: FAILED: apps/web/serve.js did not start: $(cat "$log")"; exit 1; }
 
 # --- the tests
 passed=0; failed=
 for t in $TESTS; do
-  out=$("$pnode" "web/$t-test.mjs" "$url" 2>&1); code=$?
+  out=$("$pnode" "apps/web/$t-test.mjs" "$url" 2>&1); code=$?
   if [ $code = 0 ]; then passed=$((passed + 1)); echo "  ok   $t: $(echo "$out" | tail -1)"
   else failed="$failed $t"; echo "$out" | grep -E '^(FAIL|page error)|Error' | head -10 | sed 's/^/    /'; echo "  FAIL $t: $(echo "$out" | tail -1)"; fi
 done

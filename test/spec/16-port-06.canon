@@ -1,7 +1,7 @@
 ; M7.1 (docs/plans/0003-waterfall-plan.md): the cases of 06-proofs.canon ported
 ; to defthm, each named after its source case with a port- prefix. The proof
 ; steps become hints on "Goal" (induct -> :induct, cases -> :cases, an instance
-; -> :use); "mechanical" means bench/to-defthm.mjs wrote the theorems, "by
+; -> :use); "mechanical" means test/bench/to-defthm.mjs wrote the theorems, "by
 ; hand" says what was changed. What auto did in a defproof the waterfall's
 ; simplification does in a defthm, so where a test depends on it a proof with
 ; no induct step gets :do-not-induct t, which keeps it a test of

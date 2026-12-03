@@ -1,4 +1,4 @@
-; The guide's section "Theorems" (cannon-lisp-core.md): defthm, rules,
+; The guide's section "Theorems" (docs/language.md): defthm, rules,
 ; theories, hints and the waterfall as M1 left them. Each case is an example
 ; of that section, with the output the section shows or describes. Where a
 ; case records a limitation the section states (a difference from ACL2 that
@@ -585,7 +585,7 @@
 
 ;;;; case suggest-prints-the-defthm-to-add
 ;; feature: checkpoints
-;; web/examples/rle.lisp without decode-push. The checkpoint at Goal
+;; apps/web/examples/rle.lisp without decode-push. The checkpoint at Goal
 ;; suggests no split of xs, which the induction took apart, and points to the
 ;; induction's checkpoint. That one suggests the generalized lemma as a
 ;; complete defthm: named after the calls it is about, its parameters typed,

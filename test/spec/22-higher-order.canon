@@ -1,4 +1,4 @@
-; Function parameters (cannon-lisp-core.md, "Function parameters are
+; Function parameters (docs/language.md, "Function parameters are
 ; templates"): a function parameter of two or more arguments, a function
 ; parameter passed on, lambdas side by side and nested. Each file checks
 ; under --verdict, so mm0-c accepts the proofs.

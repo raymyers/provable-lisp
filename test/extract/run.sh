@@ -10,7 +10,7 @@
 #   test/extract/run.sh
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd); cd "$ROOT"
-CANON=${CANON:-$ROOT/rust/target/release/canon}
+CANON=${CANON:-$ROOT/src/canon/target/release/canon}
 sb=$(test/extract/toolchain.sh 2>/dev/null)/sbcl
 [ -x "$sb" ] || { echo "extract-run: skipped (no SBCL: test/extract/toolchain.sh needs Nix)"; exit 0; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT

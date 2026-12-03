@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Provable Lisp</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="marks.css">
+<style>
+  /* A cool neutral paper; status by shape first (apps/web/marks.css), colour second.
+     Text colours are at least 4.5:1 on their grounds, controls' edges 3:1. */
+  :root {
+    --bg: #fbfbfa; --fg: #1c1e21; --muted: #5f6368; --ink2: #474b50; --line: #e6e5e1; --edge: #8a8985; --panel: #f5f5f3; --code: #ffffff;
+    --hover: rgba(0, 0, 0, 0.04); --sel: rgba(59, 91, 219, 0.08); --mark-muted: #8a8e93;
+    --ok: #24785a; --err: #b3261e; --err-bg: rgba(179, 38, 30, 0.07); --run: #3b5bdb; --accent: #3b5bdb; --on-accent: #ffffff;
+    --tok-kw: #6741d9; --tok-num: #0b7285; --tok-str: #8a5a44; --tok-key: #3b5bdb; --tok-par: #73777c;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17181a; --fg: #e8e8e6; --muted: #a3a6ab; --ink2: #c3c5c9; --line: #303236; --edge: #6f7277; --panel: #1e1f22; --code: #191a1c;
+      --hover: rgba(255, 255, 255, 0.05); --sel: rgba(122, 146, 247, 0.14); --mark-muted: #7f8389;
+      --ok: #5cc18f; --err: #ff8a80; --err-bg: rgba(255, 138, 128, 0.09); --run: #8ea2ff; --accent: #8ea2ff; --on-accent: #10121a;
+      --tok-kw: #b9a3ff; --tok-num: #66c6d6; --tok-str: #d9a58c; --tok-key: #8ea2ff; --tok-par: #8d9196;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif; display: flex; flex-direction: column; }
+  button, select, input, textarea { font: inherit; color: inherit; }
+  button { font-size: 13px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--edge); background: var(--code); cursor: pointer; }
+  button.link { border: 0; background: none; padding: 2px 0; min-height: 24px; color: var(--accent); font-size: 12px; }
+  button.link:hover { text-decoration: underline; }
+  button.quiet { border-color: transparent; background: none; color: var(--muted); }
+  button.quiet:hover { color: var(--fg); background: var(--hover); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  button.icon { width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  kbd { font: 11px var(--mono); border: 1px solid var(--edge); border-radius: 4px; padding: 0 4px; background: var(--code); }
+  .muted { color: var(--muted); }
+  .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* header */
+  header { height: 48px; flex: none; display: flex; align-items: center; gap: 16px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  header .brand { display: flex; align-items: center; gap: 8px; }
+  header h1 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.1px; }
+  header .slash { color: var(--edge); font-size: 18px; font-weight: 300; }
+  header select { font: 13px var(--mono); border: 1px solid transparent; background: none; padding: 3px 4px; border-radius: 6px; max-width: 300px; cursor: pointer; }
+  header select:hover { border-color: var(--edge); }
+  header .spacer { flex: 1; }
+  #verified { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  #verified svg { color: var(--ok); }
+  #verified.checking svg { color: var(--mark-muted); }
+  #verified.bad { color: var(--err); } #verified.bad svg { color: var(--err); }
+  header .rule { width: 1px; height: 18px; background: var(--line); }
+  header nav { display: flex; align-items: center; gap: 4px; }
+  header nav a, header nav button { color: var(--ink2); text-decoration: none; padding: 5px 8px; border-radius: 6px; border: 0; background: none; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+  header nav a:hover, header nav button:hover { background: var(--hover); color: var(--fg); }
+  #open-side { display: none; }
+  body.side-closed #open-side { display: flex; }
+
+  main { flex: 1; display: flex; min-height: 0; }
+  #editor { flex: 1; min-width: 0; overflow: hidden; }
+  #editor .cm-editor { height: 100%; }
+  #resize { width: 6px; margin: 0 -3px; cursor: col-resize; z-index: 2; flex: none; }
+  #resize:hover, #resize.on, #resize:focus-visible { background: var(--accent); opacity: 0.4; outline: none; }
+  aside { width: var(--side, 42%); min-width: 300px; max-width: 75%; border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; }
+  body.side-closed aside, body.side-closed #resize { display: none; }
+
+  /* tabs */
+  .tabs { display: flex; align-items: stretch; gap: 2px; padding: 0 8px; border-bottom: 1px solid var(--line); flex: none; }
+  .tabs [role=tab] { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 10px 10px 8px; color: var(--muted); font-weight: 550; display: flex; align-items: center; gap: 6px; }
+  .tabs [role=tab]:hover { color: var(--fg); }
+  .tabs [role=tab][aria-selected=true] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
+  .tabs .spacer { flex: 1; }
+  .tabs .quiet { align-self: center; }
+  .badge { font-size: 11px; line-height: 16px; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--err); color: var(--on-accent); font-weight: 700; text-align: center; }
+  .badge:empty { display: none; }
+  .badge.warn { background: var(--fg); }
+  .pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .pane[hidden] { display: none; }
+  .scroll { flex: 1; min-height: 0; overflow: auto; }
+
+  /* code */
+  code.canon, pre.canon { font: 12px/1.5 var(--mono); }
+  pre.canon { margin: 0; white-space: pre-wrap; word-break: break-word; }
+  .tk-kw { color: var(--tok-kw); } .tk-num { color: var(--tok-num); } .tk-str { color: var(--tok-str); }
+  .tk-key { color: var(--tok-key); } .tk-par { color: var(--tok-par); } .tk-com { color: var(--muted); font-style: italic; }
+  .chip { font: 11px/18px var(--mono); padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); background: var(--code); white-space: nowrap; }
+  .chip.code { cursor: help; }
+  button.ref { font: 12px var(--mono); border: 0; background: none; padding: 2px 0; min-height: 24px; color: var(--fg); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
+  button.ref:hover { text-decoration-color: var(--fg); }
+  .cm-status-gutter .cm-gutterElement { cursor: pointer; }
+
+  /* Problems: the list */
+  .filter { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); flex: none; }
+  .seg { display: inline-flex; border: 1px solid var(--edge); border-radius: 6px; overflow: hidden; flex: none; }
+  .seg button { border: 0; border-radius: 0; padding: 3px 10px; min-height: 24px; font-size: 12px; background: none; color: var(--muted); }
+  .seg button + button { border-left: 1px solid var(--edge); }
+  .seg button[aria-pressed=true] { background: var(--code); color: var(--fg); font-weight: 600; }
+  .items { list-style: none; margin: 0; padding: 4px 0; }
+  .item { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 14px auto 1fr; align-items: center; column-gap: 8px; padding: 5px 14px; cursor: pointer; }
+  .item:hover { background: var(--hover); }
+  .item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .item.here { box-shadow: inset 2px 0 0 var(--accent); }
+  .item .name { font: 600 12.5px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item .head { font-size: 11px; color: var(--muted); }
+  .item .why { grid-column: 2 / 4; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item.bad .why { color: var(--err); }
+  .empty { padding: 24px 16px; color: var(--muted); font-size: 13px; text-align: center; }
+  #raw { border-top: 1px solid var(--line); flex: none; max-height: 40%; display: flex; flex-direction: column; }
+  #raw > summary { padding: 6px 14px; font-size: 12px; color: var(--muted); cursor: pointer; }
+  #raw[open] { flex: 0 1 40%; }
+  #out { margin: 0; padding: 4px 14px 10px; overflow: auto; font: 11.5px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; }
+
+  /* Problems: one item */
+  #inspector { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+  #inspector[hidden] { display: none; }
+  .ihead { display: flex; align-items: center; gap: 8px; padding: 8px 14px 8px 8px; border-bottom: 1px solid var(--line); flex: none; }
+  .ihead .title { font: 650 13px var(--mono); }
+  .ihead .state { font-size: 12px; color: var(--muted); }
+  .ihead .state.bad { color: var(--err); }
+  .ibody { padding: 14px 16px 20px; display: flex; flex-direction: column; gap: 16px; }
+  .ibody h2 { margin: 0 0 6px; font-size: 12px; font-weight: 400; color: var(--muted); display: flex; align-items: baseline; gap: 8px; }
+  .ibody h2 code { font: 12px var(--mono); color: var(--fg); }
+  .box { border: 1px solid var(--line); border-radius: 10px; background: var(--code); padding: 10px 12px; }
+  .goal { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 4px 10px; align-items: baseline; }
+  .goal .lab { font-size: 12px; color: var(--muted); }
+  .why-stuck { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+  .why-stuck code { font: 12px var(--mono); color: var(--fg); }
+  .msg { margin: 0; font-size: 13px; }
+  table.bindings { border-collapse: collapse; font-size: 12px; }
+  table.bindings td { padding: 1px 14px 1px 0; vertical-align: top; }
+  table.bindings td:first-child { color: var(--muted); }
+  .section[hidden] { display: none; }
+  .section .body { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+  .note { color: var(--muted); font-size: 12px; margin: 0; }
+  .applied { color: var(--ok); font-size: 12px; margin: 0; }
+  .card { border: 1px solid var(--line); border-radius: 10px; background: var(--code); padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+  .card .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .card .what { color: var(--muted); font-size: 12px; }
+  .more > summary, details.more > summary { font-size: 12px; color: var(--muted); cursor: pointer; width: max-content; padding: 2px 0; }
+  .more[open] > summary { margin-bottom: 8px; }
+  .more .list { display: flex; flex-direction: column; gap: 8px; }
+  .sechead { display: flex; align-items: center; gap: 8px; }
+  .sechead h2 { margin: 0; }
+  .sechead .spacer { flex: 1; }
+  #detail .tabs2 { display: inline-flex; }
+  #detail .tabs2 button[hidden] { display: none; }
+  #detail pre.mm0 { margin: 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--code); overflow: auto; max-height: 60vh; font: 11.5px/1.45 var(--mono); }
+  .report { display: flex; flex-direction: column; gap: 6px; font-size: 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--code); padding: 10px 12px; }
+  .rtitle { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .rkind { font-weight: 650; } .rkind.bad { color: var(--err); } .rkind.ok { color: var(--ok); }
+  .rgoal { font: 12px var(--mono); color: var(--muted); }
+  .rrow { display: grid; grid-template-columns: 92px 1fr; gap: 8px; align-items: baseline; }
+  .rlabel { font-size: 12px; color: var(--muted); }
+  .rlist { display: flex; flex-direction: column; gap: 2px; }
+  .rblocked { margin: 0; padding-left: 16px; font-size: 12px; }
+  .rmsg { margin: 0; }
+  details.raw > summary { font-size: 11px; color: var(--muted); cursor: pointer; width: max-content; }
+  pre.rawtext { margin: 4px 0 0; font: 11px/1.4 var(--mono); white-space: pre-wrap; word-break: break-word; color: var(--muted); }
+  .steps { font: 12px/1.5 var(--mono); }
+  .steps .step { margin: 1px 0; }
+  .steps .step > .kids { margin-left: 8px; padding-left: 10px; border-left: 1px solid var(--line); }
+  .steps .head { font-weight: 600; color: var(--tok-kw); }
+  .steps .goal { font-weight: 700; color: var(--fg); display: inline; }
+  .steps .key { color: var(--muted); }
+  .steps .qed { color: var(--ok); }
+  .steps .arg { display: block; margin-left: 16px; white-space: pre-wrap; word-break: break-word; }
+
+  /* Browse */
+  .searchbar { padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--line); flex: none; }
+  .searchbar input { width: 100%; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--edge); background: var(--code); font: 13px var(--mono); }
+  .kinds { display: flex; gap: 6px; flex-wrap: wrap; }
+  .kinds button { font-size: 12px; padding: 3px 10px; min-height: 24px; border-radius: 12px; background: none; color: var(--ink2); }
+  .kinds button[aria-pressed=true] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  .group > summary { padding: 12px 14px 4px; font-size: 11px; font-weight: 650; letter-spacing: 0.4px; text-transform: uppercase; color: var(--muted); cursor: pointer; position: sticky; top: 0; background: var(--panel); z-index: 1; }
+  .defs { list-style: none; margin: 0; padding: 0; }
+  .def > .line { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 14px 44px auto minmax(0, 1fr); align-items: center; column-gap: 8px; padding: 5px 14px; cursor: pointer; }
+  .def > .line:hover { background: var(--hover); }
+  .def > .line:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .def.open { background: var(--sel); }
+  .kind { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.3px; }
+  .def .name { font: 650 12.5px var(--mono); white-space: nowrap; }
+  .def .sig { font: 12px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .def .more { padding: 2px 14px 12px 34px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+  .def .more p { margin: 0; white-space: pre-wrap; }
+  .def .more pre.canon { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--code); overflow: auto; max-height: 40vh; }
+  .def .refs { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 12px; }
+  .def .refs .spacer { flex: 1; }
+
+  /* Console */
+  .entry { padding: 10px 14px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+  .entry .q { display: flex; align-items: baseline; gap: 8px; }
+  .entry .q code.canon { font-size: 13px; }
+  .entry .q .spacer { flex: 1; }
+  .entry .q .acts { display: flex; gap: 10px; opacity: 0; }
+  .entry:hover .q .acts, .entry:focus-within .q .acts { opacity: 1; }
+  .entry .a { padding-left: 4px; }
+  .entry .a pre.canon { font-size: 13px; }
+  .entry .err { text-decoration: underline wavy var(--err); text-underline-offset: 3px; }
+  .entry .time { font-size: 11px; color: var(--muted); }
+  .entry.running .a { color: var(--muted); font-size: 12px; }
+  .answer { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+  .console-in { border-top: 1px solid var(--line); padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; flex: none; background: var(--panel); }
+  .console-in .modes { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+  .console-in .modes .help { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .console-in .box2 { display: flex; gap: 8px; align-items: flex-end; }
+  #query { flex: 1; resize: none; min-height: 36px; max-height: 160px; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--edge); background: var(--code); font: 13px/1.45 var(--mono); }
+  #query:focus { border-color: var(--accent); }
+  #query.bad { border-color: var(--err); }
+  #console-run { height: 36px; padding: 0 16px; border-radius: 8px; }
+  .console-in .hint { font-size: 11px; color: var(--muted); }
+
+  footer { display: flex; gap: 14px; align-items: center; padding: 4px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; min-height: 28px; flex: none; }
+  footer #status { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  footer details { position: relative; }
+  footer details summary { cursor: pointer; list-style: none; }
+  footer details .legend { position: absolute; bottom: 24px; right: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; white-space: nowrap; box-shadow: 0 4px 16px rgba(0,0,0,.12); z-index: 5; }
+  footer .legend span { display: flex; align-items: center; gap: 8px; }
+  @media (max-width: 760px) {
+    main { flex-direction: column; }
+    aside { width: 100%; max-width: none; min-width: 0; height: 48%; border-left: 0; border-top: 1px solid var(--line); }
+    #resize, #verified, header .rule { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">
+    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5C3.8 4.6 2.5 6.6 2.5 9s1.3 4.4 3.5 5.5"/><path d="M12 3.5c2.2 1.1 3.5 3.1 3.5 5.5s-1.3 4.4-3.5 5.5"/><path d="M7 9.2l1.5 1.5L11.2 7.6"/></svg>
+    <h1>Provable Lisp</h1>
+  </span>
+  <span class="slash" aria-hidden="true">/</span>
+  <label><span class="vh">File or example</span><select id="examples"></select></label>
+  <span class="spacer"></span>
+  <span id="verified" class="checking" title="Every proof is re-checked by mm0-c, in WebAssembly, in this page">
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8l5 2v4c0 3.1-2.1 5.4-5 6.4-2.9-1-5-3.3-5-6.4v-4z"/><path d="M5.8 8l1.6 1.6 3-3.2"/></svg>
+    <span id="verified-text">checking</span>
+  </span>
+  <span class="rule" aria-hidden="true"></span>
+  <nav aria-label="Page">
+    <a href="lessons.html">Lessons</a>
+    <button id="download" title="The proof of the last check: session.mmb and session.mm0">
+      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8"/><path d="M4.5 7.5L8 11l3.5-3.5"/><path d="M3 13.5h10"/></svg>
+      Proof
+    </button>
+    <button id="open-side" title="Show the panel (F6 moves between the code and the panel)">Panel</button>
+  </nav>
+</header>
+<main>
+  <div id="editor"></div>
+  <div id="resize" role="separator" aria-orientation="vertical" aria-label="Panel width" aria-controls="side" tabindex="0"></div>
+  <aside id="side" aria-label="Panel">
+    <div class="tabs" role="tablist" aria-label="Panel">
+      <button role="tab" id="tab-problems" aria-controls="pane-problems" aria-selected="true">Problems <span class="badge" id="problems-count"></span></button>
+      <button role="tab" id="tab-browse" aria-controls="pane-browse" aria-selected="false" tabindex="-1">Browse</button>
+      <button role="tab" id="tab-console" aria-controls="pane-console" aria-selected="false" tabindex="-1">Console</button>
+      <span class="spacer"></span>
+      <button class="quiet icon" id="toggle-side" title="Hide the panel" aria-label="Hide the panel">
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3l5 5-5 5"/></svg>
+      </button>
+    </div>
+
+    <section class="pane" id="pane-problems" role="tabpanel" aria-labelledby="tab-problems">
+      <div id="inspector" hidden>
+        <div class="ihead">
+          <button class="quiet icon" id="inspector-back" aria-label="All items" title="All items (Esc)">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3L5 8l5 5"/></svg>
+          </button>
+          <span class="dot" id="inspector-dot" aria-hidden="true"></span>
+          <h2 class="title" id="inspector-title" style="margin: 0"></h2>
+          <span class="state" id="inspector-state"></span>
+        </div>
+        <div class="scroll"><div class="ibody">
+          <div id="inspector-report"></div>
+          <section class="section" id="suggest" hidden aria-live="polite">
+            <div class="sechead"><h2 id="suggest-title">Suggestions</h2><span class="spacer"></span><button class="quiet icon" id="suggest-close" aria-label="Hide the suggestions" title="Hide">
+              <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
+            <div class="body" id="suggest-body"></div>
+          </section>
+          <section class="section" id="detail" hidden aria-live="polite">
+            <div class="sechead"><h2 id="detail-title"></h2>
+              <span class="seg tabs2"><button id="detail-tab-steps" class="tab">Steps</button><button id="detail-tab-mm0" class="tab">MM0</button></span>
+              <span class="spacer"></span><button class="quiet icon" id="detail-close" aria-label="Hide the details" title="Hide">
+              <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
+            <div class="body" id="detail-body"></div>
+          </section>
+          <details class="more" id="inspector-more" hidden><summary>Details</summary><div class="list" id="inspector-more-body"></div></details>
+        </div></div>
+      </div>
+      <div class="scroll" id="items-scroll"><ul class="items" id="items-list" aria-label="Items"></ul></div>
+      <details id="raw"><summary>Output of <code>canon check</code></summary><pre id="out"></pre></details>
+    </section>
+
+    <section class="pane" id="pane-browse" role="tabpanel" aria-labelledby="tab-browse" hidden>
+      <div class="searchbar">
+        <input id="browse-q" type="search" spellcheck="false" placeholder="Search names, signatures, docs…" aria-label="Search definitions">
+        <div class="kinds" id="browse-kinds" role="group" aria-label="Kind"></div>
+      </div>
+      <div class="scroll" id="browse-list"></div>
+    </section>
+
+    <section class="pane" id="pane-console" role="tabpanel" aria-labelledby="tab-console" hidden>
+      <div class="scroll" id="console-scroll"><div id="console-log" role="log" aria-label="Queries and answers"></div></div>
+      <div class="console-in">
+        <div class="modes"><span class="seg" id="console-modes" role="group" aria-label="Mode"></span><span class="help" id="console-help"></span></div>
+        <div class="box2">
+          <textarea id="query" rows="1" spellcheck="false" aria-label="Query" aria-describedby="console-help" placeholder="(rev (list 1 2 3))"></textarea>
+          <button id="console-run" class="primary">Run</button>
+        </div>
+        <div class="hint"><kbd>Enter</kbd> runs · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line · <kbd>↑</kbd> <kbd>↓</kbd> history · in the code, <kbd>Ctrl/⌘</kbd>+<kbd>E</kbd> runs the selection</div>
+      </div>
+    </section>
+  </aside>
+</main>
+<footer>
+  <span id="status">Loading…</span>
+  <details>
+    <summary title="What the markers mean, and the keys">Legend</summary>
+    <div class="legend">
+      <span><span class="dot s-accepted"></span>proved, and accepted by mm0-c</span>
+      <span><span class="dot s-proved"></span>proved; mm0-c is checking</span>
+      <span><span class="dot s-failed"></span>not proved, or an error</span>
+      <span><span class="dot s-accepted s-warn"></span>proved, with warnings</span>
+      <span><span class="dot s-pending"></span>not checked yet</span>
+      <span class="muted">F8 / Shift-F8: next / previous problem</span>
+      <span class="muted">F12 or Ctrl/⌘-click a name: its definition</span>
+      <span class="muted">Tab / Shift-Tab in the code: indent / de-indent (Esc, then Tab, leaves the code)</span>
+      <span class="muted">F6: between the code and the panel</span>
+      <span class="muted" id="tab-keys"></span>
+    </div>
+  </details>
+</footer>
+<div class="vh" id="announce" role="status" aria-live="polite"></div>
+<script type="module" src="editor.js"></script>
+</body>
+</html>

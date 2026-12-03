@@ -971,7 +971,7 @@
 
 ;;;; case subgoal-hint-names-fields
 ;; feature: subgoal-hints
-;; IsaPlanner's rev-drop and rev-take (bench/isaplanner/lemmas/A.canon), with agent A's
+;; IsaPlanner's rev-drop and rev-take (test/bench/isaplanner/lemmas/A.canon), with agent A's
 ;; citations (agents/A/PROOF.canon) as hints. drop tests n before it matches
 ;; xs, so the step case's checkpoint names xs's parts by List's fields,
 ;; :where ((xs (cons head tail))), and so do the hints.

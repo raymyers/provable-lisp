@@ -1,4 +1,4 @@
-; Type aliases (cannon-lisp-core.md, "Types"): (defalias Name Type) and
+; Type aliases (docs/language.md, "Types"): (defalias Name Type) and
 ; (defalias (Name P ..) Type) name a type. An alias is its expansion: the
 ; logic, the prover and mm0-c never see it.
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Feature tests for Canon (cannon-lisp-core.md): node test/spec.mjs [options] [file.canon ...]
+// Feature tests for Canon (docs/language.md): node test/spec.mjs [options] [file.canon ...]
 //
 // Each case runs the `canon` command on a few files and matches its output.
-// The command is a black box: CANON (default rust/target/release/canon) can be any
+// The command is a black box: CANON (default src/canon/target/release/canon) can be any
 // implementation, in any language, as long as it takes the guide's
 // arguments. See test/spec/README.md for the case format.
 //

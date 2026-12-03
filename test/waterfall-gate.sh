@@ -1,31 +1,31 @@
 #!/usr/bin/env bash
-# The gate every commit on the waterfall branch passes (docs/plans/0003-waterfall-plan.md):
+# The gate every commit passes (docs/plans/0003-waterfall-plan.md):
 #   1. cargo build --release, cargo test
 #   2. the spec suite (test/spec/, all in defthm form since M7.2),
-#      and the lessons (lessons/typed/, node test/lessons.mjs)
-#   3. the defthm benchmarks against bench/baseline/*.tsv: nothing proven there may
+#      and the lessons (docs/lessons/typed/, node test/lessons.mjs)
+#   3. the defthm benchmarks against test/bench/baseline/*.tsv: nothing proven there may
 #      stop proving (a ratchet), and mm0-c must accept what is proven. A
 #      baseline that is the one word "all" requires every theorem of the
 #      benchmark to prove, including theorems added later.
-#      bench/suggest/run.mjs --gate: the suggestion benchmark's subset, in
-#      full mode, against bench/baseline/suggest.tsv (a ratchet).
+#      test/bench/suggest/run.mjs --gate: the suggestion benchmark's subset, in
+#      full mode, against test/bench/baseline/suggest.tsv (a ratchet).
 #   4. test/to-defthm.test.mjs: agent A's proof converted to defthm still checks.
 #   5. test/require-store.test.mjs: the trial checker (canon check --require) on
 #      the store trial's REQUIRED.canon.
 #      test/lsp.test.mjs: the language server (canon lsp) driven as an editor
 #      drives it: diagnostics, hovers, quick fixes after the trials.
-#      web/suggest-test.mjs: the edits that accept suggestions (without the
+#      apps/web/suggest-test.mjs: the edits that accept suggestions (without the
 #      page; with a URL it tests the page in headless Chromium).
-#      web/errors-test.mjs: the reading of an error's :at for the editor's
+#      apps/web/errors-test.mjs: the reading of an error's :at for the editor's
 #      underline (likewise).
-#      web/panel-test.mjs: the editor panel's pieces: layout of printed
+#      apps/web/panel-test.mjs: the editor panel's pieces: layout of printed
 #      forms, the definitions Browse lists, one-line reasons, queries
 #      (likewise).
 #      test/extract/run.sh: extracted Common Lisp (canon extract, ADR 0008)
 #      runs under SBCL as canon run does; "skipped" without SBCL from Nix.
-#   6. web/incremental-test.mjs --quick: the editor's incremental checker (the
-#      wasm build, web/build.sh) prints what fresh checks print after edits.
-#   7. test/browser-tests.sh: the pages in headless Chromium (web/errors-test,
+#   6. apps/web/incremental-test.mjs --quick: the editor's incremental checker (the
+#      wasm build, apps/web/build.sh) prints what fresh checks print after edits.
+#   7. test/browser-tests.sh: the pages in headless Chromium (apps/web/errors-test,
 #      suggest-test, steps-test, page-test, lessons-test, panel-test, names-test,
 #      loop-test
 #      with the page's URL),
@@ -41,22 +41,22 @@
 #   test/waterfall-gate.sh --bless    all of it, then rewrite the baselines when nothing regressed
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
-export PATH="$(rust/toolchain.sh):/nix/store/y4h6rziz1rs4cnxk0jq7q0yqs7vhbrfw-nodejs-18.12.0/bin:/nix/var/nix/profiles/default/bin:$PATH"
+export PATH="$(src/canon/toolchain.sh):/nix/store/y4h6rziz1rs4cnxk0jq7q0yqs7vhbrfw-nodejs-18.12.0/bin:/nix/var/nix/profiles/default/bin:$PATH"
 MODE=${1:-}
 fail=0
 OUT=$(mktemp -d); trap 'rm -rf "$OUT"' EXIT
-(cd rust && cargo build --release 2>&1 | tail -1) || exit 1
-ct=$(cd rust && cargo test --release 2>&1); ctrc=$?
+(cd src/canon && cargo build --release 2>&1 | tail -1) || exit 1
+ct=$(cd src/canon && cargo test --release 2>&1); ctrc=$?
 echo "$ct" | grep -E "^test result|FAILED|panicked" | sort | uniq -c
 [ $ctrc = 0 ] || { echo "FAIL: cargo test"; fail=1; }
-export CANON=$ROOT/rust/target/release/canon
+export CANON=$ROOT/src/canon/target/release/canon
 # job NAME COMMAND..: run it in the background; its output and status are kept
 # for `show NAME`, which waits for it, prints the output and records a failure.
 job() { local name=$1; shift; ( "$@" > "$OUT/$name.out" 2>&1; echo $? > "$OUT/$name.rc" ) & eval "pid_$name=$!"; }
 show() { local name=$1; eval "wait \$pid_$name"; cat "$OUT/$name.out"; [ "$(cat "$OUT/$name.rc" 2>/dev/null)" = 0 ] || fail=1; }
 spec() {
   local spec; spec=$(node test/spec.mjs 2>&1 | tail -1); echo "spec: $spec"
-  case "$spec" in *" 0 failed, 0 todo, 0 newly passing"*) ;; *) echo "FAIL: spec suite (run: CANON=\$PWD/rust/target/release/canon node test/spec.mjs | grep -v '^  pass')"; return 1 ;; esac
+  case "$spec" in *" 0 failed, 0 todo, 0 newly passing"*) ;; *) echo "FAIL: spec suite (run: CANON=\$PWD/src/canon/target/release/canon node test/spec.mjs | grep -v '^  pass')"; return 1 ;; esac
 }
 lessons() {
   local lessons; lessons=$(node test/lessons.mjs 2>&1 | tail -1); echo "typed lessons: $lessons"
@@ -65,11 +65,11 @@ lessons() {
 job spec spec; job lessons lessons
 if [ "$MODE" = --quick ]; then show spec; show lessons; exit $fail; fi
 # (the wasm build, for steps 6 and 7: it needs cargo's lock, free since the tests ended)
-job wasm web/build.sh
-bench() {  # name, then the arguments of bench/defthm.sh
+job wasm apps/web/build.sh
+bench() {  # name, then the arguments of test/bench/defthm.sh
   local fail=0 name=$1; shift
-  local base=bench/baseline/$name.tsv new; new=$(mktemp)
-  bench/defthm.sh "$@" 2>"$new.err" | cut -f1,2 > "$new"
+  local base=test/bench/baseline/$name.tsv new; new=$(mktemp)
+  test/bench/defthm.sh "$@" 2>"$new.err" | cut -f1,2 > "$new"
   local rej=; grep -q REJECTED "$new.err" && { echo "FAIL: $name: mm0-c rejected a proof"; fail=1; rej=1; }
   local total proven; total=$(wc -l < "$new" | tr -d ' '); proven=$(grep -c '	proven$' "$new")
   # (a baseline that is the one word "all": every theorem of the benchmark,
@@ -92,17 +92,17 @@ bench() {  # name, then the arguments of bench/defthm.sh
   fi
   rm -f "$new" "$new.err"; return $fail
 }
-# the suggestion benchmark's subset (bench/suggest/README.md): a ratchet on the
+# the suggestion benchmark's subset (test/bench/suggest/README.md): a ratchet on the
 # cases whose top suggestion, or three rounds of them, made the file prove
 suggest_bench() {
-  local sb rc=0; sb=$(node bench/suggest/run.mjs --gate $([ "$MODE" = --bless ] && echo --bless) 2>/dev/null) || { echo "FAIL: bench/suggest (run: node bench/suggest/run.mjs --gate)"; rc=1; }; echo "$sb" | tail -1; return $rc
+  local sb rc=0; sb=$(node test/bench/suggest/run.mjs --gate $([ "$MODE" = --bless ] && echo --bless) 2>/dev/null) || { echo "FAIL: test/bench/suggest (run: node test/bench/suggest/run.mjs --gate)"; rc=1; }; echo "$sb" | tail -1; return $rc
 }
 others() {
   local fail=0 td sg er pn rq ls ex
   td=$(node test/to-defthm.test.mjs) || { echo "FAIL: test/to-defthm.test.mjs"; fail=1; }; echo "$td" | head -1
-  sg=$(node web/suggest-test.mjs) || { echo "FAIL: web/suggest-test.mjs"; fail=1; }; echo "suggest: $(echo "$sg" | tail -1)"
-  er=$(node web/errors-test.mjs) || { echo "FAIL: web/errors-test.mjs"; fail=1; }; echo "errors: $(echo "$er" | tail -1)"
-  pn=$(node web/panel-test.mjs) || { echo "FAIL: web/panel-test.mjs"; fail=1; }; echo "panel: $(echo "$pn" | tail -1)"
+  sg=$(node apps/web/suggest-test.mjs) || { echo "FAIL: apps/web/suggest-test.mjs"; fail=1; }; echo "suggest: $(echo "$sg" | tail -1)"
+  er=$(node apps/web/errors-test.mjs) || { echo "FAIL: apps/web/errors-test.mjs"; fail=1; }; echo "errors: $(echo "$er" | tail -1)"
+  pn=$(node apps/web/panel-test.mjs) || { echo "FAIL: apps/web/panel-test.mjs"; fail=1; }; echo "panel: $(echo "$pn" | tail -1)"
   rq=$(node test/require-store.test.mjs) || { echo "FAIL: test/require-store.test.mjs"; fail=1; }; echo "$rq" | tail -1
   ls=$(node test/lsp.test.mjs) || { echo "FAIL: test/lsp.test.mjs (run: node test/lsp.test.mjs)"; fail=1; }; echo "lsp: $(echo "$ls" | tail -1)"
   ex=$(test/extract/run.sh) || { echo "FAIL: test/extract/run.sh"; echo "$ex" | grep FAIL; fail=1; }; echo "$ex" | tail -1
@@ -112,24 +112,24 @@ others() {
   return $fail
 }
 show spec; show lessons
-job b1 bench isaplanner-iso iso bench/isaplanner
-job b2 bench isaplanner-cum cum bench/isaplanner
-job b3 bench lemmas-A file bench/isaplanner/lemmas/A.canon
-job b4 bench lemmas-B file bench/isaplanner/lemmas/B.canon
-job b5 bench store-types file bench/store/types.canon
-job b6 bench generalize file bench/generalize/rev.canon
-job b7 bench compiler-01 file bench/compiler/01-remove-one-armed-if.canon
-job b8 bench stack file bench/stack/compile.canon
-job b9 bench stack-nested file bench/stack/compile-nested.canon
+job b1 bench isaplanner-iso iso test/bench/isaplanner
+job b2 bench isaplanner-cum cum test/bench/isaplanner
+job b3 bench lemmas-A file test/bench/isaplanner/lemmas/A.canon
+job b4 bench lemmas-B file test/bench/isaplanner/lemmas/B.canon
+job b5 bench store-types file test/bench/store/types.canon
+job b6 bench generalize file test/bench/generalize/rev.canon
+job b7 bench compiler-01 file test/bench/compiler/01-remove-one-armed-if.canon
+job b8 bench stack file test/bench/stack/compile.canon
+job b9 bench stack-nested file test/bench/stack/compile-nested.canon
 job sb suggest_bench; job others others
 for j in b1 b2 b3 b4 b5 b6 b7 b8 b9 sb others; do show $j; done
 # the editor's incremental checker against fresh checks (docs/adr/0005-incremental-checking.md)
 eval "wait \$pid_wasm"
 if [ "$(cat "$OUT/wasm.rc" 2>/dev/null)" = 0 ]; then
-  inc=$(node web/incremental-test.mjs --quick 2>&1 | tail -1); echo "incremental: $inc"
-  case "$inc" in "incremental checks agree"*) ;; *) echo "FAIL: incremental (run: node web/incremental-test.mjs --quick)"; fail=1 ;; esac
+  inc=$(node apps/web/incremental-test.mjs --quick 2>&1 | tail -1); echo "incremental: $inc"
+  case "$inc" in "incremental checks agree"*) ;; *) echo "FAIL: incremental (run: node apps/web/incremental-test.mjs --quick)"; fail=1 ;; esac
   # the pages in headless Chromium, on the wasm build just made
   bt=$(test/browser-tests.sh 2>&1) || { echo "$bt" | grep -v '^  ok' | sed '$d'; fail=1; }; echo "$bt" | tail -1
-else echo "FAIL: web/build.sh"; fail=1; fi
+else echo "FAIL: apps/web/build.sh"; fail=1; fi
 [ $fail = 0 ] && echo "GATE OK" || echo "GATE FAILED"
 exit $fail

@@ -1,4 +1,4 @@
-; The guide's bullet on strings (cannon-lisp-core.md, "Terms and
+; The guide's bullet on strings (docs/language.md, "Terms and
 ; Definitions"): string literals in proofs. A literal is a constant of the
 ; logic (the string of its characters); two different literals are proved
 ; different by the simplifier. Every case checks the verdict, so mm0-c
