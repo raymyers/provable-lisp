@@ -1059,11 +1059,16 @@ impl Program {
   fn check_fresh(&self, name: &Sexp, where_: &str) -> Result<Sym> {
     let Some(n) = name.as_sym() else { return Err(err(where_, "E001", format!("expected a name, got {name}")).about(name)) };
     reserved(n, name)?;
-    if self.defs.contains_key(n) {
-      return Err(err(n, "E011", format!("{n} is already defined")).about(name));
-    }
-    if self.ctors.contains_key(n) || self.types.contains_key(n) || self.aliases.contains_key(n) || self.props.contains_key(n) || self.tests.contains_key(n) || self.ifaces.contains_key(n) || self.impls.contains_key(n) {
-      return Err(err(n, "E011", format!("{n} is already defined")).about(name));
+    let what = if let Some(c) = self.ctors.get(n) {
+      Some(format!("as a constructor of {}", c.ty_name))
+    } else if self.tests.contains_key(n) {
+      Some("as a test".to_string())
+    } else {
+      self.defined_as(n).map(|w| format!("as {w}"))
+    };
+    if let Some(what) = what {
+      let hint = if self.ctors.contains_key(n) { "; constructor names are shared by all types, so give this one another name" } else { "" };
+      return Err(err(n, "E011", format!("{n} is already defined {what}{hint}")).about(name));
     }
     Ok(n.into())
   }

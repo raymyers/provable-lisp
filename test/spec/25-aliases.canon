@@ -167,7 +167,7 @@
 ;;;; case deftype-may-not-reuse-an-alias-name
 ;; feature: defalias
 ;; $ canon check main.canon
-;; expect: (error Env :code E011 "Env is already defined" :at (2 1))
+;; expect: (error Env :code E011 "Env is already defined as an alias" :at (2 1))
 (defalias Env (List Nat))
 (deftype Env (env (x Nat)))
 
@@ -217,3 +217,12 @@
 (deftype Tree (node (kids Forest)))
 (defalias Forest (Pair Tree Tree))
 (deftype Pair (pair (a Tree) (b Tree)))
+
+;;;; case constructor-name-clashes-with-another-types-constructor
+;; feature: deftype
+;; $ canon check main.canon
+;; expect: (error ptr :code E011 "ptr is already defined as a constructor of Value; constructor names are shared by all types, so give this one another name" :at (4 4))
+(deftype Value (ptr (i Nat)))
+
+(deftype ZigType
+  (ptr (ty ZigType)))
