@@ -44,6 +44,7 @@
             rust
             pkgs.rust-analyzer
             pkgs.nodejs
+            pkgs.python3  # test/extract/run.sh
             pkgs.emscripten
             packages.mm0-rs
           ];

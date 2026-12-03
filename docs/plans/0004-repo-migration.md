@@ -78,10 +78,10 @@ Decisions (2026-12-03):
       lsp, extract, require-store, incremental and 8 browser tests pass. 4
       spec cases failed while a `nix build` ran alongside, and all 505 pass
       when run alone.
-- [ ] Gate passes in full on an idle machine
-- [ ] `nix develop` shell: `./build.sh && test/waterfall-gate.sh --quick`
-      inside it
-- [ ] A fresh clone builds (no `.deps`, no generated files)
+- [x] A fresh clone, inside `nix develop` (MM0_SRC, mm0-rs and emcc from the
+      flake): `./build.sh`, `apps/web/build.sh`, then the full gate, which
+      passed (GATE OK, spec 505 of 505, all benchmarks at baseline, 8 browser
+      tests). `python3` was added to the dev shell for `test/extract/run.sh`.
 
 ## 6. Publish (with the user)
 
