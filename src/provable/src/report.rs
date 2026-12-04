@@ -1,7 +1,7 @@
 //! Stuck reports (milestone 4f): logic terms decoded back to Canon syntax,
 //! the destructured variables shown as patterns (`:where`), the calls that
 //! cannot open (`:blocked`), a counterexample search, and suggestions. The
-//! JS references are `src/canon/decode.js` and `src/canon/proof.js` (`stuck`,
+//! JS references are `src/provable/decode.js` and `src/provable/proof.js` (`stuck`,
 //! `report`, `suggest`, `blockedCalls`).
 //!
 //! Decoding goes in two steps, as the JS: a logic term is first written as an

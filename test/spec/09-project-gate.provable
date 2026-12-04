@@ -6,7 +6,7 @@
 ;;;; case imports-checked-first
 ;; feature: project
 ;; The gate of a file lists the items of what it imports, then its own.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (gate main.provable (proven double-plus) (proven double-def ...) PROVEN)
 ;;; file lib.provable
 (defun double ((x Nat)) Nat (* 2 x))
@@ -18,7 +18,7 @@
 ;;;; case use-before-definition
 ;; feature: project
 ;; A theorem uses only what comes before it: a def defined after it is E006.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error double-def :code E006 ...)
 ;; expect: (gate main.provable OPEN)
 (defthm double-def ((x Nat)) (= (double x) (+ x x)))
@@ -28,7 +28,7 @@
 ;; feature: project
 ;; As in ACL2, a theorem's rules are those proved before it: rev-rev stated
 ;; before rev-app is not helped by it; after it, it is.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (open rev-rev-early ...)
 ;; expect: (proven rev-app ...)
 ;; expect: (proven rev-rev :uses (... rev-app ...))
@@ -49,21 +49,21 @@
 ;;;; case declare-is-gone
 ;; feature: project
 ;; There is no declare (M8): a function is defined before what uses it.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error double :code E001 ...)
 (declare double ((x Nat)) Nat)
 (defun double ((x Nat)) Nat (* 2 x))
 
 ;;;; case impl-signature-must-match
 ;; feature: project
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error NatSz.size :code E010 ...)
 (definterface (Sz T) (size ((x T)) Nat))
 (defimpl NatSz (Sz Nat) (size ((x Int)) Nat 0))
 
 ;;;; case imported-type-may-not-be-redefined
 ;; feature: project
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error Color :code E011 ...)
 ;;; file colors.provable
 (deftype Color red green)
@@ -73,7 +73,7 @@
 
 ;;;; case gate-proven-lists-uses
 ;; feature: gate
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven twice :uses (app-ln))
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -90,7 +90,7 @@
 ;;;; case gate-every-status
 ;; feature: gate
 ;; The guide's gate example, one item of each status.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (gate main.provable ... (proven ok ...) ... OPEN)
 ;; expect: (open range.measure.1 :code E030 ...)
 ;; expect: (blocked range-len :waits-on (range.measure.1) ...)
@@ -126,7 +126,7 @@
 
 ;;;; case circular-citation-rejected
 ;; feature: gate
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error ... (p q p) ...)
 ;; expect-not: (proven p ...)
 (defthm p ((x Nat)) (= (+ x 0) x)
@@ -136,14 +136,14 @@
 
 ;;;; case no-axioms
 ;; feature: gate
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error anything ...)
 ;; expect-not: (proven anything ...)
 (defaxiom anything ((x Nat)) (= x 0))
 
 ;;;; case io-not-in-properties
 ;; feature: IO
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error prints ...)
 (defun main () (IO Unit) (print "hi"))
 (defthm prints () (= (main) (main))
@@ -153,7 +153,7 @@
 ;;;; case verdict
 ;; feature: --verdict
 ;; The second check is by the kernel; here that is mm0-c on the generated proof.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable ... (proven app-ln ...) ... PROVEN)
 ;; expect: (verdict main.provable ... PROVEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -166,7 +166,7 @@
 
 ;;;; case certificate-written
 ;; feature: --verdict
-;; $ canon check main.provable --verdict -o PROOF.cert
+;; $ provable check main.provable --verdict -o PROOF.cert
 ;; expect: (gate main.provable ... PROVEN)
 ;; creates: PROOF.cert
 (defthm ok ((x Nat)) (= (+ x 0) x))
@@ -175,7 +175,7 @@
 ;; feature: gate
 ;; `--only` checks the named items, and what they cite, and nothing else; it
 ;; ends ITEMS-PROVEN or ITEMS-OPEN, never the gate's verdict.
-;; $ canon check main.provable --only b
+;; $ provable check main.provable --only b
 ;; expect: (gate main.provable (proven b :uses (a)) ITEMS-PROVEN)
 (defun ln ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
 (defthm a ((xs (List Nat)) (ys (List Nat))) (= (ln (append xs ys)) (+ (ln xs) (ln ys))))

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Checks the lessons (docs/lessons/typed/) against the Rust `canon` (CANON,
-// default src/canon/target/release/canon): node test/lessons.mjs [-v] [FILE.md ...]
+// default src/provable/target/release/provable): node test/lessons.mjs [-v] [FILE.md ...]
 //
 // Each lesson is run as its reader would run it, with the answers the lesson
 // itself gives: `run` cells as written, `predict` forms, and the `:::answer`
@@ -51,7 +51,7 @@ const bad = (msg) => { failures++; console.log(`  FAIL  ${msg}`); };
 //     test/spec (`_` any form, `...` any run of forms), so the checkpoints a
 //     lesson quotes are the ones Canon prints.
 function typedLessons() {
-  const CANON = process.env.CANON ?? join(root, 'src/canon/target/release/canon');
+  const CANON = process.env.CANON ?? join(root, 'src/provable/target/release/provable');
   const dir = join(root, 'docs/lessons/typed');
   const args = process.argv.slice(2).filter((a) => !a.startsWith('-'));
   const files = args.length ? args : JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8')).lessons.map((e) => join(dir, e.file));

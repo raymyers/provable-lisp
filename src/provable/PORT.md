@@ -5,9 +5,9 @@ The plan is ADR 0002 (`../docs/adr/0002-rust-rewrite-and-proof-steps.md`), decid
 Run the spec suite against the Rust binary:
 
 ```sh
-export PATH="$(src/canon/toolchain.sh):$PATH"
-(cd src/canon && cargo build)
-CANON=$PWD/src/canon/target/debug/canon node test/spec.mjs
+export PATH="$(src/provable/toolchain.sh):$PATH"
+(cd src/provable && cargo build)
+CANON=$PWD/src/provable/target/debug/provable node test/spec.mjs
 ```
 
 ## Done
@@ -52,7 +52,7 @@ The spec suite passes 161 of 161 against the Rust binary (56 before the prover),
 
 ## Milestone 4: proofs (design B)
 
-The logic is `acl2.mm0`: untyped ACL2 objects. Canon uses only part of it: integers, conses, symbols as constructor tags, and Bool as `T`/`NIL`. Port only that part. The JS references are `src/canon/prover.js` (the encoding), `src/prover.js` (`defn`, the simplifier, `induct`) and `src/logic/acl2.js` and `src/logic/linear.js` (arithmetic).
+The logic is `acl2.mm0`: untyped ACL2 objects. Canon uses only part of it: integers, conses, symbols as constructor tags, and Bool as `T`/`NIL`. Port only that part. The JS references are `src/provable/prover.js` (the encoding), `src/prover.js` (`defn`, the simplifier, `induct`) and `src/logic/acl2.js` and `src/logic/linear.js` (arithmetic).
 
 | Step | What | JS reference | Done when |
 | --- | --- | --- | --- |

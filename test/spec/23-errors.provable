@@ -7,7 +7,7 @@
 ;; feature: errors
 ;; The branch that returns the wrong type, at the branch's body, with the
 ;; fix when wrapping it in the expected type's one-field constructor fits.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error apply-op :code E003 "(op a2 b2) has type Nat, but the case (some b2) must return (Maybe Nat), the result type of apply-op. Did you mean (some (op a2 b2))?" :at (6 39))
 ;; expect: (gate main.provable OPEN)
 (defun apply-op ((op (-> Nat Nat Nat)) (a (Maybe Nat)) (b (Maybe Nat))) (Maybe Nat)
@@ -19,14 +19,14 @@
 
 ;;;; case error-argument-type
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error total :code E003 "3 has type Nat, but argument xs of len must be (List _)." :at (2 11))
 (defun total ((xs (List Nat))) Nat
   (+ (len 3) (len xs)))
 
 ;;;; case error-if-branch-type
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E003 "true has type Bool, but the else branch must return Nat, the result type of f." :at (4 5))
 (defun f ((x Nat)) Nat
   (if (= x 0)
@@ -36,21 +36,21 @@
 ;;;; case error-unknown-function
 ;; feature: errors
 ;; The position of the unknown name, and a defined name one letter away.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error total :code E002 "unknown function lenn. Did you mean len?" :at (2 7))
 (defun total ((xs (List Nat))) Nat
   (+ (lenn xs) 1))
 
 ;;;; case error-not-exhaustive-at-the-match
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E004 "match is not exhaustive: nil is not covered" :missing nil :at (2 8))
 (defun f ((xs (List Nat))) Nat
   (+ 1 (match xs ((cons h _) h))))
 
 ;;;; case error-in-an-imported-file
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error k :code E003 "(+ x 1) has type Nat, but k must return Bool." :at ("lib.provable" 3 3))
 ;; expect: (gate main.provable OPEN)
 (import "lib.provable")
@@ -62,35 +62,35 @@
 
 ;;;; case error-reading
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error main.provable :code E001 "unexpected )" :at (2 15))
 (defun f ((x Nat)) Nat x)
 (defun g () 1))
 
 ;;;; case error-hint-position
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error p :code E020 ... :unknown :indcut :at (2 19))
 (defthm p ((x Nat)) (= (+ x 0) x)
   :hints (("Goal" :indcut x)))
 
 ;;;; case error-type-of-a-theorem
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error p :code E003 "(+ x 1) has type Nat, but the statement of p must be Bool." :at (1 21))
 (defthm p ((x Nat)) (+ x 1))
 
 ;;;; case error-operator-arity
 ;; feature: errors
 ;; An operator passed for a function parameter must fit its type.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error g :code E003 "argument op of twice is a function of 2 arguments, (-> Nat Nat Nat), but the operator not takes 1 argument: write (fn (x1 x2) ...) instead" :at (2 31))
 (defun twice ((op (-> Nat Nat Nat)) (a Nat)) Nat (op a a))
 (defun g ((a Nat)) Nat (twice not a))
 
 ;;;; case error-operator-type
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error g :code E003 "argument op of twice is a function of 2 arguments, (-> Nat Nat Nat), and the operator and does not fit it: write (fn (x1 x2) ...) instead" :at (2 31))
 (defun twice ((op (-> Nat Nat Nat)) (a Nat)) Nat (op a a))
 (defun g ((a Nat)) Nat (twice and a))
@@ -99,7 +99,7 @@
 ;; feature: errors
 ;; An error found while proving, in a hint, is at the hint's form: the :use
 ;; item that is no theorem, the term of an :induct that does not elaborate.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error bad-use :code E020 _ :at (5 25))
 ;; expect: (error bad-induct :code E003 "xs has type (List A), but field tail of cons must be (List (List A))." :at (9 29))
 ;; expect: (open bad-use :code E020)
@@ -117,7 +117,7 @@
 ;; feature: errors
 ;; An error found while proving whose expression is not known is at the
 ;; theorem's form.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error ap :code E020 ":induct ys: ys is not a parameter" :at (4 1))
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -129,7 +129,7 @@
 ;;;; case error-at-proof-time-imported
 ;; feature: errors
 ;; In an imported file, the :at names it.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error ap :code E020 _ :at ("lib.provable" 4 25))
 ;; expect: (gate main.provable (open ap :code E020) (proven ap2) OPEN)
 (import "lib.provable")
@@ -144,14 +144,14 @@
 ;; feature: errors
 ;; An error in a query (canon ask) is at the expression it is about, in
 ;; the query's text.
-;; $ canon ask main.provable '(eval (app 1 nil))'
+;; $ provable ask main.provable '(eval (app 1 nil))'
 ;; expect: (error query :code E003 "1 has type Nat, but argument xs of app must be (List _)." :at (1 12))
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 
 ;;;; case error-at-query-unknown
 ;; feature: errors
-;; $ canon ask main.provable '(test (= (app nil nil) (foo 1)))'
+;; $ provable ask main.provable '(test (= (app nil nil) (foo 1)))'
 ;; expect: (error query :code E002 "unknown function foo" :at (1 25))
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -159,7 +159,7 @@
 ;;;; case error-at-query-start
 ;; feature: errors
 ;; An error about the query as a whole is at its start.
-;; $ canon ask main.provable '(rules nope)'
+;; $ provable ask main.provable '(rules nope)'
 ;; expect: (error query :code E002 "unknown function nope" :at (1 1))
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -167,7 +167,7 @@
 ;;;; case error-defun-without-return-type
 ;; feature: errors
 ;; A defun whose return type is left out says so, rather than reading its body as a type.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error g :code E001 "g has no return type: write it between the parameters and the body, as (defun g (params) Ret body)" :at (3 3))
 (defun f ((x Nat)) Nat (+ x 1))
 (defun g ((x Nat))
@@ -176,119 +176,119 @@
 ;;;; case error-function-where-a-value-goes
 ;; feature: errors
 ;; A function's name in a value's place says what the place needs.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error g :code E003 "> is a function, but the type of argument n of ap is Nat; call it as (> ...)" :at (2 29))
 (defun ap ((n Nat) (f (-> Nat Nat Bool))) Bool (f n n))
 (defun g ((x Nat)) Bool (ap > 3))
 
 ;;;; case error-defun-without-body
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E001 "f has no body: write (defun f (params) Ret body)" :at (1 20))
 (defun f ((x Nat)) Nat)
 
 ;;;; case error-defun-shape-1
 ;; feature: errors
 ;; A defun that is not (defun name (params) Ret [:measure m] body) says which part is wrong.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E001 "f: the return type follows the parameters with no -> before it, as (defun f (params) Ret body)" :at (1 20))
 (defun f ((x Nat)) -> Nat x)
 
 ;;;; case error-defun-shape-2
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E001 "defun f: :measure goes before the body, as (defun f (params) Ret [:measure m] body)" :at (1 51))
 (defun f ((x Nat)) Nat (if (< x 1) 0 (f (- x 1))) :measure x)
 
 ;;;; case error-defun-shape-3
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E001 "defun f: unknown option :mesure (the only option is :measure), as (defun f (params) Ret [:measure m] body)" :at (1 24))
 (defun f ((x Nat)) Nat :mesure x (if (< x 1) 0 (f (- x 1))))
 
 ;;;; case error-defun-shape-4
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E001 "defun f has 2 forms for a body, and a body is one expression, as (defun f (params) Ret [:measure m] body)" :at (1 32))
 (defun f ((x Nat)) Nat (+ x 1) (+ x 2))
 
 ;;;; case error-defun-shape-5
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E001 "expected a parameter list, got Nat: the parameters are a list of (name Type), or () for none" :at (1 10))
 (defun f Nat 1)
 
 ;;;; case error-defthm-shape-1
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error t1 :code E001 "defthm t1 has no parameter list: write (defthm t1 ((x Type) ..) statement), with () for no parameters" :at (1 12))
 (defthm t1 (= 1 1))
 
 ;;;; case error-defthm-shape-2
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error t2 :code E001 "defthm t2: a defthm has no return type (its statement is a Bool): remove Bool" :at (1 22))
 (defthm t2 ((x Nat)) Bool (= x x))
 
 ;;;; case error-forms-of-other-lisps-1
 ;; feature: errors
 ;; A form of another Lisp that is not Canon's names what to write instead.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E002 "unknown function cond: write nested ifs, as (if a x (if b y z))" :at (1 25))
 (defun f ((x Nat)) Nat (cond ((< x 1) 0) (true 1)))
 
 ;;;; case error-forms-of-other-lisps-2
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E002 "unknown function car: take a list apart with (match xs (nil ..) ((cons h t) ..))" :at (1 33))
 (defun f ((xs (List Nat))) Nat (car xs))
 
 ;;;; case error-forms-of-other-lisps-3
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E001 "defun f: there is no quote: write a list as (list 1 2 3), and nil for the empty list" :at (1 31))
 (defun f ((x Nat)) (List Nat) '(1 2 3))
 
 ;;;; case error-forms-of-other-lisps-4
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E001 "there is no quote: write a list as (list 1 2 3), and nil for the empty list" :at (1 39))
 (defun f ((x Nat)) (List Nat) (cons x 'nil))
 
 ;;;; case error-types-written-wrongly-1
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error ap :code E001 "a function type has -> first, then the argument types and the result: write (-> A B), not (Nat -> Nat)" :at (1 15))
 (defun ap ((f (Nat -> Nat)) (x Nat)) Nat (f x))
 
 ;;;; case error-types-written-wrongly-2
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E003 "List takes 1 type argument, but List gives it 0" :at (1 14))
 (defun f ((x List)) Nat 1)
 
 ;;;; case error-patterns-1
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E001 "cons has 2 fields, but the pattern (cons h) gives 1" :at (1 51))
 (defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons h) h)))
 
 ;;;; case error-patterns-2
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E001 "0 is not a pattern: a pattern is a constructor with its fields, or a name; compare a number or a string with if and =" :at (1 34))
 (defun f ((x Nat)) Nat (match x (0 1) (n n)))
 
 ;;;; case error-match-case-never-reached-1
 ;; feature: errors
 ;; A match case that the cases before it cover is an error, at the case.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E022 "the case nil is never reached: the cases before it cover every value it matches" :at (1 51))
 (defun f ((xs (List Nat))) Nat (match xs (nil 0) (nil 1) ((cons h t) h)))
 
 ;;;; case error-match-case-never-reached-2
 ;; feature: errors
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E022 "the case _ is never reached: the cases before it cover every value it matches" :at (6 6))
 (defun f ((xs (List (Maybe Nat)))) Nat
   (match xs
@@ -300,7 +300,7 @@
 ;;;; case match-cases-that-overlap-are-reached
 ;; feature: errors
 ;; A case that overlaps the ones before it, and matches a value they do not, is no error.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (gate main.provable PROVEN)
 (defun f ((xs (List (Maybe Nat))) (ys (List Nat))) Nat
   (match xs

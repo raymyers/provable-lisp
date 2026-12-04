@@ -7,7 +7,7 @@
 ;; after building Tree's predicate, and its rollback dropped the predicate
 ;; but left it cached; mk's type lemma then used the stale term and the
 ;; kernel panicked (index out of bounds).
-;; $ canon ask main.provable '(simp (mk l k v tip))'
+;; $ provable ask main.provable '(simp (mk l k v tip))'
 ;; expect: (simp _ ...)
 (deftype Tree
   tip
@@ -28,7 +28,7 @@
 ;; feature: hardening
 ;; H2 (store rerun checks 24 and 25): -o without --verdict wrote nothing and
 ;; said nothing. The guide: every run leaves a certificate, and -o writes it.
-;; $ canon check main.provable -o PROOF.cert
+;; $ provable check main.provable -o PROOF.cert
 ;; expect: (gate main.provable ... PROVEN)
 ;; creates: PROOF.cert
 (defthm ok ((x Nat)) (= (+ x 0) x))
@@ -41,7 +41,7 @@
 ;; parts; that rewrote xs on both sides, the simplifier folded it back, and
 ;; the two went round until "the simplifier recursed too deeply". Records in
 ;; the list also need the parts written out below the car.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable ... (proven to-list-from-list :uses (to-list-ins-min)) ... PROVEN)
 ;; expect: (verdict main.provable PROVEN)
 (deftype Entry (entry (key Nat) (val Nat)))
@@ -74,7 +74,7 @@
 ;; H3: an induction hypothesis (= t (id2 t)) has the variable on the left.
 ;; It is used as (id2 t) = t, the term rewritten to the variable; it was not
 ;; used at all (rewriting t into a term containing t would not end).
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven id2-id) PROVEN)
 ;; expect: (verdict main.provable PROVEN)
 (defun id2 ((xs (List Nat))) (List Nat)
@@ -85,7 +85,7 @@
 ;; feature: hardening
 ;; H3: a global rule (= xs (app xs nil)) rewrites (app xs nil) to xs; it
 ;; was no rule at all (its left side is a variable).
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven app-nil) (proven use-it :uses (app-nil)) PROVEN)
 ;; expect: (verdict main.provable PROVEN)
 (defun app ((xs (List Nat)) (ys (List Nat))) (List Nat)
@@ -103,7 +103,7 @@
 ;; (< 0 a) contradicts it, and the checkpoint showed both (< 0 a) and (< a 1)
 ;; (nfix printed away). The test is now also added simplified, so that
 ;; branch closes; mx-assoc still wants lemmas.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint mx-assoc :goal-name "Subgoal *1/1'" ...)
 ;; expect-not: (checkpoint mx-assoc :goal-name "Subgoal *1/1'" :hyps (... (< a 1) ...) ...)
 ;; expect: (open mx-assoc :code E021)
@@ -120,7 +120,7 @@
 ;; pattern t := (cons h t) was expanded inside itself until the stack
 ;; overflowed. The case's fields are now named apart from the theorem's.
 ;; (Generalization, ruled out here, proves l: M5.3.)
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint l :goal-name "Subgoal *1/1'" :where ((t (cons head tail))) ...)
 ;; expect: (open l :code E021)
 (defun count ((n Nat) (xs (List Nat))) Nat
@@ -142,7 +142,7 @@
 ;; found nowhere else", every one, leaving the empty clause. (The case was
 ;; merge-ordered with ordered-cons a rule, which now proves:
 ;; split-on-a-field-opens-a-deeper-match.)
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint nodup-collect-once :goal-name "Subgoal *1/1'" :where _ :hyps ((not (mem h t)) _ _) :goal false ...)
 (defun mem ((e A) (x (List A))) Bool
   (match x
@@ -170,7 +170,7 @@
 ;; on (CONSP s) did not simplify it again (it does not contain s), and the
 ;; case lost the contradiction b < a against it. A split on a field's shape
 ;; now also simplifies again the facts about calls whose def tests that field.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven merge-ordered :uses (lb-merge ordered-cons))
 (defun ordered ((xs (List Nat))) Bool
   (match xs
@@ -201,7 +201,7 @@
 ;; later one decides kept it (h1 stuck where h2, the same with the
 ;; hypotheses swapped, proved). Each literal is now simplified again against
 ;; all the others, as in ACL2.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven h1)
 ;; expect: (proven o1)
 (deftype Tree tip (bin (l Tree) (r Tree)))
@@ -224,7 +224,7 @@
 ;; H24: a fact (not (or (= e h) (mem e t))) was kept whole, so the case split
 ;; on the induction hypothesis's test (mem e t) did not close at once; each
 ;; disjunct is now a fact of its own, false.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven dupsp-app :uses (mem-app))
 (defun app ((x (List A)) (y (List A))) (List A)
   (match x
@@ -248,7 +248,7 @@
 ;; feature: rewrite rules
 ;; H20/R2: sum-allz's condition (allz (rev x)) is relieved by allz-rev, whose
 ;; own condition (allz x) is the theorem's hypothesis (ACL2 proves it so).
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven sum-rev-allz :uses (sum-allz allz-rev))
 ;; expect: (verdict main.provable PROVEN)
 (defun app ((x (List A)) (y (List A))) (List A)
@@ -279,7 +279,7 @@
 ;; feature: rewrite rules
 ;; H20's second reproducer: in dupsp-rev's case where h is in t,
 ;; dupsp-app-member's condition (mem h (rev t)) is relieved by mem-rev.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect-not: (checkpoint dupsp-rev :goal-name "Subgoal *1/1'" ... :goal (dupsp (app (rev t) (cons h nil))) ...)
 ;; expect: (proven dupsp-app-member ...)
 (defun app ((x (List A)) (y (List A))) (List A)
@@ -313,7 +313,7 @@
 ;; keys-gt-trans has k only in its hypotheses. It is a rule: in the cons case
 ;; of sorted-above-keys-gt, (keys-gt rest b) is proved by binding k to the
 ;; head's key from the induction hypothesis's (keys-gt rest k), then (<= b k).
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect-not: (warning keys-gt-trans ...)
 ;; expect: (proven sorted-above-keys-gt :uses (keys-gt-trans))
 ;; expect: (verdict main.provable PROVEN)
@@ -337,7 +337,7 @@
 ;; (w) with a fresh dummy, a bound variable of the proof, and mm0-c allows 55
 ;; in a proof ("too many bound variables"). rev-120 applies rev-rev 60 times;
 ;; the filler is now one dummy per context.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven rev-120 :uses (rev-rev))
 ;; expect: (verdict main.provable PROVEN)
 (defun rev ((x (List A))) (List A)
@@ -356,7 +356,7 @@
 ;; when the split on l made it (ht (bin l2 r2)), so ht never opened there and
 ;; the arithmetic missed the contradiction; as two inequalities it proved. The
 ;; equation is now simplified without the context's equations of its sides.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven ht-eq)
 ;; expect: (proven ht-eq-flipped)
 (deftype Tree tip (bin (l Tree) (r Tree)))
@@ -378,7 +378,7 @@
 ;; fires where its left side is written (the constructor's encoding is the
 ;; same in the rule and the term). What the trial met was proving such a
 ;; lemma by induction (plan, Trial gaps, T6).
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven use-it :uses (cons-hd-tl))
 (deftype Entry (entry (key Nat) (val Nat)))
 (defun hd-key ((m (List Entry))) Nat
@@ -406,7 +406,7 @@
 ;; goal, and cross-fertilization replaces it. Opened on both, neither side of
 ;; the hypothesis occurs in the goal. No hint: the scheme is min-key's,
 ;; merged with min-val's and del-min's.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven del-min-to-list :uses (to-list-bal))
 (deftype Entry (entry (key Nat) (val Nat)))
 (deftype Tree tip (bin (h Nat) (l Tree) (k Nat) (v Nat) (r Tree)))
@@ -433,7 +433,7 @@
 ;; M9.1: (List Expr)'s predicate needs Expr's, built inside it; that nested
 ;; build cleared the recursive call of the outer one, and the typing walk
 ;; panicked ("no recursive def is being built").
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven t1)
 ;; expect: (verdict main.provable PROVEN)
 (deftype Expr (var (name Nat)) (if1 (test Expr) (then Expr)))
@@ -443,7 +443,7 @@
 ;;;; case def-passing-itself-to-a-higher-order-def
 ;; feature: termination
 ;; M9.2: (map ro xs) inside ro overflowed the stack while ro was admitted.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error ro :code E008 _ :at (5 61))
 ;; contains: passes itself to a higher-order def
 (deftype Expr (var (name Nat)) (call (fn Expr) (args (List Expr))))
@@ -461,7 +461,7 @@
 ;; tried cases without limit, each up to the full budget. Arithmetic now costs
 ;; steps by the size of its numbers, and shrinking is bounded (500 cases, a
 ;; tenth of the steps each). The check ends at once with a counterexample.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (false run-append :counterexample ...)
 (deftype Inst (push (n Nat)) mul)
 
@@ -485,7 +485,7 @@
 ;; never called: (size e) still meant the built-in size, so a theorem about the
 ;; user's size came out false; a BExp constructor named not was unreachable.
 ;; Such a name is now E011, at the name.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error not :code E011 "not is built in (a special form or operator), so a definition can't take its name; choose another, such as my-not" :at (3 4))
 (deftype BExp
   (bool (b Bool))
@@ -498,7 +498,7 @@
 ;; 0006, 3.1): a list that is not nil is a cons, and ln opens. Before, this
 ;; needed :cases (xs) or an induction; and a case left with (not (= xs nil))
 ;; by an induction on another def stayed stuck on (ln xs).
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (verdict main.provable PROVEN)
 (deftype Tr lf (nd (l Tr) (r Tr)))
 (defun ln ((xs (List Nat))) Nat
@@ -523,7 +523,7 @@
 ;; rewritten, and the fact was not turned round, as a rule's conclusion
 ;; (= c term) is. The hypothesis (= (take n xs) ys) becomes (= nil ys) once
 ;; n is 0, and did not prove (= ys nil).
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (verdict main.provable PROVEN)
 (defun take ((n Nat) (xs (List Nat))) (List Nat)
   (if (= n 0) nil (match xs (nil nil) ((cons h t) (cons h (take (- n 1) t))))))
@@ -543,7 +543,7 @@
 ;; (= (butlast ..) t) it then only dropped the hypothesis. And of the calls
 ;; that suggest one merged induction, the first in the statement gave the
 ;; case structure, drop before zip, and drop's leaves ys's shape open.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (verdict main.provable PROVEN)
 (defun butlast ((xs (List A))) (List A)
   (match xs (nil nil) ((cons _ nil) nil) ((cons x t) (cons x (butlast t)))))
@@ -566,7 +566,7 @@
 ;; proved, and gives the one written. Before, P was assumed false and only a
 ;; contradiction closed a case, and the induction hypothesis was an equality
 ;; under two negations, which nothing rewrote or fertilized with.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (verdict main.provable PROVEN)
 (defun rev ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
@@ -582,7 +582,7 @@
 ;; contrapositive does: with (> n (ln a)) for a conclusion this one was
 ;; stuck, and with (not (<= n (ln a))), where n <= (ln a) was assumed, it
 ;; proved.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (verdict main.provable PROVEN)
 (defun ln ((xs (List A))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
@@ -596,7 +596,7 @@
 ;; feature: hardening
 ;; A def whose match is on its own recursive call opens on a value, as any def does
 ;; (the test on the call does not guard the call).
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (gate main.provable (proven m1) (proven m3) (proven h3) (proven mtf-len) PROVEN)
 (defun mtf ((li (List Nat))) (List Nat)
   (match li

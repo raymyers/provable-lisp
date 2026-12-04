@@ -41,8 +41,8 @@ run button passes its name as the file writes it (`app_nil`), which
 `canon check --only` and `canon advise` take for a pythonic file.
 
 The tree-sitter grammar is `../tree-sitter-provable-lisp`. For sexpr it
-follows canon's reader (`src/canon/src/syntax.rs`). For pythonic it reads
-less than canon does (`src/canon/src/doc.rs`): the top-level forms (a form
+follows canon's reader (`src/provable/src/syntax.rs`). For pythonic it reads
+less than canon does (`src/provable/src/doc.rs`): the top-level forms (a form
 starts in the first column; `src/scanner.c` finds its end, by the rule of
 `apps/web/forms.js`), the groups in parentheses and brackets, a defining
 keyword with its name, and calls. Blocks are not nodes, so the outline has
@@ -71,7 +71,7 @@ GitHub.
 ## Tasks
 
 Zed extensions cannot ship tasks. This repository's `.zed/tasks.json` (at the
-repository root) has them, calling `src/canon/target/release/canon`;
+repository root) has them, calling `src/provable/target/release/provable`;
 build it first. Elsewhere, copy `tasks.json` from here into the project's
 `.zed/tasks.json` (or `~/.config/zed/tasks.json`); it expects `canon` on the
 PATH. Two tasks check the current
@@ -83,8 +83,8 @@ file (with and without `--verdict`); the other two are tagged
 
 The extension's Rust code (`src/lib.rs`) starts `canon lsp`. It finds
 `canon` at `lsp.canon.binary.path` in Zed's settings, then on the PATH, then
-built in the worktree (`src/canon/target/release/canon`). Build it
-with `cd src/canon && cargo build --release`, and run
+built in the worktree (`src/provable/target/release/provable`). Build it
+with `cd src/provable && cargo build --release`, and run
 `editor: restart language server` after rebuilding. Building the extension
 needs rustup on the PATH, for the `wasm32-wasip2` target.
 

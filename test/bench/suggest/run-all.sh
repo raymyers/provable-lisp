@@ -4,7 +4,7 @@
 #   test/bench/suggest/run-all.sh [OLD_CANON]   OLD_CANON: an older binary to compare (its suggestions as printed)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT"
-export PATH="$(src/canon/toolchain.sh):/nix/store/y4h6rziz1rs4cnxk0jq7q0yqs7vhbrfw-nodejs-18.12.0/bin:/nix/var/nix/profiles/default/bin:$PATH"
+export PATH="$(src/provable/toolchain.sh):/nix/store/y4h6rziz1rs4cnxk0jq7q0yqs7vhbrfw-nodejs-18.12.0/bin:/nix/var/nix/profiles/default/bin:$PATH"
 if [ -n "${1:-}" ]; then
   node test/bench/suggest/run.mjs --mode fast --canon "$1" --out test/bench/suggest/results-old.tsv > /dev/null
   node test/bench/suggest/run.mjs --mode advise --canon "$1" --out test/bench/suggest/results-old-advise.tsv > /dev/null

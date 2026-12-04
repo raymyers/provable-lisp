@@ -11,10 +11,10 @@
 set -e
 cd "$(dirname "$0")"
 ROOT=../..
-# (CI brings its own Rust with the wasm32 target; locally, Nix does: src/canon/toolchain.sh)
-[ -n "${CI:-}" ] || export PATH="$($ROOT/src/canon/toolchain.sh):$PATH"
-(cd $ROOT/src/canon && cargo build --profile web --lib --target wasm32-unknown-unknown)
-cp $ROOT/src/canon/target/wasm32-unknown-unknown/web/canon.wasm canon.wasm
+# (CI brings its own Rust with the wasm32 target; locally, Nix does: src/provable/toolchain.sh)
+[ -n "${CI:-}" ] || export PATH="$($ROOT/src/provable/toolchain.sh):$PATH"
+(cd $ROOT/src/provable && cargo build --profile web --lib --target wasm32-unknown-unknown)
+cp $ROOT/src/provable/target/wasm32-unknown-unknown/web/provable.wasm canon.wasm
 if command -v npm >/dev/null; then
   (cd vendor-src && npm ci --no-audit --no-fund && npm run build)
 elif [ ! -f vendor/codemirror.js ]; then echo "apps/web/build.sh: vendor/codemirror.js is missing and npm is not found" >&2; exit 1; fi

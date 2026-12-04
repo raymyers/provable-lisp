@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../../..');
-const CANON = process.env.CANON || path.join(ROOT, 'src/canon/target/release/canon');
+const CANON = process.env.CANON || path.join(ROOT, 'src/provable/target/release/provable');
 const DEFAULT = ['test/bench/isaplanner', 'test/bench/isaplanner/lemmas/A.provable', 'test/bench/isaplanner/lemmas/B.provable', 'test/bench/generalize/rev.provable', 'test/bench/store/types.provable', 'test/bench/stack/compile.provable', 'test/bench/stack/compile-nested.provable', 'test/bench/compiler/01-remove-one-armed-if.provable'];
 
 // ---- reading and printing forms

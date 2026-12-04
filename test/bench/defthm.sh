@@ -12,7 +12,7 @@
 set -u
 MODE=$1; ARG=$2
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-CANON=${CANON:-$ROOT/src/canon/target/release/canon}
+CANON=${CANON:-$ROOT/src/provable/target/release/provable}
 TIMEOUT=${TIMEOUT:-60}
 NORULE=${NORULE:-p04,p52,p53}
 JOBS=${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}

@@ -30,7 +30,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const CANON = process.env.CANON ?? join(root, 'src/canon/target/release/canon');
+const CANON = process.env.CANON ?? join(root, 'src/provable/target/release/provable');
 const dir = join(root, 'docs/trials/2026-11-28-store-defthm');
 const required = readFileSync(join(dir, 'REQUIRED.provable'), 'utf8');
 const impl = readFileSync(join(root, 'docs/trials/2026-11-27-store/rerun/store.provable'), 'utf8').replace(/^\(import "SPEC.provable"\)\n/m, '');

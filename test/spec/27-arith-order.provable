@@ -11,7 +11,7 @@
 ;; feature: arithmetic order
 ;; The hypothesis is the goal with the sum's summands (the product's
 ;; factors) the other way round, inside a `cons` that a blocked call takes.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven run-sum) (proven run-product) (proven run-sum3) PROVEN)
 ;; expect: (verdict main.provable PROVEN)
 (defun run ((s (List Nat)) (p (List Nat))) (List Nat)
@@ -28,7 +28,7 @@
 
 ;;;; case nat-minus-keeps-its-order
 ;; feature: arithmetic order
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (gate main.provable (false run-minus-order :counterexample _) OPEN)
 (defun run ((s (List Nat)) (p (List Nat))) (List Nat)
   (match p (nil s) ((cons h t) (run (cons h s) t))))
@@ -39,7 +39,7 @@
 ;;;; case expand-hint-in-sorted-form
 ;; feature: arithmetic order
 ;; An :expand term written `(ok (+ k 1) e)` is the goal's `(ok (+ 1 k) e)`.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven ok-up) PROVEN)
 (deftype Ex (var (n Nat)) (pair (a Ex) (b Ex)))
 (defun ok ((k Nat) (e Ex)) Bool
@@ -56,7 +56,7 @@
 ;; scheme. In the `plus` case the field of `(eval-aexp st a)` is a Nat (an
 ;; impossible `(< value 0)` case closes), and the hypothesis's `(+ value2
 ;; value)` is the goal's `(+ value value2)`. `compile-correct` follows.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven append-assoc) (proven compile-append :uses (append-assoc)) (proven compile-correct :uses (compile-append)) PROVEN)
 ;; expect: (verdict main.provable PROVEN)
 (deftype AExp (num (n Nat)) (id (name String)) (plus (a AExp) (b AExp)) (minus (a AExp) (b AExp)))
@@ -134,7 +134,7 @@
 ;; `0` dropped as `(FIX (pluses y))`. `pluses` returns a Nat by its type
 ;; lemma, so the FIX goes, and the induction hypothesis about `(pluses y)`
 ;; is about the same atom (ADR 0006, 3.7).
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven pluses-small-step) PROVEN)
 ;; expect: (verdict main.provable PROVEN)
 (deftype Tm (const (n Nat)) (plus (a Tm) (b Tm)))

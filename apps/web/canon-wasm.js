@@ -1,4 +1,4 @@
-// The wasm build of canon (src/canon/src/web.rs), for a Web Worker or Node.
+// The wasm build of canon (src/provable/src/web.rs), for a Web Worker or Node.
 //   const canon = await loadCanon(bytes);
 //   canon.check({'main.provable': text, ...}, 'main.provable', line => ...)
 //     -> {proven, mmb: Uint8Array, mm0: string}

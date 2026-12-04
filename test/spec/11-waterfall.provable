@@ -5,7 +5,7 @@
 ;;;; case defthm-proves-by-induction
 ;; feature: defthm
 ;; No hints: simplification fails, then the induction the goal suggests.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven app-ln)
 ;; expect: (verdict main.provable PROVEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -18,7 +18,7 @@
 
 ;;;; case defthm-proves-by-simplification
 ;; feature: defthm
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven twice-2)
 ;; expect: (verdict main.provable PROVEN)
 (defun twice ((n Nat)) Nat (+ n n))
@@ -27,7 +27,7 @@
 ;;;; case defthm-earlier-theorems-are-rules
 ;; feature: global-rules
 ;; rv-ln needs app-ln; nothing cites it.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven rv-ln :uses (app-ln))
 ;; expect: (verdict main.provable PROVEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -47,7 +47,7 @@
 ;; The same theorem with no app-ln before it, and with fertilization and
 ;; generalization ruled out (with them it proves without app-ln, as in ACL2:
 ;; 14-lossy.provable): checkpoints, not a proof.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint rv-ln ...)
 ;; expect: (open rv-ln :code E021)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -65,7 +65,7 @@
 ;; feature: rule-classes
 ;; cnt-cons rewrites toward the def's own unfolding; as a rule it would keep
 ;; cnt-app-one from proving.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven cnt-cons)
 ;; expect: (proven cnt-app-one)
 ;; expect: (verdict main.provable PROVEN)
@@ -86,7 +86,7 @@
 ;; feature: induction
 ;; Two candidates, (mp f xs) and (drp n xs): the one that changes more of its
 ;; arguments is taken (ACL2's score), and the proof needs it.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven drp-mp)
 ;; expect: (verdict main.provable PROVEN)
 (defun mp ((f (-> A B)) (xs (List A))) (List B)
@@ -103,7 +103,7 @@
 ;; feature: push
 ;; The case (= n 0) of the induction on (tk n xs) is (= nil xs) under
 ;; (<= (ln xs) 0): pushed, and proved by a second induction.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven tk-all)
 ;; expect: (verdict main.provable PROVEN)
 (defun ln ((xs (List A))) Nat
@@ -118,7 +118,7 @@
 
 ;;;; case defthm-false-is-refuted-before-proving
 ;; feature: defthm
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (false app-comm :counterexample ...)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -128,20 +128,20 @@
 ;;;; case defprop-is-gone
 ;; feature: defthm
 ;; M7.2: a property is a defthm; defprop states a law inside definterface only.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error p :code E001 ...)
 (defprop p ((n Nat)) (= n n))
 
 ;;;; case defproof-is-gone
 ;; feature: defthm
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error q :code E001 ...)
 (defthm q ((n Nat)) (= n n))
 (defproof q)
 
 ;;;; case defthm-names-are-unique
 ;; feature: defthm
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error p :code E011 ...)
 (defthm p ((n Nat)) (= n n))
 (defthm p ((n Nat)) (= n n))
@@ -149,7 +149,7 @@
 ;;;; case defthm-options-full-form
 ;; feature: defthm-options
 ;; :rule-classes as a list and :otf-flg parse; the theorem is a rule for the next.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven app-ln)
 ;; expect: (proven rv-ln)
 ;; expect: (verdict main.provable PROVEN)
@@ -172,7 +172,7 @@
 ;;;; case defthm-unknown-hint
 ;; feature: defthm-options
 ;; A misspelt hint is an error naming it, not silently ignored.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error ln-zero :code E020 ... :unknown :indcut :at (5 19))
 (defun ln ((xs (List A))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
@@ -182,7 +182,7 @@
 
 ;;;; case defthm-unknown-option
 ;; feature: defthm-options
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error ln-zero :code E020 ... :unknown :rule-class :at (5 3))
 (defun ln ((xs (List A))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
@@ -193,7 +193,7 @@
 ;;;; case defthm-malformed-hints
 ;; feature: defthm-options
 ;; A hint's goal name is a string.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error ln-zero :code E020 _ ...)
 ;; contains: goal name in quotes
 (defun ln ((xs (List A))) Nat
@@ -209,7 +209,7 @@
 ;; in order, and never back, so (max2 a (max2 b c)) is left alone; then both
 ;; sides of f-max2 are the same term. A comm rule applied in both directions
 ;; loops.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven max2-comm)
 ;; expect: (proven max2-assoc :uses (max2-comm))
 ;; expect: (proven f-max2 :uses (max2-comm max2-assoc))
@@ -225,7 +225,7 @@
 ;; feature: global-rules
 ;; mx is recursive, so it does not open: rp-mx needs mx-comm as a rule, in
 ;; the direction that orders the arguments.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven mx-comm)
 ;; expect: (proven rp-mx :uses (mx-comm))
 ;; expect: (verdict main.provable PROVEN)
@@ -243,7 +243,7 @@
 ;; ln-dbl's left side (ln (dbl xs)) calls the non-recursive dbl, which opens
 ;; to (app xs xs) before the rule is tried at (ln ..): ACL2's [Non-rec]
 ;; warning. A def at the head of the left side is no problem (twice-2).
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (warning ln-dbl :code W002 _ :defs (dbl))
 ;; expect: (proven ln-dbl :uses (app-ln))
 ;; expect-not: (warning app-ln ...)
@@ -264,7 +264,7 @@
 ;;;; case defthm-use-instance
 ;; feature: hints
 ;; app-ln is no rule; the goal needs its instance at ys := xs, given by :use.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven ln-dbl :uses (app-ln))
 ;; expect: (verdict main.provable PROVEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -281,7 +281,7 @@
 ;;;; case defthm-without-use-is-stuck
 ;; feature: hints
 ;; The same theorem without the :use hint.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint ln-dbl ...)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -296,7 +296,7 @@
 ;;;; case defthm-use-unbound-variable
 ;; feature: hints
 ;; An instance binds only the lemma's variables.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error ln-dbl :code E020 ...)
 ;; contains: zs is not a variable of app-ln
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -313,7 +313,7 @@
 ;;;; case defthm-induct-not-recursive
 ;; feature: hints
 ;; :induct names a call of a recursive def.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error twice-2 :code E020 ...)
 ;; contains: not recursive
 (defun twice ((n Nat)) Nat (+ n n))
@@ -324,7 +324,7 @@
 ;; feature: hints
 ;; The default scheme (ln xs, best scored: rva's accumulator is no variable)
 ;; fails; rva's own induction, with the accumulator generalized, proves it.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven rva-ln)
 ;; expect: (verdict main.provable PROVEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -340,7 +340,7 @@
 ;;;; case defthm-induct-default-scheme-fails
 ;; feature: hints
 ;; The same theorem without the hint.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (open rva-ln :code E021)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -356,7 +356,7 @@
 ;; The pushed clause keeps 4 of its 12 literals: duplicates, T, double
 ;; negations, conjunctions of literals and the type facts of a variable equal
 ;; to a constant go (M3.1). The debug line counts them.
-;; $ CANON_WF_DEBUG=1 canon check main.provable --verdict 2>&1
+;; $ CANON_WF_DEBUG=1 provable check main.provable --verdict 2>&1
 ;; contains: pushed and proved (depth 1, 4 literals)
 ;; expect: (verdict main.provable PROVEN)
 (defun ln ((xs (List A))) Nat
@@ -372,7 +372,7 @@
 ;; feature: push
 ;; A theorem with an interface parameter has the interface's laws as
 ;; hypotheses; a pushed clause takes them along as hypotheses of its lemma.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven tk-all-o)
 ;; expect: (verdict main.provable PROVEN)
 (defun ln ((xs (List A))) Nat
@@ -392,7 +392,7 @@
 ;; feature: theories
 ;; (in-theory (disable app-ln)) takes app-ln out of the rules of the theorems
 ;; after it: ln-dbl is stuck. (in-theory (enable app-ln)) puts it back.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven app-ln)
 ;; expect: (checkpoint ln-dbl ...)
 ;; expect: (proven ln-dbl-2 :uses (app-ln))
@@ -413,7 +413,7 @@
 ;; feature: theories
 ;; app-ln is disabled; the hint :in-theory (enable app-ln) enables it for
 ;; ln-dbl's proof only (ln-dbl is no rule, else it would prove ln-dbl-2).
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven ln-dbl :uses (app-ln))
 ;; expect: (checkpoint ln-dbl-2 ...)
 ;; expect: (verdict main.provable _)
@@ -440,7 +440,7 @@
 ;; not get yet, M2. Rules are tried at a term before its def opens, and dbl,
 ;; having a type lemma, is kept closed in the first pass anyway, so
 ;; ln-dbl-dbl proves with dbl enabled too; the next cases show the def closed.)
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven ln-dbl ...)
 ;; expect: (proven ln-dbl-dbl :uses (ln-dbl))
 ;; expect-not: (warning ln-dbl ...)
@@ -464,7 +464,7 @@
 ;; feature: theories
 ;; The same, with the rule disabled as well: (ln (dbl (dbl xs))) is closed
 ;; and nothing rewrites it.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint ln-dbl-dbl ...)
 (defun app ((xs (List Nat)) (ys (List Nat))) (List Nat)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -487,7 +487,7 @@
 ;; A disabled def does not open, recursive (ln) or not (max2), except on
 ;; constants (ln-2: evaluated, as ACL2's executable counterpart); a hint
 ;; enables it for one proof.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (checkpoint max2-ge ...)
 ;; expect: (checkpoint ln-cons ...)
 ;; expect: (proven ln-2)
@@ -512,7 +512,7 @@
 ;; max2-comm disabled too, f-max2-again is stuck (f-max2 is no rule). (Rules are tried newest
 ;; first, as in ACL2, so assoc, proved last, comes first: comm first would
 ;; turn (max2 (max2 a b) c) into (max2 c (max2 a b)).)
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven f-max2 :uses (max2-comm max2-assoc))
 ;; expect: (checkpoint f-max2-again ...)
 (defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
@@ -529,7 +529,7 @@
 
 ;;;; case in-theory-unknown-name
 ;; feature: theories
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error in-theory :code E020 ...)
 ;; contains: lnn is not a theorem or def
 (defun ln ((xs (List A))) Nat
@@ -539,7 +539,7 @@
 ;;;; case in-theory-unsupported-expression
 ;; feature: theories
 ;; Only (disable ..) and (enable ..) are theory expressions so far.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error _ :code E020 ...)
 ;; contains: (enable name ..) or (disable name ..)
 (defun ln ((xs (List A))) Nat
@@ -548,7 +548,7 @@
 
 ;;;; case in-theory-hint-unknown-name
 ;; feature: theories
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error ln-0 :code E020 ...)
 ;; contains: lnn is not a theorem or def
 (defun ln ((xs (List A))) Nat
@@ -565,7 +565,7 @@
 ;; Subgoal *1/1'5'; Canon names the simplified clause with one prime.)
 ;; len-rv with len-app no rule, as ACL2's len-rev without len-app: ACL2 proves
 ;; *1.1 by generalizing (M5), Canon not yet.
-;; $ CANON_WF_DEBUG=1 canon check main.provable 2>&1
+;; $ CANON_WF_DEBUG=1 provable check main.provable 2>&1
 ;; contains: [wf] len-app Subgoal *1/2
 ;; contains: [wf] len-app Subgoal *1/1
 ;; contains: [wf] len-app *1 is COMPLETED
@@ -593,7 +593,7 @@
 ;; and, under the induction, the step case after simplification, with the
 ;; induction hypothesis among the hypotheses (ACL2: Subgoal *1/2'', its
 ;; (CONSP X) here the :where pattern). Canon numbers that case *1/1 (M3.2).
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint rv-ln :goal-name "Goal" :goal (= (ln (rv xs)) (ln xs)) ...)
 ;; expect: (checkpoint rv-ln :goal-name "Subgoal *1/1'" :where ((xs (cons h t)))
 ;;   :hyps ((= (ln (rv t)) (ln t))) :goal (= (ln (app (rv t) (cons h nil))) (+ 1 (ln t)))
@@ -615,7 +615,7 @@
 ;; Every enabled rule whose condition failed at the checkpoint is a
 ;; near-miss (up to 8; a stuck report lists 4), newest first, the order
 ;; in which they are tried.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint f-zero :goal-name "Goal" :goal (= (f n) 0) :blocked ()
 ;;   :near-misses ((f-5 (= n 8)) (f-4 (= n 6)) (f-3 (< 9 n)) (f-2 (= n 7)) (f-1 (< n 5))) ...)
 (defun f ((n Nat)) Nat (if (< n 5) 0 (if (= n 7) 0 0)))
@@ -632,7 +632,7 @@
 ;; Hypotheses about the parts of a call's value use the names of a pattern
 ;; for the call in :where, not accessors (difficulties item 3: the store
 ;; trial's (consp (car (cdr (put k v l))))).
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; H24: (not (leaf (lft (ins x t)))) also says (lft (ins x t)) is a node, so
 ;; the pattern has one more level.
 ;; expect: (checkpoint sz-lft-ins :goal-name "Goal'" :where (((ins x t) (node (node l v r) v2 r2)))
@@ -657,7 +657,7 @@
 ;; feature: checkpoints
 ;; A rule pair that loops: :rewrites shows the terms in the names of the
 ;; value taken apart, with its :where (difficulties item 3), not (cdr xs).
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint p :goal-name "Subgoal *1/3" :steps _ :where ((xs (cons head tail))) :looped (f-g g-f)
 ;;   :rewrites ((f-g (f (tl tail)) :to (g (tl tail))) (g-f (g (tl tail)) :to (f (tl tail)))))
 (defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (f t)))))
@@ -671,7 +671,7 @@
 ;; feature: hints
 ;; Simplification splits the goal on (null ys); with :otf-flg t each case is
 ;; pushed (*1, *2) and proved by its own induction (IsaPlanner p49).
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven bl-concat)
 ;; expect: (verdict main.provable PROVEN)
 (defun null ((xs (List A))) Bool
@@ -693,7 +693,7 @@
 ;; original (with :otf-flg the log names *1 (Goal') instead). Before M5.1 that
 ;; induction failed: its case pushed a clause about (car ys) and (cdr ys) that
 ;; had lost ys. With destructor elimination ys is (cons a d) there, and it proves.
-;; $ CANON_WF_DEBUG=1 canon check main.provable --verdict 2>&1
+;; $ CANON_WF_DEBUG=1 provable check main.provable --verdict 2>&1
 ;; contains: [wf] bl-concat *1 (the initial Goal) is pushed for proof by induction
 ;; contains: (verdict main.provable PROVEN)
 (defun null ((xs (List A))) Bool
@@ -711,7 +711,7 @@
 ;;;; case defthm-do-not-induct
 ;; feature: hints
 ;; :do-not-induct t: simplification is stuck and no induction is tried.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (checkpoint bl-concat :goal-name "Goal'" ...)
 ;; expect: (open bl-concat :code E021)
 (defun null ((xs (List A))) Bool
@@ -732,7 +732,7 @@
 ;; feature: subgoal-hints
 ;; app-ln is disabled; enabling it in the induction step Subgoal *1/1 alone
 ;; proves rv-ln. (The cases are numbered as under CANON_WF_DEBUG.)
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven rv-ln :uses (app-ln))
 ;; expect: (verdict main.provable PROVEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -751,7 +751,7 @@
 ;; feature: subgoal-hints
 ;; The same hint on the base case Subgoal *1/2 does not help (fertilization
 ;; and generalization ruled out, which prove rv-ln without app-ln).
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (open rv-ln :code E021)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -770,7 +770,7 @@
 ;; feature: subgoal-hints
 ;; :use on a case: the instance's terms are over the theorem's variables and
 ;; are taken into the case (xs is the case's list there).
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven ln-dbl ...)
 ;; expect: (verdict main.provable PROVEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -787,7 +787,7 @@
 
 ;;;; case subgoal-hint-goal-never-appears
 ;; feature: subgoal-hints
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (warning rv-ln :code W004 _ :goal-name "Subgoal *1/5")
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -805,7 +805,7 @@
 ;; feature: subgoal-hints
 ;; tk-all's case Subgoal *1/3 is pushed to an induction of its own (see
 ;; defthm-pushed-clause-is-cleaned); :do-not-induct there forbids it.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (open tk-all :code E021)
 (defun ln ((xs (List A))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
@@ -820,7 +820,7 @@
 ;;;; case subgoal-hint-cases
 ;; feature: subgoal-hints
 ;; With the case split on xs given, Subgoal *1/3 closes without an induction.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven tk-all)
 ;; expect: (verdict main.provable PROVEN)
 (defun ln ((xs (List A))) Nat
@@ -839,7 +839,7 @@
 ;; the split on xs is what proves sorted-tail. (sorted-tail is no rule here:
 ;; since R3 its free variable a would be bound by the hypothesis, and it would
 ;; prove sorted-tail-2.)
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven sorted-tail)
 ;; expect: (open sorted-tail-2 :code E021)
 (defun sorted ((xs (List Nat))) Bool
@@ -856,7 +856,7 @@
 
 ;;;; case hint-do-not-names-processes
 ;; feature: hints
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error a :code E020 ...)
 ;; contains: is not a process
 (defthm a ((xs (List A))) (= (append xs nil) xs)
@@ -870,7 +870,7 @@
 ;; pushed clause is the true (= (rv (append (rv d) (list a))) (cons a d)) (it
 ;; was (= .. x) about an x unrelated to a and d), which ACL2 proves by
 ;; fertilizing and generalizing (M5.2, M5.3).
-;; $ CANON_WF_DEBUG=1 canon check main.provable --verdict 2>&1
+;; $ CANON_WF_DEBUG=1 provable check main.provable --verdict 2>&1
 ;; contains: (proven last-drop)
 ;; contains: (EQUAL (c_rv (c_append (c_rv s0) (CONS s1 NIL))) (CONS s1 s0))
 (defun last ((xs (List Nat))) Nat
@@ -894,7 +894,7 @@
 ;; feature: hints
 ;; :expand opens the call named, whatever the theory or the unfolding rule
 ;; says, as ACL2's :expand.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (open ln-cons :code E021)
 ;; expect: (proven ln-cons-2)
 (defun ln ((xs (List A))) Nat
@@ -908,7 +908,7 @@
 ;;;; case subgoal-hint-expand
 ;; feature: subgoal-hints
 ;; On the step case the theorem's (ln xs) is the case's (ln (cons h t)).
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven ln-len)
 ;; expect: (verdict main.provable PROVEN)
 (defun ln ((xs (List A))) Nat
@@ -919,7 +919,7 @@
 
 ;;;; case subgoal-hint-expand-other-case
 ;; feature: subgoal-hints
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (open ln-len :code E021)
 (defun ln ((xs (List A))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
@@ -936,7 +936,7 @@
 ;; free-variable-transitivity-of-key-bounds). Its checkpoint prints
 ;; :where ((m (cons (entry k val) rest))); the hint names the case's rest and
 ;; k (the parts of m: (CDR m), (key (CAR m))) as the checkpoint does.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven sorted-above-keys-gt :uses (keys-gt-weaken))
 ;; expect: (verdict main.provable PROVEN)
 (deftype Entry (entry (key Nat) (val Nat)))
@@ -954,7 +954,7 @@
 ;;;; case subgoal-hint-without-case-variables-is-stuck
 ;; feature: subgoal-hints
 ;; The same without the hint: the checkpoint the hint's names come from.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint sorted-above-keys-gt :goal-name "Subgoal *1/2'"
 ;;   :where ((m (cons (entry k val) rest))) ... :goal (keys-gt rest b) ...)
 ;; expect: (open sorted-above-keys-gt :code E021)
@@ -975,7 +975,7 @@
 ;; citations (agents/A/PROOF.provable) as hints. drop tests n before it matches
 ;; xs, so the step case's checkpoint names xs's parts by List's fields,
 ;; :where ((xs (cons head tail))), and so do the hints.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven rev-drop :uses (len-rev take-all len-drop take-append-short drop-all))
 ;; expect: (proven rev-take :uses (len-rev drop-all len-drop drop-append-short take-all))
 ;; expect: (verdict main.provable PROVEN)
@@ -1015,7 +1015,7 @@
 ;; feature: subgoal-hints
 ;; A name that is neither the theorem's variable nor the case's is E020,
 ;; which names both (t is not a name here: drop's case calls them head, tail).
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error rev-drop :code E020 ...)
 ;; contains: t is neither a variable of the theorem nor of the case (the theorem's: i xs; the case's, as its checkpoint's :where names them: head tail)
 (defun drop ((n Nat) (xs (List A))) (List A)
@@ -1029,7 +1029,7 @@
 
 ;;;; case hint-expand-needs-a-call
 ;; feature: hints
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error ln-len :code E020 ...)
 ;; contains: expected a call of a def
 (defun ln ((xs (List A))) Nat
@@ -1042,7 +1042,7 @@
 ;; feature: hints
 ;; H15: a law of an interface parameter is used as a theorem is, by its name
 ;; O.total; its variables are the law's own.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (open le-total :code E021)
 ;; expect: (proven le-total-2)
 (defthm le-total ((O (Order T)) (x T) (y T)) (or (O.le y x) (O.le x y))

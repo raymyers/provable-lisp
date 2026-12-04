@@ -9,7 +9,7 @@
 ;; feature: require
 ;; The statements are elaborated in main.provable's scope, so layout, comments
 ;; and the order of the parameters do not matter; rev is main.provable's own.
-;; $ canon check main.provable --require REQUIRED.provable
+;; $ provable check main.provable --require REQUIRED.provable
 ;; expect: (verdict main.provable PROVEN)
 ;; expect: (require REQUIRED.provable main.provable PROVEN)
 ;;; file REQUIRED.provable
@@ -38,7 +38,7 @@
 ;; feature: require
 ;; rev-rev with a hypothesis proves, and the file is PROVEN, but it is not
 ;; the required statement.
-;; $ canon check main.provable --require REQUIRED.provable
+;; $ provable check main.provable --require REQUIRED.provable
 ;; expect: (verdict main.provable PROVEN)
 ;; expect: (require REQUIRED.provable main.provable
 ;;           (differs rev-rev :required (((xs (List Nat))) (= (rev (rev xs)) xs)) :found _)
@@ -56,7 +56,7 @@
 ;;;; case require-other-type-fails
 ;; feature: require
 ;; The same body at a narrower type is another statement.
-;; $ canon check main.provable --require REQUIRED.provable
+;; $ provable check main.provable --require REQUIRED.provable
 ;; expect: (require REQUIRED.provable main.provable (differs rev-rev ...) OPEN)
 ;;; file REQUIRED.provable
 (defthm rev-rev ((xs (List A))) (= (rev (rev xs)) xs))
@@ -69,7 +69,7 @@
 
 ;;;; case require-missing-theorem-fails
 ;; feature: require
-;; $ canon check main.provable --require REQUIRED.provable
+;; $ provable check main.provable --require REQUIRED.provable
 ;; expect: (require REQUIRED.provable main.provable (missing rev-rev) OPEN)
 ;;; file REQUIRED.provable
 (defthm rev-rev ((xs (List Nat))) (= (rev (rev xs)) xs))
@@ -83,7 +83,7 @@
 ;;;; case require-unknown-name-is-not-stated
 ;; feature: require
 ;; A statement that does not elaborate in the file's scope (no rev there).
-;; $ canon check main.provable --require REQUIRED.provable
+;; $ provable check main.provable --require REQUIRED.provable
 ;; expect: (require REQUIRED.provable main.provable (not-stated rev-rev :error (error ...)) OPEN)
 ;;; file REQUIRED.provable
 (defthm rev-rev ((xs (List Nat))) (= (rev (rev xs)) xs))
@@ -94,7 +94,7 @@
 ;; feature: require
 ;; A theorem about the given app means the given app: this app, which drops
 ;; ys, also has app-nil, but the statement means something else here.
-;; $ canon check main.provable --require REQUIRED.provable
+;; $ provable check main.provable --require REQUIRED.provable
 ;; expect: (require REQUIRED.provable main.provable (definition-differs app) OPEN)
 ;;; file REQUIRED.provable
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -107,7 +107,7 @@
 
 ;;;; case require-missing-definition-fails
 ;; feature: require
-;; $ canon check main.provable --require REQUIRED.provable
+;; $ provable check main.provable --require REQUIRED.provable
 ;; expect: (require REQUIRED.provable main.provable (definition-missing ln) ... OPEN)
 ;;; file REQUIRED.provable
 (defun ln ((xs (List A))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
@@ -118,7 +118,7 @@
 ;;;; case require-open-file-fails
 ;; feature: require
 ;; The statement is the required one, but the file is not PROVEN.
-;; $ canon check main.provable --require REQUIRED.provable
+;; $ provable check main.provable --require REQUIRED.provable
 ;; expect: (gate main.provable ... (open rev-rev :code E021) OPEN)
 ;; expect: (require REQUIRED.provable main.provable OPEN)
 ;;; file REQUIRED.provable
@@ -135,7 +135,7 @@
 ;; feature: require
 ;; The required theorem and definitions may be in a file main.provable
 ;; imports; REQUIRED.provable may import the definitions it gives.
-;; $ canon check main.provable --require REQUIRED.provable
+;; $ provable check main.provable --require REQUIRED.provable
 ;; expect: (require REQUIRED.provable main.provable PROVEN)
 ;;; file given.provable
 (defun dbl ((x Nat)) Nat (+ x x))
@@ -153,7 +153,7 @@
 ;; feature: require
 ;; A defalias is a definition, compared as read; a statement written with
 ;; the alias is the statement written with its expansion.
-;; $ canon check main.provable --require REQUIRED.provable
+;; $ provable check main.provable --require REQUIRED.provable
 ;; expect: (verdict main.provable PROVEN)
 ;; expect: (require REQUIRED.provable main.provable PROVEN)
 ;;; file REQUIRED.provable
@@ -165,7 +165,7 @@
 
 ;;;; case require-alias-differs
 ;; feature: require
-;; $ canon check main.provable --require REQUIRED.provable
+;; $ provable check main.provable --require REQUIRED.provable
 ;; expect: (verdict main.provable PROVEN)
 ;; expect: (require REQUIRED.provable main.provable (definition-differs Stack) OPEN)
 ;;; file REQUIRED.provable

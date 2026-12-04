@@ -12,7 +12,7 @@
 ;;;; case port-induct-one-line
 ;; feature: induct
 ;; Mechanical: the waterfall inducts by itself.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven app-ln ...)
 ;; expect: (gate main.provable ... PROVEN)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -26,7 +26,7 @@
 ;;;; case port-bare-defproof-does-not-induct
 ;; feature: auto
 ;; By hand: a bare defproof did not induct; a defthm does unless told not to.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint app-ln :goal-name "Goal" ...)
 ;; expect: (open app-ln :code E021)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -41,7 +41,7 @@
 ;;;; case port-induct-on-variable
 ;; feature: induct
 ;; Mechanical.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven app-nil-right ...)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -53,7 +53,7 @@
 ;;;; case port-induct-following-a-call
 ;; feature: induct
 ;; Mechanical.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven at-app ...)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -70,7 +70,7 @@
 ;; feature: induct
 ;; Mechanical. (Also the port of cite-ih-explicitly: the step case has both
 ;; induction hypotheses, so nothing is cited.)
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven mirror-mirror ...)
 (deftype (Tree A)
   leaf
@@ -85,7 +85,7 @@
 ;; feature: induct
 ;; By hand: the defproof cited (ih t (+ acc h)); a defthm inducts by
 ;; sum-acc's own scheme, whose hypothesis is at the changed accumulator.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven sum-acc-sum ...)
 (defun sum ((xs (List Nat))) Nat
   (match xs (nil 0) ((cons h t) (+ h (sum t)))))
@@ -99,7 +99,7 @@
 ;;;; case port-cases-on-datatype
 ;; feature: cases
 ;; Mechanical.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven ln-zero-nil ...)
 (defun ln ((xs (List A))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
@@ -111,7 +111,7 @@
 ;;;; case port-cases-on-bool
 ;; feature: cases
 ;; Mechanical.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven pick-le ...)
 (defun pick ((b Bool) (x Nat) (y Nat)) Nat (if b x y))
 
@@ -123,7 +123,7 @@
 ;; feature: use
 ;; By hand: each have becomes an instance given with :use. With ln-app
 ;; disabled, the instances are what proves ln-app-3.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven ln-app-3 :uses (ln-app))
 ;; expect: (checkpoint ln-app-3-alone ...)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -149,7 +149,7 @@
 ;; feature: use
 ;; By hand: the have becomes two instances given with :use; with the
 ;; theorem's own implies hypothesis they close the goal.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven h1 :uses (ln-dbl))
 (defun ln ((xs (List Nat))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
@@ -167,7 +167,7 @@
 ;; Mechanical. Two calls of one function are equal when their arguments
 ;; differ only in numbers the arithmetic shows equal: here (- m n) and m,
 ;; with n below 1.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven q ...)
 (defun tk ((n Nat) (xs (List Nat))) (List Nat)
   (if (= n 0) nil (match xs (nil nil) ((cons h t) (cons h (tk (- n 1) t))))))
@@ -178,7 +178,7 @@
 ;;;; case port-record-eta
 ;; feature: auto
 ;; Mechanical. A record is the constructor of its fields.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven entry-eta)
 (deftype Entry (entry (key Nat) (val Nat)))
 (defun ekey ((e Entry)) Nat (match e ((entry k _) k)))
@@ -190,7 +190,7 @@
 ;; feature: rewrite rules
 ;; Mechanical. A rule's inequality condition is relieved by arithmetic from
 ;; the hypothesis.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven u1 :uses (lo))
 (deftype Tree tip (bin (h Nat) (l Tree) (k Nat) (v Nat) (r Tree)))
 (defun ht ((t Tree)) Nat (match t (tip 0) ((bin _ l _ _ r) (+ 1 (if (< (ht l) (ht r)) (ht r) (ht l))))))
@@ -205,7 +205,7 @@
 ;; feature: auto
 ;; Mechanical. Non-recursive helpers open where a call needs them, and an if
 ;; is lifted out of a call it blocks.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven cnt-bal)
 ;; expect: (verdict main.provable PROVEN)
 (deftype Tree tip (bin (h Nat) (l Tree) (k Nat) (v Nat) (r Tree)))
@@ -226,7 +226,7 @@
 ;;;; case port-if-inside-hypothesis
 ;; feature: auto
 ;; Mechanical. An if inside an arithmetic hypothesis is split on.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven if-hyp)
 (defthm if-hyp ((a Nat) (b Nat)) (implies (= (+ 1 (if (< a b) b a)) 5) (<= a 4))
   :hints (("Goal" :do-not-induct t)))
@@ -235,7 +235,7 @@
 ;; feature: use
 ;; By hand: (use (app-ln xs xs)) is :use with the instance (mechanical), and
 ;; app-ln is disabled, so that the instance is what proves twice.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven twice :uses (app-ln))
 (defun ln ((xs (List A))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
@@ -253,7 +253,7 @@
 ;;;; case port-auto-step-with-hints
 ;; feature: rewrite rules
 ;; Mechanical: (auto app-ln) is nothing, since app-ln is a rule.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven twice :uses (app-ln))
 (defun ln ((xs (List A))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
@@ -270,7 +270,7 @@
 ;;;; case port-auto-constructor-facts
 ;; feature: auto
 ;; Mechanical.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven cons-inj ...)
 ;; expect: (proven cons-not-nil ...)
 (defthm cons-inj ((a Nat) (b (List Nat)) (c Nat) (d (List Nat)))
@@ -284,7 +284,7 @@
 ;;;; case port-auto-linear-nat
 ;; feature: arithmetic
 ;; Mechanical.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven lin ...)
 (defthm lin ((a Nat) (b Nat) (c Nat))
   (implies (and (< a b) (< b c)) (< (+ a 1) c))
@@ -293,7 +293,7 @@
 ;;;; case port-auto-linear-int
 ;; feature: arithmetic
 ;; Mechanical.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven lin-int ...)
 (defthm lin-int ((x Int) (y Int))
   (implies (< (+ x 2) y) (< (- x 1) y))
@@ -302,7 +302,7 @@
 ;;;; case port-auto-nat-subtraction
 ;; feature: arithmetic
 ;; Mechanical.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven sub-add ...)
 (defthm sub-add ((lo Nat) (hi Nat))
   (implies (>= hi lo) (= (+ (- hi lo) lo) hi))
@@ -311,7 +311,7 @@
 ;;;; case port-auto-multiplication-by-constant
 ;; feature: arithmetic
 ;; Mechanical.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven double ...)
 (defthm double ((x Nat)) (= (* 2 x) (+ x x))
   :hints (("Goal" :do-not-induct t)))
@@ -319,7 +319,7 @@
 ;;;; case port-auto-multiplication-opaque
 ;; feature: arithmetic
 ;; Mechanical.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint mul-ge ... :goal (not (< (* x y) y)) ...)
 ;; expect: (open mul-ge :code E021)
 ;; expect-not: (proven mul-ge ...)
@@ -329,7 +329,7 @@
 ;;;; case port-auto-splits-if-and-match
 ;; feature: auto
 ;; Mechanical.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven split ...)
 (defthm split ((b Bool) (xs (List Nat)))
   (<= (+ (if b 1 2) (match xs (nil 0) ((cons _ _) 1))) 3)
@@ -339,7 +339,7 @@
 ;; feature: rewrite rules
 ;; By hand: a defthm needs no :simp, and plus is disabled, so that the
 ;; commutativity rule, not arithmetic, has to close the goal.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven use-comm :uses (plus-comm))
 (defun plus ((a Nat) (b Nat)) Nat (+ a b))
 
@@ -353,7 +353,7 @@
 ;;;; case port-auto-reports-loop
 ;; feature: rewrite rules
 ;; Mechanical: f-g and g-f rewrite (f xs) to (g xs) and back.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint p ... :looped (g-f f-g) ...)
 ;; expect: (open p :code E021)
 (defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (f t)))))
@@ -369,7 +369,7 @@
 ;; feature: use
 ;; By hand: the lemma is open because the waterfall does not prove it (dbl
 ;; is disabled), not by todo. A :use of it is blocked on it, not an error.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (blocked p :waits-on (lemma))
 ;; expect: (open lemma :code E021)
 ;; expect-not: (error p ...)
@@ -385,7 +385,7 @@
 ;; feature: rewrite rules
 ;; By hand (todo dropped: the waterfall does not prove f-ge). A theorem that
 ;; is not proved is no rule, so nothing can quietly depend on it.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (open f-ge :code E021)
 ;; expect: (checkpoint uses-it ...)
 ;; expect: (open uses-it :code E021)
@@ -401,7 +401,7 @@
 ;; By hand: (use (ln-app ys zs)) (induct xs) is :use and :induct
 ;; (mechanical), and ln-app is disabled. The instance is a hypothesis of each
 ;; case, not part of what is inducted on.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven ln-app-3 :uses (ln-app))
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -420,7 +420,7 @@
 ;;;; case port-arithmetic-hypotheses-contradict
 ;; feature: auto
 ;; Mechanical.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven no-nat-between ...)
 ;; expect: (proven ln-zero-nil ...)
 (defun ln ((xs (List Nat))) Nat
@@ -438,7 +438,7 @@
 ;; feature: rewrite rules
 ;; Mechanical. A proven inequality is a fact for the arithmetic about each
 ;; instance of its larger side, not only a rewrite of the same inequality.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven len-small-2 :uses (len-small))
 (defun small ((xs (List Nat))) (List Nat)
   (match xs (nil nil) ((cons h t) (if (< h 5) (cons h (small t)) (small t)))))
@@ -454,7 +454,7 @@
 ;; Mechanical. b occurs only in the hypotheses of all-lt-not-in; it was no
 ;; rule (W003), and the proof gives the instance with :use. Since R3 it is a
 ;; rule (b is bound by matching (all-lt t b) against the facts), no W003.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect-not: (warning all-lt-not-in ...)
 ;; expect: (proven above-bound :uses (all-lt-not-in))
 ;; expect: (verdict main.provable PROVEN)
@@ -475,7 +475,7 @@
 ;; (in x t)) it decides (member x t). As a rule alone, member-in rewrites the
 ;; goal, not the hypothesis (in x t), and no-member-alone is stuck with it as
 ;; a near-miss.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven no-member :uses (member-in))
 ;; expect: (checkpoint no-member-alone ... :near-misses ((member-in (member x t))) ...)
 ;; expect: (verdict main.provable OPEN)
@@ -498,7 +498,7 @@
 ;; feature: rewrite rules
 ;; By hand: twice opens before a rule about it can match (W002), so it is
 ;; disabled after ln-twice, as in ACL2.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven use-it :uses (ln-twice))
 ;; expect: (verdict main.provable PROVEN)
 (defun app ((xs (List Nat)) (ys (List Nat))) (List Nat)
@@ -515,7 +515,7 @@
 ;;;; case port-nat-equal-from-both-bounds
 ;; feature: arithmetic
 ;; Mechanical.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven both-bounds)
 ;; expect: (proven both-bounds-int)
 ;; expect: (verdict main.provable PROVEN)
@@ -528,7 +528,7 @@
 ;; feature: induct
 ;; By hand: the defproof cited ih where enc's measure is smaller; :induct
 ;; (enc n xs) gives that hypothesis by itself.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven enc-short)
 ;; expect: (verdict main.provable PROVEN)
 (defun ln ((xs (List Nat))) Nat
@@ -546,7 +546,7 @@
 ;; feature: induct
 ;; By hand: enc matches on f, then on xs; :induct (enc f xs) follows both
 ;; matches, with the hypothesis at the def's own call.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven q1)
 ;; expect: (verdict main.provable PROVEN)
 (defun ln ((xs (List Nat))) Nat
@@ -565,7 +565,7 @@
 ;; By hand: merge's order is over both arguments; :induct (merge xs ys) gives
 ;; the hypotheses at its own calls. The E022 half of the source case has no
 ;; port, since a defthm cites no ih.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven hv)
 ;; expect: (verdict main.provable PROVEN)
 (defun merge ((xs (List Nat)) (ys (List Nat))) (List Nat)

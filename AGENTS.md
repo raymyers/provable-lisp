@@ -8,8 +8,8 @@ is the language guide. Read those before changing behaviour.
 
 ## Layout
 
-- `src/canon/`: the `canon` crate (CLI, prover, kernel, LSP, wasm build,
-  extraction). `src/canon/PORT.md` logs the port from JS.
+- `src/provable/`: the `canon` crate (CLI, prover, kernel, LSP, wasm build,
+  extraction). `src/provable/PORT.md` logs the port from JS.
 - `src/theories/acl2.mm0`, `.mm1`: the base logic. Together with mm0-c, these
   are **the trusted base**. `acl2.mmb` is generated (gitignored).
 - `src/lib/base.provable`: Base, the library every file sees (compiled into canon).
@@ -25,7 +25,7 @@ is the language guide. Read those before changing behaviour.
 
 mm0 itself (mm0-rs, mm0-c and the `mm0b_parser`/`mm0_util` crates) is a
 dependency, pinned to one revision in **three places that must change
-together**: `src/canon/Cargo.toml`, `flake.nix` (input `mm0`), and `build.sh`
+together**: `src/provable/Cargo.toml`, `flake.nix` (input `mm0`), and `build.sh`
 (`MM0_REV`), plus `MM0_REV` in `.github/workflows/provable-lisp-pages.yml`.
 Don't patch mm0. If it must change, that's a decision for the user.
 
@@ -36,7 +36,7 @@ the default PATH.
 
 - `nix develop` gives rust (with wasm32), node/npm, emcc, mm0-rs and sets
   `MM0_SRC`. This is the easiest route.
-- Without it: `export PATH="$(src/canon/toolchain.sh):/nix/var/nix/profiles/default/bin:$PATH"`
+- Without it: `export PATH="$(src/provable/toolchain.sh):/nix/var/nix/profiles/default/bin:$PATH"`
   for cargo; node is any `/nix/store/*-nodejs-*/bin` (the gate pins one);
   `nix shell nixpkgs#nodejs nixpkgs#emscripten` for npm and emcc.
 - `./build.sh` fetches mm0 into `.deps/mm0` and builds mm0-rs into
@@ -52,7 +52,7 @@ the default PATH.
 
 ```sh
 ./build.sh                                   # src/theories/acl2.mmb, apps/web/wasm/
-(cd src/canon && cargo build --release)      # src/canon/target/release/canon
+(cd src/provable && cargo build --release)      # src/provable/target/release/provable
 apps/web/build.sh                            # the site (canon.wasm, CodeMirror, lessons)
 test/waterfall-gate.sh                       # the gate: every commit passes it
 test/waterfall-gate.sh --quick               # build, cargo test, spec, lessons
@@ -69,7 +69,7 @@ must reach a mark on the page. `test/feedback-sweep.mjs` (in the gate) checks
 this over the spec cases. An error may name a part of its form rather than the
 form (a constructor, an impl's method). `lineTargets` in `apps/web/forms.js`
 puts it on its form; keep new errors within that rule, or extend it. The
-language server marks by form (`unit_report` in `src/canon/src/lsp.rs`).
+language server marks by form (`unit_report` in `src/provable/src/lsp.rs`).
 
 Spec cases (`test/spec/*.provable`, format in `test/spec/README.md`) are the
 feature contract. A new feature comes with a case. A `todo` case that starts
@@ -95,7 +95,7 @@ passing fails the run until its `todo` line is removed.
 
 - Commit messages: one line saying what now works, in the user's terms (see
   `git log`), not which files changed.
-- Error codes (`E0xx`) are documented in `src/canon/src/codes.rs`. Messages
+- Error codes (`E0xx`) are documented in `src/provable/src/codes.rs`. Messages
   say what is wrong and how to fix it.
 - The Zed extension's grammar `rev` (`apps/editors/zed/extension.toml`) must
   be a pushed commit that contains the grammar.

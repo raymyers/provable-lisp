@@ -4,7 +4,7 @@
 
 ;;;; case alias-in-a-def-and-a-theorem
 ;; feature: defalias
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven env-size-cons) PROVEN)
 ;; expect: (verdict main.provable ... PROVEN)
 (deftype (Entry K V) (entry (key K) (val V)))
@@ -17,7 +17,7 @@
 
 ;;;; case alias-parametric-map
 ;; feature: defalias
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven lookup-put-same) (proven lookup-put-other) PROVEN)
 ;; expect: (verdict main.provable ... PROVEN)
 (deftype (Entry K V) (entry (key K) (val V)))
@@ -41,7 +41,7 @@
 ;; feature: defalias
 ;; An alias may use another, and a deftype's fields and a function
 ;; parameter's type may use either.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven total-is-sum) PROVEN)
 ;; expect: (verdict main.provable ... PROVEN)
 (deftype (Entry K V) (entry (key K) (val V)))
@@ -66,7 +66,7 @@
 ;;;; case alias-in-an-interface-signature
 ;; feature: defalias
 ;; The interface's method takes (Bag T); the impl writes the expansion.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven NatCount.cons-up) PROVEN)
 ;; expect: (verdict main.provable ... PROVEN)
 (defalias (Bag T) (List T))
@@ -79,7 +79,7 @@
 
 ;;;; case alias-a-type-error-shows-the-expansion
 ;; feature: defalias
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E003 "e has type (List (Entry Nat Nat)), but f must return Nat." :at (3 24))
 (deftype (Entry K V) (entry (key K) (val V)))
 (defalias Env (List (Entry Nat Nat)))
@@ -87,20 +87,20 @@
 
 ;;;; case alias-refers-to-itself
 ;; feature: defalias
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error Env :code E003 "alias Env refers to itself (Env -> Env); for a recursive type write a deftype" :at (1 21))
 (defalias Env (List Env))
 
 ;;;; case alias-refers-to-itself-through-another
 ;; feature: defalias
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error Row :code E003 "alias Row refers to itself (Row -> Table -> Row); for a recursive type write a deftype" :at (1 21))
 (defalias Row (List Table))
 (defalias Table (List Row))
 
 ;;;; case alias-wrong-number-of-type-arguments
 ;; feature: defalias
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E003 "Map takes 2 type arguments, but (Map Nat) gives it 1" :at (3 14))
 (deftype (Entry K V) (entry (key K) (val V)))
 (defalias (Map K V) (List (Entry K V)))
@@ -108,25 +108,25 @@
 
 ;;;; case alias-unknown-type-in-the-expansion
 ;; feature: defalias
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error Env :code E002 "unknown type Entry" :at (1 21))
 (defalias Env (List Entry))
 
 ;;;; case alias-name-clashes-with-a-type
 ;; feature: defalias
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error List :code E011 "List is already defined (a type)" :at (1 11))
 (defalias List (Maybe Nat))
 
 ;;;; case alias-name-clashes-with-a-constructor
 ;; feature: defalias
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error cons :code E011 "cons is already defined (a constructor)" :at (1 11))
 (defalias cons (List Nat))
 
 ;;;; case alias-name-clashes-with-a-def
 ;; feature: defalias
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E011 "f is already defined (a def)" :at (2 11))
 (defun f ((x Nat)) Nat x)
 (defalias f (List Nat))
@@ -135,38 +135,38 @@
 ;; feature: defalias
 ;; An unused parameter is an error: (Map Nat Nat) and (Map Nat Bool) would
 ;; be the same type.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error Map :code E003 "parameter V of Map is not used in (List K)" :at (1 18))
 (defalias (Map K V) (List K))
 
 ;;;; case deftype-of-a-type-is-an-alias
 ;; feature: defalias
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error Env :code E011 "a constructor can't be named List (a type); for a type alias write (defalias Env (List (Entry Nat Nat)))" :at (2 15))
 (deftype (Entry K V) (entry (key K) (val V)))
 (deftype Env (List (Entry Nat Nat)))
 ;;;; case alias-type-variable-not-a-parameter
 ;; feature: defalias
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error Env :code E003 "type variable K is not a parameter of Env: write (defalias (Env K) ..)" :at (1 15))
 (defalias Env (List K))
 
 ;;;; case alias-used-before-its-definition
 ;; feature: defalias
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E006 "Env is used before its definition (definitions come before use)" :at (1 14))
 (defun f ((e Env)) Nat 0)
 (defalias Env (List Nat))
 
 ;;;; case alias-name-is-not-a-type-variable
 ;; feature: defalias
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error A :code E003 "an alias can't be named A: a single capital letter is a type variable" :at (1 11))
 (defalias A Nat)
 
 ;;;; case deftype-may-not-reuse-an-alias-name
 ;; feature: defalias
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error Env :code E011 "Env is already defined as an alias" :at (2 1))
 (defalias Env (List Nat))
 (deftype Env (env (x Nat)))
@@ -176,7 +176,7 @@
 ;; A type recursive through an alias defined after it: the deftype defines
 ;; the alias ahead of its form (ADR 0006, 3.9). Tree is a nested type, as
 ;; if its field were written (List Tree).
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven fsum-cons) (proven tsum-node) PROVEN)
 ;; expect: (verdict main.provable PROVEN)
 (deftype Tree (leaf (v Nat)) (node (kids Forest)))
@@ -191,7 +191,7 @@
 ;; feature: defalias
 ;; The other order, with parameters: the alias waits for the deftype it is
 ;; recursive through, which defines it.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven tsize-pos) PROVEN)
 ;; expect: (verdict main.provable PROVEN)
 (defalias (Forest A) (List (Tree A)))
@@ -202,7 +202,7 @@
 ;;;; case alias-recursion-used-before-the-deftype
 ;; feature: defalias
 ;; Between the alias and the deftype it waits for, the alias is not defined yet.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E006 "Forest is used before its definition (definitions come before use)" :at (2 14))
 (defalias Forest (List Tree))
 (defun f ((x Forest)) Nat 0)
@@ -212,7 +212,7 @@
 ;; feature: defalias
 ;; Only an alias and the deftype it names may be recursive through each
 ;; other; a deftype defined later is still used before its definition.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error Tree :code E006 "Forest is used before its definition (definitions come before use)" :at (1 27))
 (deftype Tree (node (kids Forest)))
 (defalias Forest (Pair Tree Tree))
@@ -220,7 +220,7 @@
 
 ;;;; case constructor-name-clashes-with-another-types-constructor
 ;; feature: deftype
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error ptr :code E011 "ptr is already defined as a constructor of Value; constructor names are shared by all types, so give this one another name" :at (4 4))
 (deftype Value (ptr (i Nat)))
 

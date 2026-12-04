@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # keep the same as MM0_REV in build.sh, src/canon/Cargo.toml and flake.nix
+  # keep the same as MM0_REV in build.sh, src/provable/Cargo.toml and flake.nix
   MM0_REV: 0d414c0bfdaaeb7fea571895127abc1fa5a3d956
 
 jobs:
@@ -46,7 +46,7 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src/canon
+          workspaces: src/provable
       - uses: actions/cache@v6
         with:
           path: .deps/target

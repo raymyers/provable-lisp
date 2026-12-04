@@ -6,7 +6,7 @@
 ## Context
 
 Canon's prover is untrusted. Soundness rests on the base theory (`acl2.mm0`,
-embedded by `src/canon/src/kernel.rs`) and on `mm0-c`, which checks every proof.
+embedded by `src/provable/src/kernel.rs`) and on `mm0-c`, which checks every proof.
 This is the de Bruijn criterion, and it is what Milawa set out to achieve for
 an ACL2-style prover; there, too, the concern was ACL2's implementation (a
 very large Lisp program with no small checker), not its axioms.

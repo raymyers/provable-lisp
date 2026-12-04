@@ -22,7 +22,7 @@ import { readAll } from '../../../apps/web/forms.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../../..');
-const CANON = process.env.CANON ?? join(root, 'src/canon/target/release/canon');
+const CANON = process.env.CANON ?? join(root, 'src/provable/target/release/provable');
 const SOURCES = [
   'test/bench/suggest/textbook/mynat.provable',
   'test/bench/suggest/textbook/lists.provable',

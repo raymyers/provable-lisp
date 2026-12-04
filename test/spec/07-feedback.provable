@@ -4,14 +4,14 @@
 
 ;;;; case ask-eval
 ;; feature: queries
-;; $ canon ask main.provable '(eval (ln (list 1 2 3)))'
+;; $ provable ask main.provable '(eval (ln (list 1 2 3)))'
 ;; output: 3
 (defun ln ((xs (List A))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
 
 ;;;; case ask-simp-lists-rules
 ;; feature: queries
-;; $ canon ask main.provable '(simp (ln (app (list 1) ys)))'
+;; $ provable ask main.provable '(simp (ln (app (list 1) ys)))'
 ;; expect: (+ 1 (ln ys))
 ;; expect: app
 ;; expect: ln
@@ -22,7 +22,7 @@
 
 ;;;; case ask-test-term
 ;; feature: queries
-;; $ canon ask main.provable '(test (= (rev (rev xs)) xs))'
+;; $ provable ask main.provable '(test (= (rev (rev xs)) xs))'
 ;; expect: (pass ...)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -31,5 +31,5 @@
 
 ;;;; case explain-has-example
 ;; feature: codes
-;; $ canon explain E030
+;; $ provable explain E030
 ;; contains: :measure

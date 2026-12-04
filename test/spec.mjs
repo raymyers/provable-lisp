@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Feature tests for Canon (docs/language.md): node test/spec.mjs [options] [file.provable ...]
 //
-// Each case runs the `canon` command on a few files and matches its output.
-// The command is a black box: CANON (default src/canon/target/release/canon) can be any
+// Each case runs the `provable` command on a few files and matches its output.
+// The command is a black box: CANON (default src/provable/target/release/provable) can be any
 // implementation, in any language, as long as it takes the guide's
 // arguments. See test/spec/README.md for the case format.
 //
@@ -23,7 +23,7 @@ import { tmpdir, cpus } from 'node:os';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 const specDir = join(here, 'spec');
-const CANON = process.env.CANON ?? JSON.stringify(join(root, 'rust', 'target', 'release', 'canon'));
+const CANON = process.env.CANON ?? JSON.stringify(join(root, 'src', 'provable', 'target', 'release', 'provable'));
 
 // ---- s-expressions (Canon output and expectation patterns) ----
 
@@ -154,8 +154,8 @@ async function runCase(c) {
       mkdirSync(dirname(join(dir, name)), { recursive: true });
       writeFileSync(join(dir, name), text);
     }
-    // (leading VAR=value assignments are allowed before canon)
-    const cmd = c.cmd.replace(/^((?:\w+=\S*\s+)*)canon\b/, (_, env) => env + CANON);
+    // (leading VAR=value assignments are allowed before provable)
+    const cmd = c.cmd.replace(/^((?:\w+=\S*\s+)*)provable\b/, (_, env) => env + CANON);
     const r = await new Promise((done) => {
       const p = spawn('sh', ['-c', cmd], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
       let stdout = '', stderr = '', error = null;

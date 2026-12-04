@@ -7,7 +7,7 @@
 ;; A type with two constructors, one of them constant, is a list in the logic:
 ;; zero is NIL and (succ n) is (CONS n NIL). It prints in its own
 ;; constructors wherever a term is printed: here the checkpoint's goal.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint add-comm :goal-name "Subgoal *1/2'" ... :goal (= (succ (add b n)) (add b (succ n))) ...)
 ;; expect-not: (checkpoint add-comm ... :goal (= (cons (add b n) nil) _) ...)
 (deftype MyNat zero (succ (n MyNat)))
@@ -18,7 +18,7 @@
 ;;;; case display-one-field-constructor-steps
 ;; feature: display
 ;; The same in a proof's steps: the destructor elimination of a MyNat.
-;; $ canon check main.provable --steps add-comm
+;; $ provable check main.provable --steps add-comm
 ;; expect: (proof add-comm ...)
 ;; expect: (eliminate-destructors (= a (succ n)))
 ;; expect-not: (eliminate-destructors (= a (cons n _)))
@@ -33,7 +33,7 @@
 ;; Maybe and an Option-like type of the file's own print as (some x) and
 ;; (just x), also inside a list and when both sides of an equation are
 ;; constructor terms (the type is then the theorem's equation's).
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint mhead-rv ... :goal (= (some head) (some head2)) ...)
 ;; expect: (checkpoint opts-rv :goal-name "Subgoal *1/1'" ... :goal (= (opts (app (rv t) (cons h nil))) (app (rv (opts t)) (cons (just h) nil))) ...)
 (deftype (Opt A) nothing (just (x A)))
@@ -52,7 +52,7 @@
 ;;;; case display-ask-option
 ;; feature: display
 ;; And in the answers of canon ask: an Option-like type of the file's own, of a MyNat.
-;; $ canon ask main.provable '(simp (ofirst (cons (succ x) xs)))'
+;; $ provable ask main.provable '(simp (ofirst (cons (succ x) xs)))'
 ;; expect: (simp (just (succ x)) :rules ())
 (deftype MyNat zero (succ (n MyNat)))
 (deftype (Opt A) nothing (just (x A)))
@@ -67,7 +67,7 @@
 ;;;; case display-ask-tree
 ;; feature: display
 ;; And in the answers of canon ask: a tree with a constant leaf.
-;; $ canon ask main.provable '(simp (ins x leaf))'
+;; $ provable ask main.provable '(simp (ins x leaf))'
 ;; expect: (simp (node leaf x leaf) :rules (ins))
 (deftype MyNat zero (succ (n MyNat)))
 (deftype (Opt A) nothing (just (x A)))
@@ -82,7 +82,7 @@
 ;;;; case display-ask-list
 ;; feature: display
 ;; And in the answers of canon ask: a list of MyNat.
-;; $ canon ask main.provable '(simp (nats 2))'
+;; $ provable ask main.provable '(simp (nats 2))'
 ;; expect: (simp (cons (succ zero) (cons (succ zero) nil)) :rules (nats))
 (deftype MyNat zero (succ (n MyNat)))
 (deftype (Opt A) nothing (just (x A)))
@@ -99,7 +99,7 @@
 ;; A type of two constructors with fields is tagged in the logic: the tag,
 ;; then the fields. A case of the induction that is a plus prints as one,
 ;; its fields named, and no car, cdr or consp of its encoding is printed.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint tm-small-big-eq :goal-name "Subgoal *1/1'" :where ((s (plus a b))) ... :goal (= (tm-big-step (tm-small-step (plus a b))) (+ (tm-big-step a) (tm-big-step b))) ...)
 ;; expect-not: (car ...)
 ;; expect-not: (cdr ...)
@@ -124,7 +124,7 @@
 ;; feature: display
 ;; A result type, out-of-fuel or (ok n): ok is (CONS n NIL), and an
 ;; equation of two oks takes its type from the theorem's equations.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint tm-small-big-eq :goal-name "Subgoal *1/1'" :where ((s (plus a b))) ... :goal (= (ok (tm-big-step (tm-small-step (plus a b)))) (ok (+ (tm-big-step a) (tm-big-step b)))) ...)
 ;; expect-not: (cons ...)
 ;; expect-not: (car ...)
@@ -151,7 +151,7 @@
 ;; lemma (The Method): oriented with the stuck call on the left, its
 ;; variables named after the theorem's. The full check proves it, and the
 ;; theorem with it.
-;; $ canon check main.provable --suggest full
+;; $ provable check main.provable --suggest full
 ;; expect: (checkpoint add-comm :goal-name "Subgoal *1/2'" ...
 ;;   :suggest ((lemma (defthm add-succ-right ((a MyNat) (b MyNat)) (= (add a (succ b)) (succ (add a b))))
 ;;              :tested 2000 :checked (proves makes-theorem-prove)) ...))
@@ -163,7 +163,7 @@
 ;;;; case suggest-add-comm-accepted
 ;; feature: suggest
 ;; The suggested lemma pasted before the theorem: both prove, and mm0-c accepts the file.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven add-succ-right)
 ;; expect: (proven add-comm ...)
 ;; expect: (verdict main.provable PROVEN)
@@ -178,7 +178,7 @@
 ;; The case is a plus, and its goal's right side, (+ (tm-big-step a)
 ;; (tm-big-step b)), is (tm-big-step (plus a b)): folded back, with the plus
 ;; generalized, the goal is the key lemma. It proves, and so does the theorem.
-;; $ canon check main.provable --suggest full
+;; $ provable check main.provable --suggest full
 ;; expect: (checkpoint tm-small-big-eq :goal-name "Subgoal *1/1'" ...
 ;;   :suggest ((lemma (defthm tm-big-step-tm-small-step ((s Tm)) (= (tm-big-step (tm-small-step s)) (tm-big-step s)))
 ;;              :tested 2000 :checked (proves makes-theorem-prove)) ...))
@@ -203,7 +203,7 @@
 ;; feature: suggest
 ;; A normal check prints no hint: a hint is printed only when a full
 ;; check's trial shows that it makes the theorem prove (port-stuck-report-prints-nil).
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint p ... :suggest () ...)
 ;; expect-not: (hint ...)
 (defun app ((xs (List A)) (ys (List A))) (List A)
@@ -217,7 +217,7 @@
 ;; feature: suggest
 ;; The default check runs only the fast steps: its suggestions are tested,
 ;; never tried (no :checked), and it has none of the full check's fields.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint add-comm :goal-name "Subgoal *1/2'" ... :suggest ((lemma (defthm add-succ-right _ _) :tested 2000) ...))
 ;; expect-not: (lemma ... :checked ...)
 ;; expect-not: (checkpoint ... :unchecked-hints ...)
@@ -233,7 +233,7 @@
 ;; lemma about two of its defs, each tested, after the other candidates.
 ;; `len` of `rev` is the same as `len`: the lemma the case needs to relieve
 ;; a rule's condition, which no checkpoint prints.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint len-zip-rev :goal-name "Subgoal *1/1'" ... :suggest (... (lemma (defthm len-rev ((xs (List A))) (= (len (rev xs)) (len xs))) :tested 2000) ...) ...)
 (defun rev ((xs (List A))) (List A)
   (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
@@ -253,7 +253,7 @@
 ;; that compares it with a measure of a list and holds of the terms it
 ;; stands for. From `(take (len xs) (rev xs))` comes `take-lemma`, which
 ;; proves and makes the theorem prove.
-;; $ canon check main.provable --suggest full
+;; $ provable check main.provable --suggest full
 ;; expect: (checkpoint take-len-rev :goal-name "Subgoal *1/1'" ... :suggest ((lemma (defthm take-lemma ((xs (List A)) (n Nat)) (implies (<= (len xs) n) (= (take n xs) xs))) :tested 2000 :checked (proves makes-theorem-prove)) ...) ...)
 (defun take ((n Nat) (xs (List A))) (List A)
   (if (= n 0)
@@ -275,7 +275,7 @@
 ;; A theorem whose call has a constant argument, an accumulator, is too weak
 ;; for its induction: the suggestion frees the constant, and the right side
 ;; takes the accumulator.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (checkpoint rev-acc-rev :goal-name "Goal" ... :suggest ((lemma (defthm _ ((x (List A)) (xs (List A))) (= (rev-acc x xs) (append (rev x) xs))) :tested 2000)) ...)
 (defun rev ((x (List A))) (List A)
   (match x
@@ -295,7 +295,7 @@
 ;; rest run on it, or stays when testing says so (`none` stops the machine).
 ;; With it as a rule the theorem proves; it needs a proof of its own (an
 ;; induction of its own and `append-assoc`, as the lesson shows).
-;; $ canon check main.provable --suggest full
+;; $ provable check main.provable --suggest full
 ;; expect: (checkpoint compile-correct ... :suggest ((lemma (defthm eval-stack-inst-append _ (= (eval-stack-inst st xs (append (compile e) ys)) (match (eval-aexp st e) (none nil) ((some n) (eval-stack-inst st (cons n xs) ys))))) :tested 2000 :checked (needs-proof makes-theorem-prove))) ...)
 (deftype (Entry K V) (entry (key K) (val V)))
 (defun lookup ((k K) (m (List (Entry K V)))) (Maybe V)

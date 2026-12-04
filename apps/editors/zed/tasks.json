@@ -1,7 +1,7 @@
 [
   {
     "label": "canon check $ZED_FILENAME",
-    "command": "canon",
+    "command": "provable",
     "args": ["check", "$ZED_FILE"],
     "cwd": "$ZED_DIRNAME",
     "use_new_terminal": false,
@@ -9,20 +9,20 @@
   },
   {
     "label": "canon check --verdict $ZED_FILENAME",
-    "command": "canon",
+    "command": "provable",
     "args": ["check", "$ZED_FILE", "--verdict"],
     "cwd": "$ZED_DIRNAME"
   },
   {
     "label": "canon check $ZED_CUSTOM_NAME (steps)",
-    "command": "canon",
+    "command": "provable",
     "args": ["check", "$ZED_FILE", "--only", "$ZED_CUSTOM_NAME", "--steps"],
     "cwd": "$ZED_DIRNAME",
     "tags": ["provable-lisp-defthm"]
   },
   {
     "label": "canon advise $ZED_CUSTOM_NAME",
-    "command": "canon",
+    "command": "provable",
     "args": ["advise", "$ZED_FILE", "$ZED_CUSTOM_NAME"],
     "cwd": "$ZED_DIRNAME",
     "tags": ["provable-lisp-defthm"]

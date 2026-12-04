@@ -7,7 +7,7 @@
 ;;;; case string-lookup-put
 ;; feature: strings
 ;; A lookup by a literal key in a map keyed by String, after a put of that key.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven lookup-put) PROVEN)
 ;; expect: (verdict main.provable PROVEN)
 (deftype Map empty (entry (k String) (v Nat) (rest Map)))
@@ -23,7 +23,7 @@
 ;; The lookup passes the entry for "x": "y" and "x" are different literals.
 ;; Literals of different lengths, and ones that differ in a late character,
 ;; are different too.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven lookup-other) (proven lengths) (proven late) (proven same) PROVEN)
 ;; expect: (verdict main.provable PROVEN)
 (deftype Map empty (entry (k String) (v Nat) (rest Map)))
@@ -41,7 +41,7 @@
 ;; feature: strings
 ;; A def whose body has literals: its type lemma (a String) is proved, and
 ;; theorems about it compare its result with literals.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven name-empty) (proven name-given) (proven pick-yes) (proven pick-not-no ...) PROVEN)
 ;; expect: (verdict main.provable PROVEN)
 (deftype Person (person (name String) (age Nat)))
@@ -56,7 +56,7 @@
 ;;;; case string-counterexample
 ;; feature: strings
 ;; The tester finds a counterexample with a string.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (false greet-bye :counterexample ((s "a")))
 ;; expect: (verdict main.provable OPEN)
 (defun greet ((s String)) String (if (= s "a") "hello" "bye"))
@@ -65,7 +65,7 @@
 ;;;; case string-empty
 ;; feature: strings
 ;; The empty string is a literal like any other.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven empty-same) (proven empty-not-a) (proven empty-list) PROVEN)
 ;; expect: (verdict main.provable PROVEN)
 (defthm empty-same () (= "" ""))
@@ -77,7 +77,7 @@
 ;; In proofs, characters have codes 0 to 255 (ASCII and Latin-1): "é" is
 ;; one, "ā" (code 257) is not, and its theorem is open with an error that
 ;; names the character. The literal still evaluates.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven latin)
 ;; expect: (stuck wide :code E021 :message "the string \"ā\": its character 'ā' (code 257) is not in the logic, whose characters have codes 0 to 255")
 ;; expect: (open wide :code E021)

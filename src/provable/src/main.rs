@@ -3,10 +3,10 @@
 //!   | audit FILE | explain CODE | guide TOPIC | lsp | convert FILE --to sexpr|pythonic   (ADR 0010)
 //!   | extract FILE [--target LANG] [-o DIR]   (LANG: common-lisp, the default; ADR 0008)
 
-use canon::ask::Answer;
-use canon::elab::{FileId, FsSource, Program};
-use canon::eval::Interp;
-use canon::syntax::{pretty, CanonError, Sexp};
+use provable::ask::Answer;
+use provable::elab::{FileId, FsSource, Program};
+use provable::eval::Interp;
+use provable::syntax::{pretty, CanonError, Sexp};
 use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -15,10 +15,10 @@ fn print(x: &Sexp) { println!("{}", pretty(x)); }
 
 /// A name of the command line as canon has it (`doc::name_arg`: a pythonic file's names are read as pythonic).
 fn name_arg(file: &str, name: &str) -> String {
-  std::fs::read_to_string(file).map_or_else(|_| name.to_string(), |text| canon::doc::name_arg(&text, name))
+  std::fs::read_to_string(file).map_or_else(|_| name.to_string(), |text| provable::doc::name_arg(&text, name))
 }
 
-fn load(file: &str) -> canon::syntax::Result<(Program, FileId)> {
+fn load(file: &str) -> provable::syntax::Result<(Program, FileId)> {
   let mut prog = Program::new();
   prog.load_base()?;
   let id = prog.load_file(Path::new(file), &FsSource)?;
@@ -40,7 +40,7 @@ fn check(args: &[String]) -> u8 {
   let suggest = match value("--suggest").as_deref() {
     None | Some("fast") => None,
     Some("full") => {
-      let mut b = canon::suggest::Budget::check();
+      let mut b = provable::suggest::Budget::check();
       if let Some(n) = value("--suggest-budget") {
         match n.parse() {
           Ok(n) => b.total = n,
@@ -71,7 +71,7 @@ fn check(args: &[String]) -> u8 {
       return 1;
     }
   };
-  let opts = canon::gate::GateOptions {
+  let opts = provable::gate::GateOptions {
     verdict: require.is_some() || args.iter().any(|a| a == "--verdict"),
     cert: args.iter().position(|a| a == "-o").and_then(|i| args.get(i + 1)).cloned(),
     only: args.iter().position(|a| a == "--only").and_then(|i| args.get(i + 1)).map(|s| s.split(',').map(|x| name_arg(&file, x.trim())).filter(|x| !x.is_empty()).collect()),
@@ -84,7 +84,7 @@ fn check(args: &[String]) -> u8 {
     eprintln!("canon check: --require checks the whole file, not --only items");
     return 2;
   }
-  let r = canon::gate::gate_with(&prog, id, &opts, &mut |x| print(x));
+  let r = provable::gate::gate_with(&prog, id, &opts, &mut |x| print(x));
   // (after the normal output: the proof records asked for, then the MM0 view)
   let wanted: Option<Vec<&str>> = steps_names.as_deref().map(|s| s.split(',').map(str::trim).filter(|x| !x.is_empty()).collect());
   for (n, rec) in &r.steps {
@@ -104,7 +104,7 @@ fn check(args: &[String]) -> u8 {
     print(&Sexp::list(l));
   }
   if let Some(req) = require {
-    return if canon::require::check(&file, &req, r.proven, &mut |x| print(x)) { 0 } else { 1 };
+    return if provable::require::check(&file, &req, r.proven, &mut |x| print(x)) { 0 } else { 1 };
   }
   if r.proven { 0 } else { 1 }
 }
@@ -120,7 +120,7 @@ fn run(args: &[String]) -> Result<u8, CanonError> {
 
 fn ask_cmd(args: &[String]) -> Result<u8, CanonError> {
   let (mut prog, id) = load(args.first().map(String::as_str).unwrap_or(""))?;
-  for a in canon::ask::ask_text(&mut prog, id, args.get(1).map(String::as_str).unwrap_or(""))? {
+  for a in provable::ask::ask_text(&mut prog, id, args.get(1).map(String::as_str).unwrap_or(""))? {
     match a {
       Answer::Sexp(x) => print(&x),
       Answer::Text(s) => println!("{s}"),
@@ -136,8 +136,8 @@ fn advise_cmd(args: &[String]) -> Result<u8, CanonError> {
     eprintln!("usage: canon advise FILE NAME [--candidates] [--budget N]");
     return Ok(2);
   };
-  let opts = canon::advise::AdviseOptions { candidates: args.iter().any(|a| a == "--candidates"), budget: budget.unwrap_or(canon::advise::BUDGET) };
-  let found = canon::advise::advise(file, &name_arg(file, name), &opts, &mut |x| print(x))?;
+  let opts = provable::advise::AdviseOptions { candidates: args.iter().any(|a| a == "--candidates"), budget: budget.unwrap_or(provable::advise::BUDGET) };
+  let found = provable::advise::advise(file, &name_arg(file, name), &opts, &mut |x| print(x))?;
   Ok(if found { 0 } else { 1 })
 }
 
@@ -146,13 +146,13 @@ fn extract_cmd(args: &[String]) -> Result<u8, CanonError> {
   let takes_value = |i: usize| i > 0 && ["-o", "--target"].contains(&args[i - 1].as_str());
   let pos: Vec<&String> = args.iter().enumerate().filter(|(i, a)| !a.starts_with('-') && !takes_value(*i)).map(|(_, a)| a).collect();
   let [file] = pos[..] else {
-    eprintln!("usage: canon extract FILE [--target LANG] [-o DIR]   (LANG: {}; default common-lisp)", canon::extract::language_names().join(", "));
+    eprintln!("usage: canon extract FILE [--target LANG] [-o DIR]   (LANG: {}; default common-lisp)", provable::extract::language_names().join(", "));
     return Ok(2);
   };
   let lang = value("--target").unwrap_or_else(|| "common-lisp".to_string());
   let out_dir = value("-o");
   let (prog, id) = load(file)?;
-  let files = canon::extract::extract(&prog, id, &lang, out_dir.is_some())?;
+  let files = provable::extract::extract(&prog, id, &lang, out_dir.is_some())?;
   match &out_dir {
     Some(dir) => {
       std::fs::create_dir_all(dir).map_err(|e| CanonError::new(file, "E002", format!("cannot create {dir}: {e}")))?;
@@ -182,29 +182,29 @@ fn main_inner(args: Vec<String>) -> u8 {
     Some("ask") => ask_cmd(&args[1..]),
     Some("advise") => advise_cmd(&args[1..]),
     // (a language server on stdin and stdout, for editors)
-    Some("lsp") => Ok(canon::lsp::serve()),
+    Some("lsp") => Ok(provable::lsp::serve()),
     // (the advisor's child process: a check of a scratch copy, read from stdin)
-    Some("advise-check") => Ok(canon::advise::check_child(&args[1..])),
+    Some("advise-check") => Ok(provable::advise::check_child(&args[1..])),
     Some("audit") => load(args.get(1).map(String::as_str).unwrap_or("")).and_then(|(mut prog, id)| {
-      print(&canon::audit::audit(&mut prog, id)?);
+      print(&provable::audit::audit(&mut prog, id)?);
       Ok(0)
     }),
     // (developer aid: the statements of base theorems)
     Some("dev-thm") => {
-      let env = canon::kernel::Env::base().expect("base theory");
+      let env = provable::kernel::Env::base().expect("base theory");
       for n in &args[1..] {
         println!("{}", env.describe_thm(n));
       }
       Ok(0)
     }
     Some("dev-term") => {
-      let env = canon::kernel::Env::base().expect("base theory");
+      let env = provable::kernel::Env::base().expect("base theory");
       for n in &args[1..] {
         println!("{n}: {}", if env.has_term(n) { "yes" } else { "no" });
       }
       Ok(0)
     }
-    Some("explain") => Ok(match canon::docs::explain(args.get(1).map(String::as_str).unwrap_or("")) {
+    Some("explain") => Ok(match provable::docs::explain(args.get(1).map(String::as_str).unwrap_or("")) {
       Some(page) => {
         print!("{page}");
         0
@@ -216,7 +216,7 @@ fn main_inner(args: Vec<String>) -> u8 {
     }),
     // canon convert FILE --to sexpr|pythonic: FILE in that syntax (ADR 0010); to its own, formatted
     Some("convert") => {
-      let to = args.iter().position(|a| a == "--to").and_then(|i| args.get(i + 1)).and_then(|s| canon::doc::Syntax::parse(s));
+      let to = args.iter().position(|a| a == "--to").and_then(|i| args.get(i + 1)).and_then(|s| provable::doc::Syntax::parse(s));
       let file = args.iter().enumerate().skip(1).find(|(i, a)| !a.starts_with('-') && args[i - 1] != "--to").map(|(_, a)| a.clone());
       let (Some(to), Some(file)) = (to, file) else {
         eprintln!("usage: canon convert FILE --to sexpr|pythonic");
@@ -230,18 +230,18 @@ fn main_inner(args: Vec<String>) -> u8 {
         }
       };
       let name = Path::new(&file).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-      canon::doc::convert(&text, &name, to).map(|out| {
+      provable::doc::convert(&text, &name, to).map(|out| {
         print!("{out}");
         0
       })
     }
-    Some("guide") => Ok(match canon::docs::guide(args.get(1).map(String::as_str).unwrap_or("")) {
+    Some("guide") => Ok(match provable::docs::guide(args.get(1).map(String::as_str).unwrap_or("")) {
       Some(g) => {
         print!("{g}");
         0
       }
       None => {
-        let topics: Vec<&str> = canon::docs::GUIDES.iter().map(|g| g.0).collect();
+        let topics: Vec<&str> = provable::docs::GUIDES.iter().map(|g| g.0).collect();
         eprintln!("topics: {}", topics.join(", "));
         2
       }

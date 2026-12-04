@@ -8,7 +8,7 @@
 ;; The proof of rev-rev: the induction, the push of its step case, destructor
 ;; elimination, fertilization, generalization, irrelevance and the nested
 ;; induction, each goal by the name ACL2 gives it.
-;; $ canon check main.provable --steps
+;; $ provable check main.provable --steps
 ;; expect: (gate main.provable (proven rev-rev) PROVEN)
 ;; expect: (proof rev-rev (goal "Goal" (= (rev (rev xs)) xs)) (simplify "Goal" :no-change) (induct "*1" ...) (qed) (summary ...))
 ;; expect: (induct "*1" :on (rev xs) :goal (= (rev (rev xs)) xs) (case "Subgoal *1/2" ...) (case "Subgoal *1/1" ...) (qed "*1"))
@@ -49,7 +49,7 @@
 ;; The proof of rev-app: the hints as applied (:induct on "Goal", :expand on its step
 ;; case), the rule app-nil in the base case, the pushed clause generalized
 ;; and proved by an induction of its own; the summary lists what was used.
-;; $ canon check main.provable --steps rev-app
+;; $ provable check main.provable --steps rev-app
 ;; expect: (gate main.provable (proven app-nil) (proven rev-app :uses (app-nil)) PROVEN)
 ;; expect-not: (proof app-nil ...)
 ;; expect: (proof rev-app (goal "Goal" (= (rev (app xs ys)) (app (rev ys) (rev xs)))) (hints "Goal" :induct (app xs ys)) (induct "*1" ...) (qed) (summary ...))
@@ -74,7 +74,7 @@
 ;;;; case steps-mutual-group
 ;; feature: steps
 ;; A mutual group's one induction, under each theorem's name.
-;; $ canon check main.provable --steps
+;; $ provable check main.provable --steps
 ;; expect: (proof rsum-dbl :mutual (rsum-dbl rsums-dbls) (goal "Goal" _) (goal "Goal" _) (induct "*1" :mutual (dbl dbls) ...) (qed) (summary ...))
 ;; expect: (proof rsums-dbls :mutual (rsum-dbl rsums-dbls) ...)
 ;; expect: (case "Subgoal *1/1" :where ((ts (cons head tail))) :ih ((= (rsum (dbl head)) (* 2 (rsum head))) (= (rsums (dbls tail)) (* 2 (rsums tail)))) ...)
@@ -96,7 +96,7 @@
 ;;;; case steps-only-for-the-names-given
 ;; feature: steps
 ;; With names, only their records; a name that proved nothing says so.
-;; $ canon check main.provable --steps nope,twice-3
+;; $ provable check main.provable --steps nope,twice-3
 ;; expect: (gate main.provable (proven twice-2) (proven twice-3 :uses (twice-2)) PROVEN)
 ;; expect: (proof nope :none "no theorem of that name was proved")
 ;; expect: (proof twice-3 (goal "Goal" _) (simplify "Goal" :rules (twice-2) :linear t) (qed "Goal") (qed) (summary :rules (twice-2) ...))
@@ -109,7 +109,7 @@
 ;; feature: steps
 ;; A theorem simplification proves: the defs it opened (a non-recursive one
 ;; too), linear arithmetic, Q.E.D. at "Goal".
-;; $ canon check main.provable --steps
+;; $ provable check main.provable --steps
 ;; expect: (proof twice-2 (goal "Goal" (= (twice n) (* 2 n))) (simplify "Goal" :opened (twice) ...) (qed "Goal") (qed) (summary :rules () :definitions (twice) ...))
 (defun twice ((n Nat)) Nat (+ n n))
 (defthm twice-2 ((n Nat)) (= (twice n) (* 2 n)))
@@ -119,7 +119,7 @@
 ;; With --mm0 NAME, the statements the item's form added, as in the session's
 ;; .mm0 (its own first, then the helpers proved while checking it), and its
 ;; proof, step by step, cut short.
-;; $ canon check main.provable --mm0 rev-rev
+;; $ provable check main.provable --mm0 rev-rev
 ;; expect: (gate main.provable (proven rev-rev) PROVEN)
 ;; expect: (mm0 rev-rev
 ;;           "-- rev-rev: the statements its form added, as in the session's .mm0"
@@ -142,7 +142,7 @@
 ;; feature: mm0-view
 ;; A recursive def: its term definition, its equation and type lemma, and
 ;; their proofs.
-;; $ canon check main.provable --mm0 app
+;; $ provable check main.provable --mm0 app
 ;; expect: (mm0 app "-- app: the statements its form added, as in the session's .mm0" ... "def c_app (xs: obj) (ys: obj): obj =" ... "theorem c_app_def (xs: obj) (ys: obj):" ... "-- proof of c_app_def (37 steps, 1 KB of proof stream):" ...)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -152,7 +152,7 @@
 ;; feature: mm0-view
 ;; A type's predicate is made on first use, by a later form: listed as
 ;; added there, after what the type's own form added (nothing).
-;; $ canon check main.provable --mm0 Rose
+;; $ provable check main.provable --mm0 Rose
 ;; expect: (mm0 Rose "-- Rose (Rose node): the statements its form added, as in the session's .mm0" "-- (none)" "" "-- its statements added while checking a later form (on first use):" ... "theorem p_Rose_def (x: obj):" ...)
 (deftype Rose (node (val Nat) (kids (List Rose))))
 (defun weight ((t Rose)) Nat (match t ((node v ks) (+ 1 v))))
@@ -162,7 +162,7 @@
 ;; feature: mm0-view
 ;; A mutual group of theorems: the group's theorem (a local one), then each
 ;; theorem split from it; its measure helpers are not the group's.
-;; $ canon check main.provable --mm0 rsums-dbls
+;; $ provable check main.provable --mm0 rsums-dbls
 ;; expect: (mm0 rsums-dbls "-- rsums-dbls (rsum-dbl rsums-dbls): the statements its form added, as in the session's .mm0" _ "theorem t_rsum_dbl (v_t: obj):" _ "theorem t_rsums_dbls (v_ts: obj):" ...)
 (deftype Rose (node (val Nat) (kids (List Rose))))
 (mutual

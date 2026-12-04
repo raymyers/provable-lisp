@@ -7,7 +7,7 @@
 ;; feature: function parameters
 ;; A two-argument function parameter whose result is a match branch (the
 ;; typing walk once failed on it with an internal error).
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven sum-nil) (proven sum-123) PROVEN)
 ;; expect: (verdict main.provable ... PROVEN)
 (defun fold ((f (-> A B B)) (z B) (xs (List A))) B
@@ -18,7 +18,7 @@
 
 ;;;; case fold-with-a-def
 ;; feature: function parameters
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven sum-nil) (proven sum-123) PROVEN)
 ;; expect: (verdict main.provable ... PROVEN)
 (defun fold ((f (-> A B B)) (z B) (xs (List A))) B
@@ -30,7 +30,7 @@
 
 ;;;; case three-argument-function-parameter
 ;; feature: function parameters
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven add3-nil) (proven add3-one) PROVEN)
 ;; expect: (verdict main.provable ... PROVEN)
 (defun zip3 ((f (-> A B C D)) (xs (List A)) (ys (List B)) (zs (List C))) (List D)
@@ -48,7 +48,7 @@
 
 ;;;; case function-parameter-passed-on
 ;; feature: function parameters
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven sumf-12) PROVEN)
 ;; expect: (verdict main.provable ... PROVEN)
 (defun fold ((f (-> A B B)) (z B) (xs (List A))) B
@@ -61,7 +61,7 @@
 ;; feature: function parameters
 ;; Two lambdas in one body, and a lambda inside a lambda: each binds a
 ;; variable of its own (the typing walk once failed on both).
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven two-nil) (proven nest-nil) (proven nest-12) PROVEN)
 ;; expect: (verdict main.provable ... PROVEN)
 (defun fold ((f (-> A B B)) (z B) (xs (List A))) B
@@ -78,7 +78,7 @@
 ;; feature: function parameters
 ;; Two unfoldings of a def with a lambda give the same function term, so the
 ;; step of a map proves.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable ... (proven inc-all-cons) (proven inc-all-len) PROVEN)
 ;; expect: (verdict main.provable ... PROVEN)
 (defun mymap ((f (-> A B)) (xs (List A))) (List B)
@@ -91,7 +91,7 @@
 ;;;; case operator-for-a-function-parameter
 ;; feature: function parameters
 ;; A built-in operator passed by name is the lambda of its arity.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven add-23) (proven add-none) PROVEN)
 ;; expect: (verdict main.provable ... PROVEN)
 (defun apply-op ((op (-> Nat Nat Nat)) (a (Maybe Nat)) (b (Maybe Nat))) (Maybe Nat)
@@ -105,7 +105,7 @@
 
 ;;;; case operator-theorem-about-a-use
 ;; feature: function parameters
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven add-maybe-some) PROVEN)
 ;; expect: (verdict main.provable ... PROVEN)
 (defun apply-op ((op (-> Nat Nat Nat)) (a (Maybe Nat)) (b (Maybe Nat))) (Maybe Nat)
@@ -121,7 +121,7 @@
 ;;;; case constructor-for-a-function-parameter
 ;; feature: function parameters
 ;; A constructor passed by name: some to a map, and a two-field one to a zip.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven somes-12) (proven somes-len) (proven pairs-1) (proven lts-1) PROVEN)
 ;; expect: (verdict main.provable ... PROVEN)
 (defun mymap ((f (-> A B)) (xs (List A))) (List B)
@@ -140,7 +140,7 @@
 
 ;;;; case operator-eval
 ;; feature: function parameters
-;; $ canon ask main.provable '(eval (apply-op + (some 2) (some 3)))'
+;; $ provable ask main.provable '(eval (apply-op + (some 2) (some 3)))'
 ;; output: (some 5)
 (defun apply-op ((op (-> Nat Nat Nat)) (a (Maybe Nat)) (b (Maybe Nat))) (Maybe Nat)
   (match a
@@ -155,7 +155,7 @@
 ;; equations (F_fn_eq, F_def) bind the function term's variable as a bound
 ;; variable of the statement, not a dummy (they failed with "the statement
 ;; has dummy variables"), and an induction through it proves.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven ev-num) (proven ev-plus ...) (proven ev-ev2) PROVEN)
 ;; expect: (verdict main.provable ... PROVEN)
 (deftype E (num (n Nat)) (plus (a E) (b E)))
@@ -172,7 +172,7 @@
 
 ;;;; case recursive-def-passes-a-two-argument-def
 ;; feature: function parameters
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven ev-num) (proven ev-plus-num ...) (proven ev-ev2) PROVEN)
 ;; expect: (verdict main.provable ... PROVEN)
 (deftype E (num (n Nat)) (plus (a E) (b E)))
@@ -189,7 +189,7 @@
 
 ;;;; case recursive-def-passes-a-lambda
 ;; feature: function parameters
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven ev-num) (proven ev-plus-num ...) PROVEN)
 ;; expect: (verdict main.provable ... PROVEN)
 (deftype E (num (n Nat)) (plus (a E) (b E)))
@@ -205,7 +205,7 @@
 ;; Nested lambdas in a recursive def's body, and a lambda in the test that
 ;; governs a recursive call (structural, and under a :measure, whose
 ;; obligation binds the lambda's variable too).
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven nest-nil) (proven g-nil) (proven cnt.measure.1) (proven cnt-done) PROVEN)
 ;; expect: (verdict main.provable ... PROVEN)
 (defun anyp ((p (-> Nat Bool)) (xs (List Nat))) Bool
@@ -227,7 +227,7 @@
 
 ;;;; case mutual-group-calls-a-higher-order-def
 ;; feature: function parameters
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven rsum-leaf) (proven rsums-one ...) PROVEN)
 ;; expect: (verdict main.provable ... PROVEN)
 (deftype Rose (node (val Nat) (kids (List Rose))))
@@ -243,7 +243,7 @@
 
 ;;;; case measured-def-calls-a-higher-order-def
 ;; feature: function parameters
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven cnt.measure.1) (proven cnt-done) (proven cnt-one ...) PROVEN)
 ;; expect: (verdict main.provable ... PROVEN)
 (defun lift1 ((op (-> Nat Nat)) (a Nat)) Nat (op a))
@@ -259,7 +259,7 @@
 ;; A lambda in a def's body that captures a value of the def: the def runs,
 ;; but a proof that needs its equation is open with E016 at the lambda (not a
 ;; kernel message), which names both ways around it; both prove.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (error addk :code E016 _ :at (3 57))
 ;; expect: (gate main.provable (open addk-nil :code E016) (proven mymap-len) (proven stmt-capture ...) (proven addk-step-len) OPEN)
 (defun mymap ((f (-> A B)) (xs (List A))) (List B)
@@ -276,7 +276,7 @@
 ;; feature: function parameters
 ;; The same for a parameter of a recursive def, and for a variable a match
 ;; binds; the recursion itself is not in question (no measure item).
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (error rec-lam :code E016 _ :at (4 49))
 ;; expect: (error shift :code E016 _ :at (6 42))
 ;; expect: (gate main.provable (open rec-lam-nil :code E016) (open shift-nil :code E016) OPEN)
@@ -293,7 +293,7 @@
 ;;;; case function-parameter-with-a-counter
 ;; feature: higher-order
 ;; A def with a function parameter may recurse on a Nat that counts down, as a def without one may.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (gate main.provable (proven cnt-le) (proven cnt-test) (proven cnt-fn) PROVEN)
 (defun cnt ((n Nat) (p (-> Nat Bool))) Nat
   (if (< n 1) 0 (if (p n) (+ 1 (cnt (- n 1) p)) (cnt (- n 1) p))))
@@ -305,7 +305,7 @@
 ;;;; case function-parameter-with-a-measure
 ;; feature: higher-order
 ;; A def with a function parameter may give a :measure.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (gate main.provable (proven up.measure.1) (proven up.measure.2) (proven up-len) (proven up-test) PROVEN)
 (defun up ((p (-> Nat Bool)) (lo Nat) (hi Nat)) (List Nat)
   :measure (- hi lo)

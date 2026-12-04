@@ -3,7 +3,7 @@
 
 ;;;; case impl-obligations-proven
 ;; feature: defimpl
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven NatPre.refl ...)
 ;; expect: (proven NatPre.trans ...)
 ;; expect: (gate main.provable ... PROVEN)
@@ -18,7 +18,7 @@
 
 ;;;; case impl-obligation-false
 ;; feature: defimpl
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (false LtPre.refl :counterexample ...)
 ;; expect: (gate main.provable ... OPEN)
 (definterface (Pre T)
@@ -30,7 +30,7 @@
 
 ;;;; case interface-parameter-runs
 ;; feature: interface parameters
-;; $ canon ask main.provable '(eval (isort NatOrder (list 3 1 2)))'
+;; $ provable ask main.provable '(eval (isort NatOrder (list 3 1 2)))'
 ;; output: (list 1 2 3)
 (defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
   (match xs
@@ -44,7 +44,7 @@
 
 ;;;; case generic-proof-from-interface-properties
 ;; feature: generic proofs
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven le-self ...)
 ;; expect: (gate main.provable ... PROVEN)
 (definterface (Pre T)
@@ -64,7 +64,7 @@
 ;;;; case generic-proof-needs-its-hypotheses
 ;; feature: generic proofs
 ;; O.le is unknown in a generic proof: nothing makes it reflexive here.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (open le-self ...)
 ;; expect-not: (proven le-self ...)
 (definterface (Rel T)
@@ -78,7 +78,7 @@
 
 ;;;; case concrete-use-replayed
 ;; feature: generic proofs
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven nat-le-self ...)
 (definterface (Pre T)
   (le ((a T) (b T)) Bool)
@@ -95,7 +95,7 @@
 
 ;;;; case no-witness-is-vacuous-risk
 ;; feature: witnesses
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (vacuous-risk le-self ...)
 ;; expect: (gate main.provable ... OPEN)
 (definterface (Pre T)
@@ -109,7 +109,7 @@
 ;; feature: witnesses
 ;; Every impl fails one of the two properties, so the generic proof of
 ;; anything at all is reported vacuous-risk, not proven.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (vacuous-risk anything ...)
 ;; expect-not: (proven anything ...)
 (definterface (Odd T)
@@ -128,7 +128,7 @@
 ;; Laws cited in induction cases hold at those cases' terms: interface laws
 ;; are hypotheses of the generic theorem for all arguments. A hint names the
 ;; theorem's variables only, so the case's parts are written with tl and hd.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven mx-ge-d ...)
 (defun mx ((O (Order T)) (d T) (xs (List T))) T
   (match xs

@@ -10,7 +10,7 @@
 ;; would try, not verified, from the pipeline of :suggest: the checkpoint's
 ;; clause, cross-fertilized with the induction hypothesis, with (rv t), which
 ;; then occurs twice, generalized; the goal itself; the fertilized goal.
-;; $ canon advise main.provable rv-ln --candidates
+;; $ provable advise main.provable rv-ln --candidates
 ;; expect: (candidates rv-ln
 ;;   (lemma (defthm ln-app ((xs (List A)) (x A)) (= (ln (app xs (cons x nil))) (+ 1 (ln xs))))
 ;;     :from "Subgoal *1/1'" :by generalize) ...)
@@ -28,7 +28,7 @@
 ;;;; case guide-advise-proven
 ;; feature: guide-advise
 ;; A theorem that proves needs no advice.
-;; $ canon advise main.provable app-ln
+;; $ provable advise main.provable app-ln
 ;; output: (advise app-ln :proven)
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -43,7 +43,7 @@
 ;; append, fertilization and generalization ruled out. The first candidate passes its tests, proves on its own and makes
 ;; rv-ln prove (mm0-c accepts the edited file), so it is the edit printed,
 ;; with what was checked.
-;; $ canon advise main.provable rv-ln
+;; $ provable advise main.provable rv-ln
 ;; expect: (advise rv-ln
 ;;   (lemma
 ;;     (defthm ln-app
@@ -65,7 +65,7 @@
 ;; IsaPlanner p73. Its step case splits on (p h): the lemma for the case
 ;; (p h) proves, but p73 is still stuck, now at the case (not (p h)); the
 ;; checkpoint of that run gives the second lemma, and with both p73 proves.
-;; $ canon advise main.provable p73
+;; $ provable advise main.provable p73
 ;; expect: (advise p73
 ;;   (lemmas
 ;;     (defthm append-filter ((p (-> A Bool)) (x A) (xs (List A)))
@@ -87,7 +87,7 @@
 ;; No candidate proves the theorem: :tried says how many trials ran (lemmas
 ;; and hints) (here no lemma passed its tests, the near-misses'
 ;; conditions being false, and the four hints, disabling or using f-1 and f-2, fail).
-;; $ canon advise main.provable f-zero
+;; $ provable advise main.provable f-zero
 ;; output: (advise f-zero :tried 4)
 (defun f ((n Nat)) Nat (if (< n 5) 0 (if (= n 7) 0 0)))
 (defthm f-1 ((n Nat)) (implies (< n 5) (= (f n) 0)))
@@ -98,7 +98,7 @@
 ;;;; case guide-advise-false
 ;; feature: guide-advise
 ;; A theorem with a counterexample is not advised on.
-;; $ canon advise main.provable rev-id
+;; $ provable advise main.provable rev-id
 ;; expect: (false rev-id :counterexample ...)
 ;; expect: (advise rev-id :false)
 (defun rev ((xs (List A))) (List A)
@@ -111,7 +111,7 @@
 ;; (defthm-induct-default-scheme-fails in 11). The advisor finds a lemma
 ;; (rva-ln, generalized) and a hint: rva's own scheme, with the accumulator
 ;; (app ys zs) generalized to its variable ys. Lemmas are printed before hints.
-;; $ canon advise main.provable rva-ln
+;; $ provable advise main.provable rva-ln
 ;; expect: (advise rva-ln
 ;;   (lemma (defthm ln-rva ((xs (List A)) (ys (List A))) (= (ln (rva xs ys)) (+ (ln xs) (ln ys)))) :checked (proves makes-theorem-prove))
 ;;   (hint ("Goal" :induct (rva xs ys)) :checked (makes-theorem-prove)))
@@ -128,7 +128,7 @@
 ;; feature: guide-advise
 ;; A rule pair that loops (defthm-looped-rewrites-name-fields in 11): p runs
 ;; out of steps with :looped (f-g g-f), and disabling the first rule proves it.
-;; $ canon advise main.provable p
+;; $ provable advise main.provable p
 ;; expect: (advise p (hint ("Goal" :in-theory (disable f-g)) :checked (makes-theorem-prove)))
 (defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (f t)))))
 (defun g ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (g t)))))
@@ -142,7 +142,7 @@
 ;; A hint is added to the theorem's own :hints, on its goal, and checked so:
 ;; here the theorem's :do-not on "Goal" stays, and :induct (rva xs ys) joins it
 ;; (--budget 0: no lemma is tried; the hints have their own budget).
-;; $ canon advise main.provable rva-ln --budget 0
+;; $ provable advise main.provable rva-ln --budget 0
 ;; expect: (advise rva-ln (hint ("Goal" :induct (rva xs ys)) :checked (makes-theorem-prove)))
 (defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))

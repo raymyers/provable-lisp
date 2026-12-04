@@ -4,7 +4,7 @@
 #                            (canon's trusted base; gitignored)
 #   apps/web/wasm/mm0c-web.* mm0-c compiled to WebAssembly (for the page, its worker, and Node)
 # mm0 (mm0-rs, mm0-c) is a dependency at a pinned revision, MM0_REV below; keep
-# it the same as in src/canon/Cargo.toml and flake.nix. Its source is MM0_SRC
+# it the same as in src/provable/Cargo.toml and flake.nix. Its source is MM0_SRC
 # (the Nix dev shell sets it), else .deps/mm0, fetched here. mm0-rs is MM0RS,
 # else on the PATH, else built from that source. emcc is needed for the wasm step.
 set -e

@@ -3,7 +3,7 @@
 
 ;;;; case structural-recursion-admitted
 ;; feature: termination
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (gate main.provable ... (proven len2-cons ...) ... PROVEN)
 (defun len2 ((xs (List Nat))) Nat
   (match xs
@@ -17,7 +17,7 @@
 ;; feature: termination
 ;; The first call shrinks xs (ys grows), the second shrinks ys (xs is the
 ;; same), so only the ordering (xs ys) works, which is not the parameter order.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (gate main.provable ... PROVEN)
 ;; expect-not: (open ...)
 (defun lex ((ys (List Nat)) (xs (List Nat))) Nat
@@ -30,7 +30,7 @@
 
 ;;;; case measure-obligation-proven
 ;; feature: measure
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven range.measure.1 ...)
 ;; expect: (gate main.provable ... PROVEN)
 (defun range ((lo Nat) (hi Nat)) (List Nat)
@@ -40,7 +40,7 @@
 ;;;; case measure-obligation-open
 ;; feature: measure
 ;; True, but auto treats (* x y) as opaque, so it cannot prove the decrease.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (open range.measure.1 :code E030 ...)
 ;; expect: (gate main.provable ... OPEN)
 (defun range ((lo Nat) (hi Nat)) (List Nat)
@@ -49,7 +49,7 @@
 
 ;;;; case blocked-on-unadmitted-def
 ;; feature: admission
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (blocked range-len :waits-on (range.measure.1) ...)
 ;; expect-not: (proven range-len ...)
 (defun range ((lo Nat) (hi Nat)) (List Nat)
@@ -62,7 +62,7 @@
 
 ;;;; case unadmitted-def-still-runs
 ;; feature: admission
-;; $ canon ask main.provable '(eval (range 1 4))'
+;; $ provable ask main.provable '(eval (range 1 4))'
 ;; output: (list 1 2 3)
 (defun range ((lo Nat) (hi Nat)) (List Nat)
   :measure (* (- hi lo) (- hi lo))
@@ -70,7 +70,7 @@
 
 ;;;; case non-terminating-def-gives-no-equation
 ;; feature: admission
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (open bad.measure.1 ...)
 ;; expect: (blocked bad-eq ...)
 ;; expect-not: (proven bad-eq ...)
@@ -86,7 +86,7 @@
 
 ;;;; case nested-recursion-rejected
 ;; feature: termination
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error g ...)
 (defun g ((n Nat)) Nat
   :measure n
@@ -94,7 +94,7 @@
 
 ;;;; case io-defs-may-loop
 ;; feature: IO
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (gate main.provable ... PROVEN)
 ;; expect-not: (open ...)
 (defun forever () (IO Unit)
@@ -103,7 +103,7 @@
 ;;;; case induct-following-lexicographic-def
 ;; feature: termination
 ;; A def admitted by a lexicographic order can be followed by induct.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven lex-ge-len ...)
 (defun ln ((xs (List Nat))) Nat
   (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
@@ -123,7 +123,7 @@
 ;;;; case recursive-call-in-if-test
 ;; feature: termination
 ;; A recursive call may appear in an if test; the outer tests govern it.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven mxn-ge-head ...)
 ;; expect-not: (open mxn.measure.1 ...)
 (defun mxn ((xs (List Nat))) Nat
@@ -138,7 +138,7 @@
 ;; feature: termination
 ;; A Nat def admitted by a lexicographic order still gets the facts that its
 ;; result is a natural number, so auto's arithmetic can use them.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven lex-plus ...)
 (defun lex ((ys (List Nat)) (xs (List Nat))) Nat
   (match xs
@@ -154,7 +154,7 @@
 ;;;; case lexicographic-def-has-return-type
 ;; feature: termination
 ;; The same for a def returning a datatype.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven mix-len-ge ...)
 (defun mix ((ys (List Nat)) (xs (List Nat))) (List Nat)
   (match xs
@@ -174,7 +174,7 @@
 ;; feature: termination
 ;; A Nat parameter counting down under a test that it is not 0 is structural:
 ;; no :measure needed.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven repeat-len ...)
 ;; expect-not: (open repeat.measure.1 ...)
 (defun repeat ((n Nat) (x Nat)) (List Nat)
@@ -190,7 +190,7 @@
 ;; feature: termination
 ;; A recursive call on a value rebuilt from the pattern that matched it, such
 ;; as (cons b t) in the case (cons a (cons b t)), is a call on that subterm.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven sorted-tail ...)
 ;; expect-not: (open sorted.measure.1 ...)
 (defun sorted ((xs (List Nat))) Bool
@@ -207,7 +207,7 @@
 ;; A recursive call inside a constructor, passing a pattern variable for
 ;; another parameter, is admitted (it used to crash), and a theorem about it
 ;; proves by the def's own induction (the defproof cited ih at a call term).
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (proven enc-len ...)
 (defun enc ((xs (List Nat)) (c Nat)) (List Nat)
   (match xs (nil nil) ((cons h t) (cons c (enc t h)))))
@@ -221,7 +221,7 @@
 ;; A measure obligation that needs a lemma is proven with it: the theorems
 ;; proved before the def are its rules. The obligation sees the parameters'
 ;; types, so a lemma about typed values applies.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (gate main.provable ... (proven encode.measure.1 ...) ... PROVEN)
 (deftype Run (run (count Nat) (item Nat)))
 
@@ -245,7 +245,7 @@
 ;; feature: measure
 ;; The rules of a measure obligation are the theorems proved before its def:
 ;; the same lemma stated after encode does not help, as in ACL2.
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (open encode.measure.1 :code E030)
 ;; expect: (proven len-drop-prefix)
 (deftype Run (run (count Nat) (item Nat)))
@@ -274,7 +274,7 @@
 ;; arguments. An induction following ev splits on the match as ACL2 does,
 ;; the first call giving a hypothesis in both cases, the second at the state
 ;; it returns; mm0-c checks it.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven ev-seq) (proven ev-noinc) PROVEN)
 ;; expect: (verdict main.provable PROVEN)
 (deftype Com skip (inc (n Nat)) (seq (a Com) (b Com)))
@@ -305,7 +305,7 @@
 ;;;; case recursive-call-in-a-governing-test-explicit-measure
 ;; feature: measure
 ;; The same evaluator with :measure fuel: its obligations are proven.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven ev.measure.1) (proven ev.measure.2) (proven ev-skip) PROVEN)
 (deftype Com skip (inc (n Nat)) (seq (a Com) (b Com)))
 

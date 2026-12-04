@@ -208,20 +208,23 @@ prose names `.canon` as written); `lsp.canon`/`language_servers.canon` wait for 
 
 ### 2. The folder, the crate and the binary
 
-- [ ] `git mv src/canon src/provable`; `Cargo.toml`: package and `[[bin]]`
+- [x] `git mv src/canon src/provable`; `Cargo.toml`: package and `[[bin]]`
       and `[lib]` name `provable`; `Cargo.lock`
-- [ ] `use canon::` → `use provable::` in `main.rs` and the wasm entry
-- [ ] Every path `src/canon/target/release/canon`: `build.sh`,
+- [x] `use canon::` → `use provable::` in `main.rs` and the wasm entry
+- [x] Every path `src/canon/target/release/canon`: `build.sh`,
       `flake.nix`, `.github/workflows/provable-lisp-pages.yml` (cache
       `workspaces`), `.zed/tasks.json`, `apps/editors/zed/src/lib.rs`
       (`BUILT`, the `name = "canon"` test), `apps/web/build.sh`, every
       test's default binary path, `AGENTS.md`, `toolchain.sh` references
-- [ ] `$ canon ..` in the spec cases' command lines and in
+- [x] `$ canon ..` in the spec cases' command lines and in
       `test/spec.mjs`'s runner; the child process `canon advise-check`
       (`advise.rs` starts itself by name)
-- [ ] The three places the mm0 revision is pinned mention the folder:
+- [x] The three places the mm0 revision is pinned mention the folder:
       keep them in step (`AGENTS.md` lists them)
-- [ ] Gate
+- [x] Gate
+
+Done 2026-12-04. The binary's own name in the Zed tasks and `worktree.which` moved
+with it; the server id and task labels wait for stage 7.
 
 ### 3. Names inside the Rust code
 

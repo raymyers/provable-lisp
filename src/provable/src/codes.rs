@@ -1,4 +1,4 @@
-// Generated once from src/canon/docs.js; this file is now the source.
+// Generated once from src/provable/docs.js; this file is now the source.
 
 /// (code, title, what, example, fix)
 pub const CODES: &[(&str, &str, &str, Option<&str>, Option<&str>)] = &[

@@ -138,7 +138,7 @@ export const BUILTINS = [
 
 // The forms that make a file's items, and the keys of hints and rules: for
 // completion and hovers (Browse lists the definitions only). canon lsp
-// (src/canon/src/lsp.rs) reads the B(..) lines of this file too, so keep each on
+// (src/provable/src/lsp.rs) reads the B(..) lines of this file too, so keep each on
 // one line.
 export const FORMS = [
   B('form', 'defun', '(defun name ((x T) ...) R [:measure m] body)', 'A definition. A recursive one needs a :measure unless an argument gets structurally smaller.'),

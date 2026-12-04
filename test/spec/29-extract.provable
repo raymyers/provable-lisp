@@ -4,7 +4,7 @@
 ;; first) to the target --target names, common-lisp by default. The
 ;; Common Lisp is in the package canon-user, which shadows the common-lisp
 ;; names the code defines (Base's append and nth), so names are kept.
-;; $ canon extract main.provable
+;; $ provable extract main.provable
 ;; contains: (cl:defpackage :canon-user
 ;; contains: (:shadow #:append #:nth)
 ;; contains: (defun area (s) (cond ((circle-p s) (let* ((r (circle-r s))) (* 3 (* r r)))) ((rect-p s) (let* ((w (rect-w s)) (h (rect-h s))) (* w h)))))
@@ -18,21 +18,21 @@
 ;; feature: extract
 ;; --target names the language. Theorems are proofs, not code: they are
 ;; not extracted.
-;; $ canon extract main.provable --target common-lisp
+;; $ provable extract main.provable --target common-lisp
 ;; contains: (defun double (n) (+ n n))
 (defun double ((n Nat)) Nat (+ n n))
 (defthm double-even ((n Nat)) (= (% (double n) 2) 0))
 
 ;;;; case extract-no-theorems
 ;; feature: extract
-;; $ canon extract main.provable | grep -c double-even
+;; $ provable extract main.provable | grep -c double-even
 ;; output: 0
 (defun double ((n Nat)) Nat (+ n n))
 (defthm double-even ((n Nat)) (= (% (double n) 2) 0))
 
 ;;;; case extract-unknown-target
 ;; feature: extract
-;; $ canon extract main.provable --target racket
+;; $ provable extract main.provable --target racket
 ;; expect: (error main.provable :code E001 "unknown --target racket: canon extracts to common-lisp")
 (defun double ((n Nat)) Nat (+ n n))
 
@@ -40,7 +40,7 @@
 ;; feature: extract
 ;; With -o DIR, one file per Canon file of the closure, each loading what
 ;; it imports, so sbcl --script out/main.lisp runs it.
-;; $ canon extract main.provable -o out
+;; $ provable extract main.provable -o out
 ;; creates: out/base.lisp
 ;; creates: out/lib.lisp
 ;; creates: out/main.lisp
@@ -53,7 +53,7 @@
 ;; feature: extract
 ;; Common Lisp reads names without case: a type Leaf and a constructor leaf
 ;; would be one type there, E040.
-;; $ canon extract main.provable
+;; $ provable extract main.provable
 ;; expect: (error main.provable :code E040 _)
 (deftype Leaf (mk (n Nat)))
 (deftype Tree (leaf (n Nat)) (node (l Tree) (r Tree)))

@@ -76,7 +76,7 @@ const root = resolve(here, '../../..');
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i < 0 ? d : process.argv[i + 1]; };
 const GATE = process.argv.includes('--gate');
 const MODE = arg('--mode', GATE ? 'full' : 'fast');
-const CANON = resolve(arg('--canon', process.env.CANON ?? join(root, 'src/canon/target/release/canon')));
+const CANON = resolve(arg('--canon', process.env.CANON ?? join(root, 'src/provable/target/release/provable')));
 const casesDir = join(here, 'cases');
 
 const rows = readFileSync(join(here, 'cases.tsv'), 'utf8').trim().split('\n').slice(1).map((l) => {

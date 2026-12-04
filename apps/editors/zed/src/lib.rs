@@ -1,15 +1,15 @@
-//! Starts Provable Lisp's language server, `canon lsp` (src/canon/src/lsp.rs).
+//! Starts Provable Lisp's language server, `canon lsp` (src/provable/src/lsp.rs).
 //!
 //! `canon` is found, in order: at `lsp.canon.binary.path` in Zed's settings;
 //! on the worktree's PATH; built in the worktree (this repository's
-//! `src/canon/target/release/canon`).
+//! `src/provable/target/release/provable`).
 
 use zed_extension_api::{self as zed, settings::LspSettings, LanguageServerId, Result, Worktree};
 
 struct ProvableLisp;
 
 /// Where `canon` is built in a worktree: the crate's manifest, and the binary.
-const BUILT: [(&str, &str); 1] = [("src/canon/Cargo.toml", "src/canon/target/release/canon")];
+const BUILT: [(&str, &str); 1] = [("src/provable/Cargo.toml", "src/provable/target/release/provable")];
 
 impl zed::Extension for ProvableLisp {
     fn new() -> Self {
@@ -23,16 +23,16 @@ impl zed::Extension for ProvableLisp {
         if let Some(command) = binary.and_then(|b| b.path) {
             return Ok(zed::Command { command, args, env });
         }
-        if let Some(command) = worktree.which("canon") {
+        if let Some(command) = worktree.which("provable") {
             return Ok(zed::Command { command, args, env });
         }
         let root = worktree.root_path();
         for (manifest, bin) in BUILT {
-            if worktree.read_text_file(manifest).is_ok_and(|t| t.contains("name = \"canon\"")) {
+            if worktree.read_text_file(manifest).is_ok_and(|t| t.contains("name = \"provable\"")) {
                 return Ok(zed::Command { command: format!("{root}/{bin}"), args, env });
             }
         }
-        Err("canon not found: build it (cd src/canon && cargo build --release), put it on the PATH, or set lsp.canon.binary.path in Zed's settings".to_string())
+        Err("canon not found: build it (cd src/provable && cargo build --release), put it on the PATH, or set lsp.canon.binary.path in Zed's settings".to_string())
     }
 }
 

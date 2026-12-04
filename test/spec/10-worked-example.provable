@@ -3,7 +3,7 @@
 
 ;;;; case isort-runs
 ;; feature: worked example
-;; $ canon run main.provable
+;; $ provable run main.provable
 ;; output: (list 1 2 3)
 ;;; file sort.provable
 (defun insert ((O (Order T)) (x T) (xs (List T))) (List T)

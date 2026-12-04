@@ -1,4 +1,4 @@
-// The incremental check (src/canon/src/gate.rs, Checker) against fresh checks, in
+// The incremental check (src/provable/src/gate.rs, Checker) against fresh checks, in
 // the wasm build. For each file: check it, then make edits at its start,
 // middle and end (change a theorem, delete one, insert one, change only a
 // comment) and check that the resumed run prints what a fresh check of the

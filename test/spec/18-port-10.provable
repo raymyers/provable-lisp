@@ -9,7 +9,7 @@
 ;; the interface law O.total, after which sorted-insert and isort-sorted
 ;; need no hints. le-flip uses the law with :use (:instance O.total ..)
 ;; (before H15 was fixed that was E020, "not a theorem").
-;; $ canon check sort.provable --verdict
+;; $ provable check sort.provable --verdict
 ;; expect: (proven count-insert)
 ;; expect: (proven isort-count :uses (count-insert))
 ;; expect: (proven le-flip)
@@ -57,7 +57,7 @@
 ;; By hand. "Nothing mentions a concrete ordering, so (isort NatOrder xs) gets
 ;; both properties for free": the generic theorem's instance at NatOrder is
 ;; given with :use; isort-count is added to show a second instance.
-;; $ canon check NAT.provable --verdict
+;; $ provable check NAT.provable --verdict
 ;; expect: (proven nat-count :uses (isort-count))
 ;; expect: (proven nat-sorted :uses (isort-sorted))
 ;; expect: (verdict NAT.provable PROVEN)
@@ -113,7 +113,7 @@
 ;; opened (W002), so push is disabled after the two lemmas, as in ACL2; then
 ;; decode-encode and encode-ok are proved by the waterfall's induction with
 ;; the lemmas as rules.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven decode-encode :uses (decode-push))
 ;; expect: (proven encode-ok :uses (ok-push))
 ;; expect: (verdict main.provable PROVEN)
@@ -151,7 +151,7 @@
 ;; merge-ordered by :induct (merge xs ys) with lb-merge as a rule: the
 ;; instances the defproof cited in each case are not needed. ordered-cons is
 ;; a rule (it was kept with :rule-classes nil until H16, ADR 0006 3.2, was fixed).
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven merge-ordered ...)
 ;; expect: (proven merge-occ)
 ;; expect: (verdict main.provable PROVEN)
@@ -187,7 +187,7 @@
 ;; By hand, as port-merge-proves, with :measure (+ (len xs) (len ys)), a
 ;; measure over both parameters; :induct (merge xs ys) follows it as for a
 ;; lexicographic order.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (proven merge-ordered ...)
 ;; expect: (proven merge-occ)
 ;; expect: (verdict main.provable PROVEN)

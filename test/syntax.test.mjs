@@ -26,7 +26,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const CANON = process.env.CANON ?? join(root, 'src/canon/target/release/canon');
+const CANON = process.env.CANON ?? join(root, 'src/provable/target/release/provable');
 const dir = join(root, 'test/syntax');
 const PAIRS = ['all', 'shapes'];
 const SYNTAXES = ['sexpr', 'pythonic'];

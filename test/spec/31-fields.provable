@@ -4,19 +4,19 @@
 
 ;;;; case get-field
 ;; feature: fields
-;; $ canon ask main.provable '(eval (get (point 3 4) :y))'
+;; $ provable ask main.provable '(eval (get (point 3 4) :y))'
 ;; output: 4
 (deftype Point (point (x Nat) (y Nat)))
 
 ;;;; case change-field
 ;; feature: fields
-;; $ canon ask main.provable '(eval (change (state 4 (list 1) false) :pc 9 :halted true))'
+;; $ provable ask main.provable '(eval (change (state 4 (list 1) false) :pc 9 :halted true))'
 ;; output: (state 9 (list 1) true)
 (deftype State (state (pc Nat) (regs (List Nat)) (halted Bool)))
 
 ;;;; case change-reads-old-value
 ;; feature: fields
-;; $ canon ask main.provable '(eval (step (state 4 (list 1) false)))'
+;; $ provable ask main.provable '(eval (step (state 4 (list 1) false)))'
 ;; output: (state 5 (list 1) false)
 (deftype State (state (pc Nat) (regs (List Nat)) (halted Bool)))
 (defun step ((s State)) State (change s :pc (+ (get s :pc) 1)))
@@ -25,14 +25,14 @@
 ;; feature: fields
 ;; The new value may mention a variable named like one of the fields
 ;; change leaves alone.
-;; $ canon ask main.provable '(eval (set-pc (state 4 (list 9) false) 7))'
+;; $ provable ask main.provable '(eval (set-pc (state 4 (list 9) false) 7))'
 ;; output: (state 7 (list 9) false)
 (deftype State (state (pc Nat) (regs (List Nat)) (halted Bool)))
 (defun set-pc ((s State) (regs Nat)) State (change s :pc regs))
 
 ;;;; case keyword-pattern
 ;; feature: fields
-;; $ canon ask main.provable '(eval (area (rect 1 2 5)))'
+;; $ provable ask main.provable '(eval (area (rect 1 2 5)))'
 ;; output: 10
 (deftype Shape (circle (id Nat) (r Nat)) (rect (id Nat) (w Nat) (h Nat)))
 (defun area ((s Shape)) Nat
@@ -43,13 +43,13 @@
 ;;;; case fields-on-union
 ;; feature: fields
 ;; A field every constructor has can be read and changed on a union.
-;; $ canon ask main.provable '(eval (get (change (circle 1 2) :id 7) :id))'
+;; $ provable ask main.provable '(eval (get (change (circle 1 2) :id 7) :id))'
 ;; output: 7
 (deftype Shape (circle (id Nat) (r Nat)) (rect (id Nat) (w Nat) (h Nat)))
 
 ;;;; case fields-in-theorems
 ;; feature: fields
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven step-pc) (proven step-regs) (proven bump-area) PROVEN)
 ;; expect: (verdict main.provable PROVEN)
 (deftype State (state (pc Nat) (regs (List Nat)) (halted Bool)))
@@ -63,7 +63,7 @@
 
 ;;;; case get-in-lambda
 ;; feature: fields
-;; $ canon ask main.provable '(eval (keys (list (entry 1 true) (entry 2 false))))'
+;; $ provable ask main.provable '(eval (keys (list (entry 1 true) (entry 2 false))))'
 ;; output: (list 1 2)
 (deftype (Entry K V) (entry (key K) (val V)))
 (defun my-map ((f (-> A B)) (xs (List A))) (List B)
@@ -72,34 +72,34 @@
 
 ;;;; case error-unknown-field
 ;; feature: fields
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E002 "get: Point has no field z (its fields: x, y)" ...)
 (deftype Point (point (x Nat) (y Nat)))
 (defun f ((p Point)) Nat (get p :z))
 
 ;;;; case error-field-not-in-every-constructor
 ;; feature: fields
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E004 ... :missing rect ...)
 (deftype Shape (circle (id Nat) (r Nat)) (rect (id Nat) (w Nat) (h Nat)))
 (defun f ((s Shape)) Nat (get s :r))
 
 ;;;; case error-keyword-pattern-unknown-field
 ;; feature: fields
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E002 "circle has no field w (it has fields id, r)" ...)
 (deftype Shape (circle (id Nat) (r Nat)) (rect (id Nat) (w Nat) (h Nat)))
 (defun f ((s Shape)) Nat (match s ((circle :w w) w) (_ 0)))
 
 ;;;; case error-get-no-fields
 ;; feature: fields
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E003 "get: n has type Nat, which has no fields" ...)
 (defun f ((n Nat)) Nat (get n :x))
 
 ;;;; case error-mixed-pattern
 ;; feature: fields
-;; $ canon check main.provable
+;; $ provable check main.provable
 ;; expect: (error f :code E001 ":w is not a pattern: a pattern gives all its fields by position, or names each, as (c :f p ..)" ...)
 (deftype Shape (circle (id Nat) (r Nat)) (rect (id Nat) (w Nat) (h Nat)))
 (defun f ((s Shape)) Nat (match s ((rect i :w w) w) (_ 0)))
@@ -109,7 +109,7 @@
 ;; A value with a field replaced by its own value is the value, also when
 ;; a field's type admits nil (Bool, List): a value of a tagged type has
 ;; every field's cell, so it is the value rebuilt from its fields.
-;; $ canon check main.provable --verdict
+;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven change-get) (proven change-get-union) (proven rebuild) PROVEN)
 ;; expect: (verdict main.provable PROVEN)
 (deftype State (state (pc Nat) (regs (List Nat)) (halted Bool)))

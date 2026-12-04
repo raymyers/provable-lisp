@@ -60,8 +60,8 @@ can use only what comes before it.
 
 ## Commands
 
-Build: `cd src/canon && cargo build --release` (`src/canon/toolchain.sh` puts cargo on
-the path). The binary is `src/canon/target/release/canon`.
+Build: `cd src/provable && cargo build --release` (`src/provable/toolchain.sh` puts cargo on
+the path). The binary is `src/provable/target/release/provable`.
 
 | Command | |
 | --- | --- |
@@ -77,7 +77,7 @@ the path). The binary is `src/canon/target/release/canon`.
 
 ## Editors: Zed and the language server
 
-`canon lsp` (`src/canon/src/lsp.rs`) checks each open file as you type, with the
+`canon lsp` (`src/provable/src/lsp.rs`) checks each open file as you type, with the
 editor's incremental checker (ADR 0005), and reports:
 
 - errors and warnings where they are;
@@ -98,7 +98,7 @@ ADR `docs/adr/0007-language-server.md` describes the design.
 ## The editor
 
 `apps/web/` is a CodeMirror editor that runs `canon` in the browser. It is built
-for `wasm32-unknown-unknown` (`src/canon/src/web.rs`; 2.5 MB, 0.8 MB gzipped). The
+for `wasm32-unknown-unknown` (`src/provable/src/web.rs`; 2.5 MB, 0.8 MB gzipped). The
 proof is then re-checked by mm0-c's own wasm build, and the header says so
 ("verified by mm0-c"). Each item gets a gutter marker, read by shape as well
 as colour (`apps/web/marks.css`): ✓ proved (green once mm0-c accepts it), ✗ not
@@ -228,7 +228,7 @@ test/waterfall-gate.sh --bless  # also rewrite the benchmark baselines when more
 ```
 
 - `test/spec/` holds one case per feature of the guide, run with
-  `CANON=src/canon/target/release/canon node test/spec.mjs`.
+  `CANON=src/provable/target/release/provable node test/spec.mjs`.
 - The benchmarks are a ratchet: a theorem listed `proven` in
   `test/bench/baseline/*.tsv` may not stop proving, and mm0-c must accept every
   proof. A baseline that is just `all` means every theorem in that benchmark
@@ -261,7 +261,7 @@ required theorems.
 ## Layout
 
 - `src/`: what runs and what is trusted.
-  - `src/canon/`, the `canon` command (a Rust crate); its `src/`:
+  - `src/provable/`, the `canon` command (a Rust crate); its `src/`:
     - front end and tools: `syntax`, `types`, `elab`, `eval`, `testing`,
       `gate`, `ask`, `audit`, `advise`, `require`, `web` (the browser
       build's exports);
@@ -294,13 +294,13 @@ required theorems.
   - `docs/trials/`: agent trials against ACL2.
 - `test/`: the spec cases, the gate, and `test/bench/` (benchmarks).
 - `examples/`: programs written in Provable Lisp (Advent of Code 2026).
-- `src/canon/PORT.md`: the log of the Rust port.
+- `src/provable/PORT.md`: the log of the Rust port.
 
 ## Building
 
 Provable Lisp uses [Metamath Zero](https://github.com/digama0/mm0) as a
 dependency, pinned to one revision in three places that change together:
-`src/canon/Cargo.toml` (the `mm0b_parser` and `mm0_util` crates),
+`src/provable/Cargo.toml` (the `mm0b_parser` and `mm0_util` crates),
 `flake.nix` (the `mm0` input) and `build.sh` (`MM0_REV`).
 
 `build.sh` rebuilds `src/theories/acl2.mmb`, the compiled ACL2 base theory
@@ -314,7 +314,7 @@ from that source; the wasm step needs `emcc` (in `nix develop`). Building
 ```sh
 nix develop          # rust (with wasm32), node, emcc, mm0-rs, MM0_SRC
 ./build.sh           # src/theories/acl2.mmb, apps/web/wasm/
-(cd src/canon && cargo build --release)
+(cd src/provable && cargo build --release)
 apps/web/build.sh    # the site
 test/waterfall-gate.sh
 ```

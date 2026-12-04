@@ -16,7 +16,7 @@ CANON=./target/canon node test/spec.mjs   # run another implementation
 
 Cases run the `canon` command as a separate process in a fresh temporary
 directory, so they don't depend on the implementation language. `CANON`
-defaults to the Rust build, `src/canon/target/release/canon`.
+defaults to the Rust build, `src/provable/target/release/provable`.
 
 ## Case format
 
@@ -25,7 +25,7 @@ defaults to the Rust build, `src/canon/target/release/canon`.
 ;; feature: measure                       ; a short tag, used by --list and --grep
 ;; todo                                   ; not implemented yet (optionally `todo: reason`)
 ;; Free comment lines are allowed here.
-;; $ canon check main.provable               ; the command, run with sh in the case's directory
+;; $ provable check main.provable               ; the command, run with sh in the case's directory
                                           ; (VAR=value assignments may come before canon)
 ;; expect: (open range.measure.1 :code E030 ...)
 ;; expect-not: (proven range.measure.1 ...)

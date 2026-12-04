@@ -10,7 +10,7 @@
 #   test/extract/run.sh
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd); cd "$ROOT"
-CANON=${CANON:-$ROOT/src/canon/target/release/canon}
+CANON=${CANON:-$ROOT/src/provable/target/release/provable}
 sb=$(test/extract/toolchain.sh 2>/dev/null)/sbcl
 [ -x "$sb" ] || { echo "extract-run: skipped (no SBCL: test/extract/toolchain.sh needs Nix)"; exit 0; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -22,7 +22,7 @@ root = sys.argv[1]
 for f in sorted(glob.glob('test/spec/*.provable')):
     for case in re.split(r'^;;;; case ', open(f).read(), flags=re.M)[1:]:
         name = case.split('\n', 1)[0].split()[0]
-        if not re.search(r'^;; \$ canon run main\.provable\s*$', case, re.M):
+        if not re.search(r'^;; \$ provable run main\.provable\s*$', case, re.M):
             continue
         d = os.path.join(root, name); os.makedirs(d)
         cur, files = 'main.provable', {'main.provable': []}

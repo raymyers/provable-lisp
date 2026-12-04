@@ -46,22 +46,22 @@
 #   test/waterfall-gate.sh --bless    all of it, then rewrite the baselines when nothing regressed
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
-export PATH="$(src/canon/toolchain.sh):/nix/store/y4h6rziz1rs4cnxk0jq7q0yqs7vhbrfw-nodejs-18.12.0/bin:/nix/var/nix/profiles/default/bin:$PATH"
+export PATH="$(src/provable/toolchain.sh):/nix/store/y4h6rziz1rs4cnxk0jq7q0yqs7vhbrfw-nodejs-18.12.0/bin:/nix/var/nix/profiles/default/bin:$PATH"
 MODE=${1:-}
 fail=0
 OUT=$(mktemp -d); trap 'rm -rf "$OUT"' EXIT
-(cd src/canon && cargo build --release 2>&1 | tail -1) || exit 1
-ct=$(cd src/canon && cargo test --release 2>&1); ctrc=$?
+(cd src/provable && cargo build --release 2>&1 | tail -1) || exit 1
+ct=$(cd src/provable && cargo test --release 2>&1); ctrc=$?
 echo "$ct" | grep -E "^test result|FAILED|panicked" | sort | uniq -c
 [ $ctrc = 0 ] || { echo "FAIL: cargo test"; fail=1; }
-export CANON=$ROOT/src/canon/target/release/canon
+export CANON=$ROOT/src/provable/target/release/provable
 # job NAME COMMAND..: run it in the background; its output and status are kept
 # for `show NAME`, which waits for it, prints the output and records a failure.
 job() { local name=$1; shift; ( "$@" > "$OUT/$name.out" 2>&1; echo $? > "$OUT/$name.rc" ) & eval "pid_$name=$!"; }
 show() { local name=$1; eval "wait \$pid_$name"; cat "$OUT/$name.out"; [ "$(cat "$OUT/$name.rc" 2>/dev/null)" = 0 ] || fail=1; }
 spec() {
   local spec; spec=$(node test/spec.mjs 2>&1 | tail -1); echo "spec: $spec"
-  case "$spec" in *" 0 failed, 0 todo, 0 newly passing"*) ;; *) echo "FAIL: spec suite (run: CANON=\$PWD/src/canon/target/release/canon node test/spec.mjs | grep -v '^  pass')"; return 1 ;; esac
+  case "$spec" in *" 0 failed, 0 todo, 0 newly passing"*) ;; *) echo "FAIL: spec suite (run: CANON=\$PWD/src/provable/target/release/provable node test/spec.mjs | grep -v '^  pass')"; return 1 ;; esac
 }
 lessons() {
   local lessons; lessons=$(node test/lessons.mjs 2>&1 | tail -1); echo "typed lessons: $lessons"

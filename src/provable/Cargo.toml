@@ -1,5 +1,5 @@
 [package]
-name = "canon"
+name = "provable"
 version = "0.1.0"
 edition = "2024"
 description = "Canon: a typed Lisp whose programs are proved against a spec, checked by Metamath Zero"
@@ -10,7 +10,7 @@ path = "src/lib.rs"
 crate-type = ["rlib", "cdylib"]
 
 [[bin]]
-name = "canon"
+name = "provable"
 path = "src/main.rs"
 
 [dependencies]

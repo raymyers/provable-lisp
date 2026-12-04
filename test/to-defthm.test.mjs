@@ -3,7 +3,7 @@
 //
 // Converts agent A's IsaPlanner proof (test/bench/isaplanner/agents/A/PROOF.provable,
 // with its SPEC.provable) with and without --bare, and checks both outputs with
-// canon (CANON, default src/canon/target/release/canon): no error, no defprop or
+// canon (CANON, default src/provable/target/release/provable): no error, no defprop or
 // defproof left, the expected split between mechanical and needs-a-person,
 // and at least MIN proven (18 of 22 on 2026-11-28: rev-drop and rev-take
 // needed their case-level hints, and p72 and p74 cite them; 22 of 22 since R2,
@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const CANON = process.env.CANON ?? join(root, 'src/canon/target/release/canon');
+const CANON = process.env.CANON ?? join(root, 'src/provable/target/release/provable');
 const MIN = 22;
 const src = join(root, 'test/bench/isaplanner/agents/A/PROOF.provable');
 const work = mkdtempSync(join(tmpdir(), 'to-defthm-'));

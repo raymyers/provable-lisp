@@ -14,7 +14,7 @@
     flake-utils.url = "github:numtide/flake-utils";
     # Metamath Zero: mm0-rs (compiles the base theory), mm0-c (the checker)
     # and the crates canon reads .mmb with. Keep this revision the same as in
-    # src/canon/Cargo.toml and build.sh (MM0_REV).
+    # src/provable/Cargo.toml and build.sh (MM0_REV).
     mm0 = {
       url = "github:digama0/mm0/0d414c0bfdaaeb7fea571895127abc1fa5a3d956";
       flake = false;

@@ -4,7 +4,7 @@
 ;;;; case audit-mutation-survivor
 ;; feature: audit/mutation
 ;; The guide's example: with only isort-sorted, a sort returning nil survives.
-;; $ canon audit sort.provable
+;; $ provable audit sort.provable
 ;; expect: (survivor isort :code A003 ... :passes (isort-sorted))
 ;; expect: (survivor isort ... :mutant (replace-branch (cons h t) nil) ...)
 ;;; file sort.provable
@@ -30,7 +30,7 @@
 ;; feature: audit/mutation
 ;; With isort-count as well, the nil mutant is killed. (A mutant of count
 ;; itself may survive: nothing proved about it pins down what it counts.)
-;; $ canon audit sort.provable
+;; $ provable audit sort.provable
 ;; expect-not: (survivor isort ...)
 ;; expect-not: (survivor insert ...)
 ;; expect: (audit sort.provable ...)
@@ -63,7 +63,7 @@
 
 ;;;; case audit-vacuity
 ;; feature: audit/vacuity
-;; $ canon audit main.provable
+;; $ provable audit main.provable
 ;; expect: (vacuous never ...)
 (defun double ((x Nat)) Nat (+ x x))
 
@@ -72,7 +72,7 @@
 
 ;;;; case audit-vacuity-no-witness
 ;; feature: audit/vacuity
-;; $ canon audit main.provable
+;; $ provable audit main.provable
 ;; expect: (vacuous le-self ...)
 (definterface (Pre T)
   (le ((a T) (b T)) Bool)
@@ -83,7 +83,7 @@
 ;;;; case audit-independence
 ;; feature: audit/independence
 ;; double-eq holds whatever double does.
-;; $ canon audit main.provable
+;; $ provable audit main.provable
 ;; expect: (independent double-eq ...)
 ;; expect-not: (independent double-def ...)
 (defun double ((x Nat)) Nat (+ x x))
@@ -96,7 +96,7 @@
 ;;;; case audit-coverage
 ;; feature: audit/coverage
 ;; helper is reachable from main, and no theorem mentions it.
-;; $ canon audit main.provable
+;; $ provable audit main.provable
 ;; expect: (uncovered helper ...)
 ;; expect-not: (uncovered double ...)
 (defun double ((x Nat)) Nat (+ x x))
@@ -107,7 +107,7 @@
 
 ;;;; case audit-unverified-io
 ;; feature: audit/IO
-;; $ canon audit main.provable
+;; $ provable audit main.provable
 ;; expect: (unverified-io main ...)
 (defun double ((x Nat)) Nat (+ x x))
 (defthm double-def ((x Nat)) (= (double x) (+ x x)))
@@ -119,7 +119,7 @@
 ;; The theorem says what f does above 2 only. A mutant that differs at 2 or
 ;; below, such as (>= x 2) or 1 in place of 0, is another correct f, not a
 ;; survivor.
-;; $ canon audit main.provable
+;; $ provable audit main.provable
 ;; expect: (audit main.provable)
 (defun f ((x Nat)) Nat (if (> x 2) x 0))
 (defthm f-above ((x Nat)) (implies (> x 2) (= (f x) x)))
@@ -128,7 +128,7 @@
 ;; feature: audit/mutation
 ;; The audit takes the file and what it imports: f is in lib.provable, the
 ;; weak theorem about it in main.provable.
-;; $ canon audit main.provable
+;; $ provable audit main.provable
 ;; expect: (survivor f :code A003 ... :passes (f-ge))
 ;;; file lib.provable
 (defun f ((x Nat)) Nat (if (= x 0) 0 (+ x x)))
@@ -140,7 +140,7 @@
 ;; feature: audit/mutation
 ;; Only the file and its imports: a theorem in a file that imports lib.provable
 ;; is not one of lib.provable's, and its defs are not mutated.
-;; $ canon audit lib.provable
+;; $ provable audit lib.provable
 ;; expect: (audit lib.provable)
 ;;; file lib.provable
 (defun f ((x Nat)) Nat (+ x x))
