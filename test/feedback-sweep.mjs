@@ -82,16 +82,16 @@ if (isMainThread) {
       else if (!gate && form != null && !hit.some((e) => e.form === form)) findings.push({ kind: 'misplaced', label: c.label, form, text: first(t) });
     };
     try {
-      const canon = await loadProvable(module);
-      const { units } = canon.update(c.files, c.main);
+      const provable = await loadProvable(module);
+      const { units } = provable.update(c.files, c.main);
       // (the forms of the files it imports come first: the file's own form k is unit off + k)
       const off = units - forms.length;
-      for (let k = 0, s; (s = canon.step()); k++) {
+      for (let k = 0, s; (s = provable.step()); k++) {
         if (k < off) continue;
         for (const t of s.printed) note(k - off, t, false);
         for (const t of s.status) note(k - off, t, true);
       }
-      for (const t of canon.finish().lines) if (!/^\(gate\b/.test(t)) note(null, t, false);
+      for (const t of provable.finish().lines) if (!/^\(gate\b/.test(t)) note(null, t, false);
     } catch (e) {
       findings.push({ kind: 'trap', label: c.label, form: null, text: String(e?.message ?? e).slice(0, 200) });
     }

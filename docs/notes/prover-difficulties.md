@@ -1,6 +1,6 @@
-# Canon prover: open difficulties (2026-11-27)
+# Provable Lisp prover: open difficulties (2026-11-27)
 
-Where the Rust prover stands after the program-sized trial (`docs/trials/2026-11-27-store/`). On small pure specs and the IsaPlanner benchmark, fresh agents succeed quickly. On the AVL store, a fresh Canon agent took 52 minutes and 67 checks against ACL2's 12 minutes and 1 check; the first Canon run took 72 minutes. This note lists what still costs that time, most important first, with the evidence in the rerun's log (`docs/trials/2026-11-27-store/rerun/LOG.md`).
+Where the Rust prover stands after the program-sized trial (`docs/trials/2026-11-27-store/`). On small pure specs and the IsaPlanner benchmark, fresh agents succeed quickly. On the AVL store, a fresh Provable Lisp agent took 52 minutes and 67 checks against ACL2's 12 minutes and 1 check; the first Provable Lisp run took 72 minutes. This note lists what still costs that time, most important first, with the evidence in the rerun's log (`docs/trials/2026-11-27-store/rerun/LOG.md`).
 
 ## 1. Type facts come from proof search
 
@@ -10,11 +10,11 @@ Where the Rust prover stands after the program-sized trial (`docs/trials/2026-11
 - In the rerun it still failed for recursive defs that call `bal` or a rotation on their recursive result (checks 20 to 51). One case traced to a pattern variable `rl` in a rotation clashing with one in a helper it calls.
 - The agent's workarounds were fake recursion (`(if false (f ..) ..)`), node builders made recursive on a never-taken branch, and accessor defs instead of nested patterns.
 
-**Proposed fix:** type lemmas from the typing derivation, not by search. Every def has passed the type checker, so the elaborator can emit a fixed-shape proof of its type lemma, one step per expression form (constructor, match, if, call of a def with a type lemma), that cannot fail for a well-typed def. ACL2 searches because it is untyped; Canon need not.
+**Proposed fix:** type lemmas from the typing derivation, not by search. Every def has passed the type checker, so the elaborator can emit a fixed-shape proof of its type lemma, one step per expression form (constructor, match, if, call of a def with a type lemma), that cannot fail for a well-typed def. ACL2 searches because it is untyped; Provable Lisp need not.
 
 ## 2. Crashes
 
-- `index out of bounds: the len is 121 but the index is 121` at `kernel.rs:1061` (rerun checks 18 and 28): once from `canon check --only dblr.measure.1,dbll.measure.1,to-list-rotr`, once from a plain `ask (simp (mk l k v tip))` with a non-recursive `hgt`. Not yet reproduced or fixed.
+- `index out of bounds: the len is 121 but the index is 121` at `kernel.rs:1061` (rerun checks 18 and 28): once from `provable check --only dblr.measure.1,dbll.measure.1,to-list-rotr`, once from a plain `ask (simp (mk l k v tip))` with a non-recursive `hgt`. Not yet reproduced or fixed.
 
 ## 3. Reports still show the encoding in places
 
@@ -27,10 +27,10 @@ Where the Rust prover stands after the program-sized trial (`docs/trials/2026-11
 - ~~An induction hypothesis of the form `(= term variable)` rewrote the variable into the term until "the simplifier recursed too deeply" (check 62; the agent restated the lemma with `(append xs nil)`).~~ Fixed (plan H3): the loop was the record eta in `equal_by_eta`, not the hypothesis.
 - A `have` does not see an `ih` instance cited at the case level (check 63).
 - An unfolding lemma for `rm-min` at `(bin h l k v r)`, proven by `auto`, did not fire when cited, with no near-miss (checks 66 and 67).
-- ~~`canon check -o CERT` without `--verdict` writes nothing and says nothing (checks 24 and 25).~~ Fixed (plan H2).
+- ~~`provable check -o CERT` without `--verdict` writes nothing and says nothing (checks 24 and 25).~~ Fixed (plan H2).
 - A rule whose argument is the literal `tip` reported the near-miss `true` (check 52), likely item 1 again.
 
 ## 5. Measurement notes
 
 - Checks are not comparable between the systems: the ACL2 agent developed every lemma in free ACL2 sessions and ran its gate once. Wall time and success are the fair measures.
-- `bench/store/goals.provable` holds the helper-heavy goals that motivated the lazy-helper work; Canon now proves them faster than ACL2. The rerun shows that those goals did not cover the type-fact failures above. A benchmark item for item 1 (a recursive def calling a rebalancing helper on its recursive result, with a rule about it) should be added before fixing it.
+- `bench/store/goals.provable` holds the helper-heavy goals that motivated the lazy-helper work; Provable Lisp now proves them faster than ACL2. The rerun shows that those goals did not cover the type-fact failures above. A benchmark item for item 1 (a recursive def calling a rebalancing helper on its recursive result, with a rule about it) should be added before fixing it.

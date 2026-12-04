@@ -1,5 +1,5 @@
 ; Type facts of recursive defs that rebalance their recursive result (plan
-; 0003, M2; notes/canon-prover-difficulties.md items 1 and 5). The AVL store of
+; 0003, M2; notes/provable-prover-difficulties.md items 1 and 5). The AVL store of
 ; the trial (docs/trials/2026-11-27-store/rerun), written the natural way: the
 ; trial's three workarounds undone.
 ;

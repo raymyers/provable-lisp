@@ -1,4 +1,4 @@
-; Checking the theorems: canon audit's five checks. The audit looks at a
+; Checking the theorems: provable audit's five checks. The audit looks at a
 ; file and what it imports: every def is mutated, every theorem tested.
 
 ;;;; case audit-mutation-survivor

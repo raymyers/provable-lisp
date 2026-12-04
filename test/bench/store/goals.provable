@@ -1,6 +1,6 @@
 ; Program-sized goals from the AVL store trial (docs/trials/2026-11-27-store),
 ; each proved with no lemma of its own beyond what it cites; acl2.lisp states
-; the same in ACL2. `canon check goals.provable --verdict`.
+; the same in ACL2. `provable check goals.provable --verdict`.
 
 (deftype Tree tip (bin (h Nat) (l Tree) (k Nat) (v Nat) (r Tree)))
 (defun hh ((t Tree)) Nat (match t (tip 0) ((bin h _ _ _ _) h)))

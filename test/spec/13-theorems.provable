@@ -344,7 +344,7 @@
 ;;;; case guide-rules-w002
 ;; feature: guide-rules
 ;; max2-assoc's left side calls max2 below its head: W002. max2-comm's calls
-;; it only at the head, which is no problem in Canon (ACL2 warns for both).
+;; it only at the head, which is no problem in Provable Lisp (ACL2 warns for both).
 ;; $ provable check main.provable
 ;; expect: (warning max2-assoc :code W002 _ :defs (max2))
 ;; expect-not: (warning max2-comm ...)

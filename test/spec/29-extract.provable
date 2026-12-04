@@ -1,6 +1,6 @@
 ;;;; case extract-default-target
 ;; feature: extract
-;; ADR 0008: canon extract FILE renders it (and what it imports, Base
+;; ADR 0008: provable extract FILE renders it (and what it imports, Base
 ;; first) to the target --target names, common-lisp by default. The
 ;; Common Lisp is in the package provable-user, which shadows the common-lisp
 ;; names the code defines (Base's append and nth), so names are kept.
@@ -38,7 +38,7 @@
 
 ;;;; case extract-to-a-directory
 ;; feature: extract
-;; With -o DIR, one file per Canon file of the closure, each loading what
+;; With -o DIR, one file per Provable Lisp file of the closure, each loading what
 ;; it imports, so sbcl --script out/main.lisp runs it.
 ;; $ provable extract main.provable -o out
 ;; creates: out/base.lisp

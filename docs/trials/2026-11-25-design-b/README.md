@@ -4,7 +4,7 @@
 
 **Setup:**
 - Fresh agents, with the same prompt as the 2026-11-24 trials.
-- The guide is `cannon-lisp-core.md` in this folder: the main guide with `auto`, Rules and `:simp` rewritten to design B. It became the main guide on 2026-11-27, with three clarifications: an instance cited inside a `(case ...)` belongs to that case, the near-miss split suggestion, and `:looped` described without the JS's rewrite count.
+- The guide is `provable-lisp-core.md` in this folder (`cannon-lisp-core.md` when the trial ran): the main guide with `auto`, Rules and `:simp` rewritten to design B. It became the main guide on 2026-11-27, with three clarifications: an instance cited inside a `(case ...)` belongs to that case, the near-miss split suggestion, and `:looped` described without the JS's rewrite count.
 - The tool is the JS implementation with `CANON_B=1`. It differs from the default as follows:
   - only cited rules apply; there is no `:simp`;
   - a rule's conditions close without other rules, though the generated type lemmas still apply;

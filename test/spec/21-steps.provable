@@ -1,5 +1,5 @@
 ; Proof steps and MM0 on demand (docs/language.md, Feedback, "Proof
-; steps"): `canon check FILE --steps [NAME,..]` prints how each proved
+; steps"): `provable check FILE --steps [NAME,..]` prints how each proved
 ; theorem was proved, after the normal output; `--mm0 NAME` the MM0 an item
 ; added.
 

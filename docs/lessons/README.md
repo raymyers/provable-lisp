@@ -4,10 +4,10 @@ A short course on using an ACL2-style prover, in Provable Lisp. It starts
 from the tutorial pages of the ACL2 documentation.
 
 The lessons are in `typed/`, listed in `typed/index.json`. They are what the
-lessons page runs (`../web/lessons.html`, on canon's wasm build; see "The
+lessons page runs (`../web/lessons.html`, on provable's wasm build; see "The
 editor" in `../README.md`), and what the gate checks (`node test/lessons.mjs`,
 in `test/waterfall-gate.sh`). Where Provable Lisp prints something other than
-ACL2 they say so, and the outputs they quote are checked against `canon`'s
+ACL2 they say so, and the outputs they quote are checked against `provable`'s
 (blocks marked ```` ```lisp output ````). The differences are listed under P3
 in `../docs/plans/0003-waterfall-plan.md`. `notes/` holds reading notes on the
 source pages: what each lesson should cover.
@@ -42,7 +42,7 @@ problem 4 (the loop with an accumulator, about a dozen lemmas).
 A lesson is written once, in sexpr. The page also shows it in the pythonic
 syntax (`docs/adr/0010-syntaxes.md`): that lesson is made from this one by
 `apps/web/lesson-syntax.js`, at build time, and `test/lessons.mjs` runs
-both. Every fenced `lisp` block (but `output`, which is what canon prints),
+both. Every fenced `lisp` block (but `output`, which is what provable prints),
 every `:::answer` and every code span is converted. So in the prose:
 
 - a code span is Provable Lisp code: `` `(rev (rev a))` ``, `` `app-nil` ``;

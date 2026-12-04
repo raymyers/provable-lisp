@@ -1,5 +1,5 @@
 ; Definitions for the IsaPlanner benchmark (after TIP's isaplanner set).
-; Nat is Canon's built-in Nat; lists of numbers are (List Nat).
+; Nat is Provable Lisp's built-in Nat; lists of numbers are (List Nat).
 
 (deftype (Pr A B) (pr (fst A) (snd B)))
 

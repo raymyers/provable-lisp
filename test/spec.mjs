@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Feature tests for Canon (docs/language.md): node test/spec.mjs [options] [file.provable ...]
+// Feature tests for Provable Lisp (docs/language.md): node test/spec.mjs [options] [file.provable ...]
 //
 // Each case runs the `provable` command on a few files and matches its output.
 // The command is a black box: PROVABLE (default src/provable/target/release/provable) can be any
@@ -25,7 +25,7 @@ const root = join(here, '..');
 const specDir = join(here, 'spec');
 const PROVABLE = process.env.PROVABLE ?? JSON.stringify(join(root, 'src', 'provable', 'target', 'release', 'provable'));
 
-// ---- s-expressions (Canon output and expectation patterns) ----
+// ---- s-expressions (Provable Lisp output and expectation patterns) ----
 
 export function readSexps(text) {
   const out = [];

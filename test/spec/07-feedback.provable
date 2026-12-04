@@ -1,4 +1,4 @@
-; Feedback: the queries of `canon ask` and codes. The stuck-report cases
+; Feedback: the queries of `provable ask` and codes. The stuck-report cases
 ; (defprop, defproof) were ported to defthm checkpoints in 17-port-07.provable
 ; and deleted with those forms (M7.2).
 

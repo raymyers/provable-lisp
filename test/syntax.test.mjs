@@ -2,7 +2,7 @@
 // The two syntaxes (docs/adr/0010-syntaxes.md): node test/syntax.test.mjs
 //
 // A file is written in `sexpr` or in `pythonic`, as its #lang line says, and
-// `canon convert FILE --to SYNTAX` prints it in the other, or in its own
+// `provable convert FILE --to SYNTAX` prints it in the other, or in its own
 // (the canonical layout). The conversion is one-to-one, so this test holds
 // both directions to the text:
 //
@@ -35,21 +35,21 @@ const MIN_CHUNKS = 600;
 const work = mkdtempSync(join(tmpdir(), 'syntax-'));
 let fail = 0;
 const bad = (m) => { fail++; if (fail <= 20) console.log(`FAIL ${m}`); };
-const canon = (args, cwd) => spawnSync(PROVABLE, args, { cwd, encoding: 'utf8', maxBuffer: 1 << 26 });
+const provable = (args, cwd) => spawnSync(PROVABLE, args, { cwd, encoding: 'utf8', maxBuffer: 1 << 26 });
 
 // ---- the converter
 let k = 0;
 const convert = (text, to) => {
   const f = join(work, `c${k++}.provable`);
   writeFileSync(f, text);
-  const r = canon(['convert', f, '--to', to]);
+  const r = provable(['convert', f, '--to', to]);
   return r.status === 0 ? r.stdout : null;
 };
 
 const read = (name, syntax) => readFileSync(join(dir, `${name}.${syntax}.provable`), 'utf8');
 const gate = (name, syntax) => {
   for (const f of ['lib.provable', `${name}.${syntax}.provable`]) copyFileSync(join(dir, f), join(work, f === 'lib.provable' ? f : 'main.provable'));
-  return canon(['check', 'main.provable'], work).stdout;
+  return provable(['check', 'main.provable'], work).stdout;
 };
 
 // ---- 0. the pairs as written
@@ -131,7 +131,7 @@ for (const file of files) for (const chunk of chunks(readFileSync(file, 'utf8'))
 // the editor's pythonic example is its sexpr example, converted
 {
   const ex = (n) => readFileSync(join(root, 'apps/web/examples', n), 'utf8');
-  if (convert(ex('rev.provable'), 'pythonic') !== ex('rev.pythonic.provable')) bad('apps/web/examples/rev.pythonic.provable is not rev.provable in pythonic (canon convert apps/web/examples/rev.provable --to pythonic)');
+  if (convert(ex('rev.provable'), 'pythonic') !== ex('rev.pythonic.provable')) bad('apps/web/examples/rev.pythonic.provable is not rev.provable in pythonic (provable convert apps/web/examples/rev.provable --to pythonic)');
 }
 if (converted < MIN_CHUNKS) bad(`only ${converted} chunks of the corpus converted (at least ${MIN_CHUNKS} do)`);
 

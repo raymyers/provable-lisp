@@ -12,7 +12,7 @@ theorem you want is often **too weak to prove by induction**. You prove a
 stronger one instead, with variables where the weak one has constants, and
 the weak one follows.
 
-(This is the Provable Lisp version, checked with `canon`. At the end the text
+(This is the Provable Lisp version, checked with `provable`. At the end the text
 says what ACL2 needs for the same proof.)
 
 ---

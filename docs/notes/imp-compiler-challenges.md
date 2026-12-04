@@ -138,12 +138,13 @@ Also, `isConst` excludes CONS and nullary terms on purpose, so the hook uses
 
 Node lives at `/nix/store/vxh4ylwcdwyqhils1q6084ih7l5qinwk-nodejs-24.22.2/bin/node`.
 
+The scripts that ran the events in the JavaScript prover (`run.mjs`,
+`proofsize.mjs`, `bigthms.mjs`, `memchk.mjs`, `dumpat.mjs`) were removed in the
+rename to provable (plan 0006): they imported `src/*.js`, which the Rust port
+replaced.
+
 | Script | What it does |
 | --- | --- |
-| `run.mjs FILE` | Runs the events with timings. `W=` sets the output width; add `NQTHM_PROF=1` for per-leaf stage timings and counters. |
-| `proofsize.mjs FILE` / `bigthms.mjs FILE` | Proof size per event / per statement (`MIN=` sets the threshold in bytes). |
-| `memchk.mjs FILE` | Heap use per event. `CHECK=1` runs the wasm `mm0-c` after each event; `ONLY=prefix` checks one event. |
-| `dumpat.mjs FILE OUT` | With `ONLY=prefix`, writes `OUT.mmb` and `OUT.mm0` at that event, for native `mm0-c OUT.mmb < OUT.mm0`. |
 | `patch.mjs FILE PATCH` | Exact-text block replacement (`<<<<` / `====` / `>>>>`). An empty replacement breaks it. |
 | `run.sh` | Runs real ACL2 on a file. |
 

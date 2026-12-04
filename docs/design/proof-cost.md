@@ -5,7 +5,7 @@
 
 ## Context
 
-Canon's prover is untrusted. Soundness rests on the base theory (`acl2.mm0`,
+Provable Lisp's prover is untrusted. Soundness rests on the base theory (`acl2.mm0`,
 embedded by `src/provable/src/kernel.rs`) and on `mm0-c`, which checks every proof.
 This is the de Bruijn criterion, and it is what Milawa set out to achieve for
 an ACL2-style prover; there, too, the concern was ACL2's implementation (a
@@ -45,7 +45,7 @@ From cheapest to most invasive.
 
 ### A. Do not prove what only needs to run
 
-Canon already runs properties in the evaluator for random testing. A
+Provable Lisp already runs properties in the evaluator for random testing. A
 concrete run can stay a test result, reported as "evaluated, not checked",
 and become a theorem only when asked for. Many uses of computation never need
 to be theorems. Free, and the trusted base is unchanged.
@@ -77,7 +77,7 @@ is unchanged. Add rules one by one where profiling points.
 When a computation walks a large concrete structure, an induction lemma (for
 example, that `put` keeps a tree balanced) and one instantiation replace work
 proportional to the data with a constant. This is how verified-software
-projects avoid evaluation. In Canon it is mostly proof style, which the guide
+projects avoid evaluation. In Provable Lisp it is mostly proof style, which the guide
 can encourage, plus the prover preferring cited lemmas over unfolding when
 the arguments are large.
 
@@ -130,7 +130,7 @@ but the meaning of what is checked:
   expected statement (`gate.rs`): `SPEC-PROVEN` under `--verdict` means the
   untrusted prover said so and `mm0-c` accepted the file.
 - Without `--verdict`, `SPEC-PROVEN` rests on the Rust prover alone.
-- The Canon-to-ACL2 translation (encodings, recognizer hypotheses, interface
+- The Provable Lisp-to-ACL2 translation (encodings, recognizer hypotheses, interface
   laws as hypotheses) is untrusted, and a wrong or always-false recognizer
   makes a theorem vacuous.
 - The ACL2 axioms are a hand transcription; the symbol and package axioms

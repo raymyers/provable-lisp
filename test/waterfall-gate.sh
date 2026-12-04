@@ -10,9 +10,9 @@
 #      test/bench/suggest/run.mjs --gate: the suggestion benchmark's subset, in
 #      full mode, against test/bench/baseline/suggest.tsv (a ratchet).
 #   4. test/to-defthm.test.mjs: agent A's proof converted to defthm still checks.
-#   5. test/require-store.test.mjs: the trial checker (canon check --require) on
+#   5. test/require-store.test.mjs: the trial checker (provable check --require) on
 #      the store trial's REQUIRED.provable.
-#      test/lsp.test.mjs: the language server (canon lsp) driven as an editor
+#      test/lsp.test.mjs: the language server (provable lsp) driven as an editor
 #      drives it: diagnostics, hovers, quick fixes after the trials.
 #      apps/web/suggest-test.mjs: the edits that accept suggestions (without the
 #      page; with a URL it tests the page in headless Chromium).
@@ -23,11 +23,11 @@
 #      apps/web/panel-test.mjs: the editor panel's pieces: layout of printed
 #      forms, the definitions Browse lists, one-line reasons, queries
 #      (likewise).
-#      test/extract/run.sh: extracted Common Lisp (canon extract, ADR 0008)
-#      runs under SBCL as canon run does; "skipped" without SBCL from Nix.
+#      test/extract/run.sh: extracted Common Lisp (provable extract, ADR 0008)
+#      runs under SBCL as provable run does; "skipped" without SBCL from Nix.
 #      test/syntax.test.mjs: the two syntaxes (ADR 0010): the pairs of
 #      test/syntax/ convert to each other as written, and the corpus round-trips;
-#      "todo" until canon has `convert`.
+#      "todo" until provable has `convert`.
 #   6. apps/web/incremental-test.mjs --quick: the editor's incremental checker (the
 #      wasm build, apps/web/build.sh) prints what fresh checks print after edits.
 #   7. test/browser-tests.sh: the pages in headless Chromium (apps/web/errors-test,

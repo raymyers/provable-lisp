@@ -6,7 +6,7 @@ about it. The function is `app`, which joins two lists.
 Each level asks you to do something. Do it, right or wrong, and go on with
 "Next". Nothing here is graded, and nothing waits for a right answer.
 
-(This is the Provable Lisp version of the lesson, checked with `canon`. Where
+(This is the Provable Lisp version of the lesson, checked with `provable`. Where
 Provable Lisp behaves differently from ACL2, the text says so.)
 
 ---

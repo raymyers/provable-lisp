@@ -11,7 +11,7 @@
 //                                                    (the file up to the theorem, the theorem rewritten)
 //   --only swap-concl,not-not    these variants only     --jobs N    N checks at once (default 8)
 //   --defs                       also the definitions rewritten (directories only)
-//   --keep DIR                   leave the generated files and canon's output in DIR
+//   --keep DIR                   leave the generated files and provable's output in DIR
 //   --bless                      rewrite test/bench/variants/known.tsv from this run
 //
 // Prints one line per variant that does not prove where the original does:
@@ -132,7 +132,7 @@ for (const target of targets) {
     for (const [v, f] of chosen) {
       const dir = path.join(work, tag, v, 'x'); fs.mkdirSync(dir, { recursive: true });
       // (the files it may import: its directory's, and defs.provable above it)
-      for (const e of fs.readdirSync(path.dirname(abs))) if (e !== path.basename(abs) && /\.(canon|lisp)$/.test(e)) fs.copyFileSync(path.join(path.dirname(abs), e), path.join(dir, e));
+      for (const e of fs.readdirSync(path.dirname(abs))) if (e !== path.basename(abs) && /\.(provable|lisp)$/.test(e)) fs.copyFileSync(path.join(path.dirname(abs), e), path.join(dir, e));
       const up = path.join(path.dirname(abs), '..', 'defs.provable'); if (fs.existsSync(up)) fs.copyFileSync(up, path.join(dir, '..', 'defs.provable'));
       forms.forEach((fm, k) => {
         const t = thm(fm); const u = t && f(t); if (!u) return;

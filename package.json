@@ -2,7 +2,7 @@
   "name": "provable-lisp",
   "private": true,
   "type": "module",
-  "description": "Provable Lisp: a typed Lisp with an ACL2-style prover whose every proof is checked by MM0. The prover is the Rust canon (src/provable/); the type field makes Node treat the tests and apps/web/*.js as ES modules.",
+  "description": "Provable Lisp: a typed Lisp with an ACL2-style prover whose every proof is checked by MM0. The prover is the Rust crate in src/provable/; the type field makes Node treat the tests and apps/web/*.js as ES modules.",
   "scripts": {
     "test": "test/waterfall-gate.sh --quick",
     "spec": "node test/spec.mjs --list"

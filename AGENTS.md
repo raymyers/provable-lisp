@@ -3,20 +3,20 @@
 Provable Lisp is a typed Lisp with an ACL2-style automatic prover (the
 "waterfall"). Every proof it finds is emitted as a Metamath Zero (MM0) proof
 and re-checked by `mm0-c`, so nothing in the prover is trusted. The command is
-`canon` (Rust). `README.md` is the user-facing overview and `docs/language.md`
+`provable` (Rust). `README.md` is the user-facing overview and `docs/language.md`
 is the language guide. Read those before changing behaviour.
 
 ## Layout
 
-- `src/provable/`: the `canon` crate (CLI, prover, kernel, LSP, wasm build,
+- `src/provable/`: the `provable` crate (CLI, prover, kernel, LSP, wasm build,
   extraction). `src/provable/PORT.md` logs the port from JS.
 - `src/theories/acl2.mm0`, `.mm1`: the base logic. Together with mm0-c, these
   are **the trusted base**. `acl2.mmb` is generated (gitignored).
-- `src/lib/base.provable`: Base, the library every file sees (compiled into canon).
-- `apps/web/`: the browser editor and lessons page (canon as wasm, CodeMirror
+- `src/lib/base.provable`: Base, the library every file sees (compiled into provable).
+- `apps/web/`: the browser editor and lessons page (provable as wasm, CodeMirror
   from `apps/web/vendor-src`). `apps/editors/`: the Zed extension and the
   tree-sitter grammar.
-- `docs/`: `language.md`, `guides/` (compiled into `canon doc`), `lessons/`,
+- `docs/`: `language.md`, `guides/` (compiled into `provable doc`), `lessons/`,
   `adr/` (decisions), `plans/` (work plans with tick boxes), `trials/` (agent
   trials against ACL2), `notes/` (research notes, debug scripts).
 - `test/`: `spec/` (feature cases), the gate, `bench/` (benchmarks with
@@ -41,11 +41,11 @@ the default PATH.
   `nix shell nixpkgs#nodejs nixpkgs#emscripten` for npm and emcc.
 - `./build.sh` fetches mm0 into `.deps/mm0` and builds mm0-rs into
   `.deps/target` when `MM0_SRC`/`MM0RS` are unset. Run it first in a fresh
-  checkout: canon's `build.rs` needs mm0-c's source, and `kernel.rs` embeds
+  checkout: provable's `build.rs` needs mm0-c's source, and `kernel.rs` embeds
   `acl2.mmb`.
 - ACL2 8.7 is in the Nix store, not on PATH (`ls -d /nix/store/*-acl2-8.*/bin/acl2`).
   Pipe events and then `(good-bye)` into it to get reference goal names and
-  checkpoints to compare with canon's waterfall. Docker is not available.
+  checkpoints to compare with provable's waterfall. Docker is not available.
 - SBCL comes from `test/extract/toolchain.sh` (Nix) for the extraction tests.
 
 ## Build and test
@@ -78,10 +78,10 @@ passing fails the run until its `todo` line is removed.
 ## Direction and decisions
 
 - ADR 0003 (`docs/adr/0003-committed-waterfall.md`) sets the course: typed
-  Canon with **ACL2 names** for events and hints, globally enabled rules, a
+  Provable Lisp with **ACL2 names** for events and hints, globally enabled rules, a
   committed (non-backtracking) waterfall, lossy steps gated by the tester, and
   search only in an advisor that suggests verified edits. Prefer ACL2's names
-  and behaviour where there is a choice. Breaking Canon's older surface syntax
+  and behaviour where there is a choice. Breaking Provable Lisp's older surface syntax
   is fine.
 - Record decisions as ADRs in `docs/adr/` (numbered). Work plans go in
   `docs/plans/` with tick boxes, updated as items are done.

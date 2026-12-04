@@ -12,7 +12,7 @@ rule it is an instruction: *where you see this, write that*.
 This lesson is about the second reading: when a rule is used, when it is not,
 and why.
 
-(This is the Provable Lisp version of the lesson, checked with `canon`. Where
+(This is the Provable Lisp version of the lesson, checked with `provable`. Where
 Provable Lisp behaves differently from ACL2, the text says so.)
 
 ---

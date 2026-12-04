@@ -2,7 +2,7 @@
 
 ## IsaPlanner (`isaplanner/`)
 
-The 86 properties of the IsaPlanner set, as TIP (Tons of Inductive Problems) states them, written in Canon: `defs.provable` holds the definitions and `props.provable` the properties, one `defthm` each, with no hints (`defthm.sh` runs them, below). The transcription is ours. `Nat` is Canon's built-in `Nat`, so the 21 properties about `+`, `-`, `max` and `min` alone are decided by linear arithmetic, where TIP's unary numbers need induction. `take` and `drop` test `n` first, as TIP's do.
+The 86 properties of the IsaPlanner set, as TIP (Tons of Inductive Problems) states them, written in Provable Lisp: `defs.provable` holds the definitions and `props.provable` the properties, one `defthm` each, with no hints (`defthm.sh` runs them, below). The transcription is ours. `Nat` is Provable Lisp's built-in `Nat`, so the 21 properties about `+`, `-`, `max` and `min` alone are decided by linear arithmetic, where TIP's unary numbers need induction. `take` and `drop` test `n` first, as TIP's do.
 
 **Before ADR 0003** the properties were `defprop`s, proved by `defproof` steps that `test/bench/run.sh` searched (deleted in M7.2 with those forms; its last results are `isaplanner/results.tsv`). It proved each property on its own, with the release binary and mm0-c's verdict:
 - **Tier 1, push-button:** bare `auto`, `(induct)`, `(induct v)` for each parameter, and `(induct (f ..))` for each call on parameters, taking the first the gate proves.
@@ -40,7 +40,7 @@ So all 86 prove: 73 with no thought, 13 with an agent's lemmas in at most 5 chec
 
 ## Converting to `defthm` (`to-defthm.mjs`)
 
-`defprop` + `defproof` to `defthm` (ADR 0003, plan task P1), for files in the old forms, which `canon` now rejects (agents A and B, the trials in `docs/trials/`). The file and the `.provable` files it imports by relative path are converted together; a theorem goes where its proof was. Steps that map become ACL2 hints on `"Goal"` (`(induct (f x))` to `:induct (f x)`, `(cases e)` to `:cases (e)`, an instance in `use` to `:use ((:instance thm (v term)))`, a bare name to nothing, since proved theorems are rules); the rest is listed on stderr as needing a person, with the reason, and the old proof is kept above the theorem as a comment. `--bare` drops the hints. A proof that needs a person gets no hints (a partial `:induct` there did worse than the waterfall's own choice).
+`defprop` + `defproof` to `defthm` (ADR 0003, plan task P1), for files in the old forms, which `provable` now rejects (agents A and B, the trials in `docs/trials/`). The file and the `.provable` files it imports by relative path are converted together; a theorem goes where its proof was. Steps that map become ACL2 hints on `"Goal"` (`(induct (f x))` to `:induct (f x)`, `(cases e)` to `:cases (e)`, an instance in `use` to `:use ((:instance thm (v term)))`, a bare name to nothing, since proved theorems are rules); the rest is listed on stderr as needing a person, with the reason, and the old proof is kept above the theorem as a comment. `--bare` drops the hints. A proof that needs a person gets no hints (a partial `:induct` there did worse than the waterfall's own choice).
 
 ```sh
 node test/bench/to-defthm.mjs [--bare] -o OUT test/bench/isaplanner/agents/A/PROOF.provable
@@ -49,18 +49,18 @@ node test/to-defthm.test.mjs   # converts agent A's proof and checks it (in the 
 
 ## Store goals (`store/`)
 
-Goals from the program-sized trial (`docs/trials/2026-11-27-store/`) that need no lemma of their own: the node count and in-order list after AVL rebalancing (the latter citing `append` associativity), an `if` inside a hypothesis, and record eta. `goals.provable` states them in Canon, as `defthm`s, and `acl2.lisp` the tree and `if` goals in ACL2.
+Goals from the program-sized trial (`docs/trials/2026-11-27-store/`) that need no lemma of their own: the node count and in-order list after AVL rebalancing (the latter citing `append` associativity), an `if` inside a hypothesis, and record eta. `goals.provable` states them in Provable Lisp, as `defthm`s, and `acl2.lisp` the tree and `if` goals in ACL2.
 
-| | Canon | ACL2 8.6 |
+| | Provable Lisp | ACL2 8.6 |
 | --- | --- | --- |
 | Before (commit 4ce5b68d) | `cnt-bal` and `tl-bal` out of steps (also at 100 times the budget), `if-hyp` stuck | all proven |
 | Now | all five proven with the kernel, about 1.4 s | its three proven, about 12 s |
 
 ## A compiler pass over a mutual family (`compiler/`)
 
-Pass 01 (`remove-one-armed-if`) of tiny-verified-compiler's FTY family (`compiler/fty-family/family.lisp` and `01-remove-one-armed-if.lisp`), ported to Canon (plan M9.4): the expression family (one `Expr` type for every language, nested through `(List Expr)` and `(List (Bind Expr))`), the language predicate as a mutual group (`expr-in`, `exprs-in`, `binds-in`; a language is a list of `Flag`s), the pass as a mutual group (`sroai-expr`, `-exprs`, `-bindings`), its theorem as a mutual group of three theorems (the output keeps the input's flags and adds `no-one-armed-if`, for a language without `primcalls`), and `l1-of-remove-one-armed-if-family`. Names, symbols and primitive operations are `Nat`s, the flags an enumeration, `member` a small def.
+Pass 01 (`remove-one-armed-if`) of tiny-verified-compiler's FTY family (`compiler/fty-family/family.lisp` and `01-remove-one-armed-if.lisp`), ported to Provable Lisp (plan M9.4): the expression family (one `Expr` type for every language, nested through `(List Expr)` and `(List (Bind Expr))`), the language predicate as a mutual group (`expr-in`, `exprs-in`, `binds-in`; a language is a list of `Flag`s), the pass as a mutual group (`sroai-expr`, `-exprs`, `-bindings`), its theorem as a mutual group of three theorems (the output keeps the input's flags and adds `no-one-armed-if`, for a language without `primcalls`), and `l1-of-remove-one-armed-if-family`. Names, symbols and primitive operations are `Nat`s, the flags an enumeration, `member` a small def.
 
-All 25 theorems prove with mm0-c's verdict, in about 5 s. The one hint is ACL2's: `:expand ((expr-in lang e))` on the pass theorem about expressions (the language predicate's first test, the node's own flags, depends on `lang`, so Canon's unfolding rule keeps the hypothesis closed, as ACL2's does). ACL2's other hints are not needed: its `:expand` of the pass's own calls and the constructor lemmas' `:expand` and `:in-theory (enable src-node-in)` (a non-recursive def opens in Canon unless disabled). Unlike the benchmarks above, this one has hints.
+All 25 theorems prove with mm0-c's verdict, in about 5 s. The one hint is ACL2's: `:expand ((expr-in lang e))` on the pass theorem about expressions (the language predicate's first test, the node's own flags, depends on `lang`, so Provable Lisp's unfolding rule keeps the hypothesis closed, as ACL2's does). ACL2's other hints are not needed: its `:expand` of the pass's own calls and the constructor lemmas' `:expand` and `:in-theory (enable src-node-in)` (a non-recursive def opens in Provable Lisp unless disabled). Unlike the benchmarks above, this one has hints.
 
 ## A compiler to a stack machine (`stack/`)
 
@@ -70,7 +70,7 @@ A user's file (`compile.provable`): arithmetic expressions evaluated through `Ma
 
 ## Generalization (`generalize/`)
 
-Theorems ACL2 proves with no helper lemma, by destructor elimination, cross-fertilization with the induction hypothesis and generalization in a nested induction (plan 0003, M5): `(rev (rev xs)) = xs`, and `len`, `sum`, `count`, `elem` of `(rev xs)` without the lemma about `append`. `rev.provable` states them in Canon, each `:rule-classes nil` so that none helps another; `acl2.lisp` in ACL2, and `acl2.out` is ACL2 8.7's transcript (all five proven). M5 is done when all five prove here; baseline `baseline/generalize.tsv`.
+Theorems ACL2 proves with no helper lemma, by destructor elimination, cross-fertilization with the induction hypothesis and generalization in a nested induction (plan 0003, M5): `(rev (rev xs)) = xs`, and `len`, `sum`, `count`, `elem` of `(rev xs)` without the lemma about `append`. `rev.provable` states them in Provable Lisp, each `:rule-classes nil` so that none helps another; `acl2.lisp` in ACL2, and `acl2.out` is ACL2 8.7's transcript (all five proven). M5 is done when all five prove here; baseline `baseline/generalize.tsv`.
 
 ## The `defthm` benchmarks (`defthm.sh`, ADR 0003)
 
@@ -99,4 +99,4 @@ Output: one line per variant that does not prove where its theorem does (target,
 
 ## Suggestions (`suggest/`)
 
-Failing theorems with a known missing lemma (40 cases, made by deleting a helper lemma from files that prove), to measure `:suggest` and `canon advise`: whether a suggestion is the deleted lemma, whether accepting the first one proves the theorem, and whether three rounds of that prove the file. See `suggest/README.md`. The gate runs a subset, against `baseline/suggest.tsv`.
+Failing theorems with a known missing lemma (40 cases, made by deleting a helper lemma from files that prove), to measure `:suggest` and `provable advise`: whether a suggestion is the deleted lemma, whether accepting the first one proves the theorem, and whether three rounds of that prove the file. See `suggest/README.md`. The gate runs a subset, against `baseline/suggest.tsv`.

@@ -21,7 +21,7 @@ Hints are written after the formula:
 `"Goal"` is the name of the theorem's top goal. This lesson goes through the
 five hints used most.
 
-(This is the Provable Lisp version of the lesson, checked with `canon`. Where
+(This is the Provable Lisp version of the lesson, checked with `provable`. Where
 Provable Lisp behaves differently from ACL2, the text says so.)
 
 ---

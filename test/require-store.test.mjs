@@ -6,7 +6,7 @@
 // 12 statements with the types and model functions they need. A file built
 // from it and the rerun agent's implementation
 // (docs/trials/2026-11-27-store/rerun/store.provable) is checked with
-// `canon check store.provable --require REQUIRED.provable`:
+// `provable check store.provable --require REQUIRED.provable`:
 //
 //   1. as written: every statement and definition matches, so the only
 //      problem is that the file is not PROVEN (nothing proves the

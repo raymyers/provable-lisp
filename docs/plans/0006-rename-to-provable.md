@@ -311,19 +311,26 @@ needs rustup's `wasm32-wasip2`).
 
 ### 8. Prose
 
-- [ ] `README.md`, `AGENTS.md`, `package.json`, `docs/language.md`,
+- [x] `README.md`, `AGENTS.md`, `package.json`, `docs/language.md`,
       `docs/guides/`, `docs/lessons/` (and the lessons test, since lesson
       text is converted and checked), `docs/design/`, `test/bench/README.md`
-- [ ] Rename `docs/adr/0001-canon-proof-core.md`,
+- [x] Rename `docs/adr/0001-canon-proof-core.md`,
       `docs/notes/canon-prover-difficulties.md`,
       `docs/trials/2026-11-27-store/canon/`, and fix the links to them
-- [ ] `docs/notes/debug-scripts/*.mjs`: they point at
+- [x] `docs/notes/debug-scripts/*.mjs`: they point at
       `/Users/Apple/dev/mm0/cannon-lisp`, a path that no longer exists.
       Fix to the repository root, or delete the ones that no longer run
-- [ ] The note about the old names (decision 8), in `docs/adr/` and
+- [x] The note about the old names (decision 8), in `docs/adr/` and
       `docs/trials/`
 - [ ] 8b, only if the user wants it: rewrite the prose of accepted ADRs,
       finished plans and trial logs
+
+Done 2026-12-04 (8b not done, by the plan). The five debug scripts that imported
+the old JavaScript prover (`src/*.js`, gone since the Rust port) were deleted
+and `docs/notes/imp-compiler-challenges.md` says so; `patch.mjs` and `run.sh`
+stay. The design B trial's guide `cannon-lisp-core.md` is
+`provable-lisp-core.md` too. Links to renamed files were fixed in the history
+files (ADR 0003, the design B README); their prose is as written.
 
 ### 9. The check that it stays done
 

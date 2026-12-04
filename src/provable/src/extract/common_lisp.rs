@@ -1,4 +1,4 @@
-//! The Common Lisp target, `--target common-lisp`, the default (ADR 0008): Canon's checked
+//! The Common Lisp target, `--target common-lisp`, the default (ADR 0008): Provable Lisp's checked
 //! types and defuns as Common Lisp code, which `sbcl --script` runs.
 //!
 //! The mapping (ADR 0008 points 5 and 6, made precise by running it):
@@ -17,7 +17,7 @@
 //!   `point-p` and its accessors `point-x`.
 //! - **Variables** whose names are `common-lisp` symbols (`t`, `list`, ..) are
 //!   renamed with a `%` suffix, since some (`t`, `pi`) cannot be bound.
-//! - **Equality, size and printing** follow Canon, not Common Lisp: `=` is
+//! - **Equality, size and printing** follow Provable Lisp, not Common Lisp: `=` is
 //!   `=` at numbers, `eq` at Bools and the prelude's generic `provable=`
 //!   elsewhere (a method per struct; `equalp` would compare strings without
 //!   case). `print` shows a value as `provable run` does, `(list 1 2)`,
@@ -63,7 +63,7 @@ thread_local! {
   static CX: RefCell<(HashSet<String>, u32)> = RefCell::new((HashSet::new(), 0));
 }
 
-/// The prelude: Canon's built-in types and operators, with Canon's semantics.
+/// The prelude: Provable Lisp's built-in types and operators, with Provable Lisp's semantics.
 const PRELUDE: &str = r#"(cl:in-package :cl-user)
 (defpackage :provable-prelude
   (:use :common-lisp)
@@ -78,7 +78,7 @@ const PRELUDE: &str = r#"(cl:in-package :cl-user)
 (defstruct (some (:constructor make-some (value))) value)
 (defstruct (unit (:constructor make-unit ())))
 
-;; Canon's =: structural, strings with case (a method per extracted struct)
+;; Provable Lisp's =: structural, strings with case (a method per extracted struct)
 (defgeneric provable= (a b))
 (defmethod provable= (a b) (eql a b))
 (defmethod provable= ((a number) (b number)) (= a b))
@@ -227,7 +227,7 @@ impl CommonLisp {
     let s = match op {
       Prim::Add => format!("({} {} {})", cl("+"), a[0], a[1]),
       Prim::Mul => format!("({} {} {})", cl("*"), a[0], a[1]),
-      // (Canon's Nat `-` truncates at 0)
+      // (Provable Lisp's Nat `-` truncates at 0)
       Prim::Sub if nty.is_con("Nat") => format!("({} 0 ({} {} {}))", cl("max"), cl("-"), a[0], a[1]),
       Prim::Sub => format!("({} {} {})", cl("-"), a[0], a[1]),
       // (floor division, with (/ x 0) = 0 and (% x 0) = x; a and b are
@@ -332,7 +332,7 @@ impl CommonLisp {
   }
 }
 
-/// Names defined in Common Lisp, each with the Canon item it comes from.
+/// Names defined in Common Lisp, each with the Provable Lisp item it comes from.
 type Names = Vec<(String, String)>;
 
 /// The names one extraction defines in Common Lisp: functions, and types.

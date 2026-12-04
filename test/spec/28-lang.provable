@@ -48,7 +48,7 @@
 ; pythonic` (ADR 0010). A pythonic file reads to the same forms, so it is
 ; checked alike, a file of either syntax imports one of the other, and an
 ; error is at its place in the file as written. Names have `_` in pythonic
-; where sexpr has `-`; canon's output is sexpr, and names them so.
+; where sexpr has `-`; provable's output is sexpr, and names them so.
 
 ;;;; case lang-syntax-pythonic-imported
 ;; feature: #lang

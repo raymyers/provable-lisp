@@ -11,8 +11,8 @@
 //   node test/bench/suggest/run.mjs [--mode fast|full|advise] [--provable PATH] [--cases A,B] [--gate] [--out FILE]
 //
 // --mode fast: the suggestions of a normal check, as printed (the default);
-// full: those of `canon check --suggest full`, ranked by what was checked;
-// advise: `canon advise`'s edit. --provable runs another binary (an older one,
+// full: those of `provable check --suggest full`, ranked by what was checked;
+// advise: `provable advise`'s edit. --provable runs another binary (an older one,
 // for the before/after numbers; its suggestions are read as printed).
 // --gate: only the cases marked for the gate (test/bench/suggest/gate.txt), in
 // full mode, against test/bench/baseline/suggest.tsv: a case whose top or file

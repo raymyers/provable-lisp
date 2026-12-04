@@ -18,7 +18,7 @@ Every proof the prover finds is emitted as an MM0 proof and re-checked by
 ```
 
 ```
-$ canon check rev.provable --verdict
+$ provable check rev.provable --verdict
 (gate rev.provable (proven rev-rev) PROVEN)
 (verdict rev.provable PROVEN)
 ```
@@ -65,19 +65,19 @@ the path). The binary is `src/provable/target/release/provable`.
 
 | Command | |
 | --- | --- |
-| `canon check FILE [--verdict] [--only NAME,..] [-o CERT]` | test and prove every item; `--verdict` re-checks the proofs with mm0-c |
-| `canon check FILE --steps [NAME,..]`, `--mm0 NAME` | also print how each proved theorem was proved, or the MM0 an item added |
-| `canon check FILE --require REQUIRED.provable` | a trial checker: FILE proves each required theorem with exactly its statement |
-| `canon advise FILE NAME` | proposes lemmas and hints for a failed theorem, and prints only those it has verified |
-| `canon ask FILE 'QUERY'` | `(eval ..)`, `(test ..)`, `(simp ..)`, `(rules f)` |
-| `canon audit FILE` | how strong the theorems are: mutation survivors, vacuous hypotheses, uncovered defs |
-| `canon run FILE`, `canon explain CODE`, `canon guide TOPIC` | run `main`, explain an error code, print a subguide |
-| `canon extract FILE [--target LANG] [-o DIR]` | the file and what it imports as code in another language (`common-lisp`, the default; ADR 0008) |
-| `canon lsp` | a language server on stdin and stdout, for editors (below) |
+| `provable check FILE [--verdict] [--only NAME,..] [-o CERT]` | test and prove every item; `--verdict` re-checks the proofs with mm0-c |
+| `provable check FILE --steps [NAME,..]`, `--mm0 NAME` | also print how each proved theorem was proved, or the MM0 an item added |
+| `provable check FILE --require REQUIRED.provable` | a trial checker: FILE proves each required theorem with exactly its statement |
+| `provable advise FILE NAME` | proposes lemmas and hints for a failed theorem, and prints only those it has verified |
+| `provable ask FILE 'QUERY'` | `(eval ..)`, `(test ..)`, `(simp ..)`, `(rules f)` |
+| `provable audit FILE` | how strong the theorems are: mutation survivors, vacuous hypotheses, uncovered defs |
+| `provable run FILE`, `provable explain CODE`, `provable guide TOPIC` | run `main`, explain an error code, print a subguide |
+| `provable extract FILE [--target LANG] [-o DIR]` | the file and what it imports as code in another language (`common-lisp`, the default; ADR 0008) |
+| `provable lsp` | a language server on stdin and stdout, for editors (below) |
 
 ## Editors: Zed and the language server
 
-`canon lsp` (`src/provable/src/lsp.rs`) checks each open file as you type, with the
+`provable lsp` (`src/provable/src/lsp.rs`) checks each open file as you type, with the
 editor's incremental checker (ADR 0005), and reports:
 
 - errors and warnings where they are;
@@ -97,13 +97,13 @@ ADR `docs/adr/0007-language-server.md` describes the design.
 
 ## The editor
 
-`apps/web/` is a CodeMirror editor that runs `canon` in the browser. It is built
+`apps/web/` is a CodeMirror editor that runs `provable` in the browser. It is built
 for `wasm32-unknown-unknown` (`src/provable/src/web.rs`; 2.5 MB, 0.8 MB gzipped). The
 proof is then re-checked by mm0-c's own wasm build, and the header says so
 ("verified by mm0-c"). Each item gets a gutter marker, read by shape as well
 as colour (`apps/web/marks.css`): ✓ proved (green once mm0-c accepts it), ✗ not
 proved or an error, a dashed ring while it is not checked yet, and "!" for
-warnings. Hovering a marker shows what `canon check` printed about it.
+warnings. Hovering a marker shows what `provable check` printed about it.
 
 Beside the code is a panel with three tabs, one shown at a time. Ctrl-1, 2
 and 3 pick a tab on a Mac (Alt-1, 2, 3 elsewhere), and Ctrl/Alt-0 or ⟩ hides
@@ -121,21 +121,21 @@ or takes the arrow keys, to resize it.
   - **Why it stopped.** For a stuck theorem, the goal it is stuck at
     (`where`, `given`, `prove`) and the call that cannot open ("(rv t
     (cons head nil)) can't open: t is unknown"). For a false one, the
-    counterexample. For an error, its message, its code (hover for `canon
+    counterexample. For an error, its message, its code (hover for `provable
     explain`) and a link to its line. The earlier checkpoints and the lines
-    as canon printed them are under "Details"; the raw `canon check` output
+    as provable printed them are under "Details"; the raw `provable check` output
     is at the foot of the list.
   - **A failed theorem's suggestions.** The best one, with "Add lemma" or
     "Add hint", and the others under "N more suggestions". "Add lemma" puts
     the suggested `defthm` before the theorem, and "Add hint" adds the hint
     to its `:hints`, merged with an entry for the same goal. Opening the
     item also checks the suggestions, in a second worker: each lemma is
-    proved, then the theorem with it (`canon check --suggest full`). The
+    proved, then the theorem with it (`provable check --suggest full`). The
     heading then says "This lemma makes it prove" when one does. The main
     check and mm0-c never wait for this, and an edit cancels it. Each edit
     is one undo step, and is checked like any edit.
   - **A proved item's details.** "Steps" shows how the waterfall proved a
-    theorem, and "MM0" the statements and proof the item added (`canon
+    theorem, and "MM0" the statements and proof the item added (`provable
     check --steps` and `--mm0`, the guide's Feedback).
 - **Browse** lists every definition the file sees (`apps/web/library.js`):
   - **The groups.** The file's own (with their markers), Base's
@@ -179,7 +179,7 @@ still checks the whole proof at the end.
 
 **Lessons.** `apps/web/lessons.html` (linked as "Lessons" from the editor's
 header) runs the typed lessons, `docs/lessons/typed/*.md`, on the same wasm
-`canon`: a map of the six lessons, then each lesson one level at a time,
+`provable`: a map of the six lessons, then each lesson one level at a time,
 with an outline of its sections on the left (the current one open on its
 levels, a ✓ on each one done), the Markdown text, and a side panel of the
 theorems and definitions so far. It shares the editor's palette and status
@@ -207,7 +207,7 @@ lessons its `lessons.html`.
 ```sh
 apps/web/build.sh                # apps/web/provable.wasm, apps/web/vendor/, and apps/web/wasm/, lessons/, two examples copied in
 node apps/web/serve.js 8000      # http://127.0.0.1:8000/ (apps/web/, as a static host serves it)
-node apps/web/cli.mjs FILE       # the wasm build in Node, like canon check FILE --verdict
+node apps/web/cli.mjs FILE       # the wasm build in Node, like provable check FILE --verdict
 node apps/web/incremental-test.mjs   # resumed checks against fresh ones, after edits
 node apps/web/suggest-test.mjs URL    # accepting suggestions on the page (headless Chromium)
 node apps/web/steps-test.mjs URL      # proof steps and MM0 on the page, after incremental checks too
@@ -261,7 +261,7 @@ required theorems.
 ## Layout
 
 - `src/`: what runs and what is trusted.
-  - `src/provable/`, the `canon` command (a Rust crate); its `src/`:
+  - `src/provable/`, the `provable` command (a Rust crate); its `src/`:
     - front end and tools: `syntax`, `types`, `elab`, `eval`, `testing`,
       `gate`, `ask`, `audit`, `advise`, `require`, `web` (the browser
       build's exports);
@@ -304,12 +304,12 @@ dependency, pinned to one revision in three places that change together:
 `flake.nix` (the `mm0` input) and `build.sh` (`MM0_REV`).
 
 `build.sh` rebuilds `src/theories/acl2.mmb`, the compiled ACL2 base theory
-`canon` checks against, and mm0-c's wasm build (`apps/web/wasm/`). Both are
+`provable` checks against, and mm0-c's wasm build (`apps/web/wasm/`). Both are
 gitignored, so run it in a fresh checkout. It takes mm0's source from
 `MM0_SRC` (`nix develop` sets it), or else fetches the pinned revision
 into `.deps/mm0`; it uses `mm0-rs` from `MM0RS` or the PATH, or else builds it
 from that source; the wasm step needs `emcc` (in `nix develop`). Building
-`canon` needs the same mm0 source for mm0-c, so run `build.sh` first.
+`provable` needs the same mm0 source for mm0-c, so run `build.sh` first.
 
 ```sh
 nix develop          # rust (with wasm32), node, emcc, mm0-rs, MM0_SRC

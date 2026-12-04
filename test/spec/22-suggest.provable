@@ -1,6 +1,6 @@
 ; Terms printed in a datatype's own constructors, and the suggestions of a
 ; failed theorem's checkpoints (docs/language.md, Feedback: "Checkpoints",
-; `:suggest`; Theorems: "Advice: canon advise").
+; `:suggest`; Theorems: "Advice: provable advise").
 
 ;;;; case display-one-field-constructor
 ;; feature: display
@@ -51,7 +51,7 @@
 
 ;;;; case display-ask-option
 ;; feature: display
-;; And in the answers of canon ask: an Option-like type of the file's own, of a MyNat.
+;; And in the answers of provable ask: an Option-like type of the file's own, of a MyNat.
 ;; $ provable ask main.provable '(simp (ofirst (cons (succ x) xs)))'
 ;; expect: (simp (just (succ x)) :rules ())
 (deftype MyNat zero (succ (n MyNat)))
@@ -66,7 +66,7 @@
 
 ;;;; case display-ask-tree
 ;; feature: display
-;; And in the answers of canon ask: a tree with a constant leaf.
+;; And in the answers of provable ask: a tree with a constant leaf.
 ;; $ provable ask main.provable '(simp (ins x leaf))'
 ;; expect: (simp (node leaf x leaf) :rules (ins))
 (deftype MyNat zero (succ (n MyNat)))
@@ -81,7 +81,7 @@
 
 ;;;; case display-ask-list
 ;; feature: display
-;; And in the answers of canon ask: a list of MyNat.
+;; And in the answers of provable ask: a list of MyNat.
 ;; $ provable ask main.provable '(simp (nats 2))'
 ;; expect: (simp (cons (succ zero) (cons (succ zero) nil)) :rules (nats))
 (deftype MyNat zero (succ (n MyNat)))

@@ -1,4 +1,4 @@
-; The trial checker (plan 0003, M8.2): canon check FILE --require REQUIRED.provable.
+; The trial checker (plan 0003, M8.2): provable check FILE --require REQUIRED.provable.
 ; REQUIRED.provable lists defthm statements and the definitions they mention;
 ; it passes when FILE checks with mm0-c's verdict, proves each statement
 ; under its name exactly (elaborated, not as text), and has each definition

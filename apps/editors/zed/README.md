@@ -92,7 +92,7 @@ needs rustup on the PATH, for the `wasm32-wasip2` target.
 { "lsp": { "provable": { "binary": { "path": "/path/to/provable" } } } }
 ```
 
-The server was called `canon` until plan 0006: a setting `lsp.canon.binary.path`
+The server was called `provable` until plan 0006: a setting `lsp.provable.binary.path`
 in Zed's settings is now `lsp.provable.binary.path`.
 
 `test/lsp.test.mjs` tests the server as an editor drives it.

@@ -17,7 +17,7 @@ The ACL2 authors call the routine built on this **The Method**:
 This lesson goes around that loop: once as it comes, and then twice more by
 hand, doing a step the prover can do by itself.
 
-(This is the Provable Lisp version of the lesson, checked with `canon`. Where
+(This is the Provable Lisp version of the lesson, checked with `provable`. Where
 Provable Lisp behaves differently from ACL2, the text says so.)
 
 ---

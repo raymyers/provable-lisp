@@ -142,7 +142,7 @@
 
 ;;;; case error-at-query
 ;; feature: errors
-;; An error in a query (canon ask) is at the expression it is about, in
+;; An error in a query (provable ask) is at the expression it is about, in
 ;; the query's text.
 ;; $ provable ask main.provable '(eval (app 1 nil))'
 ;; expect: (error query :code E003 "1 has type Nat, but argument xs of app must be (List _)." :at (1 12))
@@ -232,7 +232,7 @@
 
 ;;;; case error-forms-of-other-lisps-1
 ;; feature: errors
-;; A form of another Lisp that is not Canon's names what to write instead.
+;; A form of another Lisp that is not Provable Lisp's names what to write instead.
 ;; $ provable check main.provable
 ;; expect: (error f :code E002 "unknown function cond: write nested ifs, as (if a x (if b y z))" :at (1 25))
 (defun f ((x Nat)) Nat (cond ((< x 1) 0) (true 1)))

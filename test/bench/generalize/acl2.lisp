@@ -1,6 +1,6 @@
 ; test/bench/generalize: theorems ACL2 8.7 proves with no helper lemma, by
 ; destructor elimination, fertilization and generalization in a nested
-; induction. The Canon statements are in rev.provable.
+; induction. The Provable Lisp statements are in rev.provable.
 (set-gag-mode nil)
 (defun app (x y) (if (endp x) y (cons (car x) (app (cdr x) y))))
 (defun rev (x) (if (endp x) nil (app (rev (cdr x)) (list (car x)))))

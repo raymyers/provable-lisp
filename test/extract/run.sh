@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Extracted Common Lisp runs as canon run does (ADR 0008): each program
+# Extracted Common Lisp runs as provable run does (ADR 0008): each program
 # with a main (test/extract/programs/*.provable, */main.provable, and the spec
-# suite's canon run cases) is extracted with -o and run with
-# `sbcl --script`, and its stdout must equal `canon run`'s. Without SBCL
+# suite's provable run cases) is extracted with -o and run with
+# `sbcl --script`, and its stdout must equal `provable run`'s. Without SBCL
 # (test/extract/toolchain.sh, from Nix) it prints "extract-run: skipped".
 # The last line is "extract-run: N programs run alike" or
 # "extract-run: FAILED: ...".
@@ -15,7 +15,7 @@ sb=$(test/extract/toolchain.sh 2>/dev/null)/sbcl
 [ -x "$sb" ] || { echo "extract-run: skipped (no SBCL: test/extract/toolchain.sh needs Nix)"; exit 0; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
-# the spec suite's canon run cases, each as files of its own
+# the spec suite's provable run cases, each as files of its own
 python3 - "$tmp/spec" <<'PY'
 import re, sys, os, glob
 root = sys.argv[1]
@@ -42,12 +42,12 @@ for f in test/extract/programs/*.provable test/extract/programs/*/main.provable 
   label=${f#"$tmp/"}; label=${label%/main.provable}
   want=$("$PROVABLE" run "$f" 2>&1)
   if ! "$PROVABLE" extract "$f" -o "$out" > /dev/null 2> "$tmp/err"; then
-    echo "  FAIL $label: canon extract: $(cat "$tmp/err")"; failed="$failed $label"; n=$k; continue
+    echo "  FAIL $label: provable extract: $(cat "$tmp/err")"; failed="$failed $label"; n=$k; continue
   fi
   got=$("$sb" --script "$out/$stem.lisp" 2> "$tmp/sberr")
   if [ "$want" = "$got" ]; then echo "  ok   $label"
   else
-    echo "  FAIL $label: SBCL's output differs from canon run's"
+    echo "  FAIL $label: SBCL's output differs from provable run's"
     diff <(echo "$want") <(echo "$got") | head -8 | sed 's/^/    /'
     grep -v '^;' "$tmp/sberr" | grep . | head -5 | sed 's/^/    /'
     failed="$failed $label"

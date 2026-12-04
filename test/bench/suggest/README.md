@@ -1,7 +1,7 @@
 # The suggestion benchmark
 
 Failing theorems with a known missing lemma, to measure `:suggest` and
-`canon advise` (docs/language.md, Feedback: Suggestions; Advice).
+`provable advise` (docs/language.md, Feedback: Suggestions; Advice).
 
 **The corpus** (`cases/`, `cases.tsv`) is made by `make.mjs` from files that
 prove: for each lemma, the file up to a later theorem that needs it, with the
@@ -36,8 +36,8 @@ not either: `plus-comm` and `plus-assoc` stay open even with their lemmas.
 
 ```sh
 node test/bench/suggest/run.mjs --mode fast        # a normal check's suggestions, as printed
-node test/bench/suggest/run.mjs --mode full        # canon check --suggest full, ranked by what was checked
-node test/bench/suggest/run.mjs --mode advise      # canon advise's edit
+node test/bench/suggest/run.mjs --mode full        # provable check --suggest full, ranked by what was checked
+node test/bench/suggest/run.mjs --mode advise      # provable advise's edit
 node test/bench/suggest/run.mjs --provable OLD        # another binary's suggestions, as printed
 test/bench/suggest/run-all.sh [OLD]                # every mode: results-*.tsv
 node test/bench/suggest/run.mjs --gate             # the gate's subset (gate.txt), full mode, against ../baseline/suggest.tsv
@@ -59,14 +59,14 @@ full one the same.
 
 | | lemma suggested (first) | top proves the theorem | file proves in 3 rounds | time |
 | --- | --- | --- | --- | --- |
-| before, `canon check` | 6 (6) | 8 | 10 | 668 s |
-| before, `canon advise` | 3 (3) | 9 | 10 | 541 s |
-| 11-29, `canon check` | 18 (18) | 19 | 23 | 614 s |
-| 11-29, `canon check --suggest full` | 18 (18) | 20 | 25 | 845 s |
-| 11-29, `canon advise` | 18 (18) | 22 | 22 | 565 s |
-| now, `canon check` | 24 (16) | 20 | 23 | 971 s |
-| now, `canon check --suggest full` | 27 (24) | 35 | 37 | 371 s |
-| now, `canon advise` | 24 (24) | 37 | 36 | 722 s |
+| before, `provable check` | 6 (6) | 8 | 10 | 668 s |
+| before, `provable advise` | 3 (3) | 9 | 10 | 541 s |
+| 11-29, `provable check` | 18 (18) | 19 | 23 | 614 s |
+| 11-29, `provable check --suggest full` | 18 (18) | 20 | 25 | 845 s |
+| 11-29, `provable advise` | 18 (18) | 22 | 22 | 565 s |
+| now, `provable check` | 24 (16) | 20 | 23 | 971 s |
+| now, `provable check --suggest full` | 27 (24) | 35 | 37 | 371 s |
+| now, `provable advise` | 24 (24) | 37 | 36 | 722 s |
 
 A normal check prints the new lemmas after the others, so its first
 suggestion seldom changes; the full check and the advisor try them (with

@@ -562,9 +562,9 @@
 ;; 8.7 prints them for the lesson's untyped versions (rev as rv): induction
 ;; cases numbered n down to 1 in the def's order, a clause pushed from
 ;; Subgoal *1/1 as *1.1. (ACL2 counts the simplification steps in primes,
-;; Subgoal *1/1'5'; Canon names the simplified clause with one prime.)
+;; Subgoal *1/1'5'; Provable Lisp names the simplified clause with one prime.)
 ;; len-rv with len-app no rule, as ACL2's len-rev without len-app: ACL2 proves
-;; *1.1 by generalizing (M5), Canon not yet.
+;; *1.1 by generalizing (M5), Provable Lisp not yet.
 ;; $ PROVABLE_WF_DEBUG=1 provable check main.provable 2>&1
 ;; contains: [wf] len-app Subgoal *1/2
 ;; contains: [wf] len-app Subgoal *1/1
@@ -592,7 +592,7 @@
 ;; (without that hint both prove it): "Key checkpoint at the top level: Goal"
 ;; and, under the induction, the step case after simplification, with the
 ;; induction hypothesis among the hypotheses (ACL2: Subgoal *1/2'', its
-;; (CONSP X) here the :where pattern). Canon numbers that case *1/1 (M3.2).
+;; (CONSP X) here the :where pattern). Provable Lisp numbers that case *1/1 (M3.2).
 ;; $ provable check main.provable
 ;; expect: (checkpoint rv-ln :goal-name "Goal" :goal (= (ln (rv xs)) (ln xs)) ...)
 ;; expect: (checkpoint rv-ln :goal-name "Subgoal *1/1'" :where ((xs (cons h t)))

@@ -15,7 +15,7 @@ only the rules a proof cites. The store trial
 (`docs/trials/2026-11-27-store/`) measured the cost of this. A fresh Canon
 agent took 52 minutes and 67 checks. A fresh ACL2 agent took 12 minutes and 1
 check, by reading ACL2's checkpoints and adding lemmas, which then helped every
-later proof (`notes/canon-prover-difficulties.md`).
+later proof (`notes/prover-difficulties.md`).
 
 We compared two waterfalls before choosing a replacement.
 

@@ -3,7 +3,7 @@
 //
 // Converts agent A's IsaPlanner proof (test/bench/isaplanner/agents/A/PROOF.provable,
 // with its SPEC.provable) with and without --bare, and checks both outputs with
-// canon (PROVABLE, default src/provable/target/release/provable): no error, no defprop or
+// provable (PROVABLE, default src/provable/target/release/provable): no error, no defprop or
 // defproof left, the expected split between mechanical and needs-a-person,
 // and at least MIN proven (18 of 22 on 2026-11-28: rev-drop and rev-take
 // needed their case-level hints, and p72 and p74 cite them; 22 of 22 since R2,

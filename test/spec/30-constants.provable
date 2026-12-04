@@ -1,7 +1,7 @@
 ;;;; case constant-by-bare-name
 ;; feature: constants
 ;; (defconstant name value): a named value, used by its bare name; its type
-;; is its value's. It computes in proofs and in canon run.
+;; is its value's. It computes in proofs and in provable run.
 ;; $ provable check main.provable --verdict
 ;; expect: (gate main.provable (proven twice) (proven three) (proven under-50) PROVEN)
 ;; expect: (verdict main.provable PROVEN)

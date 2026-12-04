@@ -14,7 +14,7 @@ fails; and the lemmas are yours to find, by The Method:
 Every exercise has an answer behind "Show an answer". The tutorial's advice is
 not to look until you are truly stuck.
 
-(This is the Provable Lisp version of the lesson, checked with `canon`. The
+(This is the Provable Lisp version of the lesson, checked with `provable`. The
 lemmas differ from ACL2's in places, because the checkpoints do; the text says
 where.)
 
@@ -473,7 +473,7 @@ Which of these functions also satisfies both theorems (a subset of `x`, with no 
 :::after
 The tutorial ends its problem on this point. A proof shows that the theorem
 you wrote is true. It does not show that you wrote down everything you
-meant. (Provable Lisp's `canon audit` asks this question of a spec mechanically: see
+meant. (Provable Lisp's `provable audit` asks this question of a spec mechanically: see
 the guide, "Checking the Spec".)
 :::
 

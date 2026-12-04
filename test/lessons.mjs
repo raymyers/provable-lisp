@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks the lessons (docs/lessons/typed/) against the Rust `canon` (PROVABLE,
+// Checks the lessons (docs/lessons/typed/) against the Rust `provable` (PROVABLE,
 // default src/provable/target/release/provable): node test/lessons.mjs [-v] [FILE.md ...]
 //
 // Each lesson is run as its reader would run it, with the answers the lesson
@@ -29,15 +29,15 @@ let failures = 0;
 const bad = (msg) => { failures++; console.log(`  FAIL  ${msg}`); };
 
 
-// ---- the lessons, on the Rust canon ----
+// ---- the lessons, on the Rust provable ----
 //
-// A typed lesson has the same format (apps/web/lesson-format.js), with Canon in its
+// A typed lesson has the same format (apps/web/lesson-format.js), with Provable Lisp in its
 // cells. The steps run in order as one session, kept as a file (the rules are
 // apps/web/lesson-session.js, shared with the lessons page, apps/web/lessons.js):
 //   - a cell's events (defun, defthm, in-theory, ...) are appended to the file
-//     and checked with `canon check FILE --only` the cell's theorems (which
+//     and checked with `provable check FILE --only` the cell's theorems (which
 //     proves the earlier ones silently, H5); its other forms are expressions,
-//     run with `canon ask FILE '(eval e)'`;
+//     run with `provable ask FILE '(eval e)'`;
 //   - an event is accepted when its theorem is `(proven name ...)`, and for any
 //     other event when no `(error ...)` is printed; an expression when its value
 //     is not an `(error ...)`;
@@ -49,7 +49,7 @@ const bad = (msg) => { failures++; console.log(`  FAIL  ${msg}`); };
 //   - a fenced block marked `output` anywhere in the step (```lisp output) lists
 //     forms that must occur in what that step's cell printed, matched as in
 //     test/spec (`_` any form, `...` any run of forms), so the checkpoints a
-//     lesson quotes are the ones Canon prints.
+//     lesson quotes are the ones Provable Lisp prints.
 function typedLessons() {
   const PROVABLE = process.env.PROVABLE ?? join(root, 'src/provable/target/release/provable');
   const dir = join(root, 'docs/lessons/typed');
@@ -57,7 +57,7 @@ function typedLessons() {
   const files = args.length ? args : JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8')).lessons.map((e) => join(dir, e.file));
   const tmp = mkdtempSync(join(tmpdir(), 'typed-lessons-'));
   const t00 = Date.now();
-  // (a fragment of sexpr in pythonic and back, by `canon convert`)
+  // (a fragment of sexpr in pythonic and back, by `provable convert`)
   const convertTo = (to) => (text) => {
     const path = join(tmp, 'fragment.provable');
     writeFileSync(path, `${to === 'pythonic' ? '#lang provable-lisp\n' : PY_LANG}${text}\n`);
@@ -95,7 +95,7 @@ function typedLessons() {
       }
       if (c.kind === 'exercise' && !s.answer) { bad(`step ${n}: the exercise has no :::answer`); return; }
       cells++;
-      // an exercise's starting code, when it is complete Canon, must not already reach the goal
+      // an exercise's starting code, when it is complete Provable Lisp, must not already reach the goal
       if (c.kind === 'exercise' && !c.code.includes('???') && c.code.trim() !== s.answer.trim()) {
         const r = runForms(PROVABLE, tmp, session, formsOf(c.code));
         if (r.results.some((x) => x.ok && (!c.goal || x.name === c.goal))) bad(`step ${n}: the exercise's starting code is already accepted`);
@@ -108,11 +108,11 @@ function typedLessons() {
       else if (verbose) console.log(`  ok    step ${n} (${c.kind})\n${show()}`);
       // the output the step quotes
       let printed;
-      try { printed = readSexps(r.out); } catch (e) { printed = []; bad(`step ${n}: cannot read canon's output: ${e.message}`); }
+      try { printed = readSexps(r.out); } catch (e) { printed = []; bad(`step ${n}: cannot read provable's output: ${e.message}`); }
       for (const block of outputBlocks([s.prose, s.hint, s.after].filter(Boolean).join('\n'))) {
         let pats;
         try { pats = readSexps(block); } catch (e) { bad(`step ${n}: an output block does not read: ${e.message}`); continue; }
-        for (const p of pats) if (!found(p, printed)) bad(`step ${n}: the output block's ${showSexp(p).slice(0, 160)} is not in what canon printed:\n${r.out.trim().split('\n').map((l) => `        | ${l}`).join('\n')}`);
+        for (const p of pats) if (!found(p, printed)) bad(`step ${n}: the output block's ${showSexp(p).slice(0, 160)} is not in what provable printed:\n${r.out.trim().split('\n').map((l) => `        | ${l}`).join('\n')}`);
       }
       // accepted events join the session, replacing earlier ones of the same name
       session = nextSession(session, r.results);
@@ -134,7 +134,7 @@ function runForms(PROVABLE, tmp, session, forms) {
   if (events.length) {
     const thms = events.filter((f) => f.head === 'defthm' || f.head === 'defprop').map((f) => f.name);
     const r = spawnSync(PROVABLE, ['check', path, ...(thms.length ? ['--only', thms.join(',')] : [])], { encoding: 'utf8', cwd: tmp, timeout: 120000 });
-    out += r.stdout + (r.error ? `\n(error canon ${JSON.stringify(String(r.error))})` : '');
+    out += r.stdout + (r.error ? `\n(error provable ${JSON.stringify(String(r.error))})` : '');
     let printed = [];
     try { printed = readSexps(r.stdout); } catch { /* reported by the caller */ }
     if (r.error) printed.push(['error']);

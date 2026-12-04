@@ -43,7 +43,7 @@ const PER_LEMMA = 2;
 
 const atom = (x) => (x?.kind === 'atom' ? x.text : null);
 
-/** `canon check FILE --verdict` on a text: {statuses: Map name -> status, verdict}. */
+/** `provable check FILE --verdict` on a text: {statuses: Map name -> status, verdict}. */
 export function check(text, dir, extra = []) {
   const tmp = mkdtempSync(join(tmpdir(), 'provable-sg-'));
   const f = join(dir, `.make-${basename(tmp)}.provable`);

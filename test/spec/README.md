@@ -1,4 +1,4 @@
-# Canon feature tests
+# Provable Lisp feature tests
 
 One case per feature of `../../docs/language.md`, grouped by the guide's
 sections. Every case starts as `todo`. When a feature is implemented and its
@@ -11,10 +11,10 @@ node test/spec.mjs                    # all cases
 node test/spec.mjs --list             # the checklist: [x] passing, [ ] not yet
 node test/spec.mjs --grep measure     # cases whose name or feature matches
 node test/spec.mjs --verbose test/spec/03-termination.provable
-PROVABLE=./target/canon node test/spec.mjs   # run another implementation
+PROVABLE=./target/provable node test/spec.mjs   # run another implementation
 ```
 
-Cases run the `canon` command as a separate process in a fresh temporary
+Cases run the `provable` command as a separate process in a fresh temporary
 directory, so they don't depend on the implementation language. `PROVABLE`
 defaults to the Rust build, `src/provable/target/release/provable`.
 
@@ -26,7 +26,7 @@ defaults to the Rust build, `src/provable/target/release/provable`.
 ;; todo                                   ; not implemented yet (optionally `todo: reason`)
 ;; Free comment lines are allowed here.
 ;; $ provable check main.provable               ; the command, run with sh in the case's directory
-                                          ; (VAR=value assignments may come before canon)
+                                          ; (VAR=value assignments may come before provable)
 ;; expect: (open range.measure.1 :code E030 ...)
 ;; expect-not: (proven range.measure.1 ...)
 (defun range ...)                         ; the case's files (main.provable unless named)
@@ -63,7 +63,7 @@ differently:
   a list of the names, such as `(p q p)`.
 - Warnings print as `(warning NAME :code Wnnn ...)`. They name the
   theorem.
-- `canon ask '(eval e)'` prints just the value. `(test p)` prints
+- `provable ask '(eval e)'` prints just the value. `(test p)` prints
   `(pass p ...)` or a counterexample in the form `((x v) ...)`.
 - `(simp e)` prints `(simp NORMAL-FORM :rules (names...))`, and `(rules f)`
   prints `(rules f (defun f) (defthm name) ...)`.
@@ -72,11 +72,11 @@ differently:
   (...) :near-misses (...) :counterexample c :suggest (...))`; one with
   no checkpoint recorded prints `(stuck NAME :code E021 ...)` with the same
   fields.
-- `canon audit` prints `(audit FILE ...)`, containing `(survivor ...)`,
+- `provable audit` prints `(audit FILE ...)`, containing `(survivor ...)`,
   `(vacuous NAME ...)`, `(independent NAME ...)`, `(uncovered NAME ...)` and
   `(unverified-io NAME ...)`. It looks at FILE and what it imports, not at
   the files that import it.
-- `canon check FILE` ends `(gate FILE ITEM... PROVEN|OPEN)`; with `--only`,
+- `provable check FILE` ends `(gate FILE ITEM... PROVEN|OPEN)`; with `--only`,
   `ITEMS-PROVEN|ITEMS-OPEN` instead, never the file's verdict. There are no
   spec, code or proof files (M8): a file is checked after what it imports.
 - `--verdict` prints a second `(verdict FILE ... PROVEN|OPEN)`
@@ -98,5 +98,5 @@ differently:
   that the kernel sees types as hypotheses. Neither is visible in the output.
 - Audit's lawful models for interface parameters, and the unused-`do`-value
   warning (the `do` syntax is in the `io` subguide, which isn't written).
-- The subguides' features (`io`, `arrays`, `par`, `ints`) beyond `canon guide`
+- The subguides' features (`io`, `arrays`, `par`, `ints`) beyond `provable guide`
   printing them.

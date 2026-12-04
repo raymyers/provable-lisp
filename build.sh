@@ -1,7 +1,7 @@
 #!/bin/sh
 # Rebuild the generated assets:
 #   src/theories/acl2.mmb    the ACL2 base theory, compiled from src/theories/acl2.mm1
-#                            (canon's trusted base; gitignored)
+#                            (provable's trusted base; gitignored)
 #   apps/web/wasm/mm0c-web.* mm0-c compiled to WebAssembly (for the page, its worker, and Node)
 # mm0 (mm0-rs, mm0-c) is a dependency at a pinned revision, MM0_REV below; keep
 # it the same as in src/provable/Cargo.toml and flake.nix. Its source is MM0_SRC
