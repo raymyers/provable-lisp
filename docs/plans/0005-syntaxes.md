@@ -82,7 +82,14 @@ half of a pair is now `canon convert NAME.sexpr.lisp --to pythonic`.
       `convert` code action
 - [x] Suggestion buttons add their edit to a pythonic buffer (through
       sexpr and back, so the buffer comes back in the canonical layout)
-- [ ] The lessons page (sexpr only)
+- [x] The lessons in both syntaxes: written once, in sexpr
+      (`docs/lessons/typed/`); the pythonic lesson is made from it by
+      `apps/web/lesson-syntax.js` (code blocks and code spans converted;
+      `{=text=}`, `{=one=|=other=}` and `:::sexpr` / `:::pythonic` for what
+      must not be, or must differ). `test/lessons.mjs` runs both. The page
+      runs a lesson in sexpr either way and converts at its edges
+- [ ] In a pythonic lesson: an error's underline at its expression (the
+      form is marked, not the expression), and canon's output in pythonic
 
 ## 4. Output and docs
 

@@ -1139,11 +1139,26 @@ fn broken_p(n: &Node, pos: Pos, ind: usize, ctx: Ctx) -> String {
 /// The document in pythonic, in the canonical layout.
 pub fn show_pythonic(doc: &Doc) -> String {
   let mut out = lang_text(doc, Syntax::Pythonic) + "\n";
-  for n in &doc.items {
+  // (the file is a block: a keyword and its value share a line there too,
+  // though no form of the language is one)
+  let mut k = 0;
+  while k < doc.items.len() {
+    let n = &doc.items[k];
     out.push_str(&lead_lines(n, 0, '#'));
-    out.push_str(&print_p(n, Pos::Item, 0, 0, Ctx::None));
-    out.push_str(&trail_p(n));
+    match doc.items.get(k + 1) {
+      Some(y) if n.is_kw() && n.trail.is_none() && y.lead.is_empty() => {
+        let kt = n.ptext();
+        let vctx = if names_kw(n.as_sym().unwrap()) { Ctx::Names } else { Ctx::None };
+        out.push_str(&format!("{kt} {}{}", print_p(y, Pos::Elem, 0, width(&kt) + 1, vctx), trail_p(y)));
+        k += 1;
+      }
+      _ => {
+        out.push_str(&print_p(n, Pos::Item, 0, 0, Ctx::None));
+        out.push_str(&trail_p(n));
+      }
+    }
     out.push('\n');
+    k += 1;
   }
   for t in &doc.dangle {
     if let Trivia::Comment(c) = t {

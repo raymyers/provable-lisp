@@ -20,15 +20,16 @@
 // differs, or a level after it) is checked, a level at a time, and the
 // result kept by the file's text.
 
-import { basicSetup, EditorState, Prec, EditorView, keymap, StreamLanguage, commonLisp } from './vendor/codemirror.js';
+import { basicSetup, EditorState, Prec, EditorView, keymap } from './vendor/codemirror.js';
+import { lisp as sexprLanguage, pythonic } from './language.js';
 import { tabIndent } from './indent.js';
 import { highlight } from './highlight.js';
-import { readAll, atInExpression } from './forms.js';
+import { readAll, atInExpression, parseLine, errorAt } from './forms.js';
 import { setItems, itemsField, statusGutter, decorations, details, markTheme, PROVED, LABEL, applyUnit, noteLine } from './marks.js';
 import { suggestions, addLemma, addHint } from './suggest.js';
 import { renderSteps } from './steps.js';
 import { parseLesson, markdown, inline, sameValue, sections, levelTitle } from './lesson-format.js';
-import { topForms, cellFile, eventsAccepted, valueAccepted, cellPasses, nextSession, readSexps } from './lesson-session.js';
+import { topForms, cellFile, eventsAccepted, valueAccepted, cellPasses, nextSession, readSexps, PY_LANG } from './lesson-session.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, html) => { const d = document.createElement(tag); if (cls) d.className = cls; if (html !== undefined) d.innerHTML = html; return d; };
@@ -44,6 +45,21 @@ const MAIN = 'lesson.lisp';
 const DIR = new URL('./lessons/', import.meta.url);
 
 const index = await fetch(new URL('index.json', DIR)).then((r) => r.json());
+
+// The syntax the lessons are shown in (ADR 0010): the header's two buttons
+// choose it, and it is kept. A lesson is one text, written in sexpr; the
+// pythonic one is made from it (lesson-syntax.js, by build.sh), with the same
+// steps. The page runs a lesson in sexpr either way: in pythonic, a cell's
+// text is converted when it is run, and what the page shows of the session
+// (a goal, a theorem, a suggestion) is converted to be shown.
+const SYNTAX = 'canon-lessons:syntax';
+const PY = (() => { try { return localStorage.getItem(SYNTAX) === 'pythonic'; } catch { return false; } })();
+/** A name as the reader's syntax writes it. */
+const nm = (name) => (PY && name ? name.replace(/-/g, '_') : name);
+for (const [id, py] of [['syntax-sexpr', false], ['syntax-pythonic', true]]) {
+  $(id).setAttribute('aria-pressed', String(py === PY));
+  $(id).onclick = () => { if (py === PY) return; try { localStorage.setItem(SYNTAX, py ? 'pythonic' : 'sexpr'); } catch { /* private window */ } location.reload(); };
+}
 
 // ---------------------------------------------------------------------------
 // The map: every lesson as a card, with the reader's progress
@@ -96,6 +112,42 @@ const module = WebAssembly.compileStreaming
   : fetch(new URL('./canon.wasm', import.meta.url)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b));
 const newWorker = () => new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 let worker = null, seq = 0, live = null;
+
+// (conversions, in a worker of their own)
+let cworker = null, cid = 0;
+const cwaits = new Map();
+async function convertText(text, to) {
+  if (!cworker) {
+    cworker = newWorker();
+    cworker.onmessage = (e) => { const m = e.data, w = cwaits.get(m.id); if (!w) return; cwaits.delete(m.id); w(m.type === 'converted' ? m : { ok: false, text: m.message ?? '' }); };
+  }
+  const id = ++cid;
+  const p = new Promise((r) => cwaits.set(id, r));
+  cworker.postMessage({ type: 'convert', id, module: await module, text, to });
+  return p;
+}
+/** Pythonic code (a cell's, with no #lang line) in sexpr: {ok, text}, or {ok: false, syntax: {from, to, message}} (offsets in `src`). */
+async function toS(src) {
+  const r = await convertText(`${PY_LANG}${src}\n`, 'sexpr');
+  if (r.ok) return { ok: true, text: r.text.slice(r.text.indexOf('\n') + 1).replace(/\n+$/, '') };
+  const message = parseLine(r.text).text.match(/"((?:[^"\\]|\\.)*)"/)?.[1] ?? 'it does not read';
+  const at = errorAt(r.text);
+  let from = 0;
+  if (at) { const lines = src.split('\n'); from = Math.min(lines.slice(0, at.line - 2).reduce((n, l) => n + l.length + 1, 0) + at.col - 1, src.length); }
+  return { ok: false, syntax: { from, to: Math.min(from + 1, src.length), message } };
+}
+/** Sexpr code in pythonic, or null if it does not convert. */
+const shownAs = new Map();
+function toP(src) {
+  if (!shownAs.has(src)) shownAs.set(src, convertText(`#lang provable-lisp\n${src}\n`, 'pythonic').then((r) => (r.ok ? r.text.slice(r.text.indexOf('\n') + 1).replace(/\n+$/, '') : null)));
+  return shownAs.get(src);
+}
+/** An element of code the page has in sexpr, shown in the reader's syntax. */
+function code(tag, cls, src) {
+  const d = text(tag, cls, PY ? '' : src);
+  if (PY) toP(src).then((p) => { d.textContent = p ?? src; });
+  return d;
+}
 let onDetail = () => {};
 
 /**
@@ -184,9 +236,17 @@ const same = (a, b) => topForms(a).map((f) => f.text.replace(/\s+/g, ' ')).join(
 async function showLesson(entry) {
   const lesson = parseLesson(await fetch(new URL(entry.file, DIR)).then((r) => r.text()));
   const steps = lesson.steps;
+  // (what is shown of each step: the step itself, or its pythonic text)
+  let D = steps;
+  if (PY) {
+    const shown = parseLesson(await fetch(new URL(entry.file.replace(/\.md$/, '.pythonic.md'), DIR)).then((r) => r.text()));
+    if (shown.steps.length === steps.length && shown.steps.every((d, i) => d.cell?.kind === steps[i].cell?.kind)) D = shown.steps;
+    else console.error('the pythonic lesson has other steps: shown in sexpr');
+  }
   const secs = sections(lesson);
+  if (D !== steps) for (const x of secs) x.title = D[x.from].section ?? x.title;
   const secOf = (i) => secs.find((x) => i >= x.from && i < x.to);
-  const titles = steps.map((_, i) => levelTitle(lesson, i, secs));
+  const titles = steps.map((_, i) => (D === steps ? levelTitle(lesson, i, secs) : D[i].title ?? nm(levelTitle(lesson, i, secs))));
   const plain = (t) => t.replace(/`/g, '');
 
   // ---- state: what the reader typed, ran and answered (kept in localStorage)
@@ -194,24 +254,33 @@ async function showLesson(entry) {
   const saved = kept(KEY) ?? {};
   // results of cells by their file's hash: [accepted, ...] for the cell's events
   const known = new Map(Object.entries(saved.known ?? {}));
+  // (the text of a cell is in the syntax it was typed in: kept only for that one)
+  const sameSyntax = (saved.syntax ?? 'sexpr') === (PY ? 'pythonic' : 'sexpr');
   const st = steps.map((s, i) => {
     const o = saved.steps?.[i] ?? {};
     const same0 = o.code === (s.cell?.code ?? s.cell?.question ?? '');
     return {
-      text: same0 && typeof o.text === 'string' ? o.text : s.cell?.code ?? '',
+      text: same0 && sameSyntax && typeof o.text === 'string' ? o.text : D[i].cell?.code ?? '',
       guess: same0 ? o.guess ?? '' : '', pick: same0 ? o.pick ?? null : null,
       ran: same0 && typeof o.ran === 'string' ? o.ran : null, // the code the reader last ran here
       submitted: same0 && !!o.submitted, done: same0 && !!o.done, solved: same0 && !!o.solved,
-      last: same0 && o.last?.file ? o.last : null, // the output of the last run, shown again when the level is
+      last: same0 && sameSyntax && o.last?.file ? o.last : null, // the output of the last run, shown again when the level is
       phase: 'idle', results: [], run: null, file: null, value: null, syntax: null, dom: null, view: null,
     };
   });
+  // (shown in the other syntax last time: a cell the reader ran shows that code, converted)
+  if (!sameSyntax) {
+    await Promise.all(st.map(async (x, i) => {
+      if (typeof x.ran !== 'string' || !['run', 'exercise'].includes(steps[i].cell?.kind) || same(x.ran, steps[i].cell.code)) return;
+      x.text = PY ? await toP(x.ran) ?? x.text : x.ran;
+    }));
+  }
   const clamp = (k) => Math.max(0, Math.min(steps.length - 1, k));
   const fromHash = () => { const m = /^#(\d+)$/.exec(location.hash); return m ? clamp(+m[1] - 1) : null; };
   let cur = fromHash() ?? clamp(Number.isInteger(saved.cur) ? saved.cur : 0);
   function save() {
     const data = {
-      cur,
+      cur, syntax: PY ? 'pythonic' : 'sexpr',
       steps: st.map((x, i) => ({ code: steps[i].cell?.code ?? steps[i].cell?.question ?? '', text: x.text, ran: x.ran, guess: x.guess, pick: x.pick, submitted: x.submitted, done: x.done, solved: x.solved, last: lastOf(x) })),
       known: Object.fromEntries([...known].slice(-200)),
     };
@@ -275,7 +344,7 @@ async function showLesson(entry) {
   // ---- the editor of a cell: its items are the cell's events, as top-level
   // forms of the checked file
 
-  const lisp = StreamLanguage.define(commonLisp);
+  const lisp = PY ? pythonic : sexprLanguage;
   const theme = EditorView.theme({
     '&': { backgroundColor: 'var(--code)', color: 'var(--fg)', fontSize: '13.5px' },
     '&.cm-focused': { outline: 'none' },
@@ -325,10 +394,17 @@ async function showLesson(entry) {
     const x = st[i], v = x.view;
     if (!x.file) return { items: [], syntax: x.syntax };
     const { src, kept, events, file } = x.file;
-    const forms = topForms(src);
+    // (`code`: what was checked, the sexpr of a pythonic cell's text `src`;
+    // its forms are that text's, in order, and are marked there)
+    const code = x.file.code ?? src;
+    const forms = topForms(code);
     if (!v && events.length) return { items: [], syntax: x.syntax };
     let ev = 0;
     const items = forms.map((f) => ({ name: f.event ? f.name : null, head: f.event ? f.head : 'expression', from: f.start, to: f.end, form: f.event ? kept + ev++ : null, state: 'running', lines: [], warned: false, at: null }));
+    if (code !== src) {
+      const shown = topForms(src, true);
+      items.forEach((it, k) => { const f = shown.length === items.length ? shown[k] : null; it.from = f?.start ?? 0; it.to = f?.end ?? 0; });
+    }
     let syntax = x.syntax;
     const r = x.run;
     // (an error's :at is a line and column of the file: in a cell event, it maps into the cell)
@@ -337,7 +413,7 @@ async function showLesson(entry) {
     for (const p of [...x.file.keptTexts, ...events.map((e) => e.text)]) { offs.push(off); off += p.length + 2; }
     const lineStarts = [0];
     for (let k = 0; k < file.length; k++) if (file[k] === '\n') lineStarts.push(k + 1);
-    const toDoc = !v || v.state.doc.toString() !== src ? () => null : (line, col) => {
+    const toDoc = !v || v.state.doc.toString() !== src || code !== src ? () => null : (line, col) => {
       const p = (lineStarts[line - 1] ?? Infinity) + col - 1;
       for (let j = events.length - 1; j >= 0; j--) {
         const o = offs[kept + j];
@@ -387,7 +463,7 @@ async function showLesson(entry) {
   const BUTTON = { run: 'Run', predict: 'Check', exercise: 'Check', choice: 'Answer' };
 
   function build(i) {
-    const s = steps[i], x = st[i], c = s.cell;
+    const s = steps[i], x = st[i], c = s.cell, d = D[i];
     for (const y of st) { y.view?.destroy(); y.view = null; y.dom = null; y.goalChip = null; }
     const sec = el('section', 'step');
     const body = el('div', 'body');
@@ -395,11 +471,11 @@ async function showLesson(entry) {
     const isGoal = !!goal && c?.kind === 'run' && new RegExp(`\\(\\s*defthm\\s+${goal.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s`, 'i').test(c.code);
     if (goal && !isGoal) {
       const g = el('div', 'goal');
-      g.append(text('span', 'lab', 'Goal'), text('pre', '', statement(goal)), (x.goalChip = text('span', 'chip', '')));
+      g.append(text('span', 'lab', 'Goal'), code('pre', '', statement(goal)), (x.goalChip = text('span', 'chip', '')));
       body.append(g);
     }
     sec.append(body);
-    if (s.prose) body.append(el('div', 'prose', markdown(s.prose)));
+    if (d.prose) body.append(el('div', 'prose', markdown(d.prose)));
     const dom = (x.dom = { sec, body });
     const actions = el('div', 'actions');
     const button = (label, cls, fn) => { const b = text('button', cls, label); b.type = 'button'; b.onclick = fn; actions.append(b); return b; };
@@ -411,7 +487,7 @@ async function showLesson(entry) {
         cell.append(ed);
         x.view = editor(ed, i);
       } else if (c.kind === 'predict') {
-        cell.append(text('pre', 'code form', c.code));
+        cell.append(text('pre', 'code form', d.cell.code));
         const g = el('div', 'guess');
         const lab = text('label', '', 'What does it return?');
         lab.htmlFor = `guess-${i}`;
@@ -423,10 +499,10 @@ async function showLesson(entry) {
         g.append(lab, inp, actions);
         cell.append(g);
       } else if (c.kind === 'choice') {
-        cell.append(el('div', 'question', inline(c.question)));
+        cell.append(el('div', 'question', inline(d.cell.question)));
         const opts = (dom.options = el('div', 'options'));
         opts.setAttribute('role', 'radiogroup');
-        c.options.forEach((o, k) => {
+        d.cell.options.forEach((o, k) => {
           const lab = el('label');
           const r = el('input');
           r.type = 'radio'; r.name = `choice-${i}`; r.checked = x.pick === k;
@@ -438,7 +514,7 @@ async function showLesson(entry) {
       }
       dom.go = button(BUTTON[c.kind], 'primary', () => submit(i));
       if (s.hint) {
-        const box = el('div', 'aside', markdown(s.hint));
+        const box = el('div', 'aside', markdown(d.hint));
         box.hidden = true;
         button('Hint', 'ghost', () => { box.hidden = !box.hidden; });
         dom.hint = box;
@@ -446,10 +522,10 @@ async function showLesson(entry) {
       if (s.answer) {
         const box = el('div', 'aside');
         box.hidden = true;
-        box.append(text('pre', 'code', s.answer));
+        box.append(text('pre', 'code', d.answer));
         const use = text('button', '', 'Use this answer');
         use.type = 'button';
-        use.onclick = () => { x.view.dispatch({ changes: { from: 0, to: x.view.state.doc.length, insert: s.answer } }); box.hidden = true; submit(i); };
+        use.onclick = () => { x.view.dispatch({ changes: { from: 0, to: x.view.state.doc.length, insert: d.answer } }); box.hidden = true; submit(i); };
         box.append(use);
         dom.answerButton = button('Show answer', 'ghost', () => { box.hidden = !box.hidden; dom.answerButton.textContent = box.hidden ? 'Show answer' : 'Hide answer'; });
         dom.answer = box;
@@ -463,7 +539,7 @@ async function showLesson(entry) {
       cell.append(dom.out);
       body.append(cell);
     }
-    if (s.after) { dom.after = el('div', 'after', markdown(s.after)); dom.after.hidden = !x.done; body.append(dom.after); }
+    if (s.after) { dom.after = el('div', 'after', markdown(d.after)); dom.after.hidden = !x.done; body.append(dom.after); }
     const nav = el('div', 'nav');
     const navb = (label, cls, fn) => { const b = text('button', cls, label); b.type = 'button'; b.onclick = fn; nav.append(b); return b; };
     if (i > 0) navb('← Back', 'ghost', () => go(i - 1));
@@ -544,16 +620,28 @@ async function showLesson(entry) {
     x.submitted = true; x.stale = false; x.phase = 'checking';
     x.dom.cell.classList.remove('stale');
     x.dom.go.disabled = true;
-    const src = c.kind === 'predict' ? c.code : x.view.state.doc.toString();
+    // (`shown`: the cell's text; `src`: what is checked, its sexpr)
+    const shown = c.kind === 'predict' ? c.code : x.view.state.doc.toString();
+    let src = shown;
+    x.syntax = null; x.guessS = null;
+    if (PY && c.kind !== 'predict') {
+      const r = await toS(shown);
+      if (g !== gen) return;
+      if (r.ok) src = r.text; else { src = ''; x.syntax = r.syntax; }
+    } else if (PY && x.guess.trim()) {
+      // (a prediction may be written in either syntax)
+      const r = await toS(x.guess);
+      if (g !== gen) return;
+      if (r.ok) x.guessS = r.text;
+    }
     if (c.kind !== 'predict') x.ran = src;
     save();
     // (a reading error: shown at once, as canon would report it)
-    x.syntax = null;
-    try { readAll(src); } catch (e) { x.syntax = { from: e.pos, to: e.pos + 1, message: e.message }; }
+    if (src === shown) { try { readAll(src); } catch (e) { x.syntax = { from: e.pos, to: e.pos + 1, message: e.message }; } }
     const forms = topForms(src);
     const { text: file, kept: nk, events } = cellFile(S, forms);
     const names = new Set(forms.filter((f) => f.name).map((f) => f.name));
-    x.file = { src, file, kept: nk, events, keptTexts: S.filter((e) => !names.has(e.name)).map((e) => e.text) };
+    x.file = { src: shown, code: src, file, kept: nk, events, keptTexts: S.filter((e) => !names.has(e.name)).map((e) => e.text) };
     x.values = null; x.results = []; x.run = null;
     status('Checking…');
     renderOut(i);
@@ -663,7 +751,7 @@ async function showLesson(entry) {
       if (!val) return null;
       if (!x.guess.trim()) return v('info', 'No prediction.', 'That is the value above.');
       if (!val.ok) return v('info', 'It is an error.', `You said ${x.guess.trim()}.`);
-      return sameValue(x.guess, val.out) ? v('good', 'Yes.', 'That is what it returns.') : v('soso', 'Not quite.', `You said ${x.guess.trim()}; the value is above.`);
+      return sameValue(x.guess, val.out) || (x.guessS != null && sameValue(x.guessS, val.out)) ? v('good', 'Yes.', 'That is what it returns.') : v('soso', 'Not quite.', `You said ${x.guess.trim()}; the value is above.`);
     }
     if (c.expect === 'fail') return all ? v('good', 'Accepted.', 'This one was expected to fail; you found a way.') : v('info', 'It fails, as intended here.', 'Read what canon printed: the text below is about it.');
     if (c.kind === 'run') return all ? v('good', 'Accepted.', 'Later levels can use it.') : v('soso', 'Not accepted.', 'The levels after this one use the code as the lesson wrote it. "Start over" restores it here.');
@@ -681,7 +769,7 @@ async function showLesson(entry) {
     });
     const o = c.options[x.pick];
     const d = el('div', `verdict ${o.correct ? 'good' : 'soso'}`);
-    d.append(text('b', '', o.correct ? 'Yes.' : 'Not this one.'), el('span', '', ' ' + inline(o.feedback)));
+    d.append(text('b', '', o.correct ? 'Yes.' : 'Not this one.'), el('span', '', ' ' + inline(D[i].cell.options[x.pick].feedback)));
     x.dom.out.replaceChildren(d);
   }
 
@@ -765,25 +853,25 @@ async function showLesson(entry) {
     $('thms').replaceChildren(...(thms.length ? thms.map((t) => {
       const d = el('div', `rule${mentioned(t.name) ? ' here' : ''}`);
       const h = el('div', 'name');
-      h.append(el('span', `dot s-${t.state}`), text('code', '', t.name));
+      h.append(el('span', `dot s-${t.state}`), text('code', '', nm(t.name)));
       if (t.mine) h.append(text('span', 'tag', 'this level'));
       d.append(h);
       let stmt = t.text;
       try { const [f] = readAll(t.text); if (f?.items?.[3]) stmt = dedent(t.text, f.items[3]); } catch { /* the whole text */ }
-      d.append(text('pre', 'code', stmt));
+      d.append(code('pre', 'code', stmt));
       return d;
     }) : [text('p', 'none', 'None yet.')]));
     $('thms-n').textContent = thms.length ? `${thms.length} · newest first` : '';
     const shown = defs.find((d) => d.name === openFn) ?? (openFn === '' ? null : defs.findLast((d) => mentioned(d.name)));
     const row = el('div', 'chips');
     row.append(...defs.map((d) => {
-      const b = text('button', d === shown ? 'on' : '', d.name);
+      const b = text('button', d === shown ? 'on' : '', nm(d.name));
       b.type = 'button';
       b.setAttribute('aria-pressed', String(d === shown));
       b.onclick = () => { openFn = d === shown ? '' : d.name; renderSide(); };
       return b;
     }));
-    $('defs').replaceChildren(...(defs.length ? [row, ...(shown ? [text('pre', 'code', shown.text)] : [])] : [text('p', 'none', 'None yet.')]));
+    $('defs').replaceChildren(...(defs.length ? [row, ...(shown ? [code('pre', 'code', shown.text)] : [])] : [text('p', 'none', 'None yet.')]));
     // the goal of the section: proved in this level's session, or not yet
     const goal = secOf(cur).goal, chip = x.goalChip;
     if (goal && chip) {
@@ -835,7 +923,7 @@ async function showLesson(entry) {
     const box = $('suggest');
     if (!sugg || sugg.i !== cur) { box.hidden = true; return; }
     box.hidden = false;
-    $('suggest-title').textContent = `Suggestions for ${sugg.name}`;
+    $('suggest-title').textContent = `Suggestions for ${nm(sugg.name)}`;
     const x = st[sugg.i], body = $('suggest-body');
     body.replaceChildren();
     if (sugg.applied) body.append(text('p', 'note', sugg.applied));
@@ -845,17 +933,26 @@ async function showLesson(entry) {
     body.append(text('p', 'note', 'Each lemma passed the tests shown, but is not proved: once added, it is checked with the cell. Taking one is not always the lesson\'s way.'));
     for (const c of cps) for (const s of c.list) {
       const card = el('div', 'sug');
-      card.append(text('pre', '', s.kind === 'lemma' ? s.defthm : s.entry));
+      card.append(code('pre', '', s.kind === 'lemma' ? s.defthm : s.entry));
       const row = el('div', 'row');
       row.append(text('span', 'what', s.kind === 'lemma' ? `lemma${s.tested ? `, tested on ${s.tested} cases` : ''}` : `hint on "${s.goal}"`));
       const b = text('button', '', s.kind === 'lemma' ? 'Add lemma' : 'Add hint');
       b.type = 'button';
-      b.onclick = () => {
-        const doc = x.view.state.doc.toString();
+      b.onclick = async () => {
+        const typed = x.view.state.doc.toString();
+        // (a suggestion is sexpr: in pythonic it is added to the cell's sexpr, and that shown as pythonic again)
+        const sx = PY ? await toS(typed) : { ok: true, text: typed };
+        if (!sx.ok) { sugg.applied = 'The cell does not read as it is.'; renderSuggestions(); return; }
+        const doc = sx.text;
         const f = topForms(doc).find((y) => y.name === sugg.name && y.head === 'defthm');
         if (!f) return;
-        const edit = s.kind === 'lemma' ? addLemma(doc, f.start, s.defthm) : addHint(doc, f.start, s.goal, s.key, s.value);
+        let edit = s.kind === 'lemma' ? addLemma(doc, f.start, s.defthm) : addHint(doc, f.start, s.goal, s.key, s.value);
         if (!edit) { sugg.applied = 'That is in the cell already.'; renderSuggestions(); return; }
+        if (PY) {
+          const py = await toP(doc.slice(0, edit.from) + edit.insert + doc.slice(edit.to));
+          if (py == null || x.view?.state.doc.toString() !== typed) return;
+          edit = { from: 0, to: typed.length, insert: py };
+        }
         x.view.dispatch({ changes: edit, userEvent: 'input.suggest' });
         sugg.applied = `Added ${s.kind === 'lemma' ? `the lemma ${s.name}` : `${s.key} ${s.value}`}. Check the cell again; Ctrl/Cmd-Z undoes it.`;
         renderSuggestions();
@@ -875,7 +972,7 @@ async function showLesson(entry) {
   $('reset').onclick = () => { try { localStorage.removeItem(KEY); } catch { /* nothing kept */ } location.reload(); };
   addEventListener('hashchange', () => { const k = fromHash(); if (k !== null && k !== cur) go(k); });
   // for tests and debugging
-  window.lessonView = { lesson, steps, st, submit, go, get cur() { return cur; }, get ready() { return ready; }, sessions };
+  window.lessonView = { lesson, steps, shown: D, st, submit, go, get cur() { return cur; }, get ready() { return ready; }, sessions };
   await go(cur);
 }
 

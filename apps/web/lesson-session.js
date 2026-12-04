@@ -9,6 +9,11 @@
 //     session's events, less those with the name of one of the cell's, then
 //     the cell's (cellFile). Its expressions are evaluated with
 //     `(eval e)` on that same file.
+//   - A lesson shown in the pythonic syntax (ADR 0010, lesson-syntax.js) runs
+//     by the same rules: a cell's text is converted to sexpr (by canon), and
+//     that is what joins the session. Its forms are the same ones in the
+//     same order, so a result is shown on the pythonic form of its index
+//     (topForms(src, true)).
 //   - A defthm (or defprop) is accepted when the gate says `(proven name ..)`;
 //     any other event when the check printed no `(error ..)`; an expression
 //     when its value is not an `(error ..)` (eventsAccepted, valueAccepted).
@@ -17,10 +22,28 @@
 //   - A run or predict cell must be accepted (all of its forms) unless it is
 //     expect=fail; an exercise when its goal is accepted (cellPasses).
 
+import { pyForms, pyHead } from './forms.js';
+
+/** The first line of a pythonic file: before a cell's text, it makes the file canon converts. */
+export const PY_LANG = '#lang provable-lisp :syntax pythonic\n';
+
 export const EVENTS = new Set(['defun', 'defconstant', 'defthm', 'defprop', 'defproof', 'deftype', 'defalias', 'definterface', 'defimpl', 'in-theory', 'import']);
 
-/** The top-level forms of a cell: [{text, head, event, name, start, end}] (offsets in `src`). */
-export function topForms(src) {
+/**
+ * The top-level forms of a cell: [{text, head, event, name, start, end}]
+ * (offsets in `src`). `py`: the cell is in the pythonic syntax (a form starts
+ * in the first column); heads and names are as sexpr has them, and canon's
+ * output (`defthm`, `rev-app`).
+ */
+export function topForms(src, py = false) {
+  if (py) {
+    // (pyForms skips a file's #lang line: a cell has none)
+    return pyForms(`\n${src}`).map((g) => {
+      const { head, name } = pyHead(`\n${src}`, g);
+      const event = EVENTS.has(head);
+      return { text: src.slice(g.start - 1, g.end - 1), head, event, name: event && head !== 'in-theory' ? name : null, start: g.start - 1, end: g.end - 1 };
+    });
+  }
   const out = [];
   let i = 0, depth = 0, start = -1;
   for (; i < src.length; i++) {

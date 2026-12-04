@@ -19,8 +19,9 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, relative, resolve } from 'node:path';
 import { parseLesson, markdown, eventName, sameValue } from '../apps/web/lesson-format.js';
+import { lessonIn } from '../apps/web/lesson-syntax.js';
 import { atInExpression } from '../apps/web/forms.js';
-import { topForms, cellFile, eventsAccepted, valueAccepted, cellPasses, nextSession, readSexps } from '../apps/web/lesson-session.js';
+import { topForms, cellFile, eventsAccepted, valueAccepted, cellPasses, nextSession, readSexps, PY_LANG } from '../apps/web/lesson-session.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const verbose = process.argv.includes('-v');
@@ -56,10 +57,32 @@ function typedLessons() {
   const files = args.length ? args : JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8')).lessons.map((e) => join(dir, e.file));
   const tmp = mkdtempSync(join(tmpdir(), 'typed-lessons-'));
   const t00 = Date.now();
-  for (const file of files) {
-    const lesson = parseLesson(readFileSync(file, 'utf8'));
-    console.log(`\n${relative(root, resolve(file))}: ${lesson.title} (${lesson.steps.length} steps)`);
+  // (a fragment of sexpr in pythonic and back, by `canon convert`)
+  const convertTo = (to) => (text) => {
+    const path = join(tmp, 'fragment.lisp');
+    writeFileSync(path, `${to === 'pythonic' ? '#lang provable-lisp\n' : PY_LANG}${text}\n`);
+    const r = spawnSync(CANON, ['convert', path, '--to', to], { encoding: 'utf8', cwd: tmp });
+    if (r.status !== 0) throw new Error((r.stdout + r.stderr).trim().split('\n')[0]);
+    return r.stdout.slice(r.stdout.indexOf('\n') + 1);
+  };
+  const toSexpr = convertTo('sexpr');
+  // each lesson as its readers get it: as written (sexpr), and in pythonic,
+  // made from it (apps/web/lesson-syntax.js)
+  for (const [file, py] of files.flatMap((f) => [[f, false], [f, true]])) {
+    let text;
+    try { text = lessonIn(readFileSync(file, 'utf8'), py ? convertTo('pythonic') : null); } catch (e) { console.log(`\n${relative(root, resolve(file))}${py ? ', in pythonic' : ''}`); bad(e.message); continue; }
+    const lesson = parseLesson(text);
+    console.log(`\n${relative(root, resolve(file))}${py ? ', in pythonic' : ''}: ${lesson.title} (${lesson.steps.length} steps)`);
     const t0 = Date.now();
+    // (a pythonic cell runs as its sexpr: the same forms, in the same order,
+    // as the page shows a result on the pythonic form of its index)
+    const formsOf = (code) => {
+      if (!py) return topForms(code);
+      const forms = topForms(toSexpr(code));
+      const shown = topForms(code, true);
+      if (shown.length !== forms.length || shown.some((f, k) => f.event !== forms[k].event || (f.event && (f.head !== forms[k].head || f.name !== forms[k].name)))) bad(`a pythonic cell's forms are not its sexpr's: ${shown.map((f) => `${f.head} ${f.name}`).join(', ')} / ${forms.map((f) => `${f.head} ${f.name}`).join(', ')}`);
+      return forms;
+    };
     let session = []; // [{name, text}]
     let cells = 0;
     lesson.steps.forEach((s, i) => {
@@ -74,10 +97,10 @@ function typedLessons() {
       cells++;
       // an exercise's starting code, when it is complete Canon, must not already reach the goal
       if (c.kind === 'exercise' && !c.code.includes('???') && c.code.trim() !== s.answer.trim()) {
-        const r = runForms(CANON, tmp, session, topForms(c.code));
+        const r = runForms(CANON, tmp, session, formsOf(c.code));
         if (r.results.some((x) => x.ok && (!c.goal || x.name === c.goal))) bad(`step ${n}: the exercise's starting code is already accepted`);
       }
-      const forms = topForms(c.kind === 'exercise' ? s.answer : c.code);
+      const forms = formsOf(c.kind === 'exercise' ? s.answer : c.code);
       const r = runForms(CANON, tmp, session, forms);
       const ok = cellPasses(c, r.results);
       const show = () => r.results.map((x) => `      ${x.text.split('\n')[0]}\n        ${x.ok ? 'accepted' : 'failed'}`).join('\n') + `\n${r.out.trim().split('\n').map((l) => `        | ${l}`).join('\n')}`;

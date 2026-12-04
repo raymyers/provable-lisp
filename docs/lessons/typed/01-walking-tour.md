@@ -28,7 +28,7 @@ Run it.
 The definition was **admitted**. Before accepting a recursive definition the
 prover must see that it terminates. Here the recursive call is on `t`, a part
 of `x`, so the argument gets structurally smaller, and no measure is needed.
-(ACL2 finds a measure, `(acl2-count x)`, the size of `x`, and proves that it
+(ACL2 finds a measure, {=(acl2-count x)=}, the size of `x`, and proves that it
 gets smaller.)
 
 A definition is admitted as an axiom, so one that did not terminate could make
@@ -173,7 +173,7 @@ The other way to join three lists: first `b` and `c`, then `a` in front.
 ```
 
 Proved, **by induction on `a`, as in `app`**. (Provable Lisp's gate prints only the
-result; `CANON_WF_DEBUG=1` shows the induction it chose.)
+result; {=CANON_WF_DEBUG=1=} shows the induction it chose.)
 
 The prover chose the induction from the formula. `app` recurs on its first
 argument, so the proof has two cases, like the definition:

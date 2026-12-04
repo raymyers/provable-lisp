@@ -110,7 +110,7 @@ function pyGroups(text, lines, indent) {
   return out;
 }
 /** A pythonic form's head and name, as sexpr has them. */
-function pyHead(text, g) {
+export function pyHead(text, g) {
   const m = new RegExp(`^(${PY_TOKEN})(?:[ \\t]+(${PY_TOKEN}))?`).exec(text.slice(g.start, g.end));
   if (!m) return { head: null, name: null };
   if (PY_HEADS[m[1]] && (m[2] || m[1] === 'mutual')) return { head: PY_HEADS[m[1]], name: m[2] ? swapName(m[2]) : null };

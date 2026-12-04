@@ -4,7 +4,8 @@
 #   canon.wasm             canon for wasm32-unknown-unknown
 #   vendor/codemirror.js   the CodeMirror bundle, from vendor-src/ (npm; kept if npm is missing)
 #   wasm/                  mm0-c's wasm build (the root build.sh writes it here)
-#   lessons/               the lessons, from docs/lessons/typed/ (with the ACL2 license they are adapted under)
+#   lessons/               the lessons, from docs/lessons/typed/, each in sexpr and in pythonic (lesson-build.mjs;
+#                          with the ACL2 license they are adapted under)
 #   examples/store-types.lisp, examples/compiler-01.lisp
 #                          two examples from test/bench/, with their #lang line
 set -e
@@ -19,7 +20,8 @@ if command -v npm >/dev/null; then
 elif [ ! -f vendor/codemirror.js ]; then echo "apps/web/build.sh: vendor/codemirror.js is missing and npm is not found" >&2; exit 1; fi
 [ -f wasm/mm0c-web.mjs ] || { echo "apps/web/build.sh: wasm/mm0c-web.mjs is missing: run the root build.sh" >&2; exit 1; }
 rm -rf lessons && mkdir -p lessons
-cp $ROOT/docs/lessons/typed/*.md $ROOT/docs/lessons/typed/index.json $ROOT/docs/lessons/LICENSE-ACL2 lessons/
+cp $ROOT/docs/lessons/LICENSE-ACL2 lessons/
+node lesson-build.mjs $ROOT/docs/lessons/typed lessons
 { echo '#lang provable-lisp'; cat $ROOT/test/bench/store/types.canon; } > examples/store-types.lisp
 { echo '#lang provable-lisp'; cat $ROOT/test/bench/compiler/01-remove-one-armed-if.canon; } > examples/compiler-01.lisp
 ls -l canon.wasm

@@ -77,7 +77,7 @@ either is `none`. It takes the operator as an argument, so `plus-op` and
 
 ### Predict an evaluation
 
-`x` is 10. What is `x - (2 + 1)`?
+`x` is 10. What is {=x - (2 + 1)=}?
 
 ```lisp predict
 (eval-aexp (list (entry "x" 10)) (minus (id "x") (plus (num 2) (num 1))))

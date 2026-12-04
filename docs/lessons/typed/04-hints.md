@@ -95,7 +95,7 @@ Here the hint says to induct the way `(app b c)` recurses, which is down `b`.
 
 :::after
 It was proved, but not directly. The gate prints only `(proven
-app-assoc-by-b)`; run it with `CANON_WF_DEBUG=1` to see the work on stderr:
+app-assoc-by-b)`; run it with {=CANON_WF_DEBUG=1=} to see the work on stderr:
 after the induction on `b`, neither case closed by simplification, and each
 was pushed and proved by an induction of its own. (ACL2 does the same: two
 more inductions, both on `a`.)
@@ -233,10 +233,10 @@ added hypotheses are not in it.
 ### Where did they go, in ACL2?
 
 ```choice
-In ACL2 the hint added the hypothesis `(equal (rev (rev a)) a)`. What happened to it there?
-(x) The rule `rev-rev` rewrote it to `t` :: The hypothesis contains `(rev (rev a))`, which is exactly what the rule rewrites, to `a`. That leaves `(equal a a)`: true, and useless. The rule destroyed its own instance.
+In ACL2 the hint added the hypothesis {=(equal (rev (rev a)) a)=}. What happened to it there?
+(x) The rule `rev-rev` rewrote it to `t` :: The hypothesis contains `(rev (rev a))`, which is exactly what the rule rewrites, to `a`. That leaves {=(equal a a)=}: true, and useless. The rule destroyed its own instance.
 ( ) `:use` and `:do-not-induct` cannot be combined :: They can; Provable Lisp just did.
-( ) The instance was wrong: `rev-rev` has no variable `a` :: `(x a)` says to put `a` in place of the theorem's `x`, which is what was wanted.
+( ) The instance was wrong: `rev-rev` has no variable `a` :: {=(x a)=|=x: a=} says to put `a` in place of the theorem's `x`, which is what was wanted.
 ```
 
 :::after

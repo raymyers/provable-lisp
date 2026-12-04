@@ -133,7 +133,7 @@ Reverse each part, and swap them: `(app (rev b) (rev a))`.
 
 Proved, and with no lemma. This is where Provable Lisp and ACL2 part ways. In ACL2
 this lemma **fails**: its induction on `a` leaves two goals that need facts of
-their own, and one of them, `(equal (rev b) (app (rev b) nil))`, is false
+their own, and one of them, {=(equal (rev b) (app (rev b) nil))=}, is false
 there, because ACL2 is untyped and `b` need not be a list.
 
 Provable Lisp did step 5 of The Method by itself. In each case of the induction that
@@ -150,14 +150,14 @@ the prover and do it by hand.
 
 ### By hand
 
-The hint `:do-not '(generalize)` tells the prover not to generalize in this
+The hint `:do-not (generalize)` tells the prover not to generalize in this
 proof. (Hints get their own lesson.) Run `rev-app` again with it.
 
 ```lisp run expect=fail
 (defthm rev-app ((a (List A)) (b (List A)))
   (= (rev (app a b))
      (app (rev b) (rev a)))
-  :hints (("Goal" :do-not '(generalize))))
+  :hints (("Goal" :do-not (generalize))))
 ```
 
 :::after
@@ -208,7 +208,7 @@ more, so ask it afresh.
 (defthm rev-app ((a (List A)) (b (List A)))
   (= (rev (app a b))
      (app (rev b) (rev a)))
-  :hints (("Goal" :do-not '(generalize))))
+  :hints (("Goal" :do-not (generalize))))
 ```
 
 :::after
@@ -281,7 +281,7 @@ Back to step 1 once more.
 (defthm rev-app ((a (List A)) (b (List A)))
   (= (rev (app a b))
      (app (rev b) (rev a)))
-  :hints (("Goal" :do-not '(generalize))))
+  :hints (("Goal" :do-not (generalize))))
 ```
 
 :::after

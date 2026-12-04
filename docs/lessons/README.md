@@ -37,6 +37,24 @@ their steps were changed or dropped here, since Provable Lisp is typed:
 Not yet a lesson: the database (topic 5), and the second part of challenge
 problem 4 (the loop with an accumulator, about a dozen lemmas).
 
+## The two syntaxes
+
+A lesson is written once, in sexpr. The page also shows it in the pythonic
+syntax (`docs/adr/0010-syntaxes.md`): that lesson is made from this one by
+`apps/web/lesson-syntax.js`, at build time, and `test/lessons.mjs` runs
+both. Every fenced `lisp` block (but `output`, which is what canon prints),
+every `:::answer` and every code span is converted. So in the prose:
+
+- a code span is Provable Lisp code: `` `(rev (rev a))` ``, `` `app-nil` ``;
+- what is not, such as ACL2's code or a shell command, is written
+  `{=(equal a a)=}`, and is that text in both;
+- what differs is written `{=(x a)=|=x: a=}`: the first in sexpr, the
+  second in pythonic;
+- a paragraph for one syntax only goes between `:::sexpr` or `:::pythonic`
+  and `:::`.
+
+A span that does not convert stops the build and the test.
+
 ## Sources
 
 All from the ACL2 manual (links to the Version 8.7 combined manual):

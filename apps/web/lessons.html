@@ -34,6 +34,10 @@
   header { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
   .bar1 { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 12px 6px 16px; flex-wrap: wrap; }
   .bar1 a.home { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 650; color: var(--fg); text-decoration: none; }
+  .seg { display: inline-flex; border: 1px solid var(--edge); border-radius: 6px; overflow: hidden; flex: none; }
+  .seg button { border: 0; border-radius: 0; padding: 3px 10px; min-height: 24px; font-size: 12px; background: none; color: var(--muted); cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--edge); }
+  .seg button[aria-pressed=true] { background: var(--code); color: var(--fg); font-weight: 600; }
   .bar1 .sep { color: var(--edge); font-size: 18px; font-weight: 300; }
   .bar1 #reset, .bar1 a.plain { border: 0; background: none; color: var(--muted); font-size: 13px; padding: 5px 8px; border-radius: 6px; text-decoration: none; }
   .bar1 #reset:hover, .bar1 a.plain:hover { background: var(--panel); color: var(--fg); }
@@ -220,6 +224,9 @@
     <span class="lesson-only progress" aria-live="polite"><span class="bar"><i id="bar"></i></span><span id="count"></span></span>
     <span class="lesson-only" id="status" role="status">Loading…</span>
     <span class="spacer"></span>
+    <span class="seg" id="syntax" role="group" aria-label="Syntax" title="The lessons in either syntax: the same lessons, their code written the other way">
+      <button id="syntax-sexpr" aria-pressed="true">S-expr</button><button id="syntax-pythonic" aria-pressed="false">Pythonic</button>
+    </span>
     <button id="reset" class="lesson-only ghost" title="Forget your answers in this lesson and start it again">Start over</button>
     <a class="plain" href="./">Open the editor</a>
   </div>

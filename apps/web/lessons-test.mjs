@@ -156,6 +156,36 @@ try {
     check(ok && names.includes('code-size') && names.includes('append-assoc'), `level ${j + 1}'s session, checked level by level, has it (${names.length} events, ${((Date.now() - t0) / 1000).toFixed(1)} s)`);
   }
 
+  // the lessons in pythonic: the header's button shows them so, and an
+  // exercise runs as before (its results under the names canon gives)
+  {
+    const { k } = await open('the-method', () => window.lessonView.steps.findIndex((s) => s.cell?.kind === 'exercise' && s.cell.goal === 'app-nil'));
+    await page.click('#syntax-pythonic');
+    await page.waitForFunction(() => window.lessonView?.steps && document.getElementById('syntax-pythonic').getAttribute('aria-pressed') === 'true');
+    await page.evaluate((k) => window.lessonView.go(k), k);
+    const ok = await page.evaluate(() => window.lessonView.ready);
+    const seen = await page.evaluate((k) => ({ code: window.lessonView.st[k].view.state.doc.toString(), prose: document.querySelector('.prose')?.textContent ?? '', keyword: [...document.querySelectorAll('.cm-content .cm-line span')].some((x) => x.textContent === 'thm') }), k);
+    check(ok && /^thm app_nil\(/m.test(seen.code) && !/\(defthm/.test(seen.code) && seen.keyword && !/\(app /.test(seen.prose), `The Method in pythonic, level ${k + 1}: its code and prose are pythonic (${seen.code.split('\n')[0]})`);
+    const start = await submit(k, null);
+    check(start.phase === 'done' && !start.solved, `app_nil fails with its starting code (${start.states.join(' ')}; ${start.verdict})`);
+    const bad = await submit(k, 'thm app_nil(x: List(A)):\n  app(x, nil) + 1 - 2 = x');
+    const syntax = await page.evaluate((k) => window.lessonView.st[k].syntax?.message ?? null, k);
+    check(!bad.solved && /need parentheses/.test(syntax ?? ''), `a cell that does not read says why, in pythonic terms (${syntax})`);
+    const answer = await page.evaluate((k) => window.lessonView.shown[k].answer, k);
+    const done = await submit(k, answer);
+    check(/^thm app_nil/m.test(answer) && done.solved && done.states.includes('app-nil:accepted'), `and passes with its pythonic answer (${done.states.join(' ')}; ${done.verdict})`);
+    const side = await page.$$eval('#thms pre.code', (ps) => ps.map((p) => p.textContent).join('\n'));
+    check(side.length > 0 && !/\(=/.test(side), `the theorems beside it are shown in pythonic (${side.split('\n')[0]})`);
+    await shot(page, 'pythonic');
+    // back in sexpr: the progress is kept, and the cell shows the code that was run
+    await page.click('#syntax-sexpr');
+    await page.waitForFunction(() => window.lessonView?.steps && document.getElementById('syntax-sexpr').getAttribute('aria-pressed') === 'true');
+    await page.evaluate((k) => window.lessonView.go(k), k);
+    await page.evaluate(() => window.lessonView.ready);
+    const back = await page.evaluate((k) => ({ code: window.lessonView.st[k].view.state.doc.toString(), solved: window.lessonView.st[k].solved }), k);
+    check(back.solved && /\(defthm app-nil/.test(back.code), `in sexpr again, the level is still solved and shows that code (${back.code.split('\n')[0]})`);
+  }
+
   // the editor links to the lessons, and back
   await page.goto(url);
   const link = await page.$eval('header a[href="lessons.html"]', (a) => a.textContent).catch(() => null);
