@@ -3,7 +3,7 @@ name = "provable-lisp-zed"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "The Zed extension for Provable Lisp: starts the language server, canon lsp"
+description = "The Zed extension for Provable Lisp: starts the language server, provable lsp"
 license = "CC0-1.0"
 
 [lib]

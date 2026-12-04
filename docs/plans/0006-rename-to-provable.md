@@ -296,14 +296,18 @@ word in `apps/web` (comments, variables) became `provable`.
 
 ### 7. The Zed extension and the language server
 
-- [ ] `[language_servers.canon]` → `provable`, its name "Canon", the
+- [x] `[language_servers.canon]` → `provable`, its name "Canon", the
       settings key in the README, `.zed/settings.json`
-- [ ] `tasks.json` (both copies): the command
-- [ ] Queries and grammar comments that say canon; a new grammar `rev`
-      after the commit is pushed (`AGENTS.md`)
-- [ ] `test/lsp.test.mjs`
+- [x] `tasks.json` (both copies): the command
+- [x] Queries and grammar comments that say canon
+- [ ] A new grammar `rev` after the commit is pushed (`AGENTS.md`): the user's
+- [x] `test/lsp.test.mjs`
 - [ ] By hand: install the dev extension, open a `.provable` file in each
       syntax
+
+Done 2026-12-04 except the two open boxes, which are the user's: the grammar's
+`rev` is not touched, and the Zed extension was edited but not built (it
+needs rustup's `wasm32-wasip2`).
 
 ### 8. Prose
 

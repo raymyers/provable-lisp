@@ -3,11 +3,11 @@ name = "Provable Lisp"
 version = "0.1.0"
 schema_version = 1
 authors = ["Ray Myers"]
-description = "Provable Lisp: checking as you type (canon lsp), highlighting, outline and run buttons for theorems."
+description = "Provable Lisp: checking as you type (provable lsp), highlighting, outline and run buttons for theorems."
 repository = "https://github.com/raymyers/provable-lisp"
 
-[language_servers.canon]
-name = "Canon"
+[language_servers.provable]
+name = "Provable Lisp"
 languages = ["Provable Lisp"]
 
 # The grammar lives in this repository, in apps/editors/tree-sitter-provable-lisp,

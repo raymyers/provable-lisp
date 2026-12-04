@@ -1,6 +1,6 @@
-//! Starts Provable Lisp's language server, `canon lsp` (src/provable/src/lsp.rs).
+//! Starts Provable Lisp's language server, `provable lsp` (src/provable/src/lsp.rs).
 //!
-//! `canon` is found, in order: at `lsp.canon.binary.path` in Zed's settings;
+//! `provable` is found, in order: at `lsp.provable.binary.path` in Zed's settings;
 //! on the worktree's PATH; built in the worktree (this repository's
 //! `src/provable/target/release/provable`).
 
@@ -8,7 +8,7 @@ use zed_extension_api::{self as zed, settings::LspSettings, LanguageServerId, Re
 
 struct ProvableLisp;
 
-/// Where `canon` is built in a worktree: the crate's manifest, and the binary.
+/// Where `provable` is built in a worktree: the crate's manifest, and the binary.
 const BUILT: [(&str, &str); 1] = [("src/provable/Cargo.toml", "src/provable/target/release/provable")];
 
 impl zed::Extension for ProvableLisp {
@@ -32,7 +32,7 @@ impl zed::Extension for ProvableLisp {
                 return Ok(zed::Command { command: format!("{root}/{bin}"), args, env });
             }
         }
-        Err("canon not found: build it (cd src/provable && cargo build --release), put it on the PATH, or set lsp.canon.binary.path in Zed's settings".to_string())
+        Err("provable not found: build it (cd src/provable && cargo build --release), put it on the PATH, or set lsp.provable.binary.path in Zed's settings".to_string())
     }
 }
 

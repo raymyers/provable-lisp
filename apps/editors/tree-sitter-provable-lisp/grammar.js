@@ -4,14 +4,14 @@
  * `#lang provable-lisp :syntax pythonic` starts a pythonic file, and any
  * other file is sexpr.
  *
- * sexpr follows canon's reader (src/provable/src/syntax.rs): a
+ * sexpr follows provable's reader (src/provable/src/syntax.rs): a
  * `#lang provable-lisp` line, `;` comments, lists, strings with backslash
  * escapes, integers (an optional `-` and digits) and symbols (anything else
  * up to whitespace, a paren, a quote or a `;`). Symbols starting with `:` are
  * told apart as keywords (hint and rule keys such as `:induct`), for
  * highlighting only.
  *
- * pythonic is read for the editor, not as canon reads it (src/provable/src/doc.rs
+ * pythonic is read for the editor, not as provable reads it (src/provable/src/doc.rs
  * is the reader that counts): a file is its top-level forms, each from a line
  * that starts in the first column to the next such line, and a form is its
  * tokens and its groups in parentheses and brackets. Blocks are not nodes.

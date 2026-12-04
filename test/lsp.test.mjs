@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Test of the language server, `canon lsp` (src/provable/src/lsp.rs), driven as an
+// Test of the language server, `provable lsp` (src/provable/src/lsp.rs), driven as an
 // editor drives it:
 //   node test/lsp.test.mjs
 //
@@ -24,7 +24,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const canon = join(root, 'src/provable/target/release/provable');
+const provable = join(root, 'src/provable/target/release/provable');
 let failures = 0;
 const check = (ok, what) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);
@@ -32,7 +32,7 @@ const check = (ok, what) => {
 };
 
 // --- a client over stdio
-const server = spawn(canon, ['lsp'], { stdio: ['pipe', 'pipe', 'inherit'] });
+const server = spawn(provable, ['lsp'], { stdio: ['pipe', 'pipe', 'inherit'] });
 let buf = Buffer.alloc(0);
 const waiting = new Map();
 const diags = new Map(); // uri -> [diagnostic lists published, in order]
