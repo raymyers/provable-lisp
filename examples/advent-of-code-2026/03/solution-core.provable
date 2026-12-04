@@ -1,0 +1,98 @@
+#lang provable-lisp :syntax pythonic
+
+type Square
+| g  # Ground
+| t  # Tree
+
+alias Land: List(List(Square))
+
+const ex_corners: Land :=
+  list(
+    list(t, g, g, t),
+    list(g, g, g, g),
+    list(g, g, g, g),
+    list(t, g, g, t))
+
+const ex_corners_and_middle: Land :=
+  list(
+    list(t, g, g, t),
+    list(g, t, t, g),
+    list(g, t, t, g),
+    list(t, g, g, t))
+
+fun is_tree(land: Land, x: Nat, y: Nat) -> Bool:
+  match nth(land, y)
+  | none: false
+  | some(row):
+    match nth(row, x)
+    | none: false
+    | some(sq): sq = t
+
+fun in_range(land: Land, x: Nat, y: Nat) -> Bool:
+  match nth(land, y)
+  | none: false
+  | some(row):
+    match nth(row, x)
+    | none: false
+    | some(sq): true
+
+fun is_corner(land: Land, x: Nat, y: Nat, offset: Nat) -> Bool:
+    offset > 0 and
+      is_tree(land, x, y) and
+      is_tree(land, x+offset, y) and
+      is_tree(land, x, y+offset) and
+      is_tree(land, x+offset, y+offset)
+
+test is_corner_1(): is_corner(ex_corners, 0, 0, 3)
+
+test is_corner_no(): not(is_corner(ex_corners, 0, 0, 1))
+
+test is_tree_1(): is_tree(ex_corners, 0, 0) and not(is_tree(ex_corners, 0, 1))
+
+fun count_squares_from_corner(
+    land: Land, x_start: Nat, y_start: Nat, offset: Nat, offset_max: Nat, acc: Nat
+  ) -> Nat:
+  :measure (offset_max+1) - offset
+  if offset <= offset_max:
+    acc_inc := (if is_corner(land, x_start, y_start, offset): 1 else: 0)
+    count_squares_from_corner(land, x_start, y_start, offset+1, offset_max, acc + acc_inc)
+  else:
+    acc
+
+test count_squares_from_corner_1():
+  count_squares_from_corner(ex_corners, 0, 0, 0, 10, 0) = 1
+
+test count_squares_from_corner_not_found():
+  count_squares_from_corner(ex_corners, 1, 1, 0, 10, 0) = 0
+
+test count_squares_from_corner_not_found_2():
+  count_squares_from_corner(ex_corners, 0, 0, 1, 10, 0) = 1
+
+fun count_squares_in_row(
+    land: Land, x_start: Nat, y_start: Nat, offset_max: Nat, acc: Nat
+  ) -> Nat:
+  :measure (offset_max+1) - x_start
+  if x_start < offset_max:
+    squares_in_row := count_squares_from_corner(land, x_start, y_start, 1, offset_max, 0)
+    count_squares_in_row(land, x_start+1, y_start, offset_max, acc + squares_in_row)
+  else:
+    acc
+
+test count_squares_in_row_1():
+  count_squares_in_row(ex_corners, 0, 0, 10, 0) = 1
+
+fun count_squares(
+    land: Land, y_start: Nat, offset_max: Nat, acc: Nat
+  ) -> Nat:
+  :measure (offset_max+1) - y_start
+  if y_start < offset_max:
+    acc_inc := count_squares_in_row(land, 0, y_start, offset_max, 0)
+    count_squares(land, y_start+1, offset_max, acc + acc_inc)
+  else:
+    acc
+
+test count_squares_1():
+  count_squares(ex_corners, 0, 10, 0) = 1
+
+test count_squares_2():
+  count_squares(ex_corners_and_middle, 0, 10, 0) = 2
