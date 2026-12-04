@@ -21,7 +21,7 @@
 import { basicSetup, EditorState, Prec, EditorView, keymap, StreamLanguage, commonLisp, hoverTooltip } from './vendor/codemirror.js';
 import { highlight } from './highlight.js';
 import { tabIndent } from './indent.js';
-import { fileItems, parseLine, errorAt, readAll, offsetOf, extentAt } from './forms.js';
+import { fileItems, parseLine, errorAt, readAll, offsetOf, extentAt, isPythonic } from './forms.js';
 import { setItems, itemsField, statusGutter as gutterOf, decorations, details as hoverOf, markTheme, PROVED, LABEL, applyUnit as applyUnitIn, noteLine as noteLineIn } from './marks.js';
 import { suggestions, addLemma, addHint, checkedText, checkedRank } from './suggest.js';
 import { renderSteps } from './steps.js';
@@ -34,6 +34,7 @@ const $ = (id) => document.getElementById(id);
 const MAIN = 'main.lisp';
 const EXAMPLES = [
   ['examples/rev.lisp', 'rev-rev: no helper lemma'],
+  ['examples/rev.pythonic.lisp', 'rev-rev, in the pythonic syntax'],
   ['examples/sort.lisp', 'insertion sort over an order'],
   ['examples/rle.lisp', 'run-length encoding'],
   ['examples/merge.lisp', 'merge of ordered lists'],
@@ -99,6 +100,7 @@ async function check(view) {
   // (an edit stops a check of suggestions in progress: its text is gone)
   if (vstate && vstate.text !== text) { vworker?.postMessage({ type: 'cancel' }); vstate = null; }
   localStorage.setItem(SAVED, text);
+  showSyntax(text);
   if (!worker) {
     worker = newWorker();
     worker.onmessage = (e) => onMessage(view, e.data);
@@ -555,8 +557,30 @@ function renderSuggestions(view) {
   }
 }
 
-function acceptSuggestion(view, e, s) {
-  const text = view.state.doc.toString();
+async function acceptSuggestion(view, e, s) {
+  const shown = view.state.doc.toString();
+  if (isPythonic(shown)) {
+    // (a suggestion is sexpr: it is added to the file as sexpr, and the file shown as pythonic again)
+    const sx = await convertText(shown, 'sexpr');
+    const item = sx.ok && fileItems(sx.text).items.find((x) => x.name === e.name && x.head === 'defthm');
+    const edit = item && (s.kind === 'lemma' ? addLemma(sx.text, item.from, s.defthm) : addHint(sx.text, item.from, s.goal, s.key, s.value));
+    const py = edit && await convertText(sx.text.slice(0, edit.from) + edit.insert + sx.text.slice(edit.to), 'pythonic');
+    if (view.state.doc.toString() !== shown) return;
+    if (!py?.ok) {
+      panel.applied = edit ? 'The suggestion could not be added to this file.' : `${s.entry ?? s.name} is in the file already.`;
+      renderSuggestions(view);
+      return;
+    }
+    panel.applied = s.kind === 'lemma'
+      ? `Added the lemma ${s.name} before ${e.name}. Ctrl/Cmd-Z undoes it.`
+      : `Added ${s.key} ${s.value} on "${s.goal}" to the hints of ${e.name}. Ctrl/Cmd-Z undoes it.`;
+    view.dispatch({ changes: { from: 0, to: shown.length, insert: py.text }, userEvent: 'input.suggest' });
+    view.focus();
+    clearTimeout(timer);
+    check(view);
+    return;
+  }
+  const text = shown;
   // (the theorem's form where it is now)
   const item = fileItems(text).items.find((x) => x.name === e.name && x.head === 'defthm');
   if (!item) return;
@@ -1172,7 +1196,40 @@ function completeNames(ctx) {
   return { from: word.from, options, validFor: /^[^\s()";]*$/ };
 }
 
-const lisp = StreamLanguage.define(commonLisp);
+// The code's language: Lisp, or the pythonic syntax when the first line says
+// so (ADR 0010). One mode for both: the #lang line is the first thing read.
+const PY_KEYWORDS = new Set(['fun', 'thm', 'test', 'prop', 'type', 'alias', 'const', 'interface', 'impl', 'mutual', 'match', 'if', 'elif', 'else', 'let', 'fn']);
+function pythonicToken(stream) {
+  if (stream.eatSpace()) return null;
+  const c = stream.peek();
+  if (c === '#') { stream.skipToEnd(); return 'comment'; }
+  if (c === '"') {
+    stream.next();
+    for (let d; (d = stream.next()) != null;) { if (d === '\\') stream.next(); else if (d === '"') break; }
+    return 'string';
+  }
+  if ('()[]'.includes(c)) { stream.next(); return 'bracket'; }
+  if (c === ',' || c === '|') { stream.next(); return 'punctuation'; }
+  stream.eatWhile(/[^\s()\[\],"#|]/);
+  let w = stream.current();
+  if (w.length > 1 && w.endsWith(':')) { stream.backUp(1); w = w.slice(0, -1); }
+  if (w === ':' || w === ':=' || w === '->') return 'punctuation';
+  if (w.startsWith(':')) return 'atom';
+  if (/^-?\d+$/.test(w)) return 'number';
+  return PY_KEYWORDS.has(w) ? 'keyword' : 'variableName';
+}
+const lisp = StreamLanguage.define({
+  name: 'provable-lisp',
+  startState: (unit) => ({ py: false, inner: commonLisp.startState(unit) }),
+  copyState: (s) => ({ py: s.py, inner: { ...s.inner } }),
+  token(stream, state) {
+    if (!state.py && stream.sol() && stream.match(/#lang[ \t]+\S+.*:syntax[ \t]+pythonic\b.*/)) { state.py = true; return 'meta'; }
+    return state.py ? pythonicToken(stream) : commonLisp.token(stream, state.inner);
+  },
+  // (pythonic: a new line starts where the line above does)
+  indent: (state, after, cx) => (state.py ? null : commonLisp.indent(state.inner, after, cx)),
+  languageData: commonLisp.languageData,
+});
 const view = new EditorView({
   parent: $('editor'),
   state: EditorState.create({
@@ -1266,6 +1323,50 @@ $('examples').onchange = async (e) => {
   $('status').textContent = 'Loading the example…';
   try { setText(await exampleText(path)); }
   catch (err) { $('status').textContent = `Could not load the example: ${err.message}`; }
+};
+
+// ---------------------------------------------------------------------------
+// The two syntaxes (ADR 0010): the button shows the file in the other one.
+// A conversion keeps the forms and the comments, not the layout, so the text
+// converted from is kept: converting back, with no edit between, gives it.
+
+let cworker = null, cid = 0;
+const cwaits = new Map();
+/** `text` in the syntax `to`: {ok, text} (not ok: text is the error's line). */
+async function convertText(text, to) {
+  if (!cworker) {
+    cworker = newWorker();
+    cworker.onmessage = (e) => { const m = e.data, w = cwaits.get(m.id); if (!w) return; cwaits.delete(m.id); w(m.type === 'converted' ? m : { ok: false, text: m.message ?? '' }); };
+  }
+  const id = ++cid;
+  const p = new Promise((r) => cwaits.set(id, r));
+  cworker.postMessage({ type: 'convert', id, module: await module, text, to });
+  return p;
+}
+let other = null; // {shown, kept}: the text the last conversion gave, and the text it was given
+function showSyntax(text) {
+  const py = isPythonic(text);
+  $('syntax').textContent = py ? 'Pythonic' : 'S-expr';
+  $('syntax').setAttribute('aria-label', `Syntax: ${py ? 'pythonic' : 'sexpr'}. Show the file in ${py ? 'sexpr' : 'pythonic'}`);
+}
+$('syntax').onclick = async () => {
+  const text = view.state.doc.toString();
+  let next;
+  if (other?.shown === text) next = other.kept;
+  else {
+    const r = await convertText(text, isPythonic(text) ? 'sexpr' : 'pythonic');
+    if (view.state.doc.toString() !== text) return;
+    if (!r.ok) {
+      const msg = parseLine(r.text).text.match(/"((?:[^"\\]|\\.)*)"/)?.[1] ?? 'it does not read';
+      const at = errorAt(r.text);
+      $('status').textContent = `Not converted: ${msg}${at ? ` (line ${at.line})` : ''}`;
+      return;
+    }
+    next = r.text;
+  }
+  other = { shown: next, kept: text };
+  setText(next);
+  view.focus();
 };
 
 $('download').onclick = () => worker?.postMessage({ type: 'session' });

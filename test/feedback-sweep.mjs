@@ -57,14 +57,15 @@ if (isMainThread) {
   process.exit(findings.length ? 1 : 0);
 } else {
   const { loadCanon } = await import(join(root, 'apps/web/canon-wasm.js'));
-  const { fileItems, parseLine, readAll, lineTargets, ownsItem, errorAt } = await import(join(root, 'apps/web/forms.js'));
+  const { fileItems, parseLine, readAll, lineTargets, ownsItem, errorAt, isPythonic, pyForms } = await import(join(root, 'apps/web/forms.js'));
   const module = new WebAssembly.Module(readFileSync(join(root, 'apps/web/canon.wasm')));
   const findings = [];
   for (const c of workerData.cases) {
     const text = c.files[c.main];
     const { items } = fileItems(text);
     const forms = [];
-    try { readAll(text, forms); } catch { /* (a reading error: the forms before it) */ }
+    if (isPythonic(text)) forms.push(...pyForms(text));
+    else try { readAll(text, forms); } catch { /* (a reading error: the forms before it) */ }
     const offsetOf = (at) => {
       const ls = text.split('\n');
       return at && !at.file && at.line >= 1 && at.line <= ls.length ? ls.slice(0, at.line - 1).reduce((s, x) => s + x.length + 1, 0) + at.col - 1 : null;

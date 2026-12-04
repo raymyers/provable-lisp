@@ -53,8 +53,87 @@ export function readAll(text, sink) {
 
 const atom = (x) => (x?.kind === 'atom' ? x.text : null);
 
+// ---------------------------------------------------------------------------
+// The pythonic syntax (ADR 0010): a file whose first line is
+// `#lang provable-lisp :syntax pythonic`. Its top-level forms start in the
+// first column; canon's messages name its items as sexpr does (rev-append
+// for rev_append, defun for fun).
+
+export const isPythonic = (text) => /^#lang[ \t]+\S+[^\n]*:syntax[ \t]+pythonic\b/.test(text);
+const PY_HEADS = { fun: 'defun', thm: 'defthm', test: 'deftest', prop: 'defprop', type: 'deftype', alias: 'defalias', const: 'defconstant', interface: 'definterface', impl: 'defimpl', mutual: 'mutual' };
+/** A name between the syntaxes: `-` and `_` change places (a symbol without a letter stays). */
+export const swapName = (v) => (/\p{L}/u.test(v) ? v.replace(/[-_]/g, (c) => (c === '-' ? '_' : '-')) : v);
+const PY_TOKEN = '[^\\s()\\[\\],:"#|]+';
+
+/** The lines of pythonic `text` that start outside every bracket: [{start, end, indent}] (end: of the code that follows, up to the next such line). */
+function pyLines(text) {
+  const out = [];
+  let depth = 0;
+  let i = text.indexOf('\n') < 0 ? text.length : text.indexOf('\n') + 1; // (after the #lang line)
+  while (i < text.length) {
+    let j = i;
+    while (text[j] === ' ' || text[j] === '\t') j++;
+    const d0 = depth;
+    let k = j, last = j;
+    while (k < text.length && text[k] !== '\n') {
+      const c = text[k];
+      if (c === '#') { while (k < text.length && text[k] !== '\n') k++; break; }
+      if (c === '"') {
+        k++;
+        while (k < text.length && text[k] !== '"') k += text[k] === '\\' ? 2 : 1;
+        k = Math.min(k + 1, text.length);
+        last = k;
+        continue;
+      }
+      if (c === '(' || c === '[') depth++;
+      else if (c === ')' || c === ']') depth = Math.max(0, depth - 1);
+      if (!/\s/.test(c)) last = k + 1;
+      k++;
+    }
+    if (last > j) {
+      if (d0 === 0) out.push({ start: j, end: last, indent: j - i });
+      else if (out.length) out[out.length - 1].end = last;
+    }
+    i = k + 1;
+  }
+  return out;
+}
+// (a line that goes on with the form above it: a case, an elif, an else)
+const pyContinues = (text, l) => text[l.start] === '|' || /^(elif|else)\b/.test(text.slice(l.start, l.start + 5));
+/** Groups of `lines`: one from each line indented `indent` that starts an item, to the last line before the next. */
+function pyGroups(text, lines, indent) {
+  const out = [];
+  for (const l of lines) {
+    if (l.indent === indent && !pyContinues(text, l)) out.push({ start: l.start, end: l.end, lines: [] });
+    else if (out.length) { const g = out[out.length - 1]; g.end = l.end; g.lines.push(l); }
+  }
+  return out;
+}
+/** A pythonic form's head and name, as sexpr has them. */
+function pyHead(text, g) {
+  const m = new RegExp(`^(${PY_TOKEN})(?:[ \\t]+(${PY_TOKEN}))?`).exec(text.slice(g.start, g.end));
+  if (!m) return { head: null, name: null };
+  if (PY_HEADS[m[1]] && (m[2] || m[1] === 'mutual')) return { head: PY_HEADS[m[1]], name: m[2] ? swapName(m[2]) : null };
+  const arg = new RegExp(`^\\(\\s*(${PY_TOKEN})`).exec(text.slice(g.start + m[1].length, g.end));
+  return { head: swapName(m[1]), name: arg ? swapName(arg[1]) : null };
+}
+/** The top-level forms of a pythonic text: [{start, end, lines}]. */
+export const pyForms = (text) => pyGroups(text, pyLines(text), 0);
+function pyItems(text) {
+  const items = [];
+  pyForms(text).forEach((g, form) => {
+    const { head, name } = pyHead(text, g);
+    if (head === 'mutual' && g.lines.length) {
+      for (const m of pyGroups(text, g.lines, g.lines[0].indent)) { const h = pyHead(text, m); if (h.head) items.push({ ...h, from: m.start, to: m.end, form }); }
+    } else if (head) items.push({ name, head, from: g.start, to: g.end, form });
+  });
+  return items;
+}
+
 /** The named items of a file: [{name, head, from, to, form}], members of a `mutual` group each on their own (form: the index of the top-level form). */
 export function fileItems(text) {
+  // (a pythonic file's reading errors are canon's to report)
+  if (isPythonic(text)) return { items: pyItems(text), error: null };
   // (after a reading error: the forms before it, which canon checks too)
   const forms = [];
   let error = null;
@@ -127,6 +206,22 @@ export function errorAt(text) {
 /** The end of the expression of `text` that starts at offset `pos` (a list,
  * a string or a token), or of the token there if none starts there. */
 export function extentAt(text, pos) {
+  if (isPythonic(text)) {
+    // (a bracket's list to its close; a name with its arguments, if it has them)
+    let i = pos;
+    if (text[i] === '"') { i++; while (i < text.length && text[i] !== '"') i += text[i] === '\\' ? 2 : 1; return Math.min(i + 1, text.length); }
+    if (text[i] !== '(' && text[i] !== '[') while (i < text.length && !/[\s()\[\],"#|]/.test(text[i]) && !(text[i] === ':' && i > pos && /[\s]|$/.test(text[i + 1] ?? ''))) i++;
+    if (text[i] !== '(' && text[i] !== '[') return Math.max(i, pos + 1);
+    let depth = 0;
+    for (; i < text.length; i++) {
+      const c = text[i];
+      if (c === '"') { i++; while (i < text.length && text[i] !== '"') i += text[i] === '\\' ? 2 : 1; }
+      else if (c === '#') { while (i < text.length && text[i] !== '\n') i++; }
+      else if (c === '(' || c === '[') depth++;
+      else if ((c === ')' || c === ']') && --depth === 0) return i + 1;
+    }
+    return text.length;
+  }
   let forms;
   try { forms = readAll(text); } catch { forms = null; }
   const find = (xs) => {
@@ -169,6 +264,13 @@ export function lineColOf(text, p) {
  * and the same place in its token. Null when the path is not in `newText`.
  */
 export function movePos(oldText, newText, p) {
+  if (isPythonic(oldText) || isPythonic(newText)) {
+    // (pythonic: the same place in the same form, when the form is written the same)
+    const olds = pyForms(oldText), news = pyForms(newText);
+    const k = olds.findIndex((f) => f.start <= p && p < f.end);
+    const f = olds[k], g = news[k];
+    return f && g && oldText.slice(f.start, f.end) === newText.slice(g.start, g.end) ? g.start + (p - f.start) : null;
+  }
   let olds, news;
   try { olds = readAll(oldText); news = readAll(newText); } catch { return null; }
   const path = [];
@@ -213,6 +315,14 @@ export function moveAt(text, oldText, newText) {
 
 /** The `(import "FILE")` forms of `text`: [{file, from, to}] (file: its base name, as an error's :at names it). */
 export function importsOf(text) {
+  if (isPythonic(text)) {
+    return pyForms(text).flatMap((g) => {
+      const m = /^import\(\s*("(?:[^"\\]|\\.)*")/.exec(text.slice(g.start, g.end));
+      if (!m) return [];
+      const from = g.start + m[0].length - m[1].length;
+      return [{ file: JSON.parse(m[1]).split('/').pop(), from, to: from + m[1].length }];
+    });
+  }
   let forms;
   try { forms = readAll(text); } catch { return []; }
   return forms.filter((f) => f.kind === 'list' && atom(f.items[0]) === 'import' && f.items[1]?.kind === 'str')

@@ -3,6 +3,7 @@
 //   canon.check({'main.canon': text, ...}, 'main.canon', line => ...)
 //     -> {proven, mmb: Uint8Array, mm0: string}
 //   canon.ask(files, main, '(eval (f 3))', line => ...)
+//   canon.convert(text, 'pythonic') -> {ok, text}   (ADR 0010)
 // The incremental check (one instance kept across edits):
 //   canon.update(files, main) -> {kept, units}   (top-level forms kept, of all)
 //   canon.step() -> null | {printed: [line], status: [line]}   (one form)
@@ -136,6 +137,13 @@ export async function loadCanon(src) {
     heap: () => x.canon_heap(),
     /** The most bytes it held since the last call. */
     heapPeak: () => x.canon_heap_peak(),
+    /** `text` in the syntax `to` ('sexpr' | 'pythonic'): {ok, text} (not ok: text is the error's line). */
+    convert(text, to) {
+      let out = '';
+      sink = (l) => { out += l; };
+      const [p, n] = put(enc.encode(text));
+      try { return { ok: x.canon_convert(p, n, to === 'pythonic' ? 1 : 0) === 1, text: out }; } finally { x.canon_free(p, n); }
+    },
     ask(files, main, query, onLine) {
       sink = onLine;
       const [p, n] = put(pack(files, main));

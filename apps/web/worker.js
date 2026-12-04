@@ -151,6 +151,12 @@ onmessage = async (e) => {
       try { ok = asker.ask(m.files, m.main, m.query, (text) => postMessage({ type: 'line', id: m.id, text })); }
       catch (err) { asker = null; throw err; }
       postMessage({ type: 'answered', id: m.id, ok, ms: performance.now() - t0 });
+    } else if (m.type === 'convert') {
+      // (a converting worker keeps its instance, as a query worker does)
+      asker ??= await loadCanon(m.module);
+      let r;
+      try { r = asker.convert(m.text, m.to); } catch (err) { asker = null; throw err; }
+      postMessage({ type: 'converted', id: m.id, ...r });
     } else if (m.type === 'library') {
       const c = await loadCanon(m.module);
       postMessage({ type: 'library', base: c.base(), codes: c.codes() });

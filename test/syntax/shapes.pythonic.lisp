@@ -5,7 +5,7 @@
 # shapes.pythonic.lisp are this one file in the two syntaxes.
 
 # ---- atoms, and lists that are no call
-a-symbol
+a_symbol
 12
 -3
 "a \"string\"\twith a \\"
@@ -39,14 +39,14 @@ a + b = c * (d + e) = (a - b) - c = a - (b - c)
 (a or b) and (c and d) and a = b = c and not(e)
 (A -> B) -> C -> m ?? d
 <(
-  a-long-name-for-a-term + another-long-name,
-  the-third-long-name(x, y) * and-a-fourth(z)
+  a_long_name_for_a_term + another_long_name,
+  the_third_long_name(x, y) * and_a_fourth(z)
 )
 
 # ---- keywords with and without values
 f(:a :b, :c d, :e)
 :instance(thm, x: g(y), z: 1, w)
-g(:use thm, :do-not [], :rule-classes :linear)
+g(:use thm, :do_not [], :rule_classes :linear)
 
 # ---- binders, constructors and members where they do not fit
 x(y(T))

@@ -44,7 +44,7 @@ fun map(f: A -> B, xs: List(A)) -> List(B):
 fun shift(k: Nat, xs: List(Nat)) -> List(Nat):
   map(fn(x): x + k, xs)
 
-fun apply-op(op: Nat -> Nat -> Nat, a: Nat, b: Nat) -> Nat:
+fun apply_op(op: Nat -> Nat -> Nat, a: Nat, b: Nat) -> Nat:
   op(a, b)
 
 fun area(s: Shape) -> Nat:
@@ -66,7 +66,7 @@ fun score(p: Point, m: Pairs(Nat, Nat)) -> Nat:
   let moved := change(p, :x get(p, :x) + 1, :y 0),
       bonus := lookup(get(p, :y), m) ?? 0:
     if get(moved, :x) < limit and (bonus = 0 or not(bonus = 1)):
-      2 * get(moved, :x) + apply-op(+, bonus, 1) + (limit - bonus % 7)
+      2 * get(moved, :x) + apply_op(+, bonus, 1) + (limit - bonus % 7)
     else:
       (bonus + 1) - (5 - 2)
 
@@ -93,37 +93,37 @@ mutual:
 
 # ---- interfaces
 interface Sized(T):
-  size-of(x: T) -> Nat
-  prop bounded(x: T): size-of(x) <= size-of(x) + 1
+  size_of(x: T) -> Nat
+  prop bounded(x: T): size_of(x) <= size_of(x) + 1
 impl PointSized Sized(Point):
-  size-of(p: Point) -> Nat: get(p, :x) + get(p, :y)
+  size_of(p: Point) -> Nat: get(p, :x) + get(p, :y)
 fun total(S: Sized(T), xs: List(T)) -> Nat:
   match xs
   | nil: 0
-  | cons(h, t): S.size-of(h) + total(S, t)
+  | cons(h, t): S.size_of(h) + total(S, t)
 
 # ---- theorems, options and hints
-thm app-nil(xs: List(A)): app(xs, nil) = xs
-thm app-assoc(xs: List(A), ys: List(A), zs: List(A)):
+thm app_nil(xs: List(A)): app(xs, nil) = xs
+thm app_assoc(xs: List(A), ys: List(A), zs: List(A)):
   app(app(xs, ys), zs) = app(xs, app(ys, zs))
-thm len-app(xs: List(A), ys: List(A)):
+thm len_app(xs: List(A), ys: List(A)):
   len(app(xs, ys)) = len(xs) + len(ys)
-  :rule-classes nil
-thm len-app-twice(xs: List(A)):
+  :rule_classes nil
+thm len_app_twice(xs: List(A)):
   len(app(xs, xs)) = 2 * len(xs)
   :hints [
-    ["Goal", :use [:instance(len-app, xs: xs, ys: xs)], :do-not [generalize]]
+    ["Goal", :use [:instance(len_app, xs: xs, ys: xs)], :do_not [generalize]]
   ]  # a comment after a form
-thm len-map(f: A -> B, xs: List(A)):
+thm len_map(f: A -> B, xs: List(A)):
   len(map(f, xs)) = len(xs)
-  :hints [["Goal", :induct map(f, xs), :in-theory disable(app-nil)]]
-  :rule-classes [:rewrite]
-thm classify-small(n: Nat): implies(0 < n and n < 10, classify(n) = 1)
-in-theory(disable(app-assoc))
+  :hints [["Goal", :induct map(f, xs), :in_theory disable(app_nil)]]
+  :rule_classes [:rewrite]
+thm classify_small(n: Nat): implies(0 < n and n < 10, classify(n) = 1)
+in_theory(disable(app_assoc))
 
 # ---- tests, and the one action
-test area-example(): area(rect(2, 3)) = 6
-test shift-keeps-len(k: Nat, xs: List(Nat)): len(shift(k, xs)) = len(xs)
+test area_example(): area(rect(2, 3)) = 6
+test shift_keeps_len(k: Nat, xs: List(Nat)): len(shift(k, xs)) = len(xs)
 
 fun main() -> IO(Unit):
   print("Hello, world!")

@@ -22,48 +22,63 @@ line by line.
 - [x] `test/syntax/shapes.{sexpr,pythonic}.lisp`: lists outside the sugar,
       comments in every kind of place
 - [x] `test/syntax.test.mjs` in the gate, `todo` until `canon convert` exists
+- [x] The user's change (2026-12-03): names have `_` in pythonic where
+      sexpr has `-`
 - [ ] The user accepts the ADR (the row spellings, the reserved characters)
 
 ## 1. The document and `canon convert`
 
-- [ ] `src/canon/src/syntax/`: the document (forms, comments, blank lines)
-      beside `Sexp`; the sexpr reader fills it. `read` and `read_spans` keep
-      their signatures, so nothing downstream changes
-- [ ] `#lang` arguments: `:syntax sexpr|pythonic`, E001 for another keyword
-      or value; `test/spec/28-lang.canon` gets the cases
-- [ ] Reserved characters in symbols (`, [ ] { } | #`, a final `:`): E001,
+- [x] `src/canon/src/doc.rs`: the document (forms, comments, blank lines)
+      beside `Sexp`, with a reader and a printer for each syntax. `read` and
+      `read_spans` keep their signatures, so nothing downstream changes
+- [x] `#lang` arguments: `:syntax sexpr|pythonic`, E001 for another keyword
+      or value; `test/spec/28-lang.canon` has the cases
+- [x] Reserved characters in symbols (`, [ ] { } | #`, a final `:`): E001,
       with a spec case
-- [ ] The sexpr printer (canonical layout), then the pythonic printer and
-      reader, ported from the prototype: the plain layer first, then the
-      table of rows as one table that the reader and the printer both use
-- [ ] `canon convert FILE --to SYNTAX`; `node test/syntax.test.mjs` passes
-      without `SYNTAX_PROTOTYPE` (the `todo` line goes by itself)
+- [x] The sexpr printer (canonical layout), the pythonic printer and
+      reader, ported from the prototype. (The rows are still two tables,
+      `row` for the printer and `row_p` for the reader: one table is left)
+- [x] `canon convert FILE --to SYNTAX`; `node test/syntax.test.mjs` passes
+      without `SYNTAX_PROTOTYPE`
+- [ ] One table of rows for the reader and the printer
 - [ ] Unit tests: random trees with random comments, `read(print(d)) = d` in
       both syntaxes
 
 ## 2. Checking a pythonic file
 
-- [ ] `read_spans` for pythonic: positions of every form, so an error's
-      `:at` is right in a pythonic file (spec cases: a type error, an
-      unknown name, a reader error, each in both syntaxes with its position)
-- [ ] `canon check`, `run`, `ask`, `audit`, `advise`, `extract` on a
-      pythonic file; a sexpr file importing a pythonic one, and the reverse
-- [ ] The test's step 2 (the same gate for `all` in both) passes
-- [ ] Reader errors in pythonic say what is wrong in pythonic terms
-      (`expected |`, `+ and - together need parentheses`), with E001
+- [x] `read_spans` for pythonic: positions of every form, so an error's
+      `:at` is right in a pythonic file (spec cases: an unknown name and a
+      reader error, with their positions)
+- [x] `canon check` on a pythonic file; a sexpr file importing a pythonic
+      one, and the reverse (spec cases)
+- [ ] `run`, `ask`, `audit`, `advise`, `extract` on a pythonic file: they
+      read through the same reader, but no test runs them yet
+- [x] The test's step 2 (the same gate for `all` in both) passes
+- [x] Reader errors in pythonic say what is wrong in pythonic terms
+      (`+ and - together need parentheses`), with E001
+- [x] A pythonic file with a reading error: the editor's check keeps the
+      forms above the form that does not read
 
 ## 3. The editor
 
-- [ ] wasm: `canon_convert(text, to)`
-- [ ] A toggle in the page that converts the buffer; the text of the other
-      view is kept and put back when this view was not edited
-- [ ] `apps/web/forms.js`: the split into top-level forms for pythonic (a
-      form starts at column 0), so marks, incremental checks and
-      `lineTargets` work; `test/feedback-sweep.mjs` runs over the pythonic
-      conversion of the spec cases too
+- [x] wasm: `canon_convert(text, to)`
+- [x] The Syntax button converts the buffer; the text of the other view is
+      kept and put back when this view was not edited
+- [x] A pythonic example in the editor (`examples/rev.pythonic.lisp`, kept
+      equal to the conversion of `rev.lisp` by the syntax test), and
+      highlighting for pythonic in the page
+- [x] `apps/web/forms.js`: the split into top-level forms for pythonic (a
+      form starts at column 0), so marks and incremental checks work
+      (`apps/web/syntax-test.mjs`, in the browser tests)
+- [ ] `test/feedback-sweep.mjs` over the pythonic conversion of the spec
+      cases too
+- [ ] In a pythonic buffer: the console's "run the expression at the
+      cursor", go to definition, hover and completion (they read sexpr)
 - [ ] The language server: `library.rs`'s outline for pythonic, and a
       `convert` code action
-- [ ] Suggestion buttons insert their edit in the buffer's syntax
+- [x] Suggestion buttons add their edit to a pythonic buffer (through
+      sexpr and back, so the buffer comes back in the canonical layout)
+- [ ] The lessons page (sexpr only)
 
 ## 4. Output and docs
 
@@ -71,8 +86,8 @@ line by line.
       buffer's syntax (a printer call; the protocol stays sexpr)
 - [ ] `docs/language.md`: a section on syntaxes, with the table of rows;
       `canon guide syntax`
-- [ ] Highlighting: a CodeMirror mode and a tree-sitter grammar for
-      pythonic (the Zed extension picks by the `#lang` line)
+- [ ] Highlighting: a tree-sitter grammar for pythonic (the Zed extension
+      picks by the `#lang` line); the page's CodeMirror mode is done
 - [ ] ADR 0010 to accepted, with what changed on the way
 
 ## Later, each on its own

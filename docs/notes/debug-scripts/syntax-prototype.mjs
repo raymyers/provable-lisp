@@ -23,7 +23,7 @@ const ROWKW = new Set(Object.values(PY));
 // the characters no symbol may contain (in either syntax), so that both read it back
 // forms never written on one line; keywords whose value is a list of names
 const TALL = new Set(['defun', 'definterface', 'defimpl', 'mutual']);
-const NAMES = new Set([':use', ':do-not', ':rule-classes']);
+const NAMES = new Set([':use', ':do-not', ':rule-classes', ':do_not', ':rule_classes']);
 const RESERVED = /[,\[\]{}|#]/;
 
 // ---------------------------------------------------------------- the model
@@ -48,6 +48,14 @@ const strText = (s) => '"' + s.replace(/[\\"]/g, (c) => '\\' + c).replace(/\n/g,
 const text = (n) => (n.t === 'str' ? strText(n.v) : n.v);
 const sp = (k) => ' '.repeat(k);
 
+// a name between the syntaxes: sexpr's rev-append is pythonic's rev_append,
+// and the other way round; a symbol without a letter (-, ->, _) is the same
+const swapName = (v) => (/\p{L}/u.test(v) ? v.replace(/[-_]/g, (c) => (c === '-' ? '_' : '-')) : v);
+function swapNames(n) {
+  const m = isList(n) ? { ...n, items: n.items.map(swapNames) } : { ...n, v: isSym(n) ? swapName(n.v) : n.v };
+  return m;
+}
+const swapDoc = (doc) => ({ ...doc, items: doc.items.map(swapNames) });
 export function strip(n) {
   const m = isList(n) ? mkList(n.items.map(strip)) : mk(n.t, n.v);
   return m;
@@ -447,7 +455,8 @@ function brokenP(n, pos, ind, ctx) {
   if (isCall(n) && ctx !== 'names') return `${it[0].v}(\n` + brokenParts(it.slice(1), ctx === 'ctor' || it[0].v === ':instance', ind, n.dangle) + sp(ind) + ')';
   return '[\n' + brokenParts(it, false, ind, n.dangle) + sp(ind) + ']';
 }
-export function showP(doc) {
+export function showP(doc0) {
+  const doc = swapDoc(doc0);
   let out = langText(doc, 'pythonic') + '\n';
   for (const n of doc.items) { out += leadP(n, 0) + printP(n, ITEM, 0, 0, null) + trailP(n) + '\n'; }
   for (const c of doc.dangle) out += (c.blank ? '' : cmtP(c)) + '\n';
@@ -682,7 +691,7 @@ export function readP(s) {
   }
   for (const t of toks) if (t.lead.length) throw new Unhosted(`comment before a token that starts no item, at ${t.line}`);
   for (const t of toks) if (t.trail && !hasTrail(out, t.trail)) throw new Unhosted(`comment after a token that ends no item, at ${t.line}`);
-  return out;
+  return swapDoc(out);
 }
 function hasTrail(doc, c) {
   const walk = (n) => n.trail === c || n.dangle?.includes(c) || (isList(n) && n.items.some(walk));

@@ -1,8 +1,8 @@
 # ADR 0010: Syntaxes: `sexpr` and `pythonic`, one-to-one
 
-- Status: proposed (2026-12-03). The samples and the test are in
-  (`test/syntax/`, `test/syntax.test.mjs`); canon does not implement it yet.
-  The plan is `docs/plans/0005-syntaxes.md`.
+- Status: proposed (2026-12-03). Canon implements it (`src/canon/src/doc.rs`,
+  `canon convert`), and the editor has a pythonic example and a Syntax
+  button. What is left is in the plan, `docs/plans/0005-syntaxes.md`.
 - Date: 2026-12-03
 
 ## Context
@@ -216,11 +216,20 @@ arguments as the list `(x T)`. The printer uses it where the table says
   `, [ ] { } | #` or ends in `:`. Such a symbol becomes E001. Nothing in
   the corpus uses one. This is a change to sexpr too, made so that every
   sexpr symbol can be written in pythonic. (`{ }` are kept for later.)
-- **No name is renamed.** `=` is `=`, a keyword is `:key`, and every
-  def, type, constructor and variable is spelled the same, so a text
-  search finds a name in either syntax. Only a row's own keyword differs
+- **A name has `_` in pythonic where sexpr has `-`** (the user,
+  2026-12-03: a hyphen in a name reads as a minus there). The two
+  characters change places in every symbol that has a letter, keywords
+  too: `rev-append` is `rev_append`, `:do-not` is `:do_not`, and a sexpr
+  `my_name` is pythonic `my-name`. Changing places, not replacing, is
+  what keeps it one-to-one: every name of one syntax has exactly one
+  spelling in the other. A symbol without a letter (`-`, `->`, `_`) is
+  the same in both. Strings and comments are not touched. Nothing else is
+  renamed: `=` is `=`, a keyword is `:key`. A row's own keyword differs
   (`defun` and `fun`), and that is part of the row's spelling
   (decision 5).
+- **Canon's output names things as sexpr does.** An error or a gate line
+  about pythonic `rev_append` says `rev-append`. The editor matches its
+  items to them by the sexpr name.
 - **Adding a row later breaks no file.** Text written before the row is
   still read (the plain spelling stays valid), and formatting rewrites it.
 
@@ -294,3 +303,6 @@ that `all.sexpr.lisp` is PROVEN, and says `todo`.
   `const n -> T: v`. Changing one is a change to the table and the samples.
 - **Reserving characters in sexpr symbols** (decision 6) is the one change
   to the existing language.
+- **Messages in pythonic terms.** A pythonic user sees `rev-append` and
+  `defthm` in what canon prints. Printing the terms of messages in the
+  file's syntax is plan step 4.

@@ -139,6 +139,13 @@ pub struct Spans {
 impl Spans {
   /// Where a form of the file starts, if it is one.
   pub fn get(&self, x: usize) -> Option<usize> { self.by_node.get(&x).map(|&a| a as usize) }
+  /// Record that the form `x` (in its final place) starts at `pos`.
+  pub(crate) fn note(&mut self, x: &Sexp, pos: usize) {
+    self.by_node.insert(node_key(x), pos as u32);
+    if let Some(k) = list_key(x) {
+      self.by_node.insert(k, pos as u32);
+    }
+  }
   /// Where top-level form `i` starts (after [`Spans::settle`]).
   pub fn top(&self, i: usize) -> Option<usize> { self.tops.get(i).map(|&a| a as usize) }
   /// The table for after the file is loaded, when the vector of its forms
@@ -176,6 +183,9 @@ pub const DIALECT: &str = "provable-lisp";
 /// Read every form of `text`, after its `#lang` line if it has one. `file`
 /// names the source in errors.
 pub fn read(text: &str, file: &str) -> Result<Vec<Sexp>> {
+  if crate::doc::syntax_of(text) == crate::doc::Syntax::Pythonic {
+    return crate::doc::read_pythonic(text, file, None);
+  }
   let mut r = Reader { s: text.as_bytes(), text, i: 0, file, spans: None };
   r.all()
 }
@@ -184,6 +194,10 @@ pub fn read(text: &str, file: &str) -> Result<Vec<Sexp>> {
 /// neither moved nor dropped: the vector, and the lists inside it).
 pub fn read_spans(text: &str, file: &str) -> Result<(Vec<Sexp>, Spans)> {
   let mut spans = Spans { text: text.into(), by_node: HashMap::new(), tops: vec![] };
+  if crate::doc::syntax_of(text) == crate::doc::Syntax::Pythonic {
+    let forms = crate::doc::read_pythonic(text, file, Some(&mut spans))?;
+    return Ok((forms, spans));
+  }
   let mut r = Reader { s: text.as_bytes(), text, i: 0, file, spans: Some(&mut spans) };
   let forms = r.all()?;
   Ok((forms, spans))
@@ -235,13 +249,10 @@ impl Reader<'_> {
       return Ok(());
     }
     let at = self.i;
-    let end = self.s[at..].iter().position(|&b| b == b'\n').map_or(self.s.len(), |k| at + k);
-    let name = self.text[at + 5..end].trim();
-    if name != DIALECT {
-      let msg = if name.is_empty() { format!("#lang needs a dialect: #lang {DIALECT}") } else { format!("unknown dialect {name}: this checker reads #lang {DIALECT}") };
-      return Err(self.err(&msg, at));
+    match crate::doc::lang_line(self.text, at) {
+      Ok(l) => self.i = l.end,
+      Err(msg) => return Err(self.err(&msg, at)),
     }
-    self.i = end;
     Ok(())
   }
 
@@ -336,6 +347,9 @@ impl Reader<'_> {
           j += 1;
         }
         let tok = &self.text[self.i..j];
+        if crate::doc::reserved(tok) {
+          return Err(self.err(crate::doc::RESERVED_MSG, self.i));
+        }
         self.i = j;
         if is_integer(tok) {
           return Ok(Sexp::Num(tok.parse().unwrap()));

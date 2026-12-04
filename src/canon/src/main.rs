@@ -1,6 +1,6 @@
 //! The `canon` command:
 //!   canon run FILE | check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED] [--steps [NAME,...]] [--mm0 NAME] [--suggest fast|full] [--suggest-budget STEPS] | ask FILE 'QUERY' | advise FILE NAME [--candidates] [--budget N]
-//!   | audit FILE | explain CODE | guide TOPIC | lsp
+//!   | audit FILE | explain CODE | guide TOPIC | lsp | convert FILE --to sexpr|pythonic   (ADR 0010)
 //!   | extract FILE [--target LANG] [-o DIR]   (LANG: common-lisp, the default; ADR 0008)
 
 use canon::ask::Answer;
@@ -209,6 +209,27 @@ fn main_inner(args: Vec<String>) -> u8 {
         2
       }
     }),
+    // canon convert FILE --to sexpr|pythonic: FILE in that syntax (ADR 0010); to its own, formatted
+    Some("convert") => {
+      let to = args.iter().position(|a| a == "--to").and_then(|i| args.get(i + 1)).and_then(|s| canon::doc::Syntax::parse(s));
+      let file = args.iter().enumerate().skip(1).find(|(i, a)| !a.starts_with('-') && args[i - 1] != "--to").map(|(_, a)| a.clone());
+      let (Some(to), Some(file)) = (to, file) else {
+        eprintln!("usage: canon convert FILE --to sexpr|pythonic");
+        return 2;
+      };
+      let text = match std::fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(e) => {
+          eprintln!("canon convert: {file}: {e}");
+          return 2;
+        }
+      };
+      let name = Path::new(&file).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+      canon::doc::convert(&text, &name, to).map(|out| {
+        print!("{out}");
+        0
+      })
+    }
     Some("guide") => Ok(match canon::docs::guide(args.get(1).map(String::as_str).unwrap_or("")) {
       Some(g) => {
         print!("{g}");
@@ -221,7 +242,7 @@ fn main_inner(args: Vec<String>) -> u8 {
       }
     }),
     _ => {
-      eprintln!("usage: canon (run|check|ask|advise|audit|explain|guide|extract|lsp) ...");
+      eprintln!("usage: canon (run|check|ask|advise|audit|explain|guide|extract|convert|lsp) ...");
       Ok(2)
     }
   };

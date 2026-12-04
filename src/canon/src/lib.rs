@@ -6,6 +6,7 @@ pub mod advise;
 pub mod ask;
 pub mod audit;
 pub mod clock;
+pub mod doc;
 pub mod docs;
 pub mod elab;
 pub mod eval;

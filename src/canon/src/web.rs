@@ -249,6 +249,28 @@ pub unsafe extern "C" fn canon_ask(input: *const u8, len: usize, q: *const u8, q
   }
 }
 
+/// The text in `input` in the syntax `to` (0: sexpr, 1: pythonic; ADR 0010),
+/// in the canonical layout: emitted, and 1; or its reading error, and 0.
+///
+/// # Safety
+/// `input` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn canon_convert(input: *const u8, len: usize, to: u32) -> u32 {
+  hook();
+  let text = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(input, len) }).into_owned();
+  let to = if to == 1 { crate::doc::Syntax::Pythonic } else { crate::doc::Syntax::Sexpr };
+  match crate::doc::convert(&text, "", to) {
+    Ok(out) => {
+      emit(&out);
+      1
+    }
+    Err(e) => {
+      emit(&pretty(&e.to_sexp()));
+      0
+    }
+  }
+}
+
 /// The name in `name`/`len`.
 unsafe fn name_of(name: *const u8, len: usize) -> String { String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(name, len) }).into_owned() }
 

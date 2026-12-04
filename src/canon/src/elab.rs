@@ -806,7 +806,14 @@ impl Program {
       let mut end = text.len();
       loop {
         let line_start: usize = text.split_inclusive('\n').take(at.line.saturating_sub(1)).map(str::len).sum();
-        let off = text[line_start..].char_indices().nth(at.col.saturating_sub(1)).map_or(text.len(), |(i, _)| line_start + i);
+        let mut off = text[line_start..].char_indices().nth(at.col.saturating_sub(1)).map_or(text.len(), |(i, _)| line_start + i);
+        // (pythonic: a form cut short may still read, as another form: back to where it starts)
+        if crate::doc::syntax_of(text) == crate::doc::Syntax::Pythonic {
+          match crate::doc::form_start(text, off) {
+            Some(s) => off = s,
+            None => return Err(e),
+          }
+        }
         if off >= end {
           return Err(e);
         }

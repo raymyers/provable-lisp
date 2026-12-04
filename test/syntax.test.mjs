@@ -95,7 +95,8 @@ if (!process.env.SYNTAX_PROTOTYPE) {
 }
 
 // ---- 3. the corpus
-const walk = (d) => readdirSync(d).flatMap((n) => {
+// (not the dot files: other tests of the gate write theirs while this runs, and remove them)
+const walk = (d) => readdirSync(d).filter((n) => !n.startsWith('.')).flatMap((n) => {
   const p = join(d, n);
   return statSync(p).isDirectory() ? walk(p) : /\.(canon|lisp)$/.test(n) ? [p] : [];
 });
@@ -115,6 +116,11 @@ for (const file of files) for (const chunk of chunks(readFileSync(file, 'utf8'))
   if (convert(pythonic, 'pythonic') !== pythonic) bad(`${where}: the pythonic text is not a fixed point`);
   if (convert(sexpr, 'sexpr') !== sexpr) bad(`${where}: the sexpr text is not a fixed point`);
   if (comments(pythonic, '#') !== comments(sexpr, ';')) bad(`${where}: ${comments(sexpr, ';')} comment lines became ${comments(pythonic, '#')}`);
+}
+// the editor's pythonic example is its sexpr example, converted
+{
+  const ex = (n) => readFileSync(join(root, 'apps/web/examples', n), 'utf8');
+  if (convert(ex('rev.lisp'), 'pythonic') !== ex('rev.pythonic.lisp')) bad('apps/web/examples/rev.pythonic.lisp is not rev.lisp in pythonic (canon convert apps/web/examples/rev.lisp --to pythonic)');
 }
 if (converted < MIN_CHUNKS) bad(`only ${converted} chunks of the corpus converted (at least ${MIN_CHUNKS} do)`);
 

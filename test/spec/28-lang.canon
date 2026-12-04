@@ -43,3 +43,82 @@
 ;;; file main.lisp
 (defun one () Nat 1)
 (defthm one-one () (= (one) 1))
+
+; The #lang line takes arguments: `:syntax sexpr` (the default) or `:syntax
+; pythonic` (ADR 0010). A pythonic file reads to the same forms, so it is
+; checked alike, a file of either syntax imports one of the other, and an
+; error is at its place in the file as written. Names have `_` in pythonic
+; where sexpr has `-`; canon's output is sexpr, and names them so.
+
+;;;; case lang-syntax-pythonic-imported
+;; feature: #lang
+;; $ canon check main.lisp --verdict
+;; expect: (gate main.lisp (proven app-nil) PROVEN)
+;; expect: (verdict main.lisp PROVEN)
+;;; file main.lisp
+#lang provable-lisp :syntax sexpr
+(import "lib.lisp")
+(defthm app-nil ((xs (List Nat))) (= (app xs nil) xs))
+;;; file lib.lisp
+#lang provable-lisp :syntax pythonic
+# append, in the pythonic syntax
+fun app(xs: List(A), ys: List(A)) -> List(A):
+  match xs
+  | nil: ys
+  | cons(h, t): cons(h, app(t, ys))
+
+;;;; case lang-syntax-pythonic-imports-sexpr
+;; feature: #lang
+;; $ canon check main.lisp --verdict
+;; expect: (gate main.lisp (proven app-nil) PROVEN)
+;; expect: (verdict main.lisp PROVEN)
+;;; file main.lisp
+#lang provable-lisp :syntax pythonic
+import("lib.lisp")
+thm app_nil(xs: List(Nat)): app(xs, nil) = xs
+;;; file lib.lisp
+#lang provable-lisp
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+
+;;;; case lang-syntax-pythonic-error-position
+;; feature: #lang
+;; $ canon check main.lisp
+;; expect: (error twice :code E002 "unknown function nope. Did you mean none?" :at (3 7))
+;;; file main.lisp
+#lang provable-lisp :syntax pythonic
+fun twice(n: Nat) -> Nat:
+  n + nope(n)
+
+;;;; case lang-syntax-pythonic-reading-error
+;; feature: #lang
+;; $ canon check main.lisp
+;; expect: (error main.lisp :code E001 "+ and - together need parentheses" :at (3 9))
+;;; file main.lisp
+#lang provable-lisp :syntax pythonic
+fun f(x: Nat) -> Nat:
+  x + 1 - 2
+
+;;;; case lang-syntax-unknown
+;; feature: #lang
+;; $ canon check main.lisp
+;; expect: (error main.lisp :code E001 "unknown syntax python: :syntax is sexpr or pythonic" :at (1 1))
+;;; file main.lisp
+#lang provable-lisp :syntax python
+(defun f ((x Nat)) Nat x)
+
+;;;; case lang-argument-unknown
+;; feature: #lang
+;; $ canon check main.lisp
+;; expect: (error main.lisp :code E001 "unknown #lang argument :style: #lang provable-lisp takes :syntax sexpr or :syntax pythonic" :at (1 1))
+;;; file main.lisp
+#lang provable-lisp :style plain
+(defun f ((x Nat)) Nat x)
+
+;;;; case symbol-reserved-character
+;; feature: #lang
+;; $ canon check main.lisp
+;; expect: (error main.lisp :code E001 "a symbol does not contain , [ ] { } | or #, and does not end in : (they are punctuation in the pythonic syntax)" :at (2 8))
+;;; file main.lisp
+#lang provable-lisp
+(defun f|g ((x Nat)) Nat x)
