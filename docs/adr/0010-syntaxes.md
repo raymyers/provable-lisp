@@ -1,6 +1,8 @@
 # ADR 0010: Syntaxes: `sexpr` and `pythonic`, one-to-one
 
-- Status: proposed (2026-12-03). Canon implements it (`src/canon/src/doc.rs`,
+- Status: accepted (2026-12-03; the user took the row spellings, the
+  reserved characters and the name rule, with `const n: T := v` and a
+  space allowed before a call's parenthesis). Canon implements it (`src/canon/src/doc.rs`,
   `canon convert`), and the editor has a pythonic example and a Syntax
   button. What is left is in the plan, `docs/plans/0005-syntaxes.md`.
 - Date: 2026-12-03
@@ -35,7 +37,7 @@ Approaches compared:
 | A form-blind notation (M-expressions, sweet-expressions, Wisp): `f(a, b)` for `(f a b)` and nothing else | yes | no: `(x Nat)` is a list like any other, so it is `x(Nat)` | rejected alone: it is not the look asked for |
 | **Both: a form-blind plain layer, and a table of sugar over it** | yes, by the plain layer | yes, by the table | chosen |
 
-A prototype of the chosen design (`docs/notes/debug-scripts/syntax-prototype.mjs`,
+A prototype of the chosen design (a JS script, since replaced by canon's `doc.rs` and removed,
 a reader and a printer for each syntax) converts every readable chunk of
 the repository's corpus to pythonic and back: 699 chunks of `test/spec`,
 Base, the trials, the benchmarks and the examples, with their comments. The
@@ -114,7 +116,7 @@ today's forms, tomorrow's, and lists that are no program at all.
 | sexpr | pythonic | Rule |
 | --- | --- | --- |
 | `foo` `12` `-3` `"s"` `:key` | the same | An atom is spelled the same in both. |
-| `(f a b)` | `f(a, b)` | A list with a symbol first is a call. The `(` touches the name. |
+| `(f a b)` | `f(a, b)` | A list with a symbol first is a call. The `(` follows the name (see below for a space between them). |
 | `(a b)` where `a` is no symbol, `()` | `[a, b]`, `[]` | Any other list is in brackets. Brackets may spell any list: `[f, a, b]` reads as `(f a b)`. |
 | `(+ a b c)` | `a + b + c` | A call of an operator with two or more arguments is infix, with spaces. `(- x)` is `-(x)`. |
 | `(f :k v :flag)` | `f(:k v, :flag)` | A keyword is followed by its value without a comma. This is spelling only: the list is flat in both. |
@@ -125,7 +127,14 @@ today's forms, tomorrow's, and lists that are no program at all.
   chains: `a + b + c` is `(+ a b c)`. A nested call of the same group needs
   parentheses, `(a - b) - c`, and two operators of one group never mix
   without them. An operator alone is an atom: `apply-op(+, a, b)`.
-- **Parentheses** that touch no name group, and are not in the tree.
+- **Parentheses** that follow no name group, and are not in the tree.
+- **A space before a call's `(` is read** (`f (a, b)` is `f(a, b)`),
+  though the canonical layout never writes one. Three places keep the
+  space meaningful, because there a parenthesis after a symbol groups:
+  after an operator (`a - (b)` against `-(b)`), after a keyword
+  (`:k (v)` against `:instance(thm)`), and between the two heads of an
+  `impl` (`impl A (B)` against `impl A(B) C`). A `(` that starts a line
+  of a block starts an item, and is no call's.
 - **Inside parentheses and brackets, line breaks are free.** Elsewhere a
   line is one item.
 - **A call too long for its line** breaks after `(`, one argument to a
@@ -140,7 +149,7 @@ A form whose shape fits a row is written the row's way. The rows:
 | --- | --- |
 | `(defun f ((x T) ..) R item ..)` | `fun f(x: T, ..) -> R:` and a block |
 | `(defthm n ((x T) ..) item ..)`, `deftest`, `defprop` | `thm n(x: T, ..):` and a block; `test`, `prop` |
-| `(defconstant n v)`, `(defconstant n T v)` | `const n: v`, `const n -> T: v` |
+| `(defconstant n v)`, `(defconstant n T v)` | `const n := v`, `const n: T := v` |
 | `(deftype H ctor ..)` | `type H` and one `\| ctor` per constructor; a constructor's fields are `c(x: T, ..)` |
 | `(defalias H T)` | `alias H: T` |
 | `(definterface H member ..)`, `(defimpl N I member ..)` | `interface H:`, `impl N I:` and a block; a member `(m ((x T) ..) R item ..)` is `m(x: T, ..) -> R`, with `:` and a block when it has a body |
@@ -292,17 +301,17 @@ that `all.sexpr.lisp` is PROVEN, and says `todo`.
   place. Canon may host more comments in sugar; the `shapes` pair pins
   what it does.
 
-## Open questions for the user
+## Decided by the user (2026-12-03)
 
-- **The spelling of each row** is this ADR's proposal, shown in
-  `test/syntax/all.pythonic.lisp`. Decided by the user: Python's `if`,
-  `|` for `type` and `match` only, and the keywords without `def`. I
-  applied the last to every defining form (`test`, `prop`, `alias`,
-  `interface`, `impl` too, beyond the four named). Still a matter of
-  taste: `:=` in `let`, since `=` is equality; `#` for comments;
-  `const n -> T: v`. Changing one is a change to the table and the samples.
-- **Reserving characters in sexpr symbols** (decision 6) is the one change
-  to the existing language.
-- **Messages in pythonic terms.** A pythonic user sees `rev-append` and
-  `defthm` in what canon prints. Printing the terms of messages in the
-  file's syntax is plan step 4.
+- Python's `if`; `|` for `type` and `match` only; the defining forms
+  without `def` (all of them: `test`, `prop`, `alias`, `interface`, `impl`
+  too).
+- `const n := v` and `const n: T := v`, with `:=` as in `let`.
+- A space before a call's parenthesis is read.
+- Names have `_` where sexpr has `-`.
+- Reserved characters in sexpr symbols (decision 6): the one change to the
+  existing language.
+
+Still open: canon's messages name things as sexpr does (`rev-append`,
+`defthm`) for a pythonic file too. Printing them in the file's syntax is
+plan step 4.

@@ -679,7 +679,7 @@ fn row(n: &Node, ctx: Ctx) -> Option<Row> {
     }),
     "deftype" => (it.len() >= 3).then_some(Row::Type),
     "defalias" => (it.len() >= 3).then_some(Row::Blk { heads: &[1], body: 2, ctx: Ctx::None }),
-    // (a constant with a type is written with the arrow, as a def's result is)
+    // (a constant: `const n := v`, with its type `const n: T := v`)
     "defconstant" => (it.len() >= 3 && ok_name(&it[1])).then_some(if it.len() > 3 { Row::Const { ty: 2, body: 3 } } else { Row::Const { ty: 0, body: 2 } }),
     "definterface" => (it.len() >= 3).then_some(Row::Blk { heads: &[1], body: 2, ctx: Ctx::Member }),
     "defimpl" => (it.len() >= 4).then_some(Row::Blk { heads: &[1, 2], body: 3, ctx: Ctx::Member }),
@@ -832,9 +832,9 @@ fn flat_p(n: &Node, pos: Pos, ctx: Ctx) -> Option<String> {
         }
         let mut s = format!("const {}", it[1].ptext());
         if ty > 0 {
-          s.push_str(&format!(" -> {}", fc(&it[ty], Pos::Tight, Ctx::None)?));
+          s.push_str(&format!(": {}", fc(&it[ty], Pos::Tight, Ctx::None)?));
         }
-        Some(par(format!("{s}: {}", inl(&it[body], inner, Ctx::None)?)))
+        Some(par(format!("{s} := {}", inl(&it[body], inner, Ctx::None)?)))
       }
       Row::Blk { heads, body, ctx: bctx } => {
         let h = it[0].as_sym().unwrap();
@@ -1016,10 +1016,10 @@ fn broken_p(n: &Node, pos: Pos, ind: usize, ctx: Ctx) -> String {
       Row::Const { ty, body } => {
         let mut s = format!("const {}", it[1].ptext());
         if ty > 0 {
-          let col = ind + width(&s) + 4;
-          s.push_str(&format!(" -> {}", tight(&it[ty], ind, col)));
+          let col = ind + width(&s) + 2;
+          s.push_str(&format!(": {}", tight(&it[ty], ind, col)));
         }
-        format!("{s}:{}", block(&it[body..], ind + 2, Ctx::None))
+        format!("{s} :={}", block(&it[body..], ind + 2, Ctx::None))
       }
       Row::Blk { heads, body, ctx: bctx } => {
         let mut s = py_keyword(it[0].as_sym().unwrap()).to_string();
@@ -1202,6 +1202,8 @@ struct Parser<'a> {
   /// line break is free; outside, a token that starts a line ends the item.
   free: usize,
   item_start: usize,
+  /// The bracket depth (`free`) at which a call's `(` must touch its name, if any.
+  strict: Option<usize>,
   /// The indentation of each line (the column of its first token).
   indent: HashMap<usize, usize>,
 }
@@ -1219,6 +1221,16 @@ impl Parser<'_> {
   fn kind(&self, k: Option<usize>) -> Option<T> { k.map(|k| self.toks[k].t) }
   fn sym_at(&self, k: usize) -> Option<&str> { self.toks.get(k).and_then(Tok::sym) }
   fn next_adj(&self, k: usize) -> bool { self.toks.get(k + 1).is_some_and(|t| t.adj) }
+  /// Token `k` is a name and the next its call's `(`. The `(` need not touch
+  /// the name (`f (a)` is `f(a)`), except after an operator or a keyword,
+  /// where parentheses group (`a - (b)`, `:k (v)`), and between an impl's heads.
+  fn calls(&self, k: usize) -> bool {
+    let Some(t) = self.toks.get(k + 1).filter(|t| t.t == T::LP) else { return false };
+    if t.adj {
+      return true;
+    }
+    !(self.free == 0 && t.first) && self.strict != Some(self.free) && self.sym_at(k).is_some_and(|s| !s.starts_with(':') && infix(s).is_none() && !is_row_kw(s))
+  }
   fn is_kw(&self, k: usize) -> bool { self.sym_at(k).is_some_and(|s| s.starts_with(':')) && !self.next_adj(k) }
   fn is_op(&self, k: usize, level: u8) -> bool { self.sym_at(k).is_some_and(|s| infix(s) == Some(level)) && !self.next_adj(k) }
   fn starts_expr(&self, k: usize) -> bool {
@@ -1365,7 +1377,7 @@ impl Parser<'_> {
       self.item_start = self.i;
     }
     // a member of an interface or impl: NAME(PARAMS) -> TYPE [: BODY]
-    if let Some(k) = self.pk().filter(|&k| ctx == Ctx::Member && self.sym_at(k).is_some_and(plain) && self.next_adj(k)) {
+    if let Some(k) = self.pk().filter(|&k| ctx == Ctx::Member && self.sym_at(k).is_some_and(plain) && self.calls(k)) {
       let save = self.i;
       self.i += 2;
       let (ps, c) = self.elems(T::RP, k + 1)?;
@@ -1442,7 +1454,7 @@ impl Parser<'_> {
           }
         }
         self.i += 1;
-        if nx.is_some_and(|n| self.toks[n].t == T::LP && self.toks[n].adj) {
+        if nx.is_some() && self.calls(k) {
           self.i += 1;
           let (xs, c) = self.elems(T::RP, k + 1)?;
           if self.sym_at(k) == Some("fn") && self.kind(self.pk()) == Some(T::Colon) {
@@ -1464,7 +1476,7 @@ impl Parser<'_> {
   /// NAME(PARAMS), and `-> TYPE` with `arrow`.
   fn header(&mut self, arrow: bool) -> Result<Vec<Node>> {
     let name = self.expect(T::Atom, "a name")?;
-    if !self.toks.get(self.i).is_some_and(|t| t.t == T::LP && t.adj) {
+    if self.kind(self.pk()) != Some(T::LP) {
       return self.err("expected ( after the name", self.i);
     }
     self.i += 1;
@@ -1528,16 +1540,19 @@ impl Parser<'_> {
       "defconstant" => {
         let n = self.expect(T::Atom, "a name")?;
         items.push(self.atom(n));
-        if self.pk().is_some_and(|j| self.sym_at(j) == Some("->")) {
+        if self.kind(self.pk()) == Some(T::Colon) {
           self.i += 1;
           items.push(self.expr()?);
         }
-        self.expect(T::Colon, ":")?;
+        self.expect_sym(":=")?;
         items.extend(self.block_of(k, Ctx::None)?);
       }
       "defimpl" => {
+        // (its two heads stand side by side: there a `(` is a call's only when it touches the name)
+        let saved = self.strict.replace(self.free);
         items.push(self.expr()?);
         items.push(self.expr()?);
+        self.strict = saved;
         self.expect(T::Colon, ":")?;
         items.extend(self.block_of(k, Ctx::Member)?);
       }
@@ -1678,7 +1693,7 @@ fn parse_pythonic(text: &str, file: &str, trivia: bool) -> Result<Doc> {
       indent.insert(t.line, t.col);
     }
   }
-  let mut p = Parser { text, file, toks, i: 0, free: 0, item_start: usize::MAX, indent };
+  let mut p = Parser { text, file, toks, i: 0, free: 0, item_start: usize::MAX, strict: None, indent };
   let mut items = vec![];
   while p.i < p.toks.len() {
     let t = &p.toks[p.i];
@@ -1798,8 +1813,19 @@ mod tests {
     both("(defun f ((x Nat)) Nat\n  (if (= x 0) 1 (if (< x 5) 2 3)))", "fun f(x: Nat) -> Nat:\n  if x = 0:\n    1\n  elif x < 5:\n    2\n  else:\n    3");
     both("(deftype Point (point (x Nat) (y Nat)))", "type Point | point(x: Nat, y: Nat)");
     both("(deftype Color red green)", "type Color\n| red\n| green");
-    both("(defconstant primes (List Nat) (list 2 3))", "const primes -> List(Nat): list(2, 3)");
+    both("(defconstant primes (List Nat) (list 2 3))", "const primes: List(Nat) := list(2, 3)");
     both("(f (if c a b) (fn (x) (+ x 1)))", "f(if c: a else: b, fn(x): x + 1)");
+  }
+
+  #[test]
+  fn a_space_before_a_call() {
+    let s = |p: &str| convert(&format!("#lang provable-lisp :syntax pythonic\n{p}\n"), "t", Syntax::Sexpr).unwrap();
+    assert_eq!(s("f (a, g (b))"), "#lang provable-lisp\n(f a (g b))\n");
+    assert_eq!(s("fun f (x: Nat) -> Nat:\n  h (fn (y): x + y)"), "#lang provable-lisp\n(defun f ((x Nat)) Nat\n  (h (fn (y) (+ x y))))\n");
+    assert_eq!(s("const n : Nat := 3"), "#lang provable-lisp\n(defconstant n Nat 3)\n");
+    // (not after an operator or a keyword, and not on the next line of a block)
+    assert_eq!(s("f(a - (b), :k (c))"), "#lang provable-lisp\n(f (- a b) :k c)\n");
+    assert_eq!(s("thm t(x: Nat):\n  :hints [h]\n  (x = x)"), "#lang provable-lisp\n(defthm t ((x Nat)) :hints (h) (= x x))\n");
   }
 
   #[test]

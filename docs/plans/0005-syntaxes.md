@@ -5,11 +5,10 @@ converts to the other and back without loss (`docs/adr/0010-syntaxes.md`).
 The editor shows a file either way on demand.
 
 The contract is `test/syntax/` and `test/syntax.test.mjs`. The design
-prototype is `docs/notes/debug-scripts/syntax-prototype.mjs` (JS; both
-readers and printers). It passes the test
-(`SYNTAX_PROTOTYPE=1 node test/syntax.test.mjs`) and wrote the pythonic
-halves of the pairs, so the Rust port has a reference to compare with,
-line by line.
+prototype (a JS script) wrote the first pythonic halves of the pairs and
+was the reference for the port; canon's `src/canon/src/doc.rs` replaced it
+(they agreed on every chunk of the corpus), and it is removed. The pythonic
+half of a pair is now `canon convert NAME.sexpr.lisp --to pythonic`.
 
 ## 0. Decide and pin (done)
 
@@ -24,7 +23,8 @@ line by line.
 - [x] `test/syntax.test.mjs` in the gate, `todo` until `canon convert` exists
 - [x] The user's change (2026-12-03): names have `_` in pythonic where
       sexpr has `-`
-- [ ] The user accepts the ADR (the row spellings, the reserved characters)
+- [x] The user accepts the ADR (2026-12-03), with `const n: T := v` and a
+      space allowed before a call's parenthesis
 
 ## 1. The document and `canon convert`
 
@@ -39,7 +39,6 @@ line by line.
       reader, ported from the prototype. (The rows are still two tables,
       `row` for the printer and `row_p` for the reader: one table is left)
 - [x] `canon convert FILE --to SYNTAX`; `node test/syntax.test.mjs` passes
-      without `SYNTAX_PROTOTYPE`
 - [ ] One table of rows for the reader and the printer
 - [ ] Unit tests: random trees with random comments, `read(print(d)) = d` in
       both syntaxes

@@ -114,7 +114,7 @@ function pyHead(text, g) {
   const m = new RegExp(`^(${PY_TOKEN})(?:[ \\t]+(${PY_TOKEN}))?`).exec(text.slice(g.start, g.end));
   if (!m) return { head: null, name: null };
   if (PY_HEADS[m[1]] && (m[2] || m[1] === 'mutual')) return { head: PY_HEADS[m[1]], name: m[2] ? swapName(m[2]) : null };
-  const arg = new RegExp(`^\\(\\s*(${PY_TOKEN})`).exec(text.slice(g.start + m[1].length, g.end));
+  const arg = new RegExp(`^[ \\t]*\\(\\s*(${PY_TOKEN})`).exec(text.slice(g.start + m[1].length, g.end));
   return { head: swapName(m[1]), name: arg ? swapName(arg[1]) : null };
 }
 /** The top-level forms of a pythonic text: [{start, end, lines}]. */
@@ -317,7 +317,7 @@ export function moveAt(text, oldText, newText) {
 export function importsOf(text) {
   if (isPythonic(text)) {
     return pyForms(text).flatMap((g) => {
-      const m = /^import\(\s*("(?:[^"\\]|\\.)*")/.exec(text.slice(g.start, g.end));
+      const m = /^import[ \t]*\(\s*("(?:[^"\\]|\\.)*")/.exec(text.slice(g.start, g.end));
       if (!m) return [];
       const from = g.start + m[0].length - m[1].length;
       return [{ file: JSON.parse(m[1]).split('/').pop(), from, to: from + m[1].length }];

@@ -17,10 +17,10 @@ type Shape
 | empty
 type Entry(K, V) | entry(key: K, val: V)
 alias Pairs(K, V): List(Entry(K, V))
-const limit: 100
-const primes -> List(Nat): list(2, 3, 5)
-const greeting: "say \"hi\"\n"
-const below -> Int: -12
+const limit := 100
+const primes: List(Nat) := list(2, 3, 5)
+const greeting := "say \"hi\"\n"
+const below: Int := -12
 
 # ---- defs: match, if, let, fn, operators
 fun nodes(t: Tree(A)) -> Nat:

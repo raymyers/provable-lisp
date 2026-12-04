@@ -15,11 +15,9 @@
 //      benchmarks): sexpr -> pythonic -> sexpr gives the canonical sexpr, and
 //      the pythonic text is a fixed point; no comment is lost on the way.
 //
-// Until canon has `convert` this prints a `todo` line and passes, having
-// checked what it can: that the pairs are there and `all.sexpr.lisp` is
-// PROVEN. SYNTAX_PROTOTYPE=1 runs the conversions with the design prototype
-// (docs/notes/debug-scripts/syntax-prototype.mjs) instead of canon, to test
-// this test.
+//   4. pythonic takes a space before a call's parenthesis (`f (a)`), which
+//      the canonical layout never writes: the corpus with one before every
+//      call reads to the same sexpr.
 
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, copyFileSync } from 'node:fs';
@@ -39,20 +37,14 @@ let fail = 0;
 const bad = (m) => { fail++; if (fail <= 20) console.log(`FAIL ${m}`); };
 const canon = (args, cwd) => spawnSync(CANON, args, { cwd, encoding: 'utf8', maxBuffer: 1 << 26 });
 
-// ---- the converter: canon's, or the prototype's
-let convert;
-if (process.env.SYNTAX_PROTOTYPE) {
-  const proto = await import(join(root, 'docs/notes/debug-scripts/syntax-prototype.mjs'));
-  convert = (text, to) => { try { return proto.convert(text, to); } catch { return null; } };
-} else if (/\bconvert\b/.test(canon(['convert']).stderr)) {
-  let k = 0;
-  convert = (text, to) => {
-    const f = join(work, `c${k++}.lisp`);
-    writeFileSync(f, text);
-    const r = canon(['convert', f, '--to', to]);
-    return r.status === 0 ? r.stdout : null;
-  };
-}
+// ---- the converter
+let k = 0;
+const convert = (text, to) => {
+  const f = join(work, `c${k++}.lisp`);
+  writeFileSync(f, text);
+  const r = canon(['convert', f, '--to', to]);
+  return r.status === 0 ? r.stdout : null;
+};
 
 const read = (name, syntax) => readFileSync(join(dir, `${name}.${syntax}.lisp`), 'utf8');
 const gate = (name, syntax) => {
@@ -60,7 +52,7 @@ const gate = (name, syntax) => {
   return canon(['check', 'main.lisp'], work).stdout;
 };
 
-// ---- before `convert`: what can be checked today
+// ---- 0. the pairs as written
 for (const name of PAIRS) for (const s of SYNTAXES) {
   const text = read(name, s);
   const want = s === 'pythonic' ? '#lang provable-lisp :syntax pythonic\n' : '#lang provable-lisp\n';
@@ -69,12 +61,6 @@ for (const name of PAIRS) for (const s of SYNTAXES) {
 }
 const sexprGate = gate('all', 'sexpr');
 if (!/\bPROVEN\)\s*$/.test(sexprGate)) bad(`all.sexpr.lisp is not PROVEN:\n${sexprGate}`);
-
-if (!convert) {
-  console.log(fail ? `syntax: ${fail} failed` : 'syntax: todo: canon has no `convert` yet (ADR 0010); the pairs are in place and all.sexpr.lisp is PROVEN');
-  rmSync(work, { recursive: true, force: true });
-  process.exit(fail ? 1 : 0);
-}
 
 // ---- 1. the pairs, both directions and each to itself
 const diff = (got, want) => {
@@ -89,7 +75,7 @@ for (const name of PAIRS) for (const from of SYNTAXES) for (const to of SYNTAXES
 }
 
 // ---- 2. the same gate in both syntaxes
-if (!process.env.SYNTAX_PROTOTYPE) {
+{
   const pythonicGate = gate('all', 'pythonic');
   if (pythonicGate !== sexprGate) bad(`all.pythonic.lisp does not check as all.sexpr.lisp does:\n${pythonicGate}`);
 }
@@ -104,6 +90,30 @@ const files = [...walk(join(root, 'test/spec')), join(root, 'src/lib/base.lisp')
 // (a spec file holds many cases, some unreadable on purpose: each is a chunk)
 const chunks = (src) => (/^;;;; case /m.test(src) ? src.split(/^(?=;;;; case |;;; file )/m) : [src]);
 const comments = (text, leader) => text.split('\n').filter((l) => new RegExp(`^[^"]*${leader}`).test(l) && !l.startsWith('#lang')).length;
+// a pythonic text with a space before the `(` of every call of a name (not
+// of an operator or a keyword, where parentheses group, nor on an impl's
+// line, whose two heads stand side by side)
+const OPS = new Set(['->', '??', 'or', 'and', '=', '<', '<=', '>', '>=', '+', '-', '*', '/', '%']);
+function spaced(text) {
+  return text.split('\n').map((line) => {
+    if (/^\s*impl\b/.test(line) || line.startsWith('#lang')) return line;
+    let out = '', tok = '';
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (c === '#') return out + line.slice(i);
+      if (c === '"') {
+        let j = i + 1;
+        while (j < line.length && line[j] !== '"') j += line[j] === '\\' ? 2 : 1;
+        out += line.slice(i, j + 1); i = j; tok = '';
+        continue;
+      }
+      if (c === '(' && tok && !tok.startsWith(':') && !OPS.has(tok)) out += ' ';
+      tok = /[\s()\[\],|]/.test(c) ? '' : tok + c;
+      out += c;
+    }
+    return out;
+  }).join('\n');
+}
 let converted = 0;
 for (const file of files) for (const chunk of chunks(readFileSync(file, 'utf8'))) {
   const sexpr = convert(chunk, 'sexpr');
@@ -115,6 +125,7 @@ for (const file of files) for (const chunk of chunks(readFileSync(file, 'utf8'))
   if (convert(pythonic, 'sexpr') !== sexpr) bad(`${where}: sexpr -> pythonic -> sexpr is not the sexpr`);
   if (convert(pythonic, 'pythonic') !== pythonic) bad(`${where}: the pythonic text is not a fixed point`);
   if (convert(sexpr, 'sexpr') !== sexpr) bad(`${where}: the sexpr text is not a fixed point`);
+  if (convert(spaced(pythonic), 'sexpr') !== sexpr) bad(`${where}: with a space before each call's parenthesis it reads otherwise`);
   if (comments(pythonic, '#') !== comments(sexpr, ';')) bad(`${where}: ${comments(sexpr, ';')} comment lines became ${comments(pythonic, '#')}`);
 }
 // the editor's pythonic example is its sexpr example, converted

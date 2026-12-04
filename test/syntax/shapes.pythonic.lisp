@@ -62,7 +62,7 @@ interface I:
   defun(a(), b)
 fun g(x, y: Nat, [z(), Nat]) -> Nat:
   1
-const c -> T:
+const c: T :=
   v
   w
 
