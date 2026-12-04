@@ -257,6 +257,7 @@ function renderProblems(view) {
   $('inspector').hidden = !selected;
   $('items-scroll').hidden = !!selected;
   $('raw').hidden = !!selected;
+  $('proof-row').hidden = !!selected;
   if (selected) renderInspector(view);
   else renderItems(view, items, syntax);
 }
