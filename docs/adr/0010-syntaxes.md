@@ -62,7 +62,8 @@ unreadable on purpose. It also wrote the pythonic halves of the sample pairs.
   file's first line. A sexpr file may still have comments before it; the
   canonical layout puts the line first in both.
 - Each file has its own line. A file imports files of either syntax. The
-  extension stays `.lisp`.
+  extension is `.provable` for both (the user, 2026-12-04; it was `.lisp`,
+  which is still read: canon does not look at a file's suffix).
 
 ### 2. One reader per syntax, one tree
 
@@ -291,7 +292,7 @@ arguments as the list `(x T)`. The printer uses it where the table says
 1. A new form needs nothing here. It is written as a call, or in brackets,
    until it has a row.
 2. A row may be added when a form deserves one. It comes with its lines in
-   `test/syntax/all.*.lisp`, and `shapes.*.lisp` gets the lists that just
+   `test/syntax/all.*.provable`, and `shapes.*.provable` gets the lists that just
    miss it.
 3. A feature that needs new *reader* syntax (a new kind of atom, a prefix
    character) defines it in both syntaxes in the same change, with the
@@ -301,7 +302,7 @@ arguments as the list `(x T)`. The printer uses it where the table says
 
 `test/syntax.test.mjs`, in the gate:
 
-- **The pairs.** `test/syntax/all.sexpr.lisp` and `all.pythonic.lisp` are
+- **The pairs.** `test/syntax/all.sexpr.provable` and `all.pythonic.provable` are
   one file in the two syntaxes, with every form of the language; `shapes.*`
   likewise, with lists outside the sugar and comments in every kind of
   place. Each file must convert to the other as written, and to itself:
@@ -317,7 +318,7 @@ arguments as the list `(x T)`. The printer uses it where the table says
   list, which only `shapes` caught.
 
 Until canon has `convert`, the test checks that the pairs are in place and
-that `all.sexpr.lisp` is PROVEN, and says `todo`.
+that `all.sexpr.provable` is PROVEN, and says `todo`.
 
 ## Consequences
 

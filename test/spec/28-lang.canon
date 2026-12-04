@@ -122,3 +122,32 @@ fun f(x: Nat) -> Nat:
 ;;; file main.lisp
 #lang provable-lisp
 (defun f|g ((x Nat)) Nat x)
+
+;;;; case lang-syntax-pythonic-only-by-its-name
+;; feature: #lang
+;; A name on the command line is read as the file writes it: app_nil in a
+;; pythonic file (an editor's run button passes the name as it stands), and
+;; the sexpr name as well.
+;; $ canon check main.provable --only app_nil
+;; expect: (gate main.provable (proven app-nil) ITEMS-PROVEN)
+;;; file main.provable
+#lang provable-lisp :syntax pythonic
+fun app(xs: List(A), ys: List(A)) -> List(A):
+  match xs
+  | nil: ys
+  | cons(h, t): cons(h, app(t, ys))
+thm app_nil(xs: List(Nat)): app(xs, nil) = xs
+thm app_assoc(xs: List(A), ys: List(A), zs: List(A)):
+  app(app(xs, ys), zs) = app(xs, app(ys, zs))
+
+;;;; case lang-syntax-pythonic-advise
+;; feature: #lang
+;; $ canon advise main.provable app_nil
+;; output: (advise app-nil :proven)
+;;; file main.provable
+#lang provable-lisp :syntax pythonic
+fun app(xs: List(A), ys: List(A)) -> List(A):
+  match xs
+  | nil: ys
+  | cons(h, t): cons(h, app(t, ys))
+thm app_nil(xs: List(Nat)): app(xs, nil) = xs

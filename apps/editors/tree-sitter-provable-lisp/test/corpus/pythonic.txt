@@ -1,0 +1,212 @@
+================================================================================
+pythonic: a definition, its cases, a call
+================================================================================
+
+#lang provable-lisp :syntax pythonic
+# a comment
+fun nodes(t: Tree(A)) -> Nat:
+  match t
+  | leaf: 0
+  | node(l, _, r): 1 + nodes(l)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (pythonic
+    (lang_line)
+    (hash_comment)
+    (form
+      (definition
+        (def_keyword)
+        (identifier))
+      (parens
+        (identifier)
+        (call
+          (identifier)
+          (parens
+            (identifier))))
+      (operator)
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier)
+      (number)
+      (call
+        (identifier)
+        (parens
+          (identifier)
+          (identifier)
+          (identifier)))
+      (number)
+      (operator)
+      (call
+        (identifier)
+        (parens
+          (identifier))))))
+
+================================================================================
+pythonic: a form ends before the next line in the first column
+================================================================================
+
+#lang provable-lisp :syntax pythonic
+type Shape
+| circle(r: Nat)
+# a comment between two cases
+| empty
+const limit := 100
+
+thm t(n: Nat): f(n) = -3
+  :hints [["Goal", :use [:instance(g, x: n)]]]  # after the form
+if a:
+  1
+# before an elif
+elif b:
+  2
+else:
+  3
+else_branch(x)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (pythonic
+    (lang_line)
+    (form
+      (definition
+        (def_keyword)
+        (identifier))
+      (call
+        (identifier)
+        (parens
+          (identifier)
+          (identifier)))
+      (hash_comment)
+      (identifier))
+    (form
+      (definition
+        (def_keyword)
+        (identifier))
+      (number))
+    (form
+      (definition
+        (def_keyword)
+        (identifier))
+      (parens
+        (identifier)
+        (identifier))
+      (call
+        (identifier)
+        (parens
+          (identifier)))
+      (operator)
+      (number)
+      (keyword)
+      (brackets
+        (brackets
+          (string
+            (string_content))
+          (keyword)
+          (brackets
+            (keyword)
+            (parens
+              (identifier)
+              (identifier)
+              (identifier))))))
+    (hash_comment)
+    (form
+      (identifier)
+      (identifier)
+      (number)
+      (hash_comment)
+      (identifier)
+      (identifier)
+      (number)
+      (identifier)
+      (number))
+    (form
+      (call
+        (identifier)
+        (parens
+          (identifier))))))
+
+================================================================================
+pythonic: a defining keyword that defines nothing is a name
+================================================================================
+
+#lang provable-lisp :syntax pythonic
+g(fun, thm, [type, T])
+fun f(type: Nat) -> Nat:
+  type + `string->list` (x) ?? "s\n"
+mutual:
+  fun a() -> Nat: 1
+  fun b() -> Nat: 2
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (pythonic
+    (lang_line)
+    (form
+      (call
+        (identifier)
+        (parens
+          (identifier)
+          (identifier)
+          (brackets
+            (identifier)
+            (identifier)))))
+    (form
+      (definition
+        (def_keyword)
+        (identifier))
+      (parens
+        (identifier)
+        (identifier))
+      (operator)
+      (identifier)
+      (identifier)
+      (operator)
+      (quoted_name)
+      (parens
+        (identifier))
+      (operator)
+      (string
+        (string_content)
+        (escape_sequence)))
+    (form
+      (identifier)
+      (definition
+        (def_keyword)
+        (identifier))
+      (parens)
+      (operator)
+      (identifier)
+      (number)
+      (definition
+        (def_keyword)
+        (identifier))
+      (parens)
+      (operator)
+      (identifier)
+      (number))))
+
+================================================================================
+sexpr: a #lang line with :syntax sexpr; pythonic's keywords are symbols
+================================================================================
+
+#lang provable-lisp :syntax sexpr
+(defun f ((fun Nat)) Nat fun)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (lang_line)
+  (list
+    (symbol)
+    (symbol)
+    (list
+      (list
+        (symbol)
+        (symbol)))
+    (symbol)
+    (symbol)))

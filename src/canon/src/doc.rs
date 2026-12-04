@@ -209,6 +209,19 @@ fn word(s: &[u8], glued: bool) -> usize {
 fn rname(t: &str) -> String {
   if has_letter(t) { t.replace('_', "-") } else { t.to_string() }
 }
+/// A name given on the command line (`--only NAME`, `advise FILE NAME`), as
+/// canon has it: for a file whose text is pythonic, the name is read as
+/// pythonic writes it (`app_nil` is `app-nil`, and backticks hold a sexpr
+/// name), so an editor can pass the name as it stands in the file.
+pub fn name_arg(text: &str, name: &str) -> String {
+  if syntax_of(text) != Syntax::Pythonic {
+    return name.to_string();
+  }
+  match name.strip_prefix('`').and_then(|n| n.strip_suffix('`')) {
+    Some(n) => n.to_string(),
+    None => rname(name),
+  }
+}
 /// A sexpr symbol as pythonic writes it: `rev-append` is `rev_append`. One
 /// that pythonic would read otherwise (it has an operator's character, as
 /// `string->list` or `1+` do, or a `_`) is written as it is between

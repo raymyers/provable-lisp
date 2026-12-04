@@ -1,8 +1,8 @@
 #lang provable-lisp :syntax pythonic
 # Forms outside the sugar. This file does not check: it holds shapes no
 # program has, which convert all the same, since every list has a plain
-# spelling (docs/adr/0010-syntaxes.md). shapes.sexpr.lisp and
-# shapes.pythonic.lisp are this one file in the two syntaxes.
+# spelling (docs/adr/0010-syntaxes.md). shapes.sexpr.provable and
+# shapes.pythonic.provable are this one file in the two syntaxes.
 
 # ---- atoms, and lists that are no call
 a_symbol

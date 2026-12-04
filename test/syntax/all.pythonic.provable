@@ -1,10 +1,11 @@
 #lang provable-lisp :syntax pythonic
-# Every form of the language, once. all.sexpr.lisp and all.pythonic.lisp are
-# this one file in the two syntaxes: test/syntax.test.mjs converts each to
-# the other, and both must come out as written (docs/adr/0010-syntaxes.md).
+# Every form of the language, once. all.sexpr.provable and
+# all.pythonic.provable are this one file in the two syntaxes:
+# test/syntax.test.mjs converts each to the other, and both must come out
+# as written (docs/adr/0010-syntaxes.md).
 ## A comment keeps its leader: two characters here.
 
-import("lib.lisp")
+import("lib.provable")
 
 # ---- types: a record, a union with type parameters, an alias, constants
 type Point | point(x: Nat, y: Nat)

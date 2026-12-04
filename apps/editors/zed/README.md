@@ -30,12 +30,29 @@ Also: syntax highlighting, an outline (each `defun`, `defthm`, `deftype`, ..., a
 the members of a `mutual` group), bracket matching, indentation, comment
 toggling and a run button on every `defthm`.
 
-The tree-sitter grammar is `../tree-sitter-provable-lisp`; it follows canon's
-reader (`src/canon/src/syntax.rs`).
+Both syntaxes are covered (`docs/adr/0010-syntaxes.md`): a file whose first
+line is `#lang provable-lisp :syntax pythonic` gets all of the above for
+pythonic (`fun`, `thm`, `type`, ..; `#` comments; a new line after a `:` is
+indented). The two are one Zed language, "Provable Lisp", because Zed picks
+a language by the file's suffix before it looks at the first line: the
+grammar reads the `#lang` line and parses the rest accordingly, and
+`overrides.scm` gives a pythonic file its comment character. A theorem's
+run button passes its name as the file writes it (`app_nil`), which
+`canon check --only` and `canon advise` take for a pythonic file.
 
-Files are recognised by a `#lang provable-lisp` first line, and `.lisp` files
-are claimed too (Zed has no Common Lisp language built in; if another
-extension provides one, `file_types` in your settings decides).
+The tree-sitter grammar is `../tree-sitter-provable-lisp`. For sexpr it
+follows canon's reader (`src/canon/src/syntax.rs`). For pythonic it reads
+less than canon does (`src/canon/src/doc.rs`): the top-level forms (a form
+starts in the first column; `src/scanner.c` finds its end, by the rule of
+`apps/web/forms.js`), the groups in parentheses and brackets, a defining
+keyword with its name, and calls. Blocks are not nodes, so the outline has
+the top-level definitions and a `mutual` group's members, and no members of
+an `interface`.
+
+Files are recognised by the `.provable` suffix or a `#lang provable-lisp`
+first line, and `.lisp` files are claimed too (Zed has no Common Lisp
+language built in; if another extension provides one, `file_types` in your
+settings decides).
 
 ## Development
 
@@ -49,8 +66,8 @@ wasi-sdk), and `zed: open log` shows build errors. `dev.sh` uses `tree-sitter`
 from the PATH, or from Nix.
 
 The checked-in `extension.toml` points at GitHub, with `rev` a commit that
-contains the grammar. After changing `grammar.js`, commit the regenerated
-parser and update `rev`. A pushed `rev` is needed for anyone installing from
+contains the grammar. After changing `grammar.js` or `src/scanner.c`, commit
+the regenerated parser and update `rev`. A pushed `rev` is needed for anyone installing from
 GitHub.
 
 ## Tasks

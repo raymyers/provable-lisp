@@ -7,3 +7,10 @@
   .
   (symbol) @NAME
   (#set! tag provable-lisp-defthm))
+
+; pythonic: thm NAME
+(definition
+  kind: (def_keyword) @run @_head
+  (#eq? @_head "thm")
+  name: (_) @NAME
+  (#set! tag provable-lisp-defthm))

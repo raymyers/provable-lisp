@@ -6,7 +6,7 @@
 // (the canonical layout). The conversion is one-to-one, so this test holds
 // both directions to the text:
 //
-//   1. the pairs test/syntax/NAME.sexpr.lisp and NAME.pythonic.lisp, one file
+//   1. the pairs test/syntax/NAME.sexpr.provable and NAME.pythonic.provable, one file
 //      in the two syntaxes: each converts to the other as written, and to
 //      itself. `all` has every form of the language; `shapes` has the lists
 //      outside the sugar, and comments in every kind of place.
@@ -46,21 +46,21 @@ const convert = (text, to) => {
   return r.status === 0 ? r.stdout : null;
 };
 
-const read = (name, syntax) => readFileSync(join(dir, `${name}.${syntax}.lisp`), 'utf8');
+const read = (name, syntax) => readFileSync(join(dir, `${name}.${syntax}.provable`), 'utf8');
 const gate = (name, syntax) => {
-  for (const f of ['lib.lisp', `${name}.${syntax}.lisp`]) copyFileSync(join(dir, f), join(work, f === 'lib.lisp' ? f : 'main.lisp'));
-  return canon(['check', 'main.lisp'], work).stdout;
+  for (const f of ['lib.provable', `${name}.${syntax}.provable`]) copyFileSync(join(dir, f), join(work, f === 'lib.provable' ? f : 'main.provable'));
+  return canon(['check', 'main.provable'], work).stdout;
 };
 
 // ---- 0. the pairs as written
 for (const name of PAIRS) for (const s of SYNTAXES) {
   const text = read(name, s);
   const want = s === 'pythonic' ? '#lang provable-lisp :syntax pythonic\n' : '#lang provable-lisp\n';
-  if (!text.startsWith(want)) bad(`${name}.${s}.lisp does not start with ${want.trim()}`);
-  for (const [k, line] of text.split('\n').entries()) if (line.length > 78) bad(`${name}.${s}.lisp:${k + 1} is over 78 columns`);
+  if (!text.startsWith(want)) bad(`${name}.${s}.provable does not start with ${want.trim()}`);
+  for (const [k, line] of text.split('\n').entries()) if (line.length > 78) bad(`${name}.${s}.provable:${k + 1} is over 78 columns`);
 }
 const sexprGate = gate('all', 'sexpr');
-if (!/\bPROVEN\)\s*$/.test(sexprGate)) bad(`all.sexpr.lisp is not PROVEN:\n${sexprGate}`);
+if (!/\bPROVEN\)\s*$/.test(sexprGate)) bad(`all.sexpr.provable is not PROVEN:\n${sexprGate}`);
 
 // ---- 1. the pairs, both directions and each to itself
 const diff = (got, want) => {
@@ -71,13 +71,13 @@ const diff = (got, want) => {
 };
 for (const name of PAIRS) for (const from of SYNTAXES) for (const to of SYNTAXES) {
   const got = convert(read(name, from), to), want = read(name, to);
-  if (got !== want) bad(`${name}.${from}.lisp --to ${to} is not ${name}.${to}.lisp, ${diff(got, want)}`);
+  if (got !== want) bad(`${name}.${from}.provable --to ${to} is not ${name}.${to}.provable, ${diff(got, want)}`);
 }
 
 // ---- 2. the same gate in both syntaxes
 {
   const pythonicGate = gate('all', 'pythonic');
-  if (pythonicGate !== sexprGate) bad(`all.pythonic.lisp does not check as all.sexpr.lisp does:\n${pythonicGate}`);
+  if (pythonicGate !== sexprGate) bad(`all.pythonic.provable does not check as all.sexpr.provable does:\n${pythonicGate}`);
 }
 
 // ---- 3. the corpus

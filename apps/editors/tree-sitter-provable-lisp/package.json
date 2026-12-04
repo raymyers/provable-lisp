@@ -7,7 +7,7 @@
   "tree-sitter": [
     {
       "scope": "source.provable-lisp",
-      "file-types": ["lisp"],
+      "file-types": ["provable", "lisp"],
       "first-line-regex": "^#lang provable-lisp",
       "highlights": "queries/highlights.scm"
     }

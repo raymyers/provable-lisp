@@ -13,6 +13,11 @@ use std::rc::Rc;
 
 fn print(x: &Sexp) { println!("{}", pretty(x)); }
 
+/// A name of the command line as canon has it (`doc::name_arg`: a pythonic file's names are read as pythonic).
+fn name_arg(file: &str, name: &str) -> String {
+  std::fs::read_to_string(file).map_or_else(|_| name.to_string(), |text| canon::doc::name_arg(&text, name))
+}
+
 fn load(file: &str) -> canon::syntax::Result<(Program, FileId)> {
   let mut prog = Program::new();
   prog.load_base()?;
@@ -23,11 +28,11 @@ fn load(file: &str) -> canon::syntax::Result<(Program, FileId)> {
 fn check(args: &[String]) -> u8 {
   // (`--steps` takes an optional list of names: the next argument, unless it is a flag or a source file)
   let steps_at = args.iter().position(|a| a == "--steps");
-  let steps_names = steps_at.and_then(|i| args.get(i + 1)).filter(|a| !a.starts_with('-') && !a.ends_with(".lisp") && !a.ends_with(".canon")).cloned();
+  let steps_names = steps_at.and_then(|i| args.get(i + 1)).filter(|a| !a.starts_with('-') && !a.ends_with(".provable") && !a.ends_with(".lisp") && !a.ends_with(".canon")).cloned();
   let takes_value = |i: usize| ["-o", "--only", "--require", "--mm0", "--suggest", "--suggest-budget"].contains(&args[i - 1].as_str()) || (args[i - 1] == "--steps" && steps_names.is_some());
   let file = args.iter().enumerate().find(|(i, a)| !a.starts_with('-') && (*i == 0 || !takes_value(*i))).map(|(_, a)| a.clone());
   let Some(file) = file else {
-    eprintln!("usage: canon check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED.lisp] [--steps [NAME,...]] [--mm0 NAME] [--suggest fast|full] [--suggest-budget STEPS]");
+    eprintln!("usage: canon check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED.provable] [--steps [NAME,...]] [--mm0 NAME] [--suggest fast|full] [--suggest-budget STEPS]");
     return 2;
   };
   // (--suggest full: check a failed theorem's suggestions by trials, within --suggest-budget steps)
@@ -69,7 +74,7 @@ fn check(args: &[String]) -> u8 {
   let opts = canon::gate::GateOptions {
     verdict: require.is_some() || args.iter().any(|a| a == "--verdict"),
     cert: args.iter().position(|a| a == "-o").and_then(|i| args.get(i + 1)).cloned(),
-    only: args.iter().position(|a| a == "--only").and_then(|i| args.get(i + 1)).map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()),
+    only: args.iter().position(|a| a == "--only").and_then(|i| args.get(i + 1)).map(|s| s.split(',').map(|x| name_arg(&file, x.trim())).filter(|x| !x.is_empty()).collect()),
     session: false,
     steps: steps_at.is_some(),
     mm0: args.iter().position(|a| a == "--mm0").and_then(|i| args.get(i + 1)).cloned(),
@@ -132,7 +137,7 @@ fn advise_cmd(args: &[String]) -> Result<u8, CanonError> {
     return Ok(2);
   };
   let opts = canon::advise::AdviseOptions { candidates: args.iter().any(|a| a == "--candidates"), budget: budget.unwrap_or(canon::advise::BUDGET) };
-  let found = canon::advise::advise(file, name, &opts, &mut |x| print(x))?;
+  let found = canon::advise::advise(file, &name_arg(file, name), &opts, &mut |x| print(x))?;
   Ok(if found { 0 } else { 1 })
 }
 

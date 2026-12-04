@@ -1,12 +1,26 @@
 name = "Provable Lisp"
 grammar = "provable_lisp"
-path_suffixes = ["lisp"]
+path_suffixes = ["provable", "lisp"]
 first_line_pattern = '^#lang\s+provable-lisp'
 line_comments = ["; ", ";; "]
 tab_size = 2
 word_characters = ["-", "+", "*", "/", "<", ">", "=", "!", "?", ":", "_"]
-autoclose_before = ")] \n"
+autoclose_before = ")], \n"
 brackets = [
   { start = "(", end = ")", close = true, newline = true },
-  { start = "\"", end = "\"", close = true, newline = false, not_in = ["string", "comment"] },
+  { start = "[", end = "]", close = true, newline = true },
+  { start = "\"", end = "\"", close = true, newline = false, not_in = ["string", "comment", "pythonic_comment"] },
 ]
+# A pythonic line that ends in a colon opens a block (sexpr has no such line).
+increase_indent_pattern = '^[^#;]*:\s*(#.*)?$'
+
+# The pythonic syntax (a file whose first line is
+# `#lang provable-lisp :syntax pythonic`): one language for both, since Zed
+# picks a language by the file's suffix before its first line. Where the two
+# differ, the grammar's `pythonic` node sets the scope (overrides.scm).
+[overrides.pythonic]
+line_comments = ["# "]
+word_characters = ["_", "?", "!"]
+
+[overrides.pythonic_comment]
+line_comments = ["# "]

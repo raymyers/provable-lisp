@@ -26,3 +26,30 @@
       (symbol) @name) @item))
 
 (comment) @annotation
+(hash_comment) @annotation
+
+; pythonic: each top-level form that defines something, and the members of
+; a mutual group
+(pythonic
+  (form
+    .
+    (definition
+      kind: (def_keyword) @context
+      name: (_) @name)) @item)
+
+(pythonic
+  (form
+    .
+    (call
+      function: (identifier) @context
+      (#eq? @context "import")
+      arguments: (parens . (string) @name)) @item))
+
+(pythonic
+  (form
+    .
+    (identifier) @_mutual
+    (#eq? @_mutual "mutual")
+    (definition
+      kind: (def_keyword) @context
+      name: (_) @name) @item))

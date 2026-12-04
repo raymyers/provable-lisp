@@ -766,6 +766,8 @@ pub fn advise(file: &str, name: &str, opts: &AdviseOptions, print: &mut dyn FnMu
   use crate::suggest::{Budget, Mode, Verifier};
   let path = Path::new(file);
   let text = std::fs::read_to_string(path).map_err(|e| CanonError::new(file, "E002", format!("no file {file}: {e}")))?;
+  // (the trials edit the text as sexpr: a pythonic file is advised on as its conversion)
+  let text = if crate::doc::syntax_of(&text) == crate::doc::Syntax::Pythonic { crate::doc::convert(&text, file, crate::doc::Syntax::Sexpr)? } else { text };
   let (prog0, _) = load(path, &text)?;
   // (a theorem of a mutual group: the lemmas before the group, checked to its end)
   let (Some((_, (at, end))), true) = (find_forms(&text, name), prog0.thms.contains_key(name)) else {

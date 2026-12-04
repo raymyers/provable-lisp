@@ -8,3 +8,11 @@
     (_)* @function.inside) @function.around)
 
 (comment)+ @comment.around
+
+; pythonic
+(pythonic
+  (form
+    .
+    (definition)) @function.around)
+
+(hash_comment)+ @comment.around

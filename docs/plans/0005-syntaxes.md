@@ -17,8 +17,8 @@ half of a pair is now `canon convert NAME.sexpr.lisp --to pythonic`.
       `type` and `match` only; `fun`, `thm`, `type`, `const` and the other
       defining forms without `def`
 - [x] The prototype, run over the corpus: 699 chunks round-trip
-- [x] `test/syntax/all.{sexpr,pythonic}.lisp`: every form, PROVEN
-- [x] `test/syntax/shapes.{sexpr,pythonic}.lisp`: lists outside the sugar,
+- [x] `test/syntax/all.{sexpr,pythonic}.provable`: every form, PROVEN
+- [x] `test/syntax/shapes.{sexpr,pythonic}.provable`: lists outside the sugar,
       comments in every kind of place
 - [x] `test/syntax.test.mjs` in the gate, `todo` until `canon convert` exists
 - [x] The user's change (2026-12-03): names have `_` in pythonic where
@@ -80,6 +80,13 @@ half of a pair is now `canon convert NAME.sexpr.lisp --to pythonic`.
       cursor", go to definition, hover and completion (they read sexpr)
 - [ ] The language server: `library.rs`'s outline for pythonic, and a
       `convert` code action
+- [x] Zed: the tree-sitter grammar reads both syntaxes, by the `#lang`
+      line (`apps/editors/tree-sitter-provable-lisp`, with a scanner for
+      the end of a pythonic form), and the extension's queries cover
+      pythonic: highlighting, outline, run buttons, brackets, indentation,
+      `#` for comment toggling. `canon check --only` and `canon advise`
+      take a pythonic file's names as it writes them. Not tried in Zed
+      itself yet (`apps/editors/zed/dev.sh`)
 - [x] Suggestion buttons add their edit to a pythonic buffer (through
       sexpr and back, so the buffer comes back in the canonical layout)
 - [x] The lessons in both syntaxes: written once, in sexpr
@@ -97,8 +104,8 @@ half of a pair is now `canon convert NAME.sexpr.lisp --to pythonic`.
       buffer's syntax (a printer call; the protocol stays sexpr)
 - [ ] `docs/language.md`: a section on syntaxes, with the table of rows;
       `canon guide syntax`
-- [ ] Highlighting: a tree-sitter grammar for pythonic (the Zed extension
-      picks by the `#lang` line); the page's CodeMirror mode is done
+- [x] Highlighting: a tree-sitter grammar for pythonic (section 3); the
+      page's CodeMirror mode
 - [ ] ADR 0010 to accepted, with what changed on the way
 
 ## Later, each on its own
