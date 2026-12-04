@@ -1,6 +1,6 @@
 name = "Provable Lisp"
 grammar = "provable_lisp"
-path_suffixes = ["provable", "lisp"]
+path_suffixes = ["provable"]
 first_line_pattern = '^#lang\s+provable-lisp'
 line_comments = ["; ", ";; "]
 tab_size = 2

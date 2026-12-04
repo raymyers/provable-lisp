@@ -1008,7 +1008,7 @@ mod tests {
   fn fresh(text: &str) -> Vec<String> {
     let mut prog = Program::new();
     prog.load_base().unwrap();
-    let id = prog.load_file(Path::new("main.canon"), &Text(text.into())).unwrap();
+    let id = prog.load_file(Path::new("main.provable"), &Text(text.into())).unwrap();
     let mut out = vec![];
     gate(&prog, id, &mut |x| out.push(pretty(x)));
     out
@@ -1016,7 +1016,7 @@ mod tests {
 
   /// The resumed check's lines (as `canon check` prints them), the forms kept, the forms checked.
   fn resumed(c: &mut Checker, text: &str) -> (Vec<String>, usize, usize) {
-    let kept = c.update("main.canon", &Text(text.into()));
+    let kept = c.update("main.provable", &Text(text.into()));
     let mut steps = 0;
     while c.step().is_some() {
       steps += 1;

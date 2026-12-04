@@ -1,0 +1,11 @@
+; test/bench/suggest/textbook/lists.provable up to rv-app, without app-assoc (test/bench/suggest/make.mjs)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defun rv ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rv t) (list h)))))
+(defthm app-nil ((xs (List A))) (= (app xs nil) xs))
+(defthm rv-app ((xs (List A)) (ys (List A)))
+  (= (rv (app xs ys)) (app (rv ys) (rv xs)))
+  :hints (("Goal" :do-not '(fertilize generalize))))

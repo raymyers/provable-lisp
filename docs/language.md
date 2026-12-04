@@ -14,14 +14,14 @@ Everything the tool prints is an s-expression in the same language you write: go
   (print "Hello, world!"))
 ```
 
-A file has the extension `.lisp` and starts with the line `#lang provable-lisp`, as a Racket file names its language: it says which dialect of the family the file is written in, so that other dialects, with other roles, can sit beside it. Comments may come before it, and nothing else. A `#lang` naming another dialect is an error (E001), as is a `#lang` after the first form. A file without the line is read as Provable Lisp. The examples below leave it out.
+A file has the extension `.provable` and starts with the line `#lang provable-lisp`, as a Racket file names its language: it says which dialect of the family the file is written in, so that other dialects, with other roles, can sit beside it. Comments may come before it, and nothing else. A `#lang` naming another dialect is an error (E001), as is a `#lang` after the first form. A file without the line is read as Provable Lisp. The examples below leave it out.
 
 | Command | What it does |
 | --- | --- |
 | `canon run FILE` | Runs `main`. |
 | `canon check FILE` | The gate: checks the file after what it imports, and ends with PROVEN or OPEN. |
 | `canon check FILE --only a,b` | Checks only those items, and what they cite (for a `defthm`, every property before it: Theorems): a quick run while working on a proof. Ends ITEMS-PROVEN or ITEMS-OPEN, never the file's verdict. |
-| `canon check FILE --require REQUIRED.lisp` | The trial checker: passes when FILE is PROVEN with the kernel's verdict and proves each `defthm` of REQUIRED.lisp with exactly its statement (Project and Gate). |
+| `canon check FILE --require REQUIRED.provable` | The trial checker: passes when FILE is PROVEN with the kernel's verdict and proves each `defthm` of REQUIRED.provable with exactly its statement (Project and Gate). |
 | `canon ask FILE 'QUERY'` | Asks the checker a question (see Feedback). |
 | `canon advise FILE NAME` | Proposes edits that make a failed `defthm` prove (see Theorems, Advice). |
 | `canon audit FILE` | Checks how much the theorems say about the defs (see Checking the Theorems). |
@@ -178,7 +178,7 @@ A theorem is stated and proved in one form. It has no proof steps:
 ```
 
 ```lisp
-(gate main.lisp
+(gate main.provable
   (proven append-nil)
   (proven append-assoc)
   (proven rev-append :uses (append-nil append-assoc))
@@ -337,7 +337,7 @@ Theorems about the defs of a mutual group are proved together, as a group of the
 ```
 
 ```lisp
-(gate main.lisp (proven rsum-dbl) (proven rsums-dbls) PROVEN)
+(gate main.provable (proven rsum-dbl) (proven rsums-dbls) PROVEN)
 ```
 
 Each theorem is about a call of one of the group's defs with a variable where that def recurses, here `(dbl t)` and `(dbls ts)`. One induction follows the whole group, as ACL2's flag induction (`make-flag`, `defthm-flag`, `defret-mutual`): the cases of `rsum-dbl` are those of `dbl`'s definition, and each call of a def of the group in a case gives the hypothesis of the theorem about that def at the call's argument, so `rsum-dbl`'s case has `rsums-dbls` at `ks`. The cases of all the theorems are numbered as one induction's (`Subgoal *1/4` .. `*1/1` here, those of `dbl` first; `CANON_WF_DEBUG=1` prints them).
@@ -512,7 +512,7 @@ The budget is in simplifier steps, so the same file always gets the same result:
 
 ### Proof steps
 
-A proved theorem prints only `(proven NAME)`. To see how the waterfall proved it, run `canon check FILE --steps`, or `--steps NAME,..` for some theorems. After the normal output, it prints one `(proof NAME ..)` per proved theorem, as ACL2 prints a proof and its summary. Without `--steps` the output is the same as before. For `rev-rev` (`apps/web/examples/rev.lisp`):
+A proved theorem prints only `(proven NAME)`. To see how the waterfall proved it, run `canon check FILE --steps`, or `--steps NAME,..` for some theorems. After the normal output, it prints one `(proof NAME ..)` per proved theorem, as ACL2 prints a proof and its summary. Without `--steps` the output is the same as before. For `rev-rev` (`apps/web/examples/rev.provable`):
 
 ```lisp
 (proof rev-rev
@@ -594,7 +594,7 @@ The induction scheme the waterfall picks is printed under `CANON_WF_DEBUG=1` (Wh
 
 Every error and warning has a stable code, and `canon explain E021` prints a short page with a minimal example and the usual fixes.
 
-An error ends with `:at (LINE COL)`: where the offending expression starts, counting lines and columns from 1. In an imported file it is `:at ("lib.lisp" LINE COL)`. An error found while proving (a hint that cannot apply, a term in a hint that does not elaborate) is at the hint's expression, or else at the theorem's form. An error in a query (`canon ask`) is at the expression it is about in the query's text, or else at the query's start. A type error names the expression, its type, and the type its place needs, as in `"(op a2 b2) has type Nat, but the case (some b2) must return (Maybe Nat), the result type of apply-op. Did you mean (some (op a2 b2))?"`. A type the checker has not worked out yet prints as `_`. The gate also warns about hints on goals a proof never reached (W004) and theorems that are no rule (W002, W003).
+An error ends with `:at (LINE COL)`: where the offending expression starts, counting lines and columns from 1. In an imported file it is `:at ("lib.provable" LINE COL)`. An error found while proving (a hint that cannot apply, a term in a hint that does not elaborate) is at the hint's expression, or else at the theorem's form. An error in a query (`canon ask`) is at the expression it is about in the query's text, or else at the query's start. A type error names the expression, its type, and the type its place needs, as in `"(op a2 b2) has type Nat, but the case (some b2) must return (Maybe Nat), the result type of apply-op. Did you mean (some (op a2 b2))?"`. A type the checker has not worked out yet prints as `_`. The gate also warns about hints on goals a proof never reached (W004) and theorems that are no rule (W002, W003).
 
 ## Checking the Theorems
 
@@ -608,7 +608,7 @@ A proof is only as good as what it proves. `canon audit FILE` says where the the
 | Coverage | A def reachable from `main` that no theorem mentions, directly or through another def. |
 | Unverified IO | Every `IO` def, since none of them are verified, and (once `do` blocks exist) each place a `do` block computes a pure value and never uses it. Keep `IO` thin: put the logic in a pure function the theorems cover, such as `(step state input)`. |
 
-Every def of the file and its imports is mutated, Base aside; files that import it are not looked at. Suppose `sort.lisp` (Worked Example) stated only `isort-sorted`. The audit would print, among others:
+Every def of the file and its imports is mutated, Base aside; files that import it are not looked at. Suppose `sort.provable` (Worked Example) stated only `isort-sorted`. The audit would print, among others:
 
 ```lisp
 (survivor isort :code A003
@@ -617,7 +617,7 @@ Every def of the file and its imports is mutated, Base aside; files that import 
   :passes (isort-sorted))
 ```
 
-That is, a sort that always returns the empty list is still sorted, and `isort-count` is missing. With it, the survivor left is `count`'s, `(off-by-one 0 1)`: nothing proved pins down what `count` counts, only that `isort` keeps it. Whether that matters is for whoever reads the audit. An audit that finds nothing prints the bare `(audit sort.lisp)`.
+That is, a sort that always returns the empty list is still sorted, and `isort-count` is missing. With it, the survivor left is `count`'s, `(off-by-one 0 1)`: nothing proved pins down what `count` counts, only that `isort` keeps it. Whether that matters is for whoever reads the audit. An audit that finds nothing prints the bare `(audit sort.provable)`.
 
 A mutant counts as a survivor only if it differs from the def on an input the theorems are about: when every theorem calling a def on its own parameters has a hypothesis, such as `(bst t)` for `(member x t)`, a difference on an input that violates all of them is behaviour the theorems leave open. A theorem that is false as written kills no mutant and is not counted.
 
@@ -625,12 +625,12 @@ Testing an interface parameter uses every `defimpl` in scope, plus small lawful 
 
 ## Project and Gate
 
-A file is a file: there are no spec, code or proof files. Each file is checked top to bottom, after the files it imports (`(import "lib.lisp")`, a path relative to the importing file; a cycle of imports is E015). A name must be defined before it is used (E006), so a theorem can use only the defs and theorems that come before it, in its own file or in one it imports, as in ACL2: a theorem's rules are those proved before it, and a lemma stated after a theorem does not help it. A name defined twice, in a file or across an import, is E011.
+A file is a file: there are no spec, code or proof files. Each file is checked top to bottom, after the files it imports (`(import "lib.provable")`, a path relative to the importing file; a cycle of imports is E015). A name must be defined before it is used (E006), so a theorem can use only the defs and theorems that come before it, in its own file or in one it imports, as in ACL2: a theorem's rules are those proved before it, and a lemma stated after a theorem does not help it. A name defined twice, in a file or across an import, is E011.
 
 `canon check FILE` tests every theorem, proves it, and prints the status of each item, the imported files' first, with what each proof used:
 
 ```lisp
-(gate main.lisp
+(gate main.provable
   (proven isort-sorted :uses (sorted-insert))
   (proven isort-count :uses (count-insert))
   (open range.measure.1 :code E030)
@@ -641,16 +641,16 @@ A file is a file: there are no spec, code or proof files. Each file is checked t
 
 The items are the theorems, termination obligations and impl obligations. The statuses are `proven`, `open`, `false`, `blocked` (it waits on a def that is not yet admitted, or a theorem its `:use` names that is not yet proven, named in `:waits-on`) and `vacuous-risk` (its interface has no proven witness). PROVEN requires every item to be `proven`. Theorems that name each other with `:use` in a cycle are rejected and the cycle is printed (E013). There are no axioms outside Base, and `IO` defs and foreign code cannot appear in properties.
 
-What a task requires (statements an agent must prove and may not weaken) is not a kind of file but the task's own check, as a trial's `check.sh` does in ACL2 with `:by`. `canon check FILE --require REQUIRED.lisp` is that check. REQUIRED.lisp lists `defthm` statements and the definitions they mention (or imports them); it is not checked on its own, since its statements may mention functions FILE is to define. The check runs the gate with `--verdict` and then prints
+What a task requires (statements an agent must prove and may not weaken) is not a kind of file but the task's own check, as a trial's `check.sh` does in ACL2 with `:by`. `canon check FILE --require REQUIRED.provable` is that check. REQUIRED.provable lists `defthm` statements and the definitions they mention (or imports them); it is not checked on its own, since its statements may mention functions FILE is to define. The check runs the gate with `--verdict` and then prints
 
 ```lisp
-(require REQUIRED.lisp main.lisp
+(require REQUIRED.provable main.provable
   (differs rev-rev :required (((xs (List Nat))) (= (rev (rev xs)) xs))
                    :found (((xs (List Nat))) (implies (= (rev xs) xs) (= (rev (rev xs)) xs))))
   OPEN)
 ```
 
-It ends PROVEN when FILE's verdict is PROVEN, each required theorem is proved in FILE (or what it imports) under its name with the same statement, compared as elaborated in FILE's scope (the parameters with their types, in any order, and the body; layout, comments and hints do not count), and each `deftype`, `defalias`, `defun`, `definterface` and `defimpl` of REQUIRED.lisp is in FILE as the same form. The problems it names are `differs`, `missing` (no theorem of that name), `not-stated` (the statement does not elaborate in FILE's scope, with the error), `definition-differs` and `definition-missing`.
+It ends PROVEN when FILE's verdict is PROVEN, each required theorem is proved in FILE (or what it imports) under its name with the same statement, compared as elaborated in FILE's scope (the parameters with their types, in any order, and the body; layout, comments and hints do not count), and each `deftype`, `defalias`, `defun`, `definterface` and `defimpl` of REQUIRED.provable is in FILE as the same form. The problems it names are `differs`, `missing` (no theorem of that name), `not-stated` (the statement does not elaborate in FILE's scope, with the error), `definition-differs` and `definition-missing`.
 
 `--verdict` checks everything again with a separate small kernel. The elaborator does all the work that needs types or templates, so the kernel sees only concrete first-order terms:
 
@@ -665,13 +665,13 @@ The kernel's rules are equality, instantiation, definition equations, constructo
 
 A proved file can be extracted to run in another language. `canon extract FILE` renders FILE and what it imports, Base first, to Common Lisp; `--target LANG` names the language (`common-lisp`, the default and the only target so far; another name is E001). The output goes to stdout as one text, or with `-o DIR` to one file per Canon file, each loading what it imports.
 
-What is extracted is the checked program, not its text: types, defs (a `mutual` group's members each), interfaces and impls. Theorems are proofs, not code, and are not extracted: the verdict stays `canon check`'s. A `main` def runs at the end of the file, so `sbcl --script out/main.lisp` prints what `canon run` prints.
+What is extracted is the checked program, not its text: types, defs (a `mutual` group's members each), interfaces and impls. Theorems are proofs, not code, and are not extracted: the verdict stays `canon check`'s. A `main` def runs at the end of the file, so `sbcl --script out/main.provable` prints what `canon run` prints.
 
 In Common Lisp each constructor is a struct with a positional constructor, `(make-point 1 2)`, a predicate `point-p` and accessors `point-x`. Lists are lists, `none` is `nil`, and `(some x)` is a struct. A constant is a function of no arguments, `(limit)`, computed once when the file loads. A function parameter is an ordinary function argument (`#'inc`, or a lambda), and an impl is a function returning a struct of its methods. Arithmetic, `=`, `size` and `print` keep Canon's meaning through a small prelude: Nat `-` stops at 0, `(/ x 0)` is 0, `=` compares strings with case, and `print` shows `(list 1 2)` and `(some 3)`. The code is in the package `canon-user`, which shadows the Common Lisp names it defines, so Base's `append` keeps its name. Common Lisp reads names without case, so two names that would be one there (a type `Leaf` and a constructor `leaf`, or a constructor `p` with a field `x` and a def `p-x`) are E040.
 
 ## Worked Example: Generic Insertion Sort
 
-`sort.lisp` holds the defs and then the theorems about them, each theorem after the lemmas it needs. `Order` and its witness `NatOrder` come from Base. `sorted` and `count` say what a sort must do; `insert` and `isort` do it:
+`sort.provable` holds the defs and then the theorems about them, each theorem after the lemmas it needs. `Order` and its witness `NatOrder` come from Base. `sorted` and `count` say what a sort must do; `insert` and `isort` do it:
 
 ```lisp
 (defun sorted ((O (Order T)) (xs (List T))) Bool
@@ -711,7 +711,7 @@ In Common Lisp each constructor is a struct with a positional constructor, `(mak
 ```
 
 ```lisp
-(gate sort.lisp
+(gate sort.provable
   (proven count-insert)
   (proven le-flip)
   (proven sorted-insert :uses (le-flip))

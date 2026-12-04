@@ -1,0 +1,147 @@
+; M7.1 (docs/plans/0003-waterfall-plan.md): the cases of 05-properties.provable
+; ported to defthm, each named after its source case with a port- prefix, so
+; that the suite still covers their features when M7.2 deletes defprop and
+; defproof. "Mechanical" means test/bench/to-defthm.mjs wrote the theorems and only
+; the expectations changed (defprop's stuck report is a defthm's checkpoint);
+; "by hand" says what was changed. A case of 05 with no port is listed, with
+; the reason, under M7.1 in the plan.
+
+;;;; case port-property-without-proof-is-open
+;; feature: defthm
+;; By hand: a defthm always has its proof, so the open theorem is one the
+;; waterfall does not prove (here kept from inducting).
+;; $ canon check main.provable
+;; expect: (checkpoint app-nil ...)
+;; expect: (open app-nil :code E021)
+;; expect: (gate main.provable ... OPEN)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs
+    (nil ys)
+    ((cons h t) (cons h (app t ys)))))
+
+(defthm app-nil ((xs (List Nat))) (= (app xs nil) xs)
+  :hints (("Goal" :do-not-induct t)))
+
+;;;; case port-false-property-counterexample
+;; feature: defthm
+;; Mechanical.
+;; $ canon check main.provable
+;; expect: (false rev-app :counterexample ((xs (list 0)) (ys (list 1))))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs
+    (nil ys)
+    ((cons h t) (cons h (app t ys)))))
+
+(defun rev ((xs (List A))) (List A)
+  (match xs
+    (nil nil)
+    ((cons h t) (app (rev t) (list h)))))
+
+(defthm rev-app ((xs (List Nat)) (ys (List Nat)))
+  (= (rev (app xs ys)) (app (rev xs) (rev ys))))
+
+;;;; case port-conditional-rewrite-rule
+;; feature: rewrite rules
+;; Mechanical. nth-app is used as a rewrite rule; its hypothesis is relieved
+;; from the goal's.
+;; $ canon check main.provable
+;; expect: (proven use-nth-app :uses (nth-app))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs
+    (nil ys)
+    ((cons h t) (cons h (app t ys)))))
+
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defun at ((xs (List Nat)) (i Nat)) Nat
+  (match xs
+    (nil 0)
+    ((cons h t) (if (= i 0) h (at t (- i 1))))))
+
+(defthm nth-app ((xs (List Nat)) (ys (List Nat)) (i Nat))
+  (implies (< i (ln xs)) (= (at (app xs ys) i) (at xs i)))
+  :hints (("Goal" :induct (at xs i))))
+
+(defthm use-nth-app ((xs (List Nat)) (i Nat))
+  (implies (< i (ln xs)) (= (at (app xs (list 7)) i) (at xs i))))
+
+;;;; case port-simp-rule-applies-in-its-file
+;; feature: rewrite rules
+;; Mechanical. A proved theorem is a rule for the theorems after it.
+;; $ canon check main.provable
+;; expect: (proven ln-map2 ...)
+;; expect: (proven ln-shift :uses (ln-map2))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defun map2 ((f (-> A B)) (xs (List A))) (List B)
+  (match xs (nil nil) ((cons h t) (cons (f h) (map2 f t)))))
+
+(defthm ln-map2 ((f (-> A B)) (xs (List A)))
+  (= (ln (map2 f xs)) (ln xs)))
+
+(defthm ln-shift ((xs (List Nat)))
+  (= (ln (map2 (fn (x) (+ x 1)) xs)) (ln xs)))
+
+;;;; case port-use-opts-in-across-files
+;; feature: rewrite rules
+;; Mechanical. A theorem proved in an imported file is a rule here too.
+;; $ canon check B.provable
+;; expect: (proven ln-shift :uses (ln-map2))
+;;; file A.provable
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defun map2 ((f (-> A B)) (xs (List A))) (List B)
+  (match xs (nil nil) ((cons h t) (cons (f h) (map2 f t)))))
+
+(defthm ln-map2 ((f (-> A B)) (xs (List A)))
+  (= (ln (map2 f xs)) (ln xs)))
+;;; file B.provable
+(import "A.provable")
+
+(defthm ln-shift ((xs (List Nat)))
+  (= (ln (map2 (fn (x) (+ x 1)) xs)) (ln xs)))
+
+;;;; case port-no-exists
+;; feature: defthm
+;; Mechanical.
+;; $ canon check main.provable
+;; expect: (error has-zero ...)
+(defthm has-zero ((xs (List Nat)))
+  (exists ((i Nat)) (= i 0)))
+
+;;;; case port-existence-by-witness-function
+;; feature: defthm
+;; Mechanical.
+;; $ canon ask main.provable '(test index-of-found)'
+;; expect: (pass index-of-found ...)
+(defun index-of ((x Nat) (xs (List Nat))) (Maybe Nat)
+  (match xs
+    (nil none)
+    ((cons h t)
+     (if (= h x)
+         (some 0)
+         (match (index-of x t)
+           (none none)
+           ((some i) (some (+ i 1))))))))
+
+(defun nth1 ((xs (List Nat)) (i Nat)) (Maybe Nat)
+  (match xs
+    (nil none)
+    ((cons h t) (if (= i 0) (some h) (nth1 t (- i 1))))))
+
+(defthm index-of-found ((x Nat) (xs (List Nat)) (i Nat))
+  (implies (= (index-of x xs) (some i))
+           (= (nth1 xs i) (some x))))
+
+;;;; case port-forall-as-predicate
+;; feature: defthm
+;; Mechanical.
+;; $ canon check main.provable
+;; expect: (proven all-positive ...)
+(defthm all-positive ((xs (List Nat)))
+  (implies (all (fn (x) (> x 0)) xs)
+           (all (fn (x) (>= x 1)) xs))
+  :hints (("Goal" :induct xs)))

@@ -3,11 +3,11 @@
 // editor drives it:
 //   node test/lsp.test.mjs
 //
-//   1. apps/web/examples/broken.lisp opened: a false theorem (app-comm, with its
+//   1. apps/web/examples/broken.provable opened: a false theorem (app-comm, with its
 //      counterexample) and one not proved (length-rv-nil, stuck, with
 //      suggested lemmas), each on the theorem's name; nothing on what proved;
 //   2. a hover on length-rv-nil shows its checkpoints, and one on rev-rev
-//      (apps/web/examples/rev.lisp) its proof steps; a hover on any other name
+//      (apps/web/examples/rev.provable) its proof steps; a hover on any other name
 //      says what it is; completion offers the file's names first; go to
 //      definition finds a def, in the file or in one it imports;
 //   3. the quick fixes on length-rv-nil add a suggested lemma before it:
@@ -104,8 +104,8 @@ const init = await request('initialize', { processId: process.pid, rootUri: path
 check(init.result?.capabilities?.hoverProvider === true, 'initialize: hover and code actions offered');
 notify('initialized', {});
 
-// 1. broken.lisp
-const brokenFile = join(root, 'apps/web/examples/broken.lisp');
+// 1. broken.provable
+const brokenFile = join(root, 'apps/web/examples/broken.provable');
 const broken = readFileSync(brokenFile, 'utf8');
 const bu = open(brokenFile, broken);
 const bd = await settled(bu, 1);
@@ -127,13 +127,13 @@ check(refreshes > 0, `the editor is told when the marks change (${refreshes} tim
 // 2. hovers
 const h1 = await request('textDocument/hover', { textDocument: { uri: bu }, position: posOf(broken, '(defthm length-rv-nil', 9) });
 check(/checkpoint/.test(h1.result?.contents?.value ?? ''), 'hover on a theorem not proved: its checkpoints');
-const revFile = join(root, 'apps/web/examples/rev.lisp');
+const revFile = join(root, 'apps/web/examples/rev.provable');
 const rev = readFileSync(revFile, 'utf8');
 const ru = open(revFile, rev);
 const rd = await settled(ru, 1);
-check(rd?.length === 0, `rev.lisp: no diagnostics (${rd?.length})`);
+check(rd?.length === 0, `rev.provable: no diagnostics (${rd?.length})`);
 const rm = (await request('textDocument/inlayHint', { textDocument: { uri: ru }, range: whole })).result ?? [];
-check(rm.length > 0 && rm.every((m) => m.label === '✓' || m.label === '✓ proved') && rm.some((m) => m.label === '✓ proved'), `rev.lisp: every form accepted (${rm.map((m) => m.label).join(' | ')})`);
+check(rm.length > 0 && rm.every((m) => m.label === '✓' || m.label === '✓ proved') && rm.some((m) => m.label === '✓ proved'), `rev.provable: every form accepted (${rm.map((m) => m.label).join(' | ')})`);
 const h2 = await request('textDocument/hover', { textDocument: { uri: ru }, position: posOf(rev, '(defthm rev-rev', 9) });
 check(/is proved/.test(h2.result?.contents?.value ?? '') && /induct/.test(h2.result?.contents?.value ?? ''), 'hover on a proved theorem: its steps');
 
@@ -175,16 +175,16 @@ if (edit) {
 
 // 4. errors
 const typeText = '#lang provable-lisp\n(defun f ((n Nat)) Nat (+ n "x"))\n';
-const tu = open(join(root, 'apps/web/examples/__lsp_type.lisp'), typeText);
+const tu = open(join(root, 'apps/web/examples/__lsp_type.provable'), typeText);
 const td = await settled(tu, 1);
 check(td?.length === 1 && td[0].range.start.line === 1 && td[0].range.start.character === 28 && td[0].code === 'E003', `type error at its :at: ${JSON.stringify(td?.[0]?.range?.start)} ${td?.[0]?.message}`);
-const ru2 = open(join(root, 'apps/web/examples/__lsp_read.lisp'), '(defun f ((n Nat)) Nat (+ n 1)\n');
+const ru2 = open(join(root, 'apps/web/examples/__lsp_read.provable'), '(defun f ((n Nat)) Nat (+ n 1)\n');
 const rd2 = await settled(ru2, 1);
 check(rd2?.length === 1 && /unclosed/.test(rd2[0].message), `read error: ${rd2?.[0]?.message}`);
 
 // 4a. a form in error is left out: the forms before and after it are checked
 const midText = '#lang provable-lisp\n(defun f ((n Nat)) Nat (+ n 1))\n(defun g ((n Nat)) Nat (+ n "x"))\n(defthm n-id ((n Nat)) (= (+ n 0) n))\n(defthm g-pos ((n Nat)) (> (g n) 0))\n';
-const mid = open(join(root, 'apps/web/examples/__lsp_mid.lisp'), midText);
+const mid = open(join(root, 'apps/web/examples/__lsp_mid.provable'), midText);
 const midD = await settled(mid, 1);
 const midM = (await request('textDocument/inlayHint', { textDocument: { uri: mid }, range: whole })).result ?? [];
 check(midM.map((m) => m.label).join(' | ') === '✓ | ✗ error | ✓ proved | ✗ error', `a form in error: the others are checked (${midM.map((m) => m.label).join(' | ')})`);
@@ -194,7 +194,7 @@ check(midD?.length === 2 && midD[0].code === 'E003' && /g is not defined: its de
 // that clashes with another type's, an impl's method, an in-theory. Each is a
 // diagnostic at its :at, and its form's mark is an error.
 const partText = '#lang provable-lisp\n(deftype Color (red) (green))\n(deftype Light (red) (off))\n(definterface (Sz T) (size ((x T)) Nat))\n(defimpl NatSz (Sz Nat) (size ((x Int)) Nat 0))\n(in-theory (disable nosuch))\n(defthm n-id ((n Nat)) (= (+ n 0) n))\n';
-const pu = open(join(root, 'apps/web/examples/__lsp_part.lisp'), partText);
+const pu = open(join(root, 'apps/web/examples/__lsp_part.provable'), partText);
 const pd = await settled(pu, 1);
 const pm = (await request('textDocument/inlayHint', { textDocument: { uri: pu }, range: whole })).result ?? [];
 check(pm.map((m) => m.label).join(' | ') === '✓ | ✗ error | ✓ | ✗ error | ✗ error | ✓ proved', `parts of forms: each form in error is marked (${pm.map((m) => m.label).join(' | ')})`);
@@ -204,24 +204,24 @@ check(['E011', 'E010', 'E020'].every((c) => pd?.some((d) => d.code === c)), `eac
 
 // 4a'. an unclosed form, as while typing: the forms above it are checked
 const openText = '#lang provable-lisp\n(defun f ((n Nat)) Nat (+ n 1))\n(defthm n-id ((n Nat)) (= (+ n 0) n))\n(defun h ((n Nat)) Nat (+ n\n';
-const ou = open(join(root, 'apps/web/examples/__lsp_open.lisp'), openText);
+const ou = open(join(root, 'apps/web/examples/__lsp_open.provable'), openText);
 const od = await settled(ou, 1);
 const om = (await request('textDocument/inlayHint', { textDocument: { uri: ou }, range: whole })).result ?? [];
 check(om.map((m) => m.label).join(' | ') === '✓ | ✓ proved' && od?.length === 1 && /unclosed/.test(od[0].message), `above an unclosed form: ${om.map((m) => m.label).join(' | ')}; ${od?.map((d) => d.message).join('; ')}`);
 
 // 4b. a file that imports another: the results land on its own forms
 const dir = mkdtempSync(join(tmpdir(), 'canon-lsp-'));
-writeFileSync(join(dir, 'lib.lisp'), '#lang provable-lisp\n(defun app ((xs (List A)) (ys (List A))) (List A)\n  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))\n(defthm app-nil ((xs (List A))) (= (app xs nil) xs))\n');
-const mainText = '#lang provable-lisp\n(import "lib.lisp")\n(defthm app-comm ((xs (List A)) (ys (List A))) (= (app xs ys) (app ys xs)))\n';
-writeFileSync(join(dir, 'main.lisp'), mainText);
-const mu = open(join(dir, 'main.lisp'), mainText);
+writeFileSync(join(dir, 'lib.provable'), '#lang provable-lisp\n(defun app ((xs (List A)) (ys (List A))) (List A)\n  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))\n(defthm app-nil ((xs (List A))) (= (app xs nil) xs))\n');
+const mainText = '#lang provable-lisp\n(import "lib.provable")\n(defthm app-comm ((xs (List A)) (ys (List A))) (= (app xs ys) (app ys xs)))\n';
+writeFileSync(join(dir, 'main.provable'), mainText);
+const mu = open(join(dir, 'main.provable'), mainText);
 const md = await settled(mu, 1);
 check(md?.length === 1 && md[0].range.start.line === 2 && mainText.split('\n')[2].slice(md[0].range.start.character, md[0].range.end.character) === 'app-comm', `with an import: on the file's own theorem (${md?.map((d) => `${d.range.start.line}: ${d.message}`).join('; ')})`);
 const mdef = await request('textDocument/definition', { textDocument: { uri: mu }, position: posOf(mainText, '(app xs ys)', 1) });
-check(mdef.result?.uri === pathToFileURL(join(dir, 'lib.lisp')).href && mdef.result.range.start.line === 1, `go to definition in an imported file: ${mdef.result?.uri?.split('/').pop()}:${mdef.result?.range?.start?.line}`);
+check(mdef.result?.uri === pathToFileURL(join(dir, 'lib.provable')).href && mdef.result.range.start.line === 1, `go to definition in an imported file: ${mdef.result?.uri?.split('/').pop()}:${mdef.result?.range?.start?.line}`);
 const mh = await request('textDocument/hover', { textDocument: { uri: mu }, position: posOf(mainText, '(app xs ys)', 1) });
 // (app-comm, in the file itself, is about app too)
-check(/def · lib\.lisp · 2 theorems about it: app-comm, app-nil/.test(mh.result?.contents?.value ?? ''), `hover on an imported def: ${mh.result?.contents?.value?.split('\n')[3]}`);
+check(/def · lib\.provable · 2 theorems about it: app-comm, app-nil/.test(mh.result?.contents?.value ?? ''), `hover on an imported def: ${mh.result?.contents?.value?.split('\n')[3]}`);
 rmSync(dir, { recursive: true, force: true });
 
 // 5. the end

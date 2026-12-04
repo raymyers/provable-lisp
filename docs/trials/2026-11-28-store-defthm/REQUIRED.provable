@@ -1,0 +1,157 @@
+; A key-value store: an AVL tree, checked against a sorted list model. The
+; store trial's 12 properties (docs/trials/2026-11-27-store/SPEC.provable, and
+; acl2/PROPS.lisp for ACL2) as a trial checker's input (plan 0003, M8.2):
+;
+;   canon check store.provable --require REQUIRED.provable
+;
+; passes when store.provable, with what it imports, checks with mm0-c's verdict
+; (PROVEN), proves each defthm below under its name with exactly its
+; statement, and has each deftype and defun below as written here (up to
+; layout and comments). This file is not checked on its own: the theorems
+; mention, and run calls, the five functions the agent writes:
+;
+;   (lookup ((k Nat) (t Tree)) (Maybe Nat))
+;   (put ((k Nat) (v Nat) (t Tree)) Tree)
+;   (del ((k Nat) (t Tree)) Tree)
+;   (to-list ((t Tree)) (List Entry))           ; the entries in key order
+;   (from-list ((m (List Entry))) Tree)         ; a balanced tree from a sorted list
+;
+; The theorems say the tree agrees with the model (a list of entries sorted
+; by key, each key once), stays a search tree and stays balanced, that a run
+; of commands on the tree gives the model's answers, and that from-list
+; builds a balanced search tree from a sorted list.
+
+(deftype Entry (entry (key Nat) (val Nat)))
+
+; h is the height the node stores
+(deftype Tree
+  tip
+  (bin (h Nat) (l Tree) (k Nat) (v Nat) (r Tree)))
+
+; ---------------------------------------------------------------------------
+; the model: entries sorted by key, each key once
+
+(defun mget ((k Nat) (m (List Entry))) (Maybe Nat)
+  (match m
+    (nil none)
+    ((cons (entry k2 v) rest) (if (= k k2) (some v) (mget k rest)))))
+
+(defun mput ((k Nat) (v Nat) (m (List Entry))) (List Entry)
+  (match m
+    (nil (list (entry k v)))
+    ((cons (entry k2 v2) rest)
+     (if (< k k2)
+         (cons (entry k v) m)
+         (if (= k k2)
+             (cons (entry k v) rest)
+             (cons (entry k2 v2) (mput k v rest)))))))
+
+(defun mdel ((k Nat) (m (List Entry))) (List Entry)
+  (match m
+    (nil nil)
+    ((cons (entry k2 v2) rest)
+     (if (= k k2) rest (cons (entry k2 v2) (mdel k rest))))))
+
+; strictly increasing keys
+(defun sorted-keys ((m (List Entry))) Bool
+  (match m
+    (nil true)
+    ((cons _ nil) true)
+    ((cons (entry a _) (cons (entry b w) rest))
+     (and (< a b) (sorted-keys (cons (entry b w) rest))))))
+
+; ---------------------------------------------------------------------------
+; search trees and balance
+
+(defun all-lt ((t Tree) (b Nat)) Bool
+  (match t
+    (tip true)
+    ((bin _ l k _ r) (and (< k b) (all-lt l b) (all-lt r b)))))
+
+(defun all-gt ((t Tree) (b Nat)) Bool
+  (match t
+    (tip true)
+    ((bin _ l k _ r) (and (> k b) (all-gt l b) (all-gt r b)))))
+
+(defun bst ((t Tree)) Bool
+  (match t
+    (tip true)
+    ((bin _ l k _ r) (and (all-lt l k) (all-gt r k) (bst l) (bst r)))))
+
+; the height, computed
+(defun ht ((t Tree)) Nat
+  (match t
+    (tip 0)
+    ((bin _ l _ _ r) (+ 1 (if (< (ht l) (ht r)) (ht r) (ht l))))))
+
+; every stored height is right, and sibling heights differ by at most one
+(defun avl ((t Tree)) Bool
+  (match t
+    (tip true)
+    ((bin h l _ _ r)
+     (and (= h (ht t))
+          (<= (ht l) (+ (ht r) 1))
+          (<= (ht r) (+ (ht l) 1))
+          (avl l)
+          (avl r)))))
+
+; ---------------------------------------------------------------------------
+; the operations, the agent's (see above)
+
+(defthm get-model ((k Nat) (t Tree))
+  (implies (bst t) (= (lookup k t) (mget k (to-list t)))))
+
+(defthm put-model ((k Nat) (v Nat) (t Tree))
+  (implies (bst t) (= (to-list (put k v t)) (mput k v (to-list t)))))
+
+(defthm del-model ((k Nat) (t Tree))
+  (implies (bst t) (= (to-list (del k t)) (mdel k (to-list t)))))
+
+(defthm bst-put ((k Nat) (v Nat) (t Tree))
+  (implies (bst t) (bst (put k v t))))
+
+(defthm bst-del ((k Nat) (t Tree))
+  (implies (bst t) (bst (del k t))))
+
+(defthm avl-put ((k Nat) (v Nat) (t Tree))
+  (implies (avl t) (avl (put k v t))))
+
+(defthm avl-del ((k Nat) (t Tree))
+  (implies (avl t) (avl (del k t))))
+
+(defthm to-list-sorted ((t Tree))
+  (implies (bst t) (sorted-keys (to-list t))))
+
+(defthm from-list-entries ((m (List Entry)))
+  (= (to-list (from-list m)) m))
+
+(defthm from-list-bst ((m (List Entry)))
+  (implies (sorted-keys m) (bst (from-list m))))
+
+(defthm from-list-avl ((m (List Entry)))
+  (avl (from-list m)))
+
+; ---------------------------------------------------------------------------
+; commands: run is the harness's (as acl2/RUN.lisp), after the agent's code
+
+(deftype Cmd
+  (cput (k Nat) (v Nat))
+  (cdel (k Nat))
+  (cget (k Nat)))
+
+(defun run ((cs (List Cmd)) (t Tree)) (List (Maybe Nat))
+  (match cs
+    (nil nil)
+    ((cons (cput k v) rest) (run rest (put k v t)))
+    ((cons (cdel k) rest) (run rest (del k t)))
+    ((cons (cget k) rest) (cons (lookup k t) (run rest t)))))
+
+(defun mrun ((cs (List Cmd)) (m (List Entry))) (List (Maybe Nat))
+  (match cs
+    (nil nil)
+    ((cons (cput k v) rest) (mrun rest (mput k v m)))
+    ((cons (cdel k) rest) (mrun rest (mdel k m)))
+    ((cons (cget k) rest) (cons (mget k m) (mrun rest m)))))
+
+(defthm run-model ((cs (List Cmd)))
+  (= (run cs tip) (mrun cs nil)))

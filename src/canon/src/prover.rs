@@ -6353,7 +6353,7 @@ mod tests {
   fn closes(src: &str, names: &[&str]) {
     let mut prog = Program::new();
     prog.load_base().unwrap();
-    prog.load_file(&PathBuf::from("/t/main.canon"), &Mem(src.into())).unwrap();
+    prog.load_file(&PathBuf::from("/t/main.provable"), &Mem(src.into())).unwrap();
     let mut lg = Logic::new(&prog).unwrap();
     for name in names {
       let p = prog.props[*name].clone();
@@ -6404,7 +6404,7 @@ mod tests {
   fn by_induction(src: &str, cases: &[(&str, &str, usize)]) {
     let mut prog = Program::new();
     prog.load_base().unwrap();
-    prog.load_file(&PathBuf::from("/t/main.canon"), &Mem(src.into())).unwrap();
+    prog.load_file(&PathBuf::from("/t/main.provable"), &Mem(src.into())).unwrap();
     let mut lg = Logic::new(&prog).unwrap();
     for &(name, def, var) in cases {
       let p = prog.props[name].clone();

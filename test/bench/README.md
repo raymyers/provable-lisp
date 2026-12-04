@@ -2,7 +2,7 @@
 
 ## IsaPlanner (`isaplanner/`)
 
-The 86 properties of the IsaPlanner set, as TIP (Tons of Inductive Problems) states them, written in Canon: `defs.canon` holds the definitions and `props.canon` the properties, one `defthm` each, with no hints (`defthm.sh` runs them, below). The transcription is ours. `Nat` is Canon's built-in `Nat`, so the 21 properties about `+`, `-`, `max` and `min` alone are decided by linear arithmetic, where TIP's unary numbers need induction. `take` and `drop` test `n` first, as TIP's do.
+The 86 properties of the IsaPlanner set, as TIP (Tons of Inductive Problems) states them, written in Canon: `defs.provable` holds the definitions and `props.provable` the properties, one `defthm` each, with no hints (`defthm.sh` runs them, below). The transcription is ours. `Nat` is Canon's built-in `Nat`, so the 21 properties about `+`, `-`, `max` and `min` alone are decided by linear arithmetic, where TIP's unary numbers need induction. `take` and `drop` test `n` first, as TIP's do.
 
 **Before ADR 0003** the properties were `defprop`s, proved by `defproof` steps that `test/bench/run.sh` searched (deleted in M7.2 with those forms; its last results are `isaplanner/results.tsv`). It proved each property on its own, with the release binary and mm0-c's verdict:
 - **Tier 1, push-button:** bare `auto`, `(induct)`, `(induct v)` for each parameter, and `(induct (f ..))` for each call on parameters, taking the first the gate proves.
@@ -20,7 +20,7 @@ Nothing is cited, so no lemma is used in either tier. "Proven" means the gate pr
 
 The 13 open ones need a lemma or an induction hypothesis at other arguments, which the old closing step never invented. They are the problems that the literature's provers also solve only by lemma discovery.
 
-**Tier 3, cold-start agents** (`isaplanner/agents/`, in the old forms; `lemmas/A.canon` and `lemmas/B.canon` are their lemmas as `defthm`s): the 13 went to two fresh agents, each with only the guide, its `SPEC.canon` (the definitions and its share of the properties) and the binary. Both reached SPEC-PROVEN with the kernel's verdict; the proofs were rechecked outside their runs.
+**Tier 3, cold-start agents** (`isaplanner/agents/`, in the old forms; `lemmas/A.provable` and `lemmas/B.provable` are their lemmas as `defthm`s): the 13 went to two fresh agents, each with only the guide, its `SPEC.provable` (the definitions and its share of the properties) and the binary. Both reached SPEC-PROVEN with the kernel's verdict; the proofs were rechecked outside their runs.
 
 | Agent | Properties | Checks | Lemmas it wrote |
 | --- | --- | --- | --- |
@@ -40,16 +40,16 @@ So all 86 prove: 73 with no thought, 13 with an agent's lemmas in at most 5 chec
 
 ## Converting to `defthm` (`to-defthm.mjs`)
 
-`defprop` + `defproof` to `defthm` (ADR 0003, plan task P1), for files in the old forms, which `canon` now rejects (agents A and B, the trials in `docs/trials/`). The file and the `.canon` files it imports by relative path are converted together; a theorem goes where its proof was. Steps that map become ACL2 hints on `"Goal"` (`(induct (f x))` to `:induct (f x)`, `(cases e)` to `:cases (e)`, an instance in `use` to `:use ((:instance thm (v term)))`, a bare name to nothing, since proved theorems are rules); the rest is listed on stderr as needing a person, with the reason, and the old proof is kept above the theorem as a comment. `--bare` drops the hints. A proof that needs a person gets no hints (a partial `:induct` there did worse than the waterfall's own choice).
+`defprop` + `defproof` to `defthm` (ADR 0003, plan task P1), for files in the old forms, which `canon` now rejects (agents A and B, the trials in `docs/trials/`). The file and the `.provable` files it imports by relative path are converted together; a theorem goes where its proof was. Steps that map become ACL2 hints on `"Goal"` (`(induct (f x))` to `:induct (f x)`, `(cases e)` to `:cases (e)`, an instance in `use` to `:use ((:instance thm (v term)))`, a bare name to nothing, since proved theorems are rules); the rest is listed on stderr as needing a person, with the reason, and the old proof is kept above the theorem as a comment. `--bare` drops the hints. A proof that needs a person gets no hints (a partial `:induct` there did worse than the waterfall's own choice).
 
 ```sh
-node test/bench/to-defthm.mjs [--bare] -o OUT test/bench/isaplanner/agents/A/PROOF.canon
+node test/bench/to-defthm.mjs [--bare] -o OUT test/bench/isaplanner/agents/A/PROOF.provable
 node test/to-defthm.test.mjs   # converts agent A's proof and checks it (in the full gate)
 ```
 
 ## Store goals (`store/`)
 
-Goals from the program-sized trial (`docs/trials/2026-11-27-store/`) that need no lemma of their own: the node count and in-order list after AVL rebalancing (the latter citing `append` associativity), an `if` inside a hypothesis, and record eta. `goals.canon` states them in Canon, as `defthm`s, and `acl2.lisp` the tree and `if` goals in ACL2.
+Goals from the program-sized trial (`docs/trials/2026-11-27-store/`) that need no lemma of their own: the node count and in-order list after AVL rebalancing (the latter citing `append` associativity), an `if` inside a hypothesis, and record eta. `goals.provable` states them in Canon, as `defthm`s, and `acl2.lisp` the tree and `if` goals in ACL2.
 
 | | Canon | ACL2 8.6 |
 | --- | --- | --- |
@@ -64,13 +64,13 @@ All 25 theorems prove with mm0-c's verdict, in about 5 s. The one hint is ACL2's
 
 ## A compiler to a stack machine (`stack/`)
 
-A user's file (`compile.canon`): arithmetic expressions evaluated through `Maybe` by a higher-order `lift-maybe` with `plus-op`, `minus-op` and `multiply-op`, a stack machine `eval-stack-inst` (its `s-plus` adds in the order opposite to `plus-op`'s), `compile`, an induction scheme `compile-ind`, and the theorems `compile-append` (with `:induct (compile-ind st e s p)`) and `compile-correct` (no hints). Every theorem proves with mm0-c's verdict, in about half a second; baseline `all`. They needed the type of a call's fields (the value of `(eval-aexp st a)` is a Nat), the type lemma of a def built on a higher-order one (`eval-aexp` through `lift-maybe`'s body), a product of Nats being a Nat, and sums and products in one order inside constructor arguments. The file's command evaluator `eval-com` is left out: it does not terminate as written, and with fuel its `seq` case (a recursive call in the test of a match that governs another call) is not admitted by a Nat measure yet.
+A user's file (`compile.provable`): arithmetic expressions evaluated through `Maybe` by a higher-order `lift-maybe` with `plus-op`, `minus-op` and `multiply-op`, a stack machine `eval-stack-inst` (its `s-plus` adds in the order opposite to `plus-op`'s), `compile`, an induction scheme `compile-ind`, and the theorems `compile-append` (with `:induct (compile-ind st e s p)`) and `compile-correct` (no hints). Every theorem proves with mm0-c's verdict, in about half a second; baseline `all`. They needed the type of a call's fields (the value of `(eval-aexp st a)` is a Nat), the type lemma of a def built on a higher-order one (`eval-aexp` through `lift-maybe`'s body), a product of Nats being a Nat, and sums and products in one order inside constructor arguments. The file's command evaluator `eval-com` is left out: it does not terminate as written, and with fuel its `seq` case (a recursive call in the test of a match that governs another call) is not admitted by a Nat measure yet.
 
-`compile-nested.canon` is the same file with `eval-aexp` written with nested matches on the operands' values instead of `lift-maybe`; the same lemmas prove `compile-correct`; baseline `all` (`stack-nested`).
+`compile-nested.provable` is the same file with `eval-aexp` written with nested matches on the operands' values instead of `lift-maybe`; the same lemmas prove `compile-correct`; baseline `all` (`stack-nested`).
 
 ## Generalization (`generalize/`)
 
-Theorems ACL2 proves with no helper lemma, by destructor elimination, cross-fertilization with the induction hypothesis and generalization in a nested induction (plan 0003, M5): `(rev (rev xs)) = xs`, and `len`, `sum`, `count`, `elem` of `(rev xs)` without the lemma about `append`. `rev.canon` states them in Canon, each `:rule-classes nil` so that none helps another; `acl2.lisp` in ACL2, and `acl2.out` is ACL2 8.7's transcript (all five proven). M5 is done when all five prove here; baseline `baseline/generalize.tsv`.
+Theorems ACL2 proves with no helper lemma, by destructor elimination, cross-fertilization with the induction hypothesis and generalization in a nested induction (plan 0003, M5): `(rev (rev xs)) = xs`, and `len`, `sum`, `count`, `elem` of `(rev xs)` without the lemma about `append`. `rev.provable` states them in Canon, each `:rule-classes nil` so that none helps another; `acl2.lisp` in ACL2, and `acl2.out` is ACL2 8.7's transcript (all five proven). M5 is done when all five prove here; baseline `baseline/generalize.tsv`.
 
 ## The `defthm` benchmarks (`defthm.sh`, ADR 0003)
 
@@ -79,7 +79,7 @@ What the committed waterfall proves with no hints, each proof checked by mm0-c. 
 ```sh
 test/bench/defthm.sh iso  test/bench/isaplanner                 # each property alone in its file: no other theorem is a rule
 test/bench/defthm.sh cum  test/bench/isaplanner                 # all in one file, in order: earlier theorems are rules (NORULE=p04,p52,p53 get :rule-classes nil: as rules they loop, their right side holding an instance of the left)
-test/bench/defthm.sh file test/bench/isaplanner/lemmas/A.canon  # one file of defthms (also lemmas/B.canon, store/types.canon, generalize/rev.canon, compiler/01-remove-one-armed-if.canon, stack/compile.canon, stack/compile-nested.canon)
+test/bench/defthm.sh file test/bench/isaplanner/lemmas/A.provable  # one file of defthms (also lemmas/B.provable, store/types.provable, generalize/rev.provable, compiler/01-remove-one-armed-if.provable, stack/compile.provable, stack/compile-nested.provable)
 CANON_WF_DEBUG=1 test/bench/defthm.sh iso test/bench/isaplanner # the third column says how each was proved
 ```
 

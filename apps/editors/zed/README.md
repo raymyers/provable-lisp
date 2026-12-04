@@ -50,9 +50,7 @@ the top-level definitions and a `mutual` group's members, and no members of
 an `interface`.
 
 Files are recognised by the `.provable` suffix or a `#lang provable-lisp`
-first line, and `.lisp` files are claimed too (Zed has no Common Lisp
-language built in; if another extension provides one, `file_types` in your
-settings decides).
+first line. `.lisp` files are left to Common Lisp.
 
 ## Development
 

@@ -1,0 +1,9 @@
+(import "SPEC.provable")
+
+(defun merge ((xs (List Nat)) (ys (List Nat))) (List Nat)
+  (match xs
+    (nil ys)
+    ((cons a s)
+      (match ys
+        (nil xs)
+        ((cons b t) (if (<= a b) (cons a (merge s ys)) (cons b (merge xs t))))))))

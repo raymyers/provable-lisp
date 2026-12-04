@@ -28,7 +28,7 @@ fn load(file: &str) -> canon::syntax::Result<(Program, FileId)> {
 fn check(args: &[String]) -> u8 {
   // (`--steps` takes an optional list of names: the next argument, unless it is a flag or a source file)
   let steps_at = args.iter().position(|a| a == "--steps");
-  let steps_names = steps_at.and_then(|i| args.get(i + 1)).filter(|a| !a.starts_with('-') && !a.ends_with(".provable") && !a.ends_with(".lisp") && !a.ends_with(".canon")).cloned();
+  let steps_names = steps_at.and_then(|i| args.get(i + 1)).filter(|a| !a.starts_with('-') && !a.ends_with(".provable")).cloned();
   let takes_value = |i: usize| ["-o", "--only", "--require", "--mm0", "--suggest", "--suggest-budget"].contains(&args[i - 1].as_str()) || (args[i - 1] == "--steps" && steps_names.is_some());
   let file = args.iter().enumerate().find(|(i, a)| !a.starts_with('-') && (*i == 0 || !takes_value(*i))).map(|(_, a)| a.clone());
   let Some(file) = file else {

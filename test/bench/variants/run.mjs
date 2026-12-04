@@ -6,7 +6,7 @@
 // how the statement is written. See test/bench/README.md, "Statement variants".
 //
 //   node test/bench/variants/run.mjs                      the default targets
-//   node test/bench/variants/run.mjs TARGET ..            a directory with defs.canon and props.canon
+//   node test/bench/variants/run.mjs TARGET ..            a directory with defs.provable and props.provable
 //                                                    (each property alone), or a file of theorems
 //                                                    (the file up to the theorem, the theorem rewritten)
 //   --only swap-concl,not-not    these variants only     --jobs N    N checks at once (default 8)
@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../../..');
 const CANON = process.env.CANON || path.join(ROOT, 'src/canon/target/release/canon');
-const DEFAULT = ['test/bench/isaplanner', 'test/bench/isaplanner/lemmas/A.canon', 'test/bench/isaplanner/lemmas/B.canon', 'test/bench/generalize/rev.canon', 'test/bench/store/types.canon', 'test/bench/stack/compile.canon', 'test/bench/stack/compile-nested.canon', 'test/bench/compiler/01-remove-one-armed-if.canon'];
+const DEFAULT = ['test/bench/isaplanner', 'test/bench/isaplanner/lemmas/A.provable', 'test/bench/isaplanner/lemmas/B.provable', 'test/bench/generalize/rev.provable', 'test/bench/store/types.provable', 'test/bench/stack/compile.provable', 'test/bench/stack/compile-nested.provable', 'test/bench/compiler/01-remove-one-armed-if.provable'];
 
 // ---- reading and printing forms
 function read(src) {
@@ -117,12 +117,12 @@ const runs = []; // {target, variant, name, dir, file}
 for (const target of targets) {
   const abs = path.resolve(ROOT, target); const tag = path.relative(ROOT, abs).replace(/[\/.]/g, '_');
   if (fs.statSync(abs).isDirectory()) {
-    const defs = fs.readFileSync(path.join(abs, 'defs.canon'), 'utf8');
-    const thms = read(fs.readFileSync(path.join(abs, 'props.canon'), 'utf8')).map(thm).filter(Boolean);
+    const defs = fs.readFileSync(path.join(abs, 'defs.provable'), 'utf8');
+    const thms = read(fs.readFileSync(path.join(abs, 'props.provable'), 'utf8')).map(thm).filter(Boolean);
     const emit = (variant, defsText, f) => {
       const dir = path.join(work, tag, variant); fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, 'defs.canon'), defsText);
-      for (const t of thms) { const u = f(t); if (u) { fs.writeFileSync(path.join(dir, t.name + '.canon'), `(import "defs.canon")\n${unthm(u)}\n`); runs.push({ target, variant, name: t.name, dir, file: t.name + '.canon' }); } }
+      fs.writeFileSync(path.join(dir, 'defs.provable'), defsText);
+      for (const t of thms) { const u = f(t); if (u) { fs.writeFileSync(path.join(dir, t.name + '.provable'), `(import "defs.provable")\n${unthm(u)}\n`); runs.push({ target, variant, name: t.name, dir, file: t.name + '.provable' }); } }
     };
     for (const [v, f] of chosen) emit(v, defs, f);
     if (withDefs) for (const [v, f] of Object.entries(DEF_VARIANTS)) emit('defs-' + v, read(defs).map((d) => show(d[0] === 'defun' ? f(d) : d)).join('\n') + '\n', (t) => t);
@@ -131,9 +131,9 @@ for (const target of targets) {
     const head = src.startsWith('#lang') ? src.split('\n')[0] + '\n' : '';
     for (const [v, f] of chosen) {
       const dir = path.join(work, tag, v, 'x'); fs.mkdirSync(dir, { recursive: true });
-      // (the files it may import: its directory's, and defs.canon above it)
+      // (the files it may import: its directory's, and defs.provable above it)
       for (const e of fs.readdirSync(path.dirname(abs))) if (e !== path.basename(abs) && /\.(canon|lisp)$/.test(e)) fs.copyFileSync(path.join(path.dirname(abs), e), path.join(dir, e));
-      const up = path.join(path.dirname(abs), '..', 'defs.canon'); if (fs.existsSync(up)) fs.copyFileSync(up, path.join(dir, '..', 'defs.canon'));
+      const up = path.join(path.dirname(abs), '..', 'defs.provable'); if (fs.existsSync(up)) fs.copyFileSync(up, path.join(dir, '..', 'defs.provable'));
       forms.forEach((fm, k) => {
         const t = thm(fm); const u = t && f(t); if (!u) return;
         fs.writeFileSync(path.join(dir, t.name + ext), head + forms.slice(0, k).map(show).join('\n') + '\n' + unthm(u) + '\n');

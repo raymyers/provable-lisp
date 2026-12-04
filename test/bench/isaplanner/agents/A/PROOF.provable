@@ -1,0 +1,91 @@
+(import "SPEC.provable")
+
+(defprop len-append ((xs (List A)) (ys (List A)))
+  (= (len (append xs ys)) (+ (len xs) (len ys))))
+(defproof len-append (induct))
+
+(defprop len-rev ((xs (List A)))
+  (= (len (rev xs)) (len xs)))
+(defproof len-rev (use len-append) (induct))
+
+(defprop append-nil ((xs (List A)))
+  (= (append xs nil) xs))
+(defproof append-nil (induct))
+
+(defprop len-insort ((x Nat) (xs (List Nat)))
+  (= (len (insort x xs)) (+ 1 (len xs))))
+(defproof len-insort (induct))
+
+(defproof p20 (use len-insort) (induct))
+
+(defprop count-append ((n Nat) (a (List Nat)) (b (List Nat)))
+  (= (count n (append a b)) (+ (count n a) (count n b))))
+(defproof count-append (induct))
+
+(defproof p52 (use count-append) (induct))
+
+(defprop count-insort ((n Nat) (x Nat) (xs (List Nat)))
+  (= (count n (insort x xs)) (count n (cons x xs))))
+(defproof count-insort (induct))
+
+(defproof p53 (use count-insort) (induct))
+
+(defprop sorted-insort ((x Nat) (xs (List Nat)))
+  (implies (sorted xs) (sorted (insort x xs))))
+(defproof sorted-insort
+  (induct (insort x xs)
+    (case (cons h t) :if (not (<= x h))
+      (cases t))))
+
+(defproof p78 (use sorted-insort) (induct))
+
+(defprop filter-append ((p (-> A Bool)) (a (List A)) (b (List A)))
+  (= (filter p (append a b)) (append (filter p a) (filter p b))))
+(defproof filter-append (induct))
+
+(defproof p73 (use filter-append append-nil) (induct))
+
+(defprop take-all ((n Nat) (xs (List A)))
+  (implies (>= n (len xs)) (= (take n xs) xs)))
+(defproof take-all (induct (take n xs) (case _ :if (= n 0) (cases xs))))
+
+(defprop drop-all ((n Nat) (xs (List A)))
+  (implies (>= n (len xs)) (= (drop n xs) nil)))
+(defproof drop-all (induct (drop n xs) (case _ :if (= n 0) (cases xs))))
+
+(defprop take-append-short ((n Nat) (a (List A)) (b (List A)))
+  (implies (<= n (len a)) (= (take n (append a b)) (take n a))))
+(defproof take-append-short (induct (take n a)))
+
+(defprop drop-append-short ((n Nat) (a (List A)) (b (List A)))
+  (implies (<= n (len a)) (= (drop n (append a b)) (append (drop n a) b))))
+(defproof drop-append-short (induct (drop n a)))
+
+(defprop len-drop ((i Nat) (xs (List A)))
+  (= (len (drop i xs)) (- (len xs) i)))
+(defproof len-drop (induct (drop i xs)))
+
+(defprop rev-drop ((i Nat) (xs (List Nat)))
+  (= (rev (drop i xs)) (take (len (drop i xs)) (rev xs))))
+(defproof rev-drop
+  (induct (drop i xs)
+    (case _ :if (= i 0) (use (len-rev xs) (take-all (len xs) (rev xs))))
+    (case _ :if (not (= i 0))
+      (cases xs
+        (case (cons h t)
+          (use (len-rev t) (len-drop (- i 1) t)
+               (take-append-short (len (drop (- i 1) t)) (rev t) (list h))))))))
+
+(defprop rev-take ((i Nat) (xs (List Nat)))
+  (= (rev (take i xs)) (drop (len (drop i xs)) (rev xs))))
+(defproof rev-take
+  (induct (take i xs)
+    (case _ :if (= i 0) (use (len-rev xs) (drop-all (len xs) (rev xs))))
+    (case _ :if (not (= i 0))
+      (cases xs
+        (case (cons h t)
+          (use (len-rev t) (len-drop (- i 1) t)
+               (drop-append-short (len (drop (- i 1) t)) (rev t) (list h))))))))
+
+(defproof p72 (use rev-drop len-drop))
+(defproof p74 (use rev-take len-drop))

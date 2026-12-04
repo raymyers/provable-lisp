@@ -1,6 +1,6 @@
 # Base
 
-Base is the standard library. Every Provable Lisp file sees it without an import. Its source is `src/lib/base.lisp`, and `canon guide base` prints this page.
+Base is the standard library. Every Provable Lisp file sees it without an import. Its source is `src/lib/base.provable`, and `canon guide base` prints this page.
 
 **Status:** implemented. Everything on this page works today. The other subguides add to Base, under their own pages, as they are implemented.
 

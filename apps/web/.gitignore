@@ -3,5 +3,5 @@ canon.wasm
 vendor/
 wasm/
 lessons/
-examples/store-types.lisp
-examples/compiler-01.lisp
+examples/store-types.provable
+examples/compiler-01.provable

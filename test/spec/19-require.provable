@@ -1,0 +1,178 @@
+; The trial checker (plan 0003, M8.2): canon check FILE --require REQUIRED.provable.
+; REQUIRED.provable lists defthm statements and the definitions they mention;
+; it passes when FILE checks with mm0-c's verdict, proves each statement
+; under its name exactly (elaborated, not as text), and has each definition
+; as REQUIRED writes it. The store trial's is
+; docs/trials/2026-11-28-store-defthm/REQUIRED.provable (test/require-store.test.mjs).
+
+;;;; case require-passes
+;; feature: require
+;; The statements are elaborated in main.provable's scope, so layout, comments
+;; and the order of the parameters do not matter; rev is main.provable's own.
+;; $ canon check main.provable --require REQUIRED.provable
+;; expect: (verdict main.provable PROVEN)
+;; expect: (require REQUIRED.provable main.provable PROVEN)
+;;; file REQUIRED.provable
+; rev is the agent's; app is given
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defthm rev-rev ((xs (List Nat))) (= (rev (rev xs)) xs))
+(defthm rev-app ((xs (List A)) (ys (List A)))
+  (= (rev (app xs ys)) (app (rev ys) (rev xs))))
+;;; file main.provable
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs
+    (nil ys)
+    ((cons h t) (cons h (app t ys)))))   ; as given
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rev t) (list h)))))
+(defthm app-nil ((xs (List A))) (= (app xs nil) xs))
+(defthm app-assoc ((xs (List A)) (ys (List A)) (zs (List A)))
+  (= (app (app xs ys) zs) (app xs (app ys zs))))
+(defthm rev-app ((ys (List A)) (xs (List A)))
+  (= (rev (app xs ys))
+     (app (rev ys) (rev xs))))
+(defthm rev-rev ((xs (List Nat))) (= (rev (rev xs)) xs))
+
+;;;; case require-weakened-statement-fails
+;; feature: require
+;; rev-rev with a hypothesis proves, and the file is PROVEN, but it is not
+;; the required statement.
+;; $ canon check main.provable --require REQUIRED.provable
+;; expect: (verdict main.provable PROVEN)
+;; expect: (require REQUIRED.provable main.provable
+;;           (differs rev-rev :required (((xs (List Nat))) (= (rev (rev xs)) xs)) :found _)
+;;           OPEN)
+;;; file REQUIRED.provable
+(defthm rev-rev ((xs (List Nat))) (= (rev (rev xs)) xs))
+;;; file main.provable
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rev t) (list h)))))
+(defthm rev-rev ((xs (List Nat)))
+  (implies (= (rev xs) xs) (= (rev (rev xs)) xs)))
+
+;;;; case require-other-type-fails
+;; feature: require
+;; The same body at a narrower type is another statement.
+;; $ canon check main.provable --require REQUIRED.provable
+;; expect: (require REQUIRED.provable main.provable (differs rev-rev ...) OPEN)
+;;; file REQUIRED.provable
+(defthm rev-rev ((xs (List A))) (= (rev (rev xs)) xs))
+;;; file main.provable
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rev t) (list h)))))
+(defthm rev-rev ((xs (List Nat))) (= (rev (rev xs)) xs))
+
+;;;; case require-missing-theorem-fails
+;; feature: require
+;; $ canon check main.provable --require REQUIRED.provable
+;; expect: (require REQUIRED.provable main.provable (missing rev-rev) OPEN)
+;;; file REQUIRED.provable
+(defthm rev-rev ((xs (List Nat))) (= (rev (rev xs)) xs))
+;;; file main.provable
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rev t) (list h)))))
+(defthm rev-rev-nat ((xs (List Nat))) (= (rev (rev xs)) xs))
+
+;;;; case require-unknown-name-is-not-stated
+;; feature: require
+;; A statement that does not elaborate in the file's scope (no rev there).
+;; $ canon check main.provable --require REQUIRED.provable
+;; expect: (require REQUIRED.provable main.provable (not-stated rev-rev :error (error ...)) OPEN)
+;;; file REQUIRED.provable
+(defthm rev-rev ((xs (List Nat))) (= (rev (rev xs)) xs))
+;;; file main.provable
+(defthm ok ((x Nat)) (= (+ x 0) x))
+
+;;;; case require-changed-definition-fails
+;; feature: require
+;; A theorem about the given app means the given app: this app, which drops
+;; ys, also has app-nil, but the statement means something else here.
+;; $ canon check main.provable --require REQUIRED.provable
+;; expect: (require REQUIRED.provable main.provable (definition-differs app) OPEN)
+;;; file REQUIRED.provable
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defthm app-nil ((xs (List A))) (= (app xs nil) xs))
+;;; file main.provable
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil xs) ((cons h t) (cons h (app t ys)))))
+(defthm app-nil ((xs (List A))) (= (app xs nil) xs))
+
+;;;; case require-missing-definition-fails
+;; feature: require
+;; $ canon check main.provable --require REQUIRED.provable
+;; expect: (require REQUIRED.provable main.provable (definition-missing ln) ... OPEN)
+;;; file REQUIRED.provable
+(defun ln ((xs (List A))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defthm ln-app ((xs (List A)) (ys (List A))) (= (ln (append xs ys)) (+ (ln xs) (ln ys))))
+;;; file main.provable
+(defthm ok ((x Nat)) (= (+ x 0) x))
+
+;;;; case require-open-file-fails
+;; feature: require
+;; The statement is the required one, but the file is not PROVEN.
+;; $ canon check main.provable --require REQUIRED.provable
+;; expect: (gate main.provable ... (open rev-rev :code E021) OPEN)
+;; expect: (require REQUIRED.provable main.provable OPEN)
+;;; file REQUIRED.provable
+(defthm rev-rev ((xs (List Nat))) (= (rev (rev xs)) xs))
+;;; file main.provable
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rev t) (list h)))))
+(defthm rev-rev ((xs (List Nat))) (= (rev (rev xs)) xs)
+  :hints (("Goal" :do-not-induct t)))
+
+;;;; case require-through-imports
+;; feature: require
+;; The required theorem and definitions may be in a file main.provable
+;; imports; REQUIRED.provable may import the definitions it gives.
+;; $ canon check main.provable --require REQUIRED.provable
+;; expect: (require REQUIRED.provable main.provable PROVEN)
+;;; file given.provable
+(defun dbl ((x Nat)) Nat (+ x x))
+;;; file REQUIRED.provable
+(import "given.provable")
+(defthm dbl-twice ((x Nat)) (= (dbl x) (* 2 x)))
+;;; file lib.provable
+(import "given.provable")
+(defthm dbl-twice ((x Nat)) (= (dbl x) (* 2 x)))
+;;; file main.provable
+(import "lib.provable")
+(defthm dbl-plus ((x Nat)) (= (dbl (+ x 1)) (+ (dbl x) 2)))
+
+;;;; case require-alias-is-its-expansion
+;; feature: require
+;; A defalias is a definition, compared as read; a statement written with
+;; the alias is the statement written with its expansion.
+;; $ canon check main.provable --require REQUIRED.provable
+;; expect: (verdict main.provable PROVEN)
+;; expect: (require REQUIRED.provable main.provable PROVEN)
+;;; file REQUIRED.provable
+(defalias Stack (List Nat))
+(defthm len-push ((s Stack) (x Nat)) (= (len (cons x s)) (+ 1 (len s))))
+;;; file main.provable
+(defalias Stack (List Nat))
+(defthm len-push ((s (List Nat)) (x Nat)) (= (len (cons x s)) (+ 1 (len s))))
+
+;;;; case require-alias-differs
+;; feature: require
+;; $ canon check main.provable --require REQUIRED.provable
+;; expect: (verdict main.provable PROVEN)
+;; expect: (require REQUIRED.provable main.provable (definition-differs Stack) OPEN)
+;;; file REQUIRED.provable
+(defalias Stack (List Nat))
+(defthm len-app ((s Stack) (t Stack)) (= (len (app s t)) (+ (len s) (len t))))
+;;; file main.provable
+(defalias Stack (List Int))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defthm len-app ((s Stack) (t Stack)) (= (len (app s t)) (+ (len s) (len t))))

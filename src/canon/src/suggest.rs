@@ -1614,7 +1614,7 @@ mod tests {
   fn load() -> (Program, usize) {
     let mut prog = Program::new();
     prog.load_base().unwrap();
-    let id = prog.load_file(&PathBuf::from("/t/main.canon"), &Mem(SRC.into())).unwrap();
+    let id = prog.load_file(&PathBuf::from("/t/main.provable"), &Mem(SRC.into())).unwrap();
     (prog, id)
   }
 

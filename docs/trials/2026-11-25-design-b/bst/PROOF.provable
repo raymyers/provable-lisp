@@ -1,0 +1,25 @@
+(import "SPEC.provable")
+(import "bst.provable")
+
+(defprop all-lt-insert ((x Nat) (t Tree) (b Nat))
+  (implies (and (all-lt t b) (< x b)) (all-lt (insert x t) b)))
+(defproof all-lt-insert (induct))
+
+(defprop all-gt-insert ((x Nat) (t Tree) (b Nat))
+  (implies (and (all-gt t b) (> x b)) (all-gt (insert x t) b)))
+(defproof all-gt-insert (induct))
+
+(defprop all-gt-not-in ((x Nat) (t Tree) (b Nat))
+  (implies (and (all-gt t b) (<= x b)) (not (in x t))))
+(defproof all-gt-not-in (induct))
+
+(defprop all-lt-not-in ((x Nat) (t Tree) (b Nat))
+  (implies (and (all-lt t b) (>= x b)) (not (in x t))))
+(defproof all-lt-not-in (induct))
+
+(defproof insert-in (induct))
+(defproof insert-bst (use all-lt-insert all-gt-insert) (induct))
+(defproof member-correct
+  (induct
+    (case (node l v r)
+      (use (all-gt-not-in x r v) (all-lt-not-in x l v)))))

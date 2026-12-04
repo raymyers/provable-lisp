@@ -12,7 +12,7 @@ is the language guide. Read those before changing behaviour.
   extraction). `src/canon/PORT.md` logs the port from JS.
 - `src/theories/acl2.mm0`, `.mm1`: the base logic. Together with mm0-c, these
   are **the trusted base**. `acl2.mmb` is generated (gitignored).
-- `src/lib/base.lisp`: Base, the library every file sees (compiled into canon).
+- `src/lib/base.provable`: Base, the library every file sees (compiled into canon).
 - `apps/web/`: the browser editor and lessons page (canon as wasm, CodeMirror
   from `apps/web/vendor-src`). `apps/editors/`: the Zed extension and the
   tree-sitter grammar.
@@ -71,7 +71,7 @@ form (a constructor, an impl's method). `lineTargets` in `apps/web/forms.js`
 puts it on its form; keep new errors within that rule, or extend it. The
 language server marks by form (`unit_report` in `src/canon/src/lsp.rs`).
 
-Spec cases (`test/spec/*.canon`, format in `test/spec/README.md`) are the
+Spec cases (`test/spec/*.provable`, format in `test/spec/README.md`) are the
 feature contract. A new feature comes with a case. A `todo` case that starts
 passing fails the run until its `todo` line is removed.
 

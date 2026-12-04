@@ -1107,7 +1107,7 @@ mod tests {
     let mut shown = vec![];
     let mut prog = Program::new();
     prog.load_base().unwrap();
-    prog.load_file(&PathBuf::from("/t/main.canon"), &Mem(DEFS.into())).unwrap();
+    prog.load_file(&PathBuf::from("/t/main.provable"), &Mem(DEFS.into())).unwrap();
     let mut lg = Logic::new(&prog).unwrap();
     for d in ["app", "rev", "ln"] {
       lg.admit(d).unwrap();
@@ -1178,7 +1178,7 @@ mod tests {
   fn untestable_clause_is_a_miss() {
     let mut prog = Program::new();
     prog.load_base().unwrap();
-    prog.load_file(&PathBuf::from("/t/main.canon"), &Mem(DEFS.into())).unwrap();
+    prog.load_file(&PathBuf::from("/t/main.provable"), &Mem(DEFS.into())).unwrap();
     let mut lg = Logic::new(&prog).unwrap();
     let obj = lg.obj();
     let mut cx = Ctx::new(&lg.env, vec![VarInfo { name: "s0".into(), sort: obj, bound: false }]);

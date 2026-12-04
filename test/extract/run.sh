@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Extracted Common Lisp runs as canon run does (ADR 0008): each program
-# with a main (test/extract/programs/*.lisp, */main.lisp, and the spec
+# with a main (test/extract/programs/*.provable, */main.provable, and the spec
 # suite's canon run cases) is extracted with -o and run with
 # `sbcl --script`, and its stdout must equal `canon run`'s. Without SBCL
 # (test/extract/toolchain.sh, from Nix) it prints "extract-run: skipped".
@@ -19,13 +19,13 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 python3 - "$tmp/spec" <<'PY'
 import re, sys, os, glob
 root = sys.argv[1]
-for f in sorted(glob.glob('test/spec/*.canon')):
+for f in sorted(glob.glob('test/spec/*.provable')):
     for case in re.split(r'^;;;; case ', open(f).read(), flags=re.M)[1:]:
         name = case.split('\n', 1)[0].split()[0]
-        if not re.search(r'^;; \$ canon run main\.canon\s*$', case, re.M):
+        if not re.search(r'^;; \$ canon run main\.provable\s*$', case, re.M):
             continue
         d = os.path.join(root, name); os.makedirs(d)
-        cur, files = 'main.canon', {'main.canon': []}
+        cur, files = 'main.provable', {'main.provable': []}
         for line in case.split('\n')[1:]:
             m = re.match(r'^;;; file (\S+)', line)
             if m:
@@ -36,10 +36,10 @@ for f in sorted(glob.glob('test/spec/*.canon')):
 PY
 
 n=0; failed=
-for f in test/extract/programs/*.lisp test/extract/programs/*/main.lisp "$tmp"/spec/*/main.canon; do
+for f in test/extract/programs/*.provable test/extract/programs/*/main.provable "$tmp"/spec/*/main.provable; do
   [ -f "$f" ] || continue
   k=$((n + 1)); out=$tmp/out$k; stem=$(basename "$f"); stem=${stem%.*}
-  label=${f#"$tmp/"}; label=${label%/main.canon}
+  label=${f#"$tmp/"}; label=${label%/main.provable}
   want=$("$CANON" run "$f" 2>&1)
   if ! "$CANON" extract "$f" -o "$out" > /dev/null 2> "$tmp/err"; then
     echo "  FAIL $label: canon extract: $(cat "$tmp/err")"; failed="$failed $label"; n=$k; continue

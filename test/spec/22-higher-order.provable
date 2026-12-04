@@ -1,0 +1,317 @@
+; Function parameters (docs/language.md, "Function parameters are
+; templates"): a function parameter of two or more arguments, a function
+; parameter passed on, lambdas side by side and nested. Each file checks
+; under --verdict, so mm0-c accepts the proofs.
+
+;;;; case fold-with-a-lambda
+;; feature: function parameters
+;; A two-argument function parameter whose result is a match branch (the
+;; typing walk once failed on it with an internal error).
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven sum-nil) (proven sum-123) PROVEN)
+;; expect: (verdict main.provable ... PROVEN)
+(defun fold ((f (-> A B B)) (z B) (xs (List A))) B
+  (match xs (nil z) ((cons h t) (f h (fold f z t)))))
+(defun sum ((xs (List Nat))) Nat (fold (fn (x acc) (+ x acc)) 0 xs))
+(defthm sum-nil () (= (sum nil) 0))
+(defthm sum-123 () (= (sum (list 1 2 3)) 6))
+
+;;;; case fold-with-a-def
+;; feature: function parameters
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven sum-nil) (proven sum-123) PROVEN)
+;; expect: (verdict main.provable ... PROVEN)
+(defun fold ((f (-> A B B)) (z B) (xs (List A))) B
+  (match xs (nil z) ((cons h t) (f h (fold f z t)))))
+(defun add2 ((x Nat) (y Nat)) Nat (+ x y))
+(defun sum ((xs (List Nat))) Nat (fold add2 0 xs))
+(defthm sum-nil () (= (sum nil) 0))
+(defthm sum-123 () (= (sum (list 1 2 3)) 6))
+
+;;;; case three-argument-function-parameter
+;; feature: function parameters
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven add3-nil) (proven add3-one) PROVEN)
+;; expect: (verdict main.provable ... PROVEN)
+(defun zip3 ((f (-> A B C D)) (xs (List A)) (ys (List B)) (zs (List C))) (List D)
+  (match xs
+    (nil nil)
+    ((cons x xt) (match ys
+                   (nil nil)
+                   ((cons y yt) (match zs
+                                  (nil nil)
+                                  ((cons z zt) (cons (f x y z) (zip3 f xt yt zt)))))))))
+(defun add3 ((xs (List Nat)) (ys (List Nat)) (zs (List Nat))) (List Nat)
+  (zip3 (fn (a b c) (+ a (+ b c))) xs ys zs))
+(defthm add3-nil ((ys (List Nat)) (zs (List Nat))) (= (add3 nil ys zs) nil))
+(defthm add3-one () (= (add3 (list 1) (list 2) (list 3)) (list 6)))
+
+;;;; case function-parameter-passed-on
+;; feature: function parameters
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven sumf-12) PROVEN)
+;; expect: (verdict main.provable ... PROVEN)
+(defun fold ((f (-> A B B)) (z B) (xs (List A))) B
+  (match xs (nil z) ((cons h t) (f h (fold f z t)))))
+(defun sumf ((g (-> Nat Nat Nat)) (xs (List Nat))) Nat (fold g 0 xs))
+(defun sum ((xs (List Nat))) Nat (sumf (fn (a b) (+ a b)) xs))
+(defthm sumf-12 () (= (sum (list 1 2)) 3))
+
+;;;; case lambdas-side-by-side-and-nested
+;; feature: function parameters
+;; Two lambdas in one body, and a lambda inside a lambda: each binds a
+;; variable of its own (the typing walk once failed on both).
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven two-nil) (proven nest-nil) (proven nest-12) PROVEN)
+;; expect: (verdict main.provable ... PROVEN)
+(defun fold ((f (-> A B B)) (z B) (xs (List A))) B
+  (match xs (nil z) ((cons h t) (f h (fold f z t)))))
+(defun two ((xs (List Nat))) Nat
+  (+ (fold (fn (a b) (+ a b)) 0 xs) (fold (fn (a b) (+ a (+ b 1))) 1 xs)))
+(defun nest ((xs (List (List Nat)))) Nat
+  (fold (fn (l acc) (+ acc (fold (fn (x a2) (+ x a2)) 0 l))) 0 xs))
+(defthm two-nil () (= (two nil) 1))
+(defthm nest-nil () (= (nest nil) 0))
+(defthm nest-12 () (= (nest (list (list 1) (list 2))) 3))
+
+;;;; case map-with-a-lambda-cons-step
+;; feature: function parameters
+;; Two unfoldings of a def with a lambda give the same function term, so the
+;; step of a map proves.
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable ... (proven inc-all-cons) (proven inc-all-len) PROVEN)
+;; expect: (verdict main.provable ... PROVEN)
+(defun mymap ((f (-> A B)) (xs (List A))) (List B)
+  (match xs (nil nil) ((cons h t) (cons (f h) (mymap f t)))))
+(defun inc-all ((xs (List Nat))) (List Nat) (mymap (fn (x) (+ x 1)) xs))
+(defthm inc-all-cons ((x Nat) (xs (List Nat)))
+  (= (inc-all (cons x xs)) (cons (+ x 1) (inc-all xs))))
+(defthm inc-all-len ((xs (List Nat))) (= (len (inc-all xs)) (len xs)))
+
+;;;; case operator-for-a-function-parameter
+;; feature: function parameters
+;; A built-in operator passed by name is the lambda of its arity.
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven add-23) (proven add-none) PROVEN)
+;; expect: (verdict main.provable ... PROVEN)
+(defun apply-op ((op (-> Nat Nat Nat)) (a (Maybe Nat)) (b (Maybe Nat))) (Maybe Nat)
+  (match a
+    (none none)
+    ((some a2) (match b
+                 (none none)
+                 ((some b2) (some (op a2 b2)))))))
+(defthm add-23 () (= (apply-op + (some 2) (some 3)) (some 5)))
+(defthm add-none ((b (Maybe Nat))) (= (apply-op + none b) none))
+
+;;;; case operator-theorem-about-a-use
+;; feature: function parameters
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven add-maybe-some) PROVEN)
+;; expect: (verdict main.provable ... PROVEN)
+(defun apply-op ((op (-> Nat Nat Nat)) (a (Maybe Nat)) (b (Maybe Nat))) (Maybe Nat)
+  (match a
+    (none none)
+    ((some a2) (match b
+                 (none none)
+                 ((some b2) (some (op a2 b2)))))))
+(defun add-maybe ((a (Maybe Nat)) (b (Maybe Nat))) (Maybe Nat) (apply-op + a b))
+(defthm add-maybe-some ((x Nat) (y Nat))
+  (= (add-maybe (some x) (some y)) (some (+ x y))))
+
+;;;; case constructor-for-a-function-parameter
+;; feature: function parameters
+;; A constructor passed by name: some to a map, and a two-field one to a zip.
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven somes-12) (proven somes-len) (proven pairs-1) (proven lts-1) PROVEN)
+;; expect: (verdict main.provable ... PROVEN)
+(defun mymap ((f (-> A B)) (xs (List A))) (List B)
+  (match xs (nil nil) ((cons h t) (cons (f h) (mymap f t)))))
+(defun somes ((xs (List Nat))) (List (Maybe Nat)) (mymap some xs))
+(defthm somes-12 () (= (somes (list 1 2)) (list (some 1) (some 2))))
+(defthm somes-len ((xs (List Nat))) (= (len (somes xs)) (len xs)))
+(deftype Pair (pair (a Nat) (b Nat)))
+(defun zipw ((f (-> A B C)) (xs (List A)) (ys (List B))) (List C)
+  (match xs
+    (nil nil)
+    ((cons x xt) (match ys (nil nil) ((cons y yt) (cons (f x y) (zipw f xt yt)))))))
+(defun pairs ((xs (List Nat)) (ys (List Nat))) (List Pair) (zipw pair xs ys))
+(defthm pairs-1 () (= (pairs (list 1) (list 2)) (list (pair 1 2))))
+(defthm lts-1 () (= (zipw < (list 1 3) (list 2 2)) (list true false)))
+
+;;;; case operator-eval
+;; feature: function parameters
+;; $ canon ask main.provable '(eval (apply-op + (some 2) (some 3)))'
+;; output: (some 5)
+(defun apply-op ((op (-> Nat Nat Nat)) (a (Maybe Nat)) (b (Maybe Nat))) (Maybe Nat)
+  (match a
+    (none none)
+    ((some a2) (match b
+                 (none none)
+                 ((some b2) (some (op a2 b2)))))))
+
+;;;; case recursive-def-calls-a-higher-order-def
+;; feature: function parameters
+;; A recursive def whose body passes a def to a higher-order def: its
+;; equations (F_fn_eq, F_def) bind the function term's variable as a bound
+;; variable of the statement, not a dummy (they failed with "the statement
+;; has dummy variables"), and an induction through it proves.
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven ev-num) (proven ev-plus ...) (proven ev-ev2) PROVEN)
+;; expect: (verdict main.provable ... PROVEN)
+(deftype E (num (n Nat)) (plus (a E) (b E)))
+(defun lift1 ((op (-> Nat Nat)) (a (Maybe Nat))) (Maybe Nat)
+  (match a (none none) ((some x) (some (op x)))))
+(defun inc ((a Nat)) Nat (+ a 1))
+(defun ev ((e E)) (Maybe Nat)
+  (match e ((num n) (some n)) ((plus a b) (lift1 inc (ev a)))))
+(defun ev2 ((e E)) Nat
+  (match e ((num n) n) ((plus a b) (+ (ev2 a) 1))))
+(defthm ev-num ((n Nat)) (= (ev (num n)) (some n)))
+(defthm ev-plus ((n Nat) (b E)) (= (ev (plus (num n) b)) (some (+ n 1))))
+(defthm ev-ev2 ((e E)) (= (ev e) (some (ev2 e))))
+
+;;;; case recursive-def-passes-a-two-argument-def
+;; feature: function parameters
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven ev-num) (proven ev-plus-num ...) (proven ev-ev2) PROVEN)
+;; expect: (verdict main.provable ... PROVEN)
+(deftype E (num (n Nat)) (plus (a E) (b E)))
+(defun lift2 ((op (-> Nat Nat Nat)) (a (Maybe Nat)) (b (Maybe Nat))) (Maybe Nat)
+  (match a (none none) ((some x) (match b (none none) ((some y) (some (op x y)))))))
+(defun add ((a Nat) (b Nat)) Nat (+ a b))
+(defun ev ((e E)) (Maybe Nat)
+  (match e ((num n) (some n)) ((plus a b) (lift2 add (ev a) (ev b)))))
+(defun ev2 ((e E)) Nat
+  (match e ((num n) n) ((plus a b) (+ (ev2 a) (ev2 b)))))
+(defthm ev-num ((n Nat)) (= (ev (num n)) (some n)))
+(defthm ev-plus-num ((m Nat) (n Nat)) (= (ev (plus (num m) (num n))) (some (+ m n))))
+(defthm ev-ev2 ((e E)) (= (ev e) (some (ev2 e))))
+
+;;;; case recursive-def-passes-a-lambda
+;; feature: function parameters
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven ev-num) (proven ev-plus-num ...) PROVEN)
+;; expect: (verdict main.provable ... PROVEN)
+(deftype E (num (n Nat)) (plus (a E) (b E)))
+(defun lift2 ((op (-> Nat Nat Nat)) (a (Maybe Nat)) (b (Maybe Nat))) (Maybe Nat)
+  (match a (none none) ((some x) (match b (none none) ((some y) (some (op x y)))))))
+(defun ev ((e E)) (Maybe Nat)
+  (match e ((num n) (some n)) ((plus a b) (lift2 (fn (x y) (+ x y)) (ev a) (ev b)))))
+(defthm ev-num ((n Nat)) (= (ev (num n)) (some n)))
+(defthm ev-plus-num ((m Nat) (n Nat)) (= (ev (plus (num m) (num n))) (some (+ m n))))
+
+;;;; case recursive-def-lambdas-nested-and-in-a-test
+;; feature: function parameters
+;; Nested lambdas in a recursive def's body, and a lambda in the test that
+;; governs a recursive call (structural, and under a :measure, whose
+;; obligation binds the lambda's variable too).
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven nest-nil) (proven g-nil) (proven cnt.measure.1) (proven cnt-done) PROVEN)
+;; expect: (verdict main.provable ... PROVEN)
+(defun anyp ((p (-> Nat Bool)) (xs (List Nat))) Bool
+  (match xs (nil false) ((cons h t) (or (p h) (anyp p t)))))
+(defun mymap ((f (-> A B)) (xs (List A))) (List B)
+  (match xs (nil nil) ((cons h t) (cons (f h) (mymap f t)))))
+(defun nest ((xss (List (List Nat)))) (List (List Nat))
+  (match xss
+    (nil nil)
+    ((cons h t) (cons (mymap (fn (x) (+ x 1)) h) (mymap (fn (ys) (mymap (fn (y) (* y 2)) ys)) (nest t))))))
+(defthm nest-nil () (= (nest nil) nil))
+(defun g ((xs (List Nat))) Bool
+  (match xs (nil true) ((cons h t) (if (anyp (fn (x) (< x 3)) t) (g t) false))))
+(defthm g-nil () (= (g nil) true))
+(defun cnt ((i Nat) (n Nat) (xs (List Nat))) Nat
+  :measure (- n i)
+  (if (and (< i n) (anyp (fn (x) (= x 0)) xs)) (+ 1 (cnt (+ i 1) n xs)) 0))
+(defthm cnt-done ((n Nat) (xs (List Nat))) (= (cnt n n xs) 0))
+
+;;;; case mutual-group-calls-a-higher-order-def
+;; feature: function parameters
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven rsum-leaf) (proven rsums-one ...) PROVEN)
+;; expect: (verdict main.provable ... PROVEN)
+(deftype Rose (node (val Nat) (kids (List Rose))))
+(defun lift1 ((op (-> Nat Nat)) (a Nat)) Nat (op a))
+(defun inc ((a Nat)) Nat (+ a 1))
+(mutual
+  (defun rsum ((t Rose)) Nat
+    (match t ((node v ks) (lift1 inc (+ v (rsums ks))))))
+  (defun rsums ((ts (List Rose))) Nat
+    (match ts (nil 0) ((cons h r) (lift1 (fn (x) (+ x 2)) (+ (rsum h) (rsums r)))))))
+(defthm rsum-leaf ((v Nat)) (= (rsum (node v nil)) (+ v 1)))
+(defthm rsums-one ((v Nat)) (= (rsums (list (node v nil))) (+ v 3)))
+
+;;;; case measured-def-calls-a-higher-order-def
+;; feature: function parameters
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven cnt.measure.1) (proven cnt-done) (proven cnt-one ...) PROVEN)
+;; expect: (verdict main.provable ... PROVEN)
+(defun lift1 ((op (-> Nat Nat)) (a Nat)) Nat (op a))
+(defun inc ((a Nat)) Nat (+ a 1))
+(defun cnt ((i Nat) (n Nat)) Nat
+  :measure (- n i)
+  (if (< i n) (lift1 inc (cnt (+ i 1) n)) 0))
+(defthm cnt-done ((n Nat)) (= (cnt n n) 0))
+(defthm cnt-one ((n Nat)) (= (cnt n (+ n 1)) 1))
+
+;;;; case lambda-capturing-a-parameter
+;; feature: function parameters
+;; A lambda in a def's body that captures a value of the def: the def runs,
+;; but a proof that needs its equation is open with E016 at the lambda (not a
+;; kernel message), which names both ways around it; both prove.
+;; $ canon check main.provable --verdict
+;; expect: (error addk :code E016 _ :at (3 57))
+;; expect: (gate main.provable (open addk-nil :code E016) (proven mymap-len) (proven stmt-capture ...) (proven addk-step-len) OPEN)
+(defun mymap ((f (-> A B)) (xs (List A))) (List B)
+  (match xs (nil nil) ((cons h t) (cons (f h) (mymap f t)))))
+(defun addk ((k Nat) (xs (List Nat))) (List Nat) (mymap (fn (x) (+ x k)) xs))
+(defthm addk-nil ((k Nat)) (= (addk k nil) nil))
+(defthm mymap-len ((f (-> Nat Nat)) (xs (List Nat))) (= (len (mymap f xs)) (len xs)))
+(defthm stmt-capture ((k Nat) (xs (List Nat))) (= (len (mymap (fn (x) (+ x k)) xs)) (len xs)))
+(defun addk-step ((k Nat) (xs (List Nat))) (List Nat)
+  (match xs (nil nil) ((cons h t) (cons (+ h k) (addk-step k t)))))
+(defthm addk-step-len ((k Nat) (xs (List Nat))) (= (len (addk-step k xs)) (len xs)))
+
+;;;; case lambda-capturing-in-a-recursive-def
+;; feature: function parameters
+;; The same for a parameter of a recursive def, and for a variable a match
+;; binds; the recursion itself is not in question (no measure item).
+;; $ canon check main.provable --verdict
+;; expect: (error rec-lam :code E016 _ :at (4 49))
+;; expect: (error shift :code E016 _ :at (6 42))
+;; expect: (gate main.provable (open rec-lam-nil :code E016) (open shift-nil :code E016) OPEN)
+;; expect-not: (open rec-lam.measure.1 ...)
+(defun mymap ((f (-> A B)) (xs (List A))) (List B)
+  (match xs (nil nil) ((cons h t) (cons (f h) (mymap f t)))))
+(defun rec-lam ((k Nat) (xss (List (List Nat)))) (List (List Nat))
+  (match xss (nil nil) ((cons h t) (cons (mymap (fn (x) (+ x k)) h) (rec-lam k t)))))
+(defun shift ((xs (List Nat))) (List Nat)
+  (match xs (nil nil) ((cons h t) (mymap (fn (x) (+ x h)) t))))
+(defthm rec-lam-nil ((k Nat)) (= (rec-lam k nil) nil))
+(defthm shift-nil () (= (shift nil) nil))
+
+;;;; case function-parameter-with-a-counter
+;; feature: higher-order
+;; A def with a function parameter may recurse on a Nat that counts down, as a def without one may.
+;; $ canon check main.provable
+;; expect: (gate main.provable (proven cnt-le) (proven cnt-test) (proven cnt-fn) PROVEN)
+(defun cnt ((n Nat) (p (-> Nat Bool))) Nat
+  (if (< n 1) 0 (if (p n) (+ 1 (cnt (- n 1) p)) (cnt (- n 1) p))))
+(defthm cnt-le ((n Nat) (p (-> Nat Bool))) (<= (cnt n p) n))
+(defun big ((n Nat)) Bool (> n 2))
+(defthm cnt-test () (= (cnt 5 big) 3) :rule-classes nil)
+(defthm cnt-fn () (= (cnt 5 (fn (k) (> k 3))) 2))
+
+;;;; case function-parameter-with-a-measure
+;; feature: higher-order
+;; A def with a function parameter may give a :measure.
+;; $ canon check main.provable
+;; expect: (gate main.provable (proven up.measure.1) (proven up.measure.2) (proven up-len) (proven up-test) PROVEN)
+(defun up ((p (-> Nat Bool)) (lo Nat) (hi Nat)) (List Nat)
+  :measure (- hi lo)
+  (if (>= lo hi) nil (if (p lo) (cons lo (up p (+ lo 1) hi)) (up p (+ lo 1) hi))))
+(defun ln ((xs (List Nat))) Nat (match xs (nil 0) ((cons h t) (+ 1 (ln t)))))
+(defthm up-len ((p (-> Nat Bool)) (lo Nat) (hi Nat))
+  (<= (ln (up p lo hi)) (- hi lo)))
+(defun small ((n Nat)) Bool (< n 3))
+(defthm up-test () (= (up small 0 5) (list 0 1 2)) :rule-classes nil)

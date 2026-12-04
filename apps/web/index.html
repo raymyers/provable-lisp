@@ -83,8 +83,8 @@
   .scroll { flex: 1; min-height: 0; overflow: auto; }
 
   /* code */
-  code.canon, pre.canon { font: 12px/1.5 var(--mono); }
-  pre.canon { margin: 0; white-space: pre-wrap; word-break: break-word; }
+  code.provable, pre.provable { font: 12px/1.5 var(--mono); }
+  pre.provable { margin: 0; white-space: pre-wrap; word-break: break-word; }
   .tk-kw { color: var(--tok-kw); } .tk-num { color: var(--tok-num); } .tk-str { color: var(--tok-str); }
   .tk-key { color: var(--tok-key); } .tk-par { color: var(--tok-par); } .tk-com { color: var(--muted); font-style: italic; }
   .chip { font: 11px/18px var(--mono); padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); background: var(--code); white-space: nowrap; }
@@ -187,19 +187,19 @@
   .def .sig { font: 12px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .def .more { padding: 2px 14px 12px 34px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
   .def .more p { margin: 0; white-space: pre-wrap; }
-  .def .more pre.canon { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--code); overflow: auto; max-height: 40vh; }
+  .def .more pre.provable { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--code); overflow: auto; max-height: 40vh; }
   .def .refs { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 12px; }
   .def .refs .spacer { flex: 1; }
 
   /* Console */
   .entry { padding: 10px 14px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
   .entry .q { display: flex; align-items: baseline; gap: 8px; }
-  .entry .q code.canon { font-size: 13px; }
+  .entry .q code.provable { font-size: 13px; }
   .entry .q .spacer { flex: 1; }
   .entry .q .acts { display: flex; gap: 10px; opacity: 0; }
   .entry:hover .q .acts, .entry:focus-within .q .acts { opacity: 1; }
   .entry .a { padding-left: 4px; }
-  .entry .a pre.canon { font-size: 13px; }
+  .entry .a pre.provable { font-size: 13px; }
   .entry .err { text-decoration: underline wavy var(--err); text-underline-offset: 3px; }
   .entry .time { font-size: 11px; color: var(--muted); }
   .entry.running .a { color: var(--muted); font-size: 12px; }

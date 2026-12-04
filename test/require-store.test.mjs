@@ -2,11 +2,11 @@
 // Test of the trial checker on the store trial (plan 0003, M8.2):
 //   node test/require-store.test.mjs
 //
-// docs/trials/2026-11-28-store-defthm/REQUIRED.canon holds the store trial's
+// docs/trials/2026-11-28-store-defthm/REQUIRED.provable holds the store trial's
 // 12 statements with the types and model functions they need. A file built
 // from it and the rerun agent's implementation
-// (docs/trials/2026-11-27-store/rerun/store.canon) is checked with
-// `canon check store.canon --require REQUIRED.canon`:
+// (docs/trials/2026-11-27-store/rerun/store.provable) is checked with
+// `canon check store.provable --require REQUIRED.provable`:
 //
 //   1. as written: every statement and definition matches, so the only
 //      problem is that the file is not PROVEN (nothing proves the
@@ -18,7 +18,7 @@
 //      names that one only;
 //   4. one model def changed (mget): `definition-differs mget`.
 //
-// That a correct, proven file passes is test/spec/19-require.canon's
+// That a correct, proven file passes is test/spec/19-require.provable's
 // require-passes (the store has no proven defthm file before M7.3).
 // The required theorems carry `:do-not-induct t` hints here, so that their
 // failing proofs are quick; hints are not part of a statement.
@@ -32,8 +32,8 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CANON = process.env.CANON ?? join(root, 'src/canon/target/release/canon');
 const dir = join(root, 'docs/trials/2026-11-28-store-defthm');
-const required = readFileSync(join(dir, 'REQUIRED.canon'), 'utf8');
-const impl = readFileSync(join(root, 'docs/trials/2026-11-27-store/rerun/store.canon'), 'utf8').replace(/^\(import "SPEC.canon"\)\n/m, '');
+const required = readFileSync(join(dir, 'REQUIRED.provable'), 'utf8');
+const impl = readFileSync(join(root, 'docs/trials/2026-11-27-store/rerun/store.provable'), 'utf8').replace(/^\(import "SPEC.provable"\)\n/m, '');
 let fail = 0;
 const bad = (m) => { fail++; console.log(`FAIL ${m}`); };
 
@@ -58,23 +58,23 @@ function forms(text) {
 const all = forms(required);
 const defs = all.filter((f) => f.head !== 'defthm');
 const cmdStart = defs.findIndex((f) => f.name === 'Cmd');
-if (cmdStart < 0) { console.log('FAIL REQUIRED.canon: no Cmd'); process.exit(1); }
+if (cmdStart < 0) { console.log('FAIL REQUIRED.provable: no Cmd'); process.exit(1); }
 const model = defs.slice(0, cmdStart).map((f) => f.text).join('\n\n');
 const commandDefs = defs.slice(cmdStart).map((f) => f.text).join('\n\n');
 const thms = all.filter((f) => f.head === 'defthm');
 const theorems = thms.map((f) => f.text).join('\n\n');
 const quick = (t) => forms(t).map((f) => f.text.replace(/\)$/, '\n  :hints (("Goal" :do-not-induct t)))')).join('\n\n');
 const names = thms.map((f) => f.name);
-if (names.length !== 12) bad(`REQUIRED.canon has ${names.length} theorems, not 12`);
+if (names.length !== 12) bad(`REQUIRED.provable has ${names.length} theorems, not 12`);
 
 const work = mkdtempSync(join(tmpdir(), 'require-store-'));
-writeFileSync(join(work, 'REQUIRED.canon'), required);
+writeFileSync(join(work, 'REQUIRED.provable'), required);
 const check = (label, text) => {
-  writeFileSync(join(work, 'store.canon'), text);
-  const r = spawnSync(CANON, ['check', 'store.canon', '--require', 'REQUIRED.canon'], { cwd: work, encoding: 'utf8' });
+  writeFileSync(join(work, 'store.provable'), text);
+  const r = spawnSync(CANON, ['check', 'store.provable', '--require', 'REQUIRED.provable'], { cwd: work, encoding: 'utf8' });
   const out = r.stdout;
   const req = out.slice(out.lastIndexOf('(require '));
-  if (!req.startsWith('(require REQUIRED.canon')) bad(`${label}: no (require ..) line: ${out.slice(-500)}`);
+  if (!req.startsWith('(require REQUIRED.provable')) bad(`${label}: no (require ..) line: ${out.slice(-500)}`);
   if (/^\((error|rejected)/m.test(out)) bad(`${label}: ${out.split('\n').filter((l) => /^\((error|rejected)/.test(l)).join('; ')}`);
   return { out, req, status: r.status, problems: [...req.matchAll(/\((differs|missing|not-stated|definition-differs|definition-missing|malformed|no-theorems) ([^\s()]+)/g)].map((m) => `${m[1]} ${m[2]}`) };
 };
@@ -92,7 +92,7 @@ const file = (thms, mdl = model) => `${mdl}\n${impl}\n${commandDefs}\n${thms}\n`
 {
   const trivial = names.map((n) => `(defthm ${n} ((x Nat)) (= (+ x 0) x))`).join('\n');
   const r = check('trivial', file(trivial));
-  if (!/\(verdict store\.canon PROVEN\)/.test(r.out)) bad('trivial: the file should be PROVEN');
+  if (!/\(verdict store\.provable PROVEN\)/.test(r.out)) bad('trivial: the file should be PROVEN');
   if (!same(r.problems, names.map((n) => `differs ${n}`))) bad(`trivial: problems ${r.problems.join(', ')}`);
   if (r.status === 0) bad('trivial: passed');
 }

@@ -1,5 +1,5 @@
 ; A key-value store: an AVL tree, checked against a sorted list model.
-; (The ACL2 statement of ../SPEC.canon.)
+; (The ACL2 statement of ../SPEC.provable.)
 ;
 ; The agent writes STORE-GET, STORE-PUT, STORE-DEL, TO-LIST and FROM-LIST
 ; (GET is a Common Lisp name, so the store's functions are prefixed). The

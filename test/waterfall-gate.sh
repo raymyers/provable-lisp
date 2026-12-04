@@ -11,7 +11,7 @@
 #      full mode, against test/bench/baseline/suggest.tsv (a ratchet).
 #   4. test/to-defthm.test.mjs: agent A's proof converted to defthm still checks.
 #   5. test/require-store.test.mjs: the trial checker (canon check --require) on
-#      the store trial's REQUIRED.canon.
+#      the store trial's REQUIRED.provable.
 #      test/lsp.test.mjs: the language server (canon lsp) driven as an editor
 #      drives it: diagnostics, hovers, quick fixes after the trials.
 #      apps/web/suggest-test.mjs: the edits that accept suggestions (without the
@@ -113,20 +113,20 @@ others() {
   ex=$(test/extract/run.sh) || { echo "FAIL: test/extract/run.sh"; echo "$ex" | grep FAIL; fail=1; }; echo "$ex" | tail -1
   sx=$(node test/syntax.test.mjs) || { echo "FAIL: test/syntax.test.mjs"; echo "$sx" | grep FAIL; fail=1; }; echo "$sx" | tail -1
   # the store trial's proven file (M7.3) against its requirements (M8.2)
-  rq=$(cd docs/trials/2026-11-28-store-defthm && "$CANON" check store.canon --require REQUIRED.canon 2>&1 | tail -1)
-  case "$rq" in *"(require REQUIRED.canon store.canon PROVEN)"*) echo "require-store-proven: ok" ;; *) echo "FAIL: require-store-proven: $rq"; fail=1 ;; esac
+  rq=$(cd docs/trials/2026-11-28-store-defthm && "$CANON" check store.provable --require REQUIRED.provable 2>&1 | tail -1)
+  case "$rq" in *"(require REQUIRED.provable store.provable PROVEN)"*) echo "require-store-proven: ok" ;; *) echo "FAIL: require-store-proven: $rq"; fail=1 ;; esac
   return $fail
 }
 show spec; show lessons
 job b1 bench isaplanner-iso iso test/bench/isaplanner
 job b2 bench isaplanner-cum cum test/bench/isaplanner
-job b3 bench lemmas-A file test/bench/isaplanner/lemmas/A.canon
-job b4 bench lemmas-B file test/bench/isaplanner/lemmas/B.canon
-job b5 bench store-types file test/bench/store/types.canon
-job b6 bench generalize file test/bench/generalize/rev.canon
-job b7 bench compiler-01 file test/bench/compiler/01-remove-one-armed-if.canon
-job b8 bench stack file test/bench/stack/compile.canon
-job b9 bench stack-nested file test/bench/stack/compile-nested.canon
+job b3 bench lemmas-A file test/bench/isaplanner/lemmas/A.provable
+job b4 bench lemmas-B file test/bench/isaplanner/lemmas/B.provable
+job b5 bench store-types file test/bench/store/types.provable
+job b6 bench generalize file test/bench/generalize/rev.provable
+job b7 bench compiler-01 file test/bench/compiler/01-remove-one-armed-if.provable
+job b8 bench stack file test/bench/stack/compile.provable
+job b9 bench stack-nested file test/bench/stack/compile-nested.provable
 job sb suggest_bench; job others others
 for j in b1 b2 b3 b4 b5 b6 b7 b8 b9 sb others; do show $j; done
 # the editor's incremental checker against fresh checks (docs/adr/0005-incremental-checking.md)

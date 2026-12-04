@@ -1,5 +1,5 @@
 // The definitions a Canon file sees, for the editor's browser: the file's
-// own top-level declarations, Base's (src/lib/base.lisp, which every file
+// own top-level declarations, Base's (src/lib/base.provable, which every file
 // sees) and the built-in types, constructors, operators and forms
 // (docs/guides/base.md, docs/language.md). Read from the source text, so that
 // they are listed while the file does not check yet; the checker's own
@@ -151,7 +151,7 @@ export const FORMS = [
   B('form', 'defimpl', '(defimpl Name (Iface Nat) (method ((a Nat) ...) R body) ...)', 'An implementation of an interface: its laws are proved for it.'),
   B('form', 'defprop', '(defprop law ((a T) ...) statement)', 'A law of an interface.'),
   B('form', 'mutual', '(mutual (defun ..) (defun ..) ...)', 'Mutually recursive definitions.'),
-  B('form', 'import', '(import "file.lisp")', 'The definitions and theorems of another file.'),
+  B('form', 'import', '(import "file.provable")', 'The definitions and theorems of another file.'),
   B('form', 'in-theory', '(in-theory (disable rule ...))', 'Turn rules off (or on, with enable) for the theorems after it.'),
   B('form', ':hints', ':hints (("Goal" :induct (f x) :use (lemma ...) ...))', 'Hints on a goal: :induct, :use, :in-theory, :cases, :expand, :do-not, :do-not-induct.'),
   B('form', ':rule-classes', ':rule-classes (:rewrite :linear) or nil', 'How the theorem is used after it is proved.'),

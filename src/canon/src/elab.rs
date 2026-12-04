@@ -16,8 +16,8 @@ use std::rc::Rc;
 mod fields;
 
 /// Base, the standard library every Canon file sees.
-pub const BASE_SOURCE: &str = include_str!("../../lib/base.lisp");
-pub const BASE_NAME: &str = "base.lisp";
+pub const BASE_SOURCE: &str = include_str!("../../lib/base.provable");
+pub const BASE_NAME: &str = "base.provable";
 
 pub type FileId = usize;
 
@@ -2841,7 +2841,7 @@ mod tests {
   fn load(src: &str) -> Result<Program> {
     let mut p = Program::new();
     p.load_base()?;
-    let path = PathBuf::from("/t/main.canon");
+    let path = PathBuf::from("/t/main.provable");
     let mem = Mem([(path.clone(), src.to_string())].into());
     p.load_file(&path, &mem)?;
     Ok(p)

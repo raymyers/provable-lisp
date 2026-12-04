@@ -1,0 +1,54 @@
+(import "SPEC.provable")
+(import "rle.provable")
+
+; (len xs) <= (len f), as a recursive predicate
+(defun fits ((xs (List Nat)) (f (List Nat))) Bool
+  (match xs
+    (nil true)
+    ((cons _ t) (match f (nil false) ((cons _ ft) (fits t ft))))))
+
+(defprop fits-refl ((xs (List Nat)))
+  (fits xs xs))
+(defproof fits-refl (induct))
+
+(defun tl ((xs (List Nat))) (List Nat)
+  (match xs (nil nil) ((cons _ t) t)))
+
+(defprop fits-weak ((a (List Nat)) (g (List Nat)))
+  (implies (fits a (tl g)) (fits a g)))
+(defproof fits-weak (induct (fits a g)))
+
+(defprop fits-dp ((x Nat) (xs (List Nat)) (f (List Nat)))
+  (implies (fits xs f) (fits (dp x xs) f)))
+(defproof fits-dp (use fits-weak) (induct))
+
+(defprop pl-dp ((x Nat) (xs (List Nat)))
+  (= (append (repeat (pl x xs) x) (dp x xs)) xs))
+(defproof pl-dp (induct))
+
+(defprop decode-enc ((f (List Nat)) (xs (List Nat)))
+  (implies (fits xs f) (= (decode (enc f xs)) xs)))
+(defproof decode-enc (use fits-dp pl-dp) (induct (enc f xs) (case nil (cases xs))))
+
+(defproof decode-encode (use (decode-enc xs xs) (fits-refl xs)))
+; xs starts with x (written recursively so it stays folded on opaque lists)
+(defun hd-is ((x Nat) (xs (List Nat))) Bool
+  (match xs
+    (nil false)
+    ((cons h t) (if (= h x) true (and false (hd-is x t))))))
+
+(defprop hd-dp ((x Nat) (xs (List Nat)))
+  (not (hd-is x (dp x xs))))
+(defproof hd-dp (induct))
+
+(defprop runs-ok-cons-enc ((k Nat) (c Nat) (f (List Nat)) (xs (List Nat)))
+  (implies (fits xs f)
+           (= (runs-ok (cons (run k c) (enc f xs)))
+              (and (> k 0) (runs-ok (enc f xs)) (not (hd-is c xs))))))
+(defproof runs-ok-cons-enc (induct (enc f xs) (case nil (cases xs))))
+
+(defprop ok-enc ((f (List Nat)) (xs (List Nat)))
+  (implies (fits xs f) (runs-ok (enc f xs))))
+(defproof ok-enc (use runs-ok-cons-enc fits-dp hd-dp) (induct (enc f xs)))
+
+(defproof encode-ok (use (ok-enc xs xs) (fits-refl xs)))

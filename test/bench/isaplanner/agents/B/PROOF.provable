@@ -1,0 +1,64 @@
+(import "SPEC.provable")
+
+(defprop zip-nil-right ((xs (List Nat)))
+  (= (zip xs nil) nil))
+(defproof zip-nil-right (induct xs))
+
+(defprop len-append ((xs (List Nat)) (ys (List Nat)))
+  (= (len (append xs ys)) (+ (len xs) (len ys))))
+(defproof len-append (induct xs))
+
+(defprop len-rev ((xs (List Nat)))
+  (= (len (rev xs)) (len xs)))
+(defproof len-rev (use len-append) (induct xs))
+
+(defprop zip-append-eq ((a (List Nat)) (b (List Nat)) (c (List Nat)) (d (List Nat)))
+  (implies (= (len a) (len b))
+           (= (zip (append a c) (append b d)) (append (zip a b) (zip c d)))))
+(defproof zip-append-eq
+  (induct a
+    (case (cons h t)
+      (cases b
+        (case (cons y yt) (use (ih t yt c d)))))))
+
+(defproof p57
+  (induct xs
+    (case (cons h t)
+      (use (ih (- n 1) (- m 1) t))
+      (cases (= n 0)
+        (case true (have (= (- m n) m)))))))
+
+(defproof p58
+  (use zip-nil-right)
+  (induct xs
+    (case (cons h t)
+      (cases ys
+        (case (cons y yt) (use (ih (- n 1) t yt)))))))
+
+(defproof p82
+  (induct xs
+    (case (cons h t)
+      (cases ys
+        (case (cons y yt) (use (ih (- n 1) t yt)))))))
+
+(defproof p83
+  (use zip-nil-right)
+  (induct xs
+    (case (cons h t)
+      (cases zs
+        (case (cons z zt) (use (ih t ys zt)))))))
+
+(defproof p84
+  (induct ys
+    (case (cons y yt)
+      (cases xs
+        (case (cons x xt) (use (ih xt yt zs)))))))
+
+(defproof p85
+  (induct xs
+    (case (cons h t)
+      (cases ys
+        (case (cons y yt)
+          (have (implies (= (len t) (len yt)) (= (len (rev t)) (len (rev yt)))) (use len-rev))
+          (use (zip-append-eq (rev t) (rev yt) (list h) (list y)))
+          (use (ih t yt)))))))

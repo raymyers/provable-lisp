@@ -1,0 +1,579 @@
+(import "SPEC.provable")
+(import "store.provable")
+
+; ---------------------------------------------------------------------------
+; list helpers
+
+(defun mlt ((m (List Entry)) (b Nat)) Bool
+  (match m
+    (nil true)
+    ((cons (entry a _) rest) (and (< a b) (mlt rest b)))))
+
+(defun mgt ((m (List Entry)) (b Nat)) Bool
+  (match m
+    (nil true)
+    ((cons (entry a _) rest) (and (> a b) (mgt rest b)))))
+
+(defprop append-assoc ((a (List Entry)) (b (List Entry)) (c (List Entry)))
+  (= (append (append a b) c) (append a (append b c))))
+(defproof append-assoc (induct))
+
+(defprop mlt-append ((a (List Entry)) (c (List Entry)) (b Nat))
+  (= (mlt (append a c) b) (and (mlt a b) (mlt c b))))
+(defproof mlt-append (induct))
+
+(defprop mgt-append ((a (List Entry)) (c (List Entry)) (b Nat))
+  (= (mgt (append a c) b) (and (mgt a b) (mgt c b))))
+(defproof mgt-append (induct))
+
+(defprop mlt-to-list ((t Tree) (b Nat))
+  (= (mlt (to-list t) b) (all-lt t b)))
+(defproof mlt-to-list (use mlt-append) (induct))
+
+(defprop mgt-to-list ((t Tree) (b Nat))
+  (= (mgt (to-list t) b) (all-gt t b)))
+(defproof mgt-to-list (use mgt-append) (induct))
+
+(defprop mgt-weaken ((m (List Entry)) (a Nat) (b Nat))
+  (implies (and (mgt m a) (<= b a)) (mgt m b)))
+(defproof mgt-weaken (induct m))
+
+; ---------------------------------------------------------------------------
+; to-list of the tree operations
+
+(defprop append-cons-assoc ((a (List Entry)) (x Entry) (b (List Entry)) (c (List Entry)))
+  (= (append (append a (cons x b)) c) (append a (cons x (append b c)))))
+(defproof append-cons-assoc (induct a))
+
+(defprop tl-rotr2 ((ll Tree) (lk Nat) (lv Nat) (lr Tree) (k Nat) (v Nat) (r Tree))
+  (= (to-list (rotr2 ll lk lv lr k v r))
+     (append (append (to-list ll) (cons (entry lk lv) (to-list lr))) (cons (entry k v) (to-list r)))))
+(defproof tl-rotr2 (use append-cons-assoc) (induct (rotr2 ll lk lv lr k v r)))
+
+(defprop tl-rotr1 ((ll Tree) (lk Nat) (lv Nat) (lr Tree) (k Nat) (v Nat) (r Tree))
+  (= (to-list (rotr1 ll lk lv lr k v r))
+     (append (append (to-list ll) (cons (entry lk lv) (to-list lr))) (cons (entry k v) (to-list r)))))
+(defproof tl-rotr1 (use tl-rotr2 append-cons-assoc))
+
+(defprop to-list-rotr ((l Tree) (k Nat) (v Nat) (r Tree))
+  (= (to-list (rotr l k v r)) (append (to-list l) (cons (entry k v) (to-list r)))))
+(defproof to-list-rotr (use tl-rotr1) (induct (rotr l k v r)))
+
+(defprop tl-rotl2 ((l Tree) (k Nat) (v Nat) (rl Tree) (rk Nat) (rv Nat) (rr Tree))
+  (= (to-list (rotl2 l k v rl rk rv rr))
+     (append (to-list l) (cons (entry k v) (append (to-list rl) (cons (entry rk rv) (to-list rr)))))))
+(defproof tl-rotl2 (use append-cons-assoc) (induct (rotl2 l k v rl rk rv rr)))
+
+(defprop tl-rotl1 ((l Tree) (k Nat) (v Nat) (rl Tree) (rk Nat) (rv Nat) (rr Tree))
+  (= (to-list (rotl1 l k v rl rk rv rr))
+     (append (to-list l) (cons (entry k v) (append (to-list rl) (cons (entry rk rv) (to-list rr)))))))
+(defproof tl-rotl1 (use tl-rotl2 append-cons-assoc))
+
+(defprop to-list-rotl ((l Tree) (k Nat) (v Nat) (r Tree))
+  (= (to-list (rotl l k v r)) (append (to-list l) (cons (entry k v) (to-list r)))))
+(defproof to-list-rotl (use tl-rotl1) (induct (rotl l k v r)))
+
+(defprop bal-eq ((l Tree) (k Nat) (v Nat) (r Tree))
+  (implies (avl l) (= (bal l k v r) (bal1 l k v r))))
+(defproof bal-eq (cases l))
+
+(defprop to-list-bal ((l Tree) (k Nat) (v Nat) (r Tree))
+  (= (to-list (bal l k v r)) (append (to-list l) (cons (entry k v) (to-list r)))))
+(defproof to-list-bal (use to-list-rotr to-list-rotl tl-rotr1) (induct (bal l k v r)))
+
+(defprop to-list-addmin ((k Nat) (v Nat) (t Tree))
+  (= (to-list (addmin (entry k v) t)) (cons (entry k v) (to-list t))))
+(defproof to-list-addmin (use to-list-bal) (induct t))
+
+(defprop delmin-app ((t Tree) (y (List Entry)))
+  (implies (not (= t tip))
+           (= (cons (entry (tmink t) (tminv t)) (append (to-list (delmin t)) y))
+              (append (to-list t) y))))
+(defproof delmin-app
+  (use to-list-bal append-cons-assoc)
+  (induct (delmin t)
+    (case (bin h l k v r) (use (ih l (cons (entry k v) (append (to-list r) y)))))))
+
+(defprop append-nil ((a (List Entry)))
+  (= (append a nil) a))
+(defproof append-nil (induct))
+
+(defprop to-list-delmin ((t Tree))
+  (implies (not (= t tip))
+           (= (cons (entry (tmink t) (tminv t)) (to-list (delmin t))) (to-list t))))
+(defproof to-list-delmin (use append-nil (delmin-app t nil)))
+
+(defprop to-list-glue ((l Tree) (r Tree))
+  (= (to-list (glue l r)) (append (to-list l) (to-list r))))
+(defproof to-list-glue (use to-list-bal append-nil (to-list-delmin r)))
+
+; ---------------------------------------------------------------------------
+; the model
+
+(defprop mget-mgt-none ((k Nat) (m (List Entry)) (b Nat))
+  (implies (and (mgt m b) (<= k b)) (= (mget k m) none)))
+(defproof mget-mgt-none (induct m))
+
+(defprop mget-app-lt ((k Nat) (a (List Entry)) (k2 Nat) (v2 Nat) (c (List Entry)))
+  (implies (and (< k k2) (mgt c k2))
+           (= (mget k (append a (cons (entry k2 v2) c))) (mget k a))))
+(defproof mget-app-lt (use (mget-mgt-none k c k2)) (induct a))
+
+(defprop mget-app-eq ((k Nat) (a (List Entry)) (v2 Nat) (c (List Entry)))
+  (implies (mlt a k)
+           (= (mget k (append a (cons (entry k v2) c))) (some v2))))
+(defproof mget-app-eq (induct a))
+
+(defprop mget-app-gt ((k Nat) (a (List Entry)) (k2 Nat) (v2 Nat) (c (List Entry)))
+  (implies (and (mlt a k2) (< k2 k))
+           (= (mget k (append a (cons (entry k2 v2) c))) (mget k c))))
+(defproof mget-app-gt (induct a))
+
+(defproof get-model
+  (use mget-app-lt mget-app-eq mget-app-gt)
+  (induct t
+    (case (bin h l k2 v2 r) (use (mlt-to-list l k2) (mgt-to-list r k2)))))
+
+(defprop mput-app-lt ((k Nat) (v Nat) (a (List Entry)) (k2 Nat) (v2 Nat) (c (List Entry)))
+  (implies (< k k2)
+           (= (mput k v (append a (cons (entry k2 v2) c)))
+              (append (mput k v a) (cons (entry k2 v2) c)))))
+(defproof mput-app-lt (induct a))
+
+(defprop mput-app-eq ((k Nat) (v Nat) (a (List Entry)) (v2 Nat) (c (List Entry)))
+  (implies (mlt a k)
+           (= (mput k v (append a (cons (entry k v2) c)))
+              (append a (cons (entry k v) c)))))
+(defproof mput-app-eq (induct a))
+
+(defprop mput-app-gt ((k Nat) (v Nat) (a (List Entry)) (k2 Nat) (v2 Nat) (c (List Entry)))
+  (implies (and (mlt a k2) (< k2 k))
+           (= (mput k v (append a (cons (entry k2 v2) c)))
+              (append a (cons (entry k2 v2) (mput k v c))))))
+(defproof mput-app-gt (induct a))
+
+(defproof put-model
+  (use to-list-bal mput-app-lt mput-app-eq mput-app-gt)
+  (induct (put k v t)
+    (case (bin h l k2 v2 r) (use (mlt-to-list l k2) (mgt-to-list r k2)))))
+
+(defprop mdel-mgt-same ((k Nat) (m (List Entry)) (b Nat))
+  (implies (and (mgt m b) (<= k b)) (= (mdel k m) m)))
+(defproof mdel-mgt-same (induct m))
+
+(defprop mdel-app-lt ((k Nat) (a (List Entry)) (k2 Nat) (v2 Nat) (c (List Entry)))
+  (implies (and (< k k2) (mgt c k2))
+           (= (mdel k (append a (cons (entry k2 v2) c)))
+              (append (mdel k a) (cons (entry k2 v2) c)))))
+(defproof mdel-app-lt (use (mdel-mgt-same k c k2)) (induct a))
+
+(defprop mdel-app-eq ((k Nat) (a (List Entry)) (v2 Nat) (c (List Entry)))
+  (implies (mlt a k)
+           (= (mdel k (append a (cons (entry k v2) c))) (append a c))))
+(defproof mdel-app-eq (induct a))
+
+(defprop mdel-app-gt ((k Nat) (a (List Entry)) (k2 Nat) (v2 Nat) (c (List Entry)))
+  (implies (and (mlt a k2) (< k2 k))
+           (= (mdel k (append a (cons (entry k2 v2) c)))
+              (append a (cons (entry k2 v2) (mdel k c))))))
+(defproof mdel-app-gt (induct a))
+
+(defproof del-model
+  (use to-list-bal to-list-glue mdel-app-lt mdel-app-eq mdel-app-gt)
+  (induct (del k t)
+    (case (bin h l k2 v2 r) (use (mlt-to-list l k2) (mgt-to-list r k2)))))
+
+; ---------------------------------------------------------------------------
+; search trees, through the sorted list
+
+(defprop sorted-app ((a (List Entry)) (k Nat) (v Nat) (c (List Entry)))
+  (= (sorted-keys (append a (cons (entry k v) c)))
+     (and (sorted-keys a) (mlt a k) (sorted-keys (cons (entry k v) c)))))
+(defproof sorted-app
+  (induct a
+    (case (cons (entry ka va) rest) (cases rest))))
+
+(defprop sorted-head ((k Nat) (v Nat) (c (List Entry)))
+  (implies (sorted-keys (cons (entry k v) c)) (mgt c k)))
+(defproof sorted-head
+  (induct c
+    (case (cons (entry ka va) rest) (cases rest))))
+
+(defprop sorted-tail ((k Nat) (v Nat) (c (List Entry)))
+  (implies (sorted-keys (cons (entry k v) c)) (sorted-keys c)))
+(defproof sorted-tail (induct c))
+
+(defprop sorted-intro ((k Nat) (v Nat) (c (List Entry)))
+  (implies (and (mgt c k) (sorted-keys c)) (sorted-keys (cons (entry k v) c))))
+(defproof sorted-intro (induct c))
+
+(defprop sorted-cons ((k Nat) (v Nat) (c (List Entry)))
+  (= (sorted-keys (cons (entry k v) c)) (and (mgt c k) (sorted-keys c))))
+(defproof sorted-cons (use (sorted-head k v c)) (cases c))
+
+(defprop bst-sorted ((t Tree))
+  (= (bst t) (sorted-keys (to-list t))))
+(defproof bst-sorted (use sorted-app sorted-cons mlt-to-list mgt-to-list) (induct t))
+
+(defproof to-list-sorted (use (bst-sorted t)))
+
+; sorted-keys with a lower bound: keys at least b, strictly increasing
+(defun sge ((m (List Entry)) (b Nat)) Bool
+  (match m
+    (nil true)
+    ((cons (entry a _) rest) (and (>= a b) (sge rest (+ a 1))))))
+
+(defprop sk-sge ((m (List Entry)))
+  (= (sorted-keys m) (sge m 0)))
+(defproof sk-sge (induct (sorted-keys m)))
+
+(defprop sge-weaken ((m (List Entry)) (a Nat) (b Nat))
+  (implies (and (sge m a) (<= b a)) (sge m b)))
+(defproof sge-weaken (induct m))
+
+(defprop sge-mput ((k Nat) (v Nat) (m (List Entry)) (b Nat))
+  (implies (and (sge m b) (<= b k)) (sge (mput k v m) b)))
+(defproof sge-mput
+  (induct (mput k v m)
+    (case (cons (entry k2 v2) rest) (use (ih k v rest (+ k2 1))))))
+
+(defprop sge-mdel ((k Nat) (m (List Entry)) (b Nat))
+  (implies (sge m b) (sge (mdel k m) b)))
+(defproof sge-mdel
+  (induct (mdel k m)
+    (case (cons (entry k2 v2) rest)
+      (use (sge-weaken rest (+ k2 1) b) (ih k rest (+ k2 1))))))
+
+(defprop mput-sorted ((k Nat) (v Nat) (m (List Entry)))
+  (implies (sorted-keys m) (sorted-keys (mput k v m))))
+(defproof mput-sorted (use (sk-sge m) (sk-sge (mput k v m)) (sge-mput k v m 0)))
+
+(defprop mdel-sorted ((k Nat) (m (List Entry)))
+  (implies (sorted-keys m) (sorted-keys (mdel k m))))
+(defproof mdel-sorted (use (sk-sge m) (sk-sge (mdel k m)) (sge-mdel k m 0)))
+
+(defproof bst-put
+  (use (bst-sorted t) (bst-sorted (put k v t)) (put-model k v t)
+       (mput-sorted k v (to-list t))))
+
+(defproof bst-del
+  (use (bst-sorted t) (bst-sorted (del k t)) (del-model k t)
+       (mdel-sorted k (to-list t))))
+
+; entries: rebuilding an entry from its fields gives it back
+(defun ekey ((e Entry)) Nat (match e ((entry k _) k)))
+(defun evl ((e Entry)) Nat (match e ((entry _ v) v)))
+(defun rebuild ((e Entry)) Entry (match e ((entry k v) (entry k v))))
+(defprop rebuild-id ((e Entry)) (= (rebuild e) e))
+(defproof rebuild-id)
+
+; OPEN: true (it passes testing), but auto cannot show it: taking e apart
+; leaves the goal (= (entry key val) (cons entry (cdr (entry key val)))).
+(defprop entry-eta ((e Entry)) (= (entry (ekey e) (evl e)) e))
+(defproof entry-eta (use rebuild-id))
+
+(defprop to-list-addmin-e ((e Entry) (t Tree))
+  (= (to-list (addmin e t)) (cons (entry (ekey e) (evl e)) (to-list t))))
+(defproof to-list-addmin-e (use to-list-bal) (induct t))
+
+(defproof from-list-entries (use to-list-addmin-e entry-eta) (induct m))
+
+; from-list-bst without from-list-entries: the tree's list has the same keys
+
+; m with each entry rebuilt from its fields
+(defun nrm ((m (List Entry))) (List Entry)
+  (match m
+    (nil nil)
+    ((cons e rest) (cons (entry (ekey e) (evl e)) (nrm rest)))))
+
+(defprop tl-fl-nrm ((m (List Entry)))
+  (= (to-list (from-list m)) (nrm m)))
+(defproof tl-fl-nrm (use to-list-addmin-e) (induct m))
+
+(defprop sge-nrm ((m (List Entry)) (b Nat))
+  (= (sge (nrm m) b) (sge m b)))
+(defproof sge-nrm (induct (sge m b)))
+
+(defproof from-list-bst
+  (use (bst-sorted (from-list m)) (tl-fl-nrm m) (sk-sge (nrm m)) (sk-sge m) (sge-nrm m 0)))
+
+; ---------------------------------------------------------------------------
+; balance
+
+(defprop height-ht ((t Tree))
+  (implies (avl t) (= (height t) (ht t))))
+(defproof height-ht (cases t))
+
+(defprop ht-mk ((l Tree) (k Nat) (v Nat) (r Tree))
+  (= (ht (mk l k v r)) (+ 1 (if (< (ht l) (ht r)) (ht r) (ht l)))))
+(defproof ht-mk)
+
+(defprop avl-mk ((l Tree) (k Nat) (v Nat) (r Tree))
+  (implies (and (avl l) (avl r) (<= (ht l) (+ (ht r) 1)) (<= (ht r) (+ (ht l) 1)))
+           (avl (mk l k v r))))
+(defproof avl-mk (use (height-ht l) (height-ht r)))
+
+; single right rotation
+(defprop rot-single ((a Tree) (ak Nat) (av Nat) (b Tree) (k Nat) (v Nat) (c Tree))
+  (implies (and (avl a) (avl b) (avl c)
+                (= (ht a) (+ (ht c) 1)) (<= (ht c) (ht b)) (<= (ht b) (+ (ht c) 1)))
+           (avl (mk a ak av (mk b k v c)))))
+(defproof rot-single (use avl-mk ht-mk (avl-mk b k v c)))
+
+; double rotation
+(defprop rot-double ((a Tree) (ak Nat) (av Nat) (b Tree) (bk Nat) (bv Nat) (c Tree) (k Nat) (v Nat) (d Tree))
+  (implies (and (avl a) (avl b) (avl c) (avl d)
+                (= (ht a) (ht d)) (<= (ht b) (ht a)) (<= (ht c) (ht a))
+                (<= (ht a) (+ 1 (ht b))) (<= (ht a) (+ 1 (ht c))))
+           (avl (mk (mk a ak av b) bk bv (mk c k v d)))))
+(defproof rot-double (use avl-mk ht-mk (avl-mk a ak av b) (avl-mk c k v d)))
+
+(defprop rot-single-l ((a Tree) (k Nat) (v Nat) (b Tree) (bk Nat) (bv Nat) (c Tree))
+  (implies (and (avl a) (avl b) (avl c)
+                (= (ht c) (+ (ht a) 1)) (<= (ht a) (ht b)) (<= (ht b) (+ (ht a) 1)))
+           (avl (mk (mk a k v b) bk bv c))))
+(defproof rot-single-l (use avl-mk (avl-mk a k v b)))
+
+; the rotations, layer by layer
+(defprop rotr2-avl ((ll Tree) (lk Nat) (lv Nat) (lr Tree) (k Nat) (v Nat) (r Tree))
+  (implies (and (avl ll) (avl lr) (avl r) (= (ht ll) (ht r)) (= (ht lr) (+ 1 (ht r))))
+           (avl (rotr2 ll lk lv lr k v r))))
+(defproof rotr2-avl (use rot-double) (cases lr (case (bin h2 lrl lrk lrv lrr) (cases (< (ht lrl) (ht lrr))))))
+
+(defprop rotr2-ht ((ll Tree) (lk Nat) (lv Nat) (lr Tree) (k Nat) (v Nat) (r Tree))
+  (implies (and (avl ll) (avl lr) (avl r) (= (ht ll) (ht r)) (= (ht lr) (+ 1 (ht r))))
+           (= (ht (rotr2 ll lk lv lr k v r)) (+ 2 (ht r)))))
+(defproof rotr2-ht (use ht-mk) (cases lr (case (bin h2 lrl lrk lrv lrr) (cases (< (ht lrl) (ht lrr))))))
+
+(defprop rotr1-avl ((ll Tree) (lk Nat) (lv Nat) (lr Tree) (k Nat) (v Nat) (r Tree))
+  (implies (and (avl ll) (avl lr) (avl r) (<= (ht ll) (+ 1 (ht lr))) (<= (ht lr) (+ 1 (ht ll)))
+                (= (+ 1 (if (< (ht ll) (ht lr)) (ht lr) (ht ll))) (+ 2 (ht r))))
+           (avl (rotr1 ll lk lv lr k v r))))
+(defproof rotr1-avl (use (height-ht ll) (height-ht lr) rotr2-avl rot-single) (cases (< (ht ll) (ht lr))))
+
+(defprop rotr1-ht-s ((ll Tree) (lk Nat) (lv Nat) (lr Tree) (k Nat) (v Nat) (r Tree))
+  (implies (and (avl ll) (avl lr) (avl r) (<= (ht ll) (+ 1 (ht lr))) (<= (ht lr) (+ 1 (ht ll)))
+                (= (+ 1 (if (< (ht ll) (ht lr)) (ht lr) (ht ll))) (+ 2 (ht r)))
+                (not (< (ht ll) (ht lr))))
+           (= (ht (rotr1 ll lk lv lr k v r)) (+ 2 (ht lr)))))
+(defproof rotr1-ht-s (use (height-ht ll) (height-ht lr) ht-mk) (cases (< (ht ll) (ht lr))))
+
+(defprop rotr1-ht-d ((ll Tree) (lk Nat) (lv Nat) (lr Tree) (k Nat) (v Nat) (r Tree))
+  (implies (and (avl ll) (avl lr) (avl r) (<= (ht ll) (+ 1 (ht lr))) (<= (ht lr) (+ 1 (ht ll)))
+                (= (+ 1 (if (< (ht ll) (ht lr)) (ht lr) (ht ll))) (+ 2 (ht r)))
+                (< (ht ll) (ht lr)))
+           (= (ht (rotr1 ll lk lv lr k v r)) (+ 2 (ht r)))))
+(defproof rotr1-ht-d (use (height-ht ll) (height-ht lr) rotr2-ht) (cases (< (ht ll) (ht lr))))
+
+(defprop rotl2-avl ((l Tree) (k Nat) (v Nat) (rl Tree) (rk Nat) (rv Nat) (rr Tree))
+  (implies (and (avl l) (avl rl) (avl rr) (= (ht rr) (ht l)) (= (ht rl) (+ 1 (ht l))))
+           (avl (rotl2 l k v rl rk rv rr))))
+(defproof rotl2-avl (use rot-double) (cases rl (case (bin h2 rll rlk rlv rlr) (cases (< (ht rll) (ht rlr))))))
+
+(defprop rotl2-ht ((l Tree) (k Nat) (v Nat) (rl Tree) (rk Nat) (rv Nat) (rr Tree))
+  (implies (and (avl l) (avl rl) (avl rr) (= (ht rr) (ht l)) (= (ht rl) (+ 1 (ht l))))
+           (= (ht (rotl2 l k v rl rk rv rr)) (+ 2 (ht l)))))
+(defproof rotl2-ht (use ht-mk) (cases rl (case (bin h2 rll rlk rlv rlr) (cases (< (ht rll) (ht rlr))))))
+
+(defprop rotl1-avl ((l Tree) (k Nat) (v Nat) (rl Tree) (rk Nat) (rv Nat) (rr Tree))
+  (implies (and (avl l) (avl rl) (avl rr) (<= (ht rl) (+ 1 (ht rr))) (<= (ht rr) (+ 1 (ht rl)))
+                (= (+ 1 (if (< (ht rl) (ht rr)) (ht rr) (ht rl))) (+ 2 (ht l))))
+           (avl (rotl1 l k v rl rk rv rr))))
+(defproof rotl1-avl (use (height-ht rl) (height-ht rr) rotl2-avl rot-single-l) (cases (< (ht rl) (ht rr))))
+
+(defprop rotl1-ht-s ((l Tree) (k Nat) (v Nat) (rl Tree) (rk Nat) (rv Nat) (rr Tree))
+  (implies (and (avl l) (avl rl) (avl rr) (<= (ht rl) (+ 1 (ht rr))) (<= (ht rr) (+ 1 (ht rl)))
+                (= (+ 1 (if (< (ht rl) (ht rr)) (ht rr) (ht rl))) (+ 2 (ht l)))
+                (not (< (ht rr) (ht rl))))
+           (= (ht (rotl1 l k v rl rk rv rr)) (+ 2 (ht rl)))))
+(defproof rotl1-ht-s (use (height-ht rl) (height-ht rr) ht-mk) (cases (< (ht rl) (ht rr))))
+
+(defprop rotl1-ht-d ((l Tree) (k Nat) (v Nat) (rl Tree) (rk Nat) (rv Nat) (rr Tree))
+  (implies (and (avl l) (avl rl) (avl rr) (<= (ht rl) (+ 1 (ht rr))) (<= (ht rr) (+ 1 (ht rl)))
+                (= (+ 1 (if (< (ht rl) (ht rr)) (ht rr) (ht rl))) (+ 2 (ht l)))
+                (< (ht rr) (ht rl)))
+           (= (ht (rotl1 l k v rl rk rv rr)) (+ 2 (ht l)))))
+(defproof rotl1-ht-d (use (height-ht rl) (height-ht rr) rotl2-ht) (cases (< (ht rl) (ht rr))))
+
+(defprop rotr-avl ((l Tree) (k Nat) (v Nat) (r Tree))
+  (implies (and (avl l) (avl r) (= (ht l) (+ (ht r) 2))) (avl (rotr l k v r))))
+(defproof rotr-avl
+  (use rotr1-avl)
+  (cases l (case (bin h ll lk lv lr) (cases (< (ht ll) (ht lr))))))
+
+(defprop rotr-lo ((l Tree) (k Nat) (v Nat) (r Tree))
+  (implies (and (avl l) (avl r) (= (ht l) (+ (ht r) 2))) (<= (ht l) (ht (rotr l k v r)))))
+(defproof rotr-lo
+  (use rotr1-ht-s rotr1-ht-d)
+  (cases l (case (bin h ll lk lv lr) (cases (< (ht ll) (ht lr))))))
+
+(defprop rotr-hi ((l Tree) (k Nat) (v Nat) (r Tree))
+  (implies (and (avl l) (avl r) (= (ht l) (+ (ht r) 2))) (<= (ht (rotr l k v r)) (+ 1 (ht l)))))
+(defproof rotr-hi
+  (use rotr1-ht-s rotr1-ht-d)
+  (cases l (case (bin h ll lk lv lr) (cases (< (ht ll) (ht lr))))))
+
+(defprop rotl-avl ((l Tree) (k Nat) (v Nat) (r Tree))
+  (implies (and (avl l) (avl r) (= (ht r) (+ (ht l) 2))) (avl (rotl l k v r))))
+(defproof rotl-avl
+  (use rotl1-avl)
+  (cases r (case (bin h rl rk rv rr) (cases (< (ht rl) (ht rr)) (case true) (case false (cases (< (ht rr) (ht rl))))))))
+
+(defprop rotl-lo ((l Tree) (k Nat) (v Nat) (r Tree))
+  (implies (and (avl l) (avl r) (= (ht r) (+ (ht l) 2))) (<= (ht r) (ht (rotl l k v r)))))
+(defproof rotl-lo
+  (use rotl1-ht-s rotl1-ht-d)
+  (cases r (case (bin h rl rk rv rr) (cases (< (ht rl) (ht rr)) (case true) (case false (cases (< (ht rr) (ht rl))))))))
+
+(defprop rotl-hi ((l Tree) (k Nat) (v Nat) (r Tree))
+  (implies (and (avl l) (avl r) (= (ht r) (+ (ht l) 2))) (<= (ht (rotl l k v r)) (+ 1 (ht r)))))
+(defproof rotl-hi
+  (use rotl1-ht-s rotl1-ht-d)
+  (cases r (case (bin h rl rk rv rr) (cases (< (ht rl) (ht rr)) (case true) (case false (cases (< (ht rr) (ht rl))))))))
+
+; bal
+(defprop bal-avl ((l Tree) (k Nat) (v Nat) (r Tree))
+  (implies (and (avl l) (avl r) (<= (ht l) (+ (ht r) 2)) (<= (ht r) (+ (ht l) 2)))
+           (avl (bal l k v r))))
+(defproof bal-avl (use (height-ht l) (height-ht r) rotr-avl rotl-avl (rotr-lo l k v r) (rotl-lo l k v r) (rotr-hi l k v r) (rotl-hi l k v r) avl-mk ht-mk bal-eq))
+
+(defprop bal-lo-l ((l Tree) (k Nat) (v Nat) (r Tree))
+  (implies (and (avl l) (avl r) (<= (ht l) (+ (ht r) 2)) (<= (ht r) (+ (ht l) 2)))
+           (<= (ht l) (ht (bal l k v r)))))
+(defproof bal-lo-l (use (height-ht l) (height-ht r) rotr-avl rotl-avl (rotr-lo l k v r) (rotl-lo l k v r) (rotr-hi l k v r) (rotl-hi l k v r) avl-mk ht-mk bal-eq))
+
+(defprop bal-lo-r ((l Tree) (k Nat) (v Nat) (r Tree))
+  (implies (and (avl l) (avl r) (<= (ht l) (+ (ht r) 2)) (<= (ht r) (+ (ht l) 2)))
+           (<= (ht r) (ht (bal l k v r)))))
+(defproof bal-lo-r (use (height-ht l) (height-ht r) rotr-avl rotl-avl (rotr-lo l k v r) (rotl-lo l k v r) (rotr-hi l k v r) (rotl-hi l k v r) avl-mk ht-mk bal-eq))
+
+(defprop bal-lo-l1 ((l Tree) (k Nat) (v Nat) (r Tree))
+  (implies (and (avl l) (avl r) (<= (ht l) (+ (ht r) 1)) (<= (ht r) (+ (ht l) 2)))
+           (<= (+ 1 (ht l)) (ht (bal l k v r)))))
+(defproof bal-lo-l1 (use (height-ht l) (height-ht r) rotr-avl rotl-avl (rotr-lo l k v r) (rotl-lo l k v r) (rotr-hi l k v r) (rotl-hi l k v r) avl-mk ht-mk bal-eq))
+
+(defprop bal-lo-r1 ((l Tree) (k Nat) (v Nat) (r Tree))
+  (implies (and (avl l) (avl r) (<= (ht l) (+ (ht r) 2)) (<= (ht r) (+ (ht l) 1)))
+           (<= (+ 1 (ht r)) (ht (bal l k v r)))))
+(defproof bal-lo-r1 (use (height-ht l) (height-ht r) rotr-avl rotl-avl (rotr-lo l k v r) (rotl-lo l k v r) (rotr-hi l k v r) (rotl-hi l k v r) avl-mk ht-mk bal-eq))
+
+(defprop bal-hi-l ((l Tree) (k Nat) (v Nat) (r Tree))
+  (implies (and (avl l) (avl r) (<= (ht l) (+ (ht r) 2)) (<= (ht r) (ht l)))
+           (<= (ht (bal l k v r)) (+ 1 (ht l)))))
+(defproof bal-hi-l (use (height-ht l) (height-ht r) rotr-avl rotl-avl (rotr-lo l k v r) (rotl-lo l k v r) (rotr-hi l k v r) (rotl-hi l k v r) avl-mk ht-mk bal-eq))
+
+(defprop bal-hi-r ((l Tree) (k Nat) (v Nat) (r Tree))
+  (implies (and (avl l) (avl r) (<= (ht l) (ht r)) (<= (ht r) (+ (ht l) 2)))
+           (<= (ht (bal l k v r)) (+ 1 (ht r)))))
+(defproof bal-hi-r (use (height-ht l) (height-ht r) rotr-avl rotl-avl (rotr-lo l k v r) (rotl-lo l k v r) (rotr-hi l k v r) (rotl-hi l k v r) avl-mk ht-mk bal-eq))
+
+; bal after one side changed height by at most one, relative to the old
+; heights of l and r
+(defprop bal-grow-l ((x Tree) (k Nat) (v Nat) (r Tree) (l Tree))
+  (implies (and (avl x) (avl r) (<= (ht l) (ht x)) (<= (ht x) (+ 1 (ht l)))
+                (<= (ht l) (+ 1 (ht r))) (<= (ht r) (+ 1 (ht l))))
+           (and (avl (bal x k v r))
+                (<= (+ 1 (if (< (ht l) (ht r)) (ht r) (ht l))) (ht (bal x k v r)))
+                (<= (ht (bal x k v r)) (+ 2 (if (< (ht l) (ht r)) (ht r) (ht l)))))))
+(defproof bal-grow-l (use (bal-avl x k v r) (bal-lo-l x k v r) (bal-lo-r x k v r) (bal-lo-l1 x k v r) (bal-lo-r1 x k v r) (bal-hi-l x k v r) (bal-hi-r x k v r)))
+
+(defprop bal-grow-r ((l Tree) (k Nat) (v Nat) (x Tree) (r Tree))
+  (implies (and (avl l) (avl x) (<= (ht r) (ht x)) (<= (ht x) (+ 1 (ht r)))
+                (<= (ht l) (+ 1 (ht r))) (<= (ht r) (+ 1 (ht l))))
+           (and (avl (bal l k v x))
+                (<= (+ 1 (if (< (ht l) (ht r)) (ht r) (ht l))) (ht (bal l k v x)))
+                (<= (ht (bal l k v x)) (+ 2 (if (< (ht l) (ht r)) (ht r) (ht l)))))))
+(defproof bal-grow-r (use (bal-avl l k v x) (bal-lo-l l k v x) (bal-lo-r l k v x) (bal-lo-l1 l k v x) (bal-lo-r1 l k v x) (bal-hi-l l k v x) (bal-hi-r l k v x)))
+
+(defprop bal-shrink-l ((x Tree) (k Nat) (v Nat) (r Tree) (l Tree))
+  (implies (and (avl x) (avl r) (<= (ht x) (ht l)) (<= (ht l) (+ 1 (ht x)))
+                (<= (ht l) (+ 1 (ht r))) (<= (ht r) (+ 1 (ht l))))
+           (and (avl (bal x k v r))
+                (<= (if (< (ht l) (ht r)) (ht r) (ht l)) (ht (bal x k v r)))
+                (<= (ht (bal x k v r)) (+ 1 (if (< (ht l) (ht r)) (ht r) (ht l)))))))
+(defproof bal-shrink-l (use (bal-avl x k v r) (bal-lo-l x k v r) (bal-lo-r x k v r) (bal-lo-l1 x k v r) (bal-lo-r1 x k v r) (bal-hi-l x k v r) (bal-hi-r x k v r)))
+
+(defprop bal-shrink-r ((l Tree) (k Nat) (v Nat) (x Tree) (r Tree))
+  (implies (and (avl l) (avl x) (<= (ht x) (ht r)) (<= (ht r) (+ 1 (ht x)))
+                (<= (ht l) (+ 1 (ht r))) (<= (ht r) (+ 1 (ht l))))
+           (and (avl (bal l k v x))
+                (<= (if (< (ht l) (ht r)) (ht r) (ht l)) (ht (bal l k v x)))
+                (<= (ht (bal l k v x)) (+ 1 (if (< (ht l) (ht r)) (ht r) (ht l)))))))
+(defproof bal-shrink-r (use (bal-avl l k v x) (bal-lo-l l k v x) (bal-lo-r l k v x) (bal-lo-l1 l k v x) (bal-lo-r1 l k v x) (bal-hi-l l k v x) (bal-hi-r l k v x)))
+
+(defprop put-inv ((k Nat) (v Nat) (t Tree))
+  (implies (avl t)
+           (and (avl (put k v t))
+                (<= (ht t) (ht (put k v t)))
+                (<= (ht (put k v t)) (+ 1 (ht t))))))
+(defproof put-inv
+  (induct (put k v t)
+    (case (bin h l k2 v2 r) :if (< k k2)
+      (use (bal-grow-l (put k v l) k2 v2 r l)) (cases (< (ht l) (ht r))))
+    (case (bin h l k2 v2 r) :if (and (not (< k k2)) (not (= k k2)))
+      (use (bal-grow-r l k2 v2 (put k v r) r)) (cases (< (ht l) (ht r))))))
+
+(defproof avl-put (use (put-inv k v t)))
+
+(defprop delmin-inv ((t Tree))
+  (implies (avl t)
+           (and (avl (delmin t))
+                (<= (ht (delmin t)) (ht t))
+                (<= (ht t) (+ 1 (ht (delmin t)))))))
+(defproof delmin-inv
+  (induct (delmin t)
+    (case (bin h l k v r) (use (bal-shrink-l (delmin l) k v r l)) (cases (< (ht l) (ht r))))))
+
+(defprop glue-inv ((l Tree) (r Tree))
+  (implies (and (avl l) (avl r) (<= (ht l) (+ (ht r) 1)) (<= (ht r) (+ (ht l) 1)))
+           (and (avl (glue l r))
+                (<= (ht (glue l r)) (+ 1 (if (< (ht l) (ht r)) (ht r) (ht l))))
+                (<= (if (< (ht l) (ht r)) (ht r) (ht l)) (ht (glue l r))))))
+(defproof glue-inv
+  (use (delmin-inv r) (bal-shrink-r l (tmink r) (tminv r) (delmin r) r))
+  (cases (< (ht l) (ht r))))
+
+(defprop del-inv ((k Nat) (t Tree))
+  (implies (avl t)
+           (and (avl (del k t))
+                (<= (ht (del k t)) (ht t))
+                (<= (ht t) (+ 1 (ht (del k t)))))))
+(defproof del-inv
+  (induct (del k t)
+    (case (bin h l k2 v2 r) :if (< k k2)
+      (use (bal-shrink-l (del k l) k2 v2 r l)) (cases (< (ht l) (ht r))))
+    (case (bin h l k2 v2 r) :if (= k k2) (use (glue-inv l r)) (cases (< (ht l) (ht r))))
+    (case (bin h l k2 v2 r) :if (and (not (< k k2)) (not (= k k2)))
+      (use (bal-shrink-r l k2 v2 (del k r) r)) (cases (< (ht l) (ht r))))))
+
+(defproof avl-del (use (del-inv k t)))
+
+(defprop addmin-inv ((e Entry) (t Tree))
+  (implies (avl t)
+           (and (avl (addmin e t))
+                (<= (ht t) (ht (addmin e t)))
+                (<= (ht (addmin e t)) (+ 1 (ht t))))))
+(defproof addmin-inv
+  (induct (addmin e t)
+    (case (bin h l k2 v2 r) (use (bal-avl (addmin e l) k2 v2 r) (bal-lo-l (addmin e l) k2 v2 r) (bal-lo-r (addmin e l) k2 v2 r) (bal-lo-l1 (addmin e l) k2 v2 r) (bal-lo-r1 (addmin e l) k2 v2 r) (bal-hi-l (addmin e l) k2 v2 r) (bal-hi-r (addmin e l) k2 v2 r)))))
+
+(defprop addmin-avl ((e Entry) (t Tree))
+  (implies (avl t) (avl (addmin e t))))
+(defproof addmin-avl (use (addmin-inv e t)))
+
+(defproof from-list-avl (use addmin-avl) (induct m))
+
+; ---------------------------------------------------------------------------
+; commands
+
+(defprop run-tree ((cs (List Cmd)) (t Tree))
+  (implies (bst t) (= (run cs t) (mrun cs (to-list t)))))
+(defproof run-tree
+  (use bst-put bst-del put-model del-model get-model)
+  (induct (run cs t)))
+
+(defproof run-model (use (run-tree cs tip)))
+
+
+
+

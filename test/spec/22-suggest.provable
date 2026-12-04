@@ -1,0 +1,355 @@
+; Terms printed in a datatype's own constructors, and the suggestions of a
+; failed theorem's checkpoints (docs/language.md, Feedback: "Checkpoints",
+; `:suggest`; Theorems: "Advice: canon advise").
+
+;;;; case display-one-field-constructor
+;; feature: display
+;; A type with two constructors, one of them constant, is a list in the logic:
+;; zero is NIL and (succ n) is (CONS n NIL). It prints in its own
+;; constructors wherever a term is printed: here the checkpoint's goal.
+;; $ canon check main.provable
+;; expect: (checkpoint add-comm :goal-name "Subgoal *1/2'" ... :goal (= (succ (add b n)) (add b (succ n))) ...)
+;; expect-not: (checkpoint add-comm ... :goal (= (cons (add b n) nil) _) ...)
+(deftype MyNat zero (succ (n MyNat)))
+(defun add ((a MyNat) (b MyNat)) MyNat
+  (match a (zero b) ((succ a-prev) (succ (add a-prev b)))))
+(defthm add-comm ((a MyNat) (b MyNat)) (= (add a b) (add b a)))
+
+;;;; case display-one-field-constructor-steps
+;; feature: display
+;; The same in a proof's steps: the destructor elimination of a MyNat.
+;; $ canon check main.provable --steps add-comm
+;; expect: (proof add-comm ...)
+;; expect: (eliminate-destructors (= a (succ n)))
+;; expect-not: (eliminate-destructors (= a (cons n _)))
+(deftype MyNat zero (succ (n MyNat)))
+(defun add ((a MyNat) (b MyNat)) MyNat
+  (match a (zero b) ((succ a-prev) (succ (add a-prev b)))))
+(defthm add-succ-right ((a MyNat) (b MyNat)) (= (add a (succ b)) (succ (add a b))))
+(defthm add-comm ((a MyNat) (b MyNat)) (= (add a b) (add b a)))
+
+;;;; case display-option-types
+;; feature: display
+;; Maybe and an Option-like type of the file's own print as (some x) and
+;; (just x), also inside a list and when both sides of an equation are
+;; constructor terms (the type is then the theorem's equation's).
+;; $ canon check main.provable
+;; expect: (checkpoint mhead-rv ... :goal (= (some head) (some head2)) ...)
+;; expect: (checkpoint opts-rv :goal-name "Subgoal *1/1'" ... :goal (= (opts (app (rv t) (cons h nil))) (app (rv (opts t)) (cons (just h) nil))) ...)
+(deftype (Opt A) nothing (just (x A)))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun rv ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rv t) (cons h nil)))))
+(defun mhead ((xs (List A))) (Maybe A)
+  (match xs (nil none) ((cons h t) (some h))))
+(defun opts ((xs (List A))) (List (Opt A))
+  (match xs (nil nil) ((cons h t) (cons (just h) (opts t)))))
+(defthm mhead-rv ((xs (List A)) (ys (List A))) (= (mhead (app (rv xs) ys)) (mhead (app (rv xs) (app ys nil)))))
+(defthm opts-rv ((xs (List A))) (= (opts (rv xs)) (rv (opts xs)))
+  :hints (("Goal" :do-not '(fertilize generalize))))
+
+;;;; case display-ask-option
+;; feature: display
+;; And in the answers of canon ask: an Option-like type of the file's own, of a MyNat.
+;; $ canon ask main.provable '(simp (ofirst (cons (succ x) xs)))'
+;; expect: (simp (just (succ x)) :rules ())
+(deftype MyNat zero (succ (n MyNat)))
+(deftype (Opt A) nothing (just (x A)))
+(deftype Tree leaf (node (l Tree) (v Nat) (r Tree)))
+(defun ofirst ((xs (List A))) (Opt A)
+  (match xs (nil nothing) ((cons h t) (just h))))
+(defun ins ((x Nat) (t Tree)) Tree
+  (match t (leaf (node leaf x leaf)) ((node l v r) (if (< x v) (node (ins x l) v r) (node l v (ins x r))))))
+(defun nats ((n Nat)) (List MyNat)
+  (if (= n 0) nil (cons (succ zero) (nats (- n 1)))))
+
+;;;; case display-ask-tree
+;; feature: display
+;; And in the answers of canon ask: a tree with a constant leaf.
+;; $ canon ask main.provable '(simp (ins x leaf))'
+;; expect: (simp (node leaf x leaf) :rules (ins))
+(deftype MyNat zero (succ (n MyNat)))
+(deftype (Opt A) nothing (just (x A)))
+(deftype Tree leaf (node (l Tree) (v Nat) (r Tree)))
+(defun ofirst ((xs (List A))) (Opt A)
+  (match xs (nil nothing) ((cons h t) (just h))))
+(defun ins ((x Nat) (t Tree)) Tree
+  (match t (leaf (node leaf x leaf)) ((node l v r) (if (< x v) (node (ins x l) v r) (node l v (ins x r))))))
+(defun nats ((n Nat)) (List MyNat)
+  (if (= n 0) nil (cons (succ zero) (nats (- n 1)))))
+
+;;;; case display-ask-list
+;; feature: display
+;; And in the answers of canon ask: a list of MyNat.
+;; $ canon ask main.provable '(simp (nats 2))'
+;; expect: (simp (cons (succ zero) (cons (succ zero) nil)) :rules (nats))
+(deftype MyNat zero (succ (n MyNat)))
+(deftype (Opt A) nothing (just (x A)))
+(deftype Tree leaf (node (l Tree) (v Nat) (r Tree)))
+(defun ofirst ((xs (List A))) (Opt A)
+  (match xs (nil nothing) ((cons h t) (just h))))
+(defun ins ((x Nat) (t Tree)) Tree
+  (match t (leaf (node leaf x leaf)) ((node l v r) (if (< x v) (node (ins x l) v r) (node l v (ins x r))))))
+(defun nats ((n Nat)) (List MyNat)
+  (if (= n 0) nil (cons (succ zero) (nats (- n 1)))))
+
+;;;; case display-tagged-constructor
+;; feature: display
+;; A type of two constructors with fields is tagged in the logic: the tag,
+;; then the fields. A case of the induction that is a plus prints as one,
+;; its fields named, and no car, cdr or consp of its encoding is printed.
+;; $ canon check main.provable
+;; expect: (checkpoint tm-small-big-eq :goal-name "Subgoal *1/1'" :where ((s (plus a b))) ... :goal (= (tm-big-step (tm-small-step (plus a b))) (+ (tm-big-step a) (tm-big-step b))) ...)
+;; expect-not: (car ...)
+;; expect-not: (cdr ...)
+;; expect-not: (consp ...)
+(deftype Tm (const (n Nat)) (plus (a Tm) (b Tm)))
+(defun tm-big-step ((s Tm)) Nat
+  (match s ((const n) n) ((plus a b) (+ (tm-big-step a) (tm-big-step b)))))
+(defun tm-small-step ((s Tm)) Tm
+  (match s
+    ((const n) (const n))
+    ((plus (const a) (const b)) (const (+ a b)))
+    ((plus (const a) bexpr) (plus (const a) (tm-small-step bexpr)))
+    ((plus aexpr bexpr) (plus (tm-small-step aexpr) bexpr))))
+(defun tm-size ((s Tm)) Nat (match s ((const n) 1) ((plus a b) (+ 1 (+ (tm-size a) (tm-size b))))))
+(defun is-const ((s Tm)) Bool (match s ((const n) true) (_ false)))
+(defthm step-shrinks ((s Tm)) (implies (not (is-const s)) (< (tm-size (tm-small-step s)) (tm-size s))))
+(defun tm-small-eval ((s Tm)) Nat :measure (tm-size s)
+  (match s ((const n) n) (_ (tm-small-eval (tm-small-step s)))))
+(defthm tm-small-big-eq ((s Tm)) (= (tm-small-eval s) (tm-big-step s)))
+
+;;;; case display-result-type
+;; feature: display
+;; A result type, out-of-fuel or (ok n): ok is (CONS n NIL), and an
+;; equation of two oks takes its type from the theorem's equations.
+;; $ canon check main.provable
+;; expect: (checkpoint tm-small-big-eq :goal-name "Subgoal *1/1'" :where ((s (plus a b))) ... :goal (= (ok (tm-big-step (tm-small-step (plus a b)))) (ok (+ (tm-big-step a) (tm-big-step b)))) ...)
+;; expect-not: (cons ...)
+;; expect-not: (car ...)
+(deftype Tm (const (n Nat)) (plus (a Tm) (b Tm)))
+(defun tm-big-step ((s Tm)) Nat
+  (match s ((const n) n) ((plus a b) (+ (tm-big-step a) (tm-big-step b)))))
+(defun tm-small-step ((s Tm)) Tm
+  (match s
+    ((const n) (const n))
+    ((plus (const a) (const b)) (const (+ a b)))
+    ((plus (const a) bexpr) (plus (const a) (tm-small-step bexpr)))
+    ((plus aexpr bexpr) (plus (tm-small-step aexpr) bexpr))))
+(deftype TmResult out-of-fuel (ok (n Nat)))
+(defun tm-small-eval ((s Tm) (fuel Nat)) TmResult
+  (if (< fuel 1) out-of-fuel
+      (match s ((const n) (ok n)) (_ (tm-small-eval (tm-small-step s) (- fuel 1))))))
+(defthm tm-small-big-eq ((s Tm) (fuel Nat))
+  (or (= (tm-small-eval s fuel) out-of-fuel)
+      (= (tm-small-eval s fuel) (ok (tm-big-step s)))))
+
+;;;; case suggest-add-comm
+;; feature: suggest
+;; The user's add-comm without add-succ-right. Its step case's goal is the
+;; lemma (The Method): oriented with the stuck call on the left, its
+;; variables named after the theorem's. The full check proves it, and the
+;; theorem with it.
+;; $ canon check main.provable --suggest full
+;; expect: (checkpoint add-comm :goal-name "Subgoal *1/2'" ...
+;;   :suggest ((lemma (defthm add-succ-right ((a MyNat) (b MyNat)) (= (add a (succ b)) (succ (add a b))))
+;;              :tested 2000 :checked (proves makes-theorem-prove)) ...))
+(deftype MyNat zero (succ (n MyNat)))
+(defun add ((a MyNat) (b MyNat)) MyNat
+  (match a (zero b) ((succ a-prev) (succ (add a-prev b)))))
+(defthm add-comm ((a MyNat) (b MyNat)) (= (add a b) (add b a)))
+
+;;;; case suggest-add-comm-accepted
+;; feature: suggest
+;; The suggested lemma pasted before the theorem: both prove, and mm0-c accepts the file.
+;; $ canon check main.provable --verdict
+;; expect: (proven add-succ-right)
+;; expect: (proven add-comm ...)
+;; expect: (verdict main.provable PROVEN)
+(deftype MyNat zero (succ (n MyNat)))
+(defun add ((a MyNat) (b MyNat)) MyNat
+  (match a (zero b) ((succ a-prev) (succ (add a-prev b)))))
+(defthm add-succ-right ((a MyNat) (b MyNat)) (= (add a (succ b)) (succ (add a b))))
+(defthm add-comm ((a MyNat) (b MyNat)) (= (add a b) (add b a)))
+
+;;;; case suggest-fold-the-case
+;; feature: suggest
+;; The case is a plus, and its goal's right side, (+ (tm-big-step a)
+;; (tm-big-step b)), is (tm-big-step (plus a b)): folded back, with the plus
+;; generalized, the goal is the key lemma. It proves, and so does the theorem.
+;; $ canon check main.provable --suggest full
+;; expect: (checkpoint tm-small-big-eq :goal-name "Subgoal *1/1'" ...
+;;   :suggest ((lemma (defthm tm-big-step-tm-small-step ((s Tm)) (= (tm-big-step (tm-small-step s)) (tm-big-step s)))
+;;              :tested 2000 :checked (proves makes-theorem-prove)) ...))
+(deftype Tm (const (n Nat)) (plus (a Tm) (b Tm)))
+(defun tm-big-step ((s Tm)) Nat
+  (match s ((const n) n) ((plus a b) (+ (tm-big-step a) (tm-big-step b)))))
+(defun tm-small-step ((s Tm)) Tm
+  (match s
+    ((const n) (const n))
+    ((plus (const a) (const b)) (const (+ a b)))
+    ((plus (const a) bexpr) (plus (const a) (tm-small-step bexpr)))
+    ((plus aexpr bexpr) (plus (tm-small-step aexpr) bexpr))))
+(deftype TmResult out-of-fuel (ok (n Nat)))
+(defun tm-small-eval ((s Tm) (fuel Nat)) TmResult
+  (if (< fuel 1) out-of-fuel
+      (match s ((const n) (ok n)) (_ (tm-small-eval (tm-small-step s) (- fuel 1))))))
+(defthm tm-small-big-eq ((s Tm) (fuel Nat))
+  (or (= (tm-small-eval s fuel) out-of-fuel)
+      (= (tm-small-eval s fuel) (ok (tm-big-step s)))))
+
+;;;; case suggest-no-unchecked-hints
+;; feature: suggest
+;; A normal check prints no hint: a hint is printed only when a full
+;; check's trial shows that it makes the theorem prove (port-stuck-report-prints-nil).
+;; $ canon check main.provable
+;; expect: (checkpoint p ... :suggest () ...)
+;; expect-not: (hint ...)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun ln ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defthm p ((xs (List Nat)) (ys (List Nat))) (implies (not (= ys nil)) (>= (ln (app xs ys)) 1))
+  :hints (("Goal" :do-not-induct t)))
+
+;;;; case suggest-default-is-fast
+;; feature: suggest
+;; The default check runs only the fast steps: its suggestions are tested,
+;; never tried (no :checked), and it has none of the full check's fields.
+;; $ canon check main.provable
+;; expect: (checkpoint add-comm :goal-name "Subgoal *1/2'" ... :suggest ((lemma (defthm add-succ-right _ _) :tested 2000) ...))
+;; expect-not: (lemma ... :checked ...)
+;; expect-not: (checkpoint ... :unchecked-hints ...)
+;; expect-not: (lemma ... :by ...)
+(deftype MyNat zero (succ (n MyNat)))
+(defun add ((a MyNat) (b MyNat)) MyNat
+  (match a (zero b) ((succ a-prev) (succ (add a-prev b)))))
+(defthm add-comm ((a MyNat) (b MyNat)) (= (add a b) (add b a)))
+
+;;;; case suggest-shape-of-two-defs
+;; feature: suggest
+;; A lemma about a term the checkpoint does not show: the usual shapes of a
+;; lemma about two of its defs, each tested, after the other candidates.
+;; `len` of `rev` is the same as `len`: the lemma the case needs to relieve
+;; a rule's condition, which no checkpoint prints.
+;; $ canon check main.provable
+;; expect: (checkpoint len-zip-rev :goal-name "Subgoal *1/1'" ... :suggest (... (lemma (defthm len-rev ((xs (List A))) (= (len (rev xs)) (len xs))) :tested 2000) ...) ...)
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(deftype (Pr A B) (pr (fst A) (snd B)))
+(defun zip ((xs (List A)) (ys (List B))) (List (Pr A B))
+  (match xs
+    (nil nil)
+    ((cons x xt) (match ys (nil nil) ((cons y yt) (cons (pr x y) (zip xt yt)))))))
+(defthm len-append ((xs (List A)) (ys (List A)))
+  (= (len (append xs ys)) (+ (len xs) (len ys))))
+(defthm len-zip-rev ((xs (List A)) (ys (List A)))
+  (implies (= (len xs) (len ys)) (= (len (zip (rev xs) (rev ys))) (len xs))))
+
+;;;; case suggest-side-condition
+;; feature: suggest
+;; A case's goal generalized, its Nat argument too, under a side condition
+;; that compares it with a measure of a list and holds of the terms it
+;; stands for. From `(take (len xs) (rev xs))` comes `take-lemma`, which
+;; proves and makes the theorem prove.
+;; $ canon check main.provable --suggest full
+;; expect: (checkpoint take-len-rev :goal-name "Subgoal *1/1'" ... :suggest ((lemma (defthm take-lemma ((xs (List A)) (n Nat)) (implies (<= (len xs) n) (= (take n xs) xs))) :tested 2000 :checked (proves makes-theorem-prove)) ...) ...)
+(defun take ((n Nat) (xs (List A))) (List A)
+  (if (= n 0)
+      nil
+      (match xs
+        (nil nil)
+        ((cons h t) (cons h (take (- n 1) t))))))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defthm len-append ((xs (List A)) (ys (List A)))
+  (= (len (append xs ys)) (+ (len xs) (len ys))))
+(defthm len-rev ((xs (List A)))
+  (= (len (rev xs)) (len xs)))
+(defthm take-len-rev ((xs (List A)))
+  (= (take (len xs) (rev xs)) (rev xs)))
+
+;;;; case suggest-free-constant-accumulator
+;; feature: suggest
+;; A theorem whose call has a constant argument, an accumulator, is too weak
+;; for its induction: the suggestion frees the constant, and the right side
+;; takes the accumulator.
+;; $ canon check main.provable
+;; expect: (checkpoint rev-acc-rev :goal-name "Goal" ... :suggest ((lemma (defthm _ ((x (List A)) (xs (List A))) (= (rev-acc x xs) (append (rev x) xs))) :tested 2000)) ...)
+(defun rev ((x (List A))) (List A)
+  (match x
+    (nil nil)
+    ((cons h t) (append (rev t) (list h)))))
+(defun rev-acc ((x (List A)) (acc (List A))) (List A)
+  (match x
+    (nil acc)
+    ((cons h t) (rev-acc t (cons h acc)))))
+(defthm rev-acc-rev ((x (List A)))
+  (= (rev-acc x nil) (rev x)))
+
+;;;; case suggest-free-constant-compiler
+;; feature: suggest
+;; Lesson 6's compiler: the stack, `nil`, freed, and the code to run after
+;; the compiled code a variable too; each result of the right side is the
+;; rest run on it, or stays when testing says so (`none` stops the machine).
+;; With it as a rule the theorem proves; it needs a proof of its own (an
+;; induction of its own and `append-assoc`, as the lesson shows).
+;; $ canon check main.provable --suggest full
+;; expect: (checkpoint compile-correct ... :suggest ((lemma (defthm eval-stack-inst-append _ (= (eval-stack-inst st xs (append (compile e) ys)) (match (eval-aexp st e) (none nil) ((some n) (eval-stack-inst st (cons n xs) ys))))) :tested 2000 :checked (needs-proof makes-theorem-prove))) ...)
+(deftype (Entry K V) (entry (key K) (val V)))
+(defun lookup ((k K) (m (List (Entry K V)))) (Maybe V)
+  (match m
+    (nil none)
+    ((cons (entry k2 v) rest) (if (= k k2) (some v) (lookup k rest)))))
+(defalias State (List (Entry String Nat)))
+(deftype AExp
+  (num (n Nat))
+  (id (name String))
+  (plus (a AExp) (b AExp))
+  (minus (a AExp) (b AExp)))
+(defun lift-maybe ((op (-> A B C)) (a (Maybe A)) (b (Maybe B))) (Maybe C)
+  (match a
+    (none none)
+    ((some x) (match b
+                (none none)
+                ((some y) (some (op x y)))))))
+(defun plus-op ((a Nat) (b Nat)) Nat (+ a b))
+(defun minus-op ((a Nat) (b Nat)) Nat (- a b))
+(defun eval-aexp ((st State) (e AExp)) (Maybe Nat)
+  (match e
+    ((num n) (some n))
+    ((id x) (lookup x st))
+    ((plus a b) (lift-maybe plus-op (eval-aexp st a) (eval-aexp st b)))
+    ((minus a b) (lift-maybe minus-op (eval-aexp st a) (eval-aexp st b)))))
+(deftype StackInst
+  (s-push (n Nat))
+  (s-load (name String))
+  s-plus
+  s-minus)
+(defun eval-stack-inst ((st State) (stack (List Nat)) (prog (List StackInst))) (List Nat)
+  (match prog
+    (nil stack)
+    ((cons inst rest)
+     (match inst
+       ((s-push n) (eval-stack-inst st (cons n stack) rest))
+       ((s-load x) (match (lookup x st)
+                     (none nil)
+                     ((some n) (eval-stack-inst st (cons n stack) rest))))
+       (s-plus (match stack
+                 ((cons y (cons x s2)) (eval-stack-inst st (cons (+ x y) s2) rest))
+                 (_ nil)))
+       (s-minus (match stack
+                  ((cons y (cons x s2)) (eval-stack-inst st (cons (- x y) s2) rest))
+                  (_ nil)))))))
+(defun compile ((e AExp)) (List StackInst)
+  (match e
+    ((num n) (list (s-push n)))
+    ((id x) (list (s-load x)))
+    ((plus a b) (append (compile a) (append (compile b) (list s-plus))))
+    ((minus a b) (append (compile a) (append (compile b) (list s-minus))))))
+(defthm compile-correct ((st State) (e AExp))
+  (= (eval-stack-inst st nil (compile e))
+     (match (eval-aexp st e)
+       (none nil)
+       ((some n) (list n)))))

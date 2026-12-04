@@ -6,7 +6,7 @@
 #   wasm/                  mm0-c's wasm build (the root build.sh writes it here)
 #   lessons/               the lessons, from docs/lessons/typed/, each in sexpr and in pythonic (lesson-build.mjs;
 #                          with the ACL2 license they are adapted under)
-#   examples/store-types.lisp, examples/compiler-01.lisp
+#   examples/store-types.provable, examples/compiler-01.provable
 #                          two examples from test/bench/, with their #lang line
 set -e
 cd "$(dirname "$0")"
@@ -22,6 +22,6 @@ elif [ ! -f vendor/codemirror.js ]; then echo "apps/web/build.sh: vendor/codemir
 rm -rf lessons && mkdir -p lessons
 cp $ROOT/docs/lessons/LICENSE-ACL2 lessons/
 node lesson-build.mjs $ROOT/docs/lessons/typed lessons
-{ echo '#lang provable-lisp'; cat $ROOT/test/bench/store/types.canon; } > examples/store-types.lisp
-{ echo '#lang provable-lisp'; cat $ROOT/test/bench/compiler/01-remove-one-armed-if.canon; } > examples/compiler-01.lisp
+{ echo '#lang provable-lisp'; cat $ROOT/test/bench/store/types.provable; } > examples/store-types.provable
+{ echo '#lang provable-lisp'; cat $ROOT/test/bench/compiler/01-remove-one-armed-if.provable; } > examples/compiler-01.provable
 ls -l canon.wasm

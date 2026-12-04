@@ -17,7 +17,7 @@ if (!url) {
   console.log('usage: node apps/web/steps-test.mjs URL (the editor page, served by apps/web/serve.js)');
   process.exit(2);
 }
-const rev = readFileSync(new URL('./examples/rev.lisp', import.meta.url), 'utf8');
+const rev = readFileSync(new URL('./examples/rev.provable', import.meta.url), 'utf8');
 const later = '\n(defthm app-nil ((xs (List A))) (= (app xs nil) xs))\n';
 const text1 = rev + later;
 const text2 = rev + later.replace('(= (app xs nil) xs)', '(= (app nil xs) xs)');

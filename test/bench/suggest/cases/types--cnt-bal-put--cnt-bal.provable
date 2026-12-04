@@ -1,0 +1,58 @@
+; test/bench/store/types.provable up to cnt-bal-put, without cnt-bal (test/bench/suggest/make.mjs)
+(deftype Entry (entry (key Nat) (val Nat)))
+(deftype Tree tip (bin (h Nat) (l Tree) (k Nat) (v Nat) (r Tree)))
+(defun hgt ((t Tree)) Nat (match t (tip 0) ((bin h _ _ _ _) h)))
+(defun mx ((a Nat) (b Nat)) Nat (if (< a b) b a))
+(defun mk ((l Tree) (k Nat) (v Nat) (r Tree)) Tree (bin (+ 1 (mx (hgt l) (hgt r))) l k v r))
+(defun rotr ((t Tree)) Tree
+  (match t
+    ((bin _ (bin _ a x xv b) y yv c) (mk a x xv (mk b y yv c)))
+    (_ t)))
+(defun rotl ((t Tree)) Tree
+  (match t
+    ((bin _ a x xv (bin _ b y yv c)) (mk (mk a x xv b) y yv c))
+    (_ t)))
+(defun bal ((l Tree) (k Nat) (v Nat) (r Tree)) Tree
+  (if (> (hgt l) (+ (hgt r) 1))
+      (match l
+        ((bin _ ll _ _ lr) (if (>= (hgt ll) (hgt lr)) (rotr (mk l k v r)) (rotr (mk (rotl l) k v r))))
+        (tip (mk l k v r)))
+      (if (> (hgt r) (+ (hgt l) 1))
+          (match r
+            ((bin _ rl _ _ rr) (if (>= (hgt rr) (hgt rl)) (rotl (mk l k v r)) (rotl (mk l k v (rotr r)))))
+            (tip (mk l k v r)))
+          (mk l k v r))))
+(defun put ((k Nat) (v Nat) (t Tree)) Tree
+  (match t
+    (tip (bin 1 tip k v tip))
+    ((bin h l k2 v2 r)
+     (if (< k k2)
+         (bal (put k v l) k2 v2 r)
+         (if (= k k2) (bin h l k v r) (bal l k2 v2 (put k v r)))))))
+(defun rm-min ((t Tree)) Tree
+  (match t
+    (tip tip)
+    ((bin _ l k v r) (if (= l tip) r (bal (rm-min l) k v r)))))
+(defun ins-min ((k Nat) (v Nat) (t Tree)) Tree
+  (match t
+    (tip (bin 1 tip k v tip))
+    ((bin _ l k2 v2 r) (bal (ins-min k v l) k2 v2 r))))
+(defun from-list ((m (List Entry))) Tree
+  (match m
+    (nil tip)
+    ((cons (entry k v) rest) (ins-min k v (from-list rest)))))
+(defun cnt ((t Tree)) Nat (match t (tip 0) ((bin _ l _ _ r) (+ 1 (cnt l) (cnt r)))))
+(defun keys ((t Tree)) (List Nat) (match t (tip nil) ((bin _ l k _ r) (append (keys l) (cons k (keys r))))))
+(defthm cnt-mk ((l Tree) (k Nat) (v Nat) (r Tree))
+  (= (cnt (mk l k v r)) (+ 1 (cnt l) (cnt r))))
+(defthm hgt-mk ((l Tree) (k Nat) (v Nat) (r Tree))
+  (= (hgt (mk l k v r)) (+ 1 (mx (hgt l) (hgt r)))))
+(defthm app-assoc ((a (List Nat)) (b (List Nat)) (c (List Nat)))
+  (= (append (append a b) c) (append a (append b c))))
+(defthm keys-bal ((l Tree) (k Nat) (v Nat) (r Tree))
+  (= (keys (bal l k v r)) (append (keys l) (cons k (keys r)))))
+(in-theory (disable bal))
+(defthm hgt-mk-put ((k Nat) (v Nat) (l Tree) (k2 Nat) (v2 Nat) (r Tree))
+  (= (hgt (mk (put k v l) k2 v2 r)) (+ 1 (mx (hgt (put k v l)) (hgt r)))))
+(defthm cnt-bal-put ((k Nat) (v Nat) (l Tree) (k2 Nat) (v2 Nat) (r Tree))
+  (= (cnt (bal (put k v l) k2 v2 r)) (+ 1 (cnt (put k v l)) (cnt r))))

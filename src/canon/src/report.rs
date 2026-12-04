@@ -1938,7 +1938,7 @@ mod tests {
   fn nil_decodes_by_the_type_wanted() {
     let mut prog = Program::new();
     prog.load_base().unwrap();
-    prog.load_file(&PathBuf::from("/t/main.canon"), &Mem("(defun f ((n Nat)) Nat n)".into())).unwrap();
+    prog.load_file(&PathBuf::from("/t/main.provable"), &Mem("(defun f ((n Nat)) Nat n)".into())).unwrap();
     let lg = Logic::new(&prog).unwrap();
     let mut names = Names::new(&prog, &lg);
     names.var("v_ns", "ns".into(), con("List", vec![con("Nat", vec![])]));

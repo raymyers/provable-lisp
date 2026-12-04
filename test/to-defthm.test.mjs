@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Test of test/bench/to-defthm.mjs (plan task P1): node test/to-defthm.test.mjs
 //
-// Converts agent A's IsaPlanner proof (test/bench/isaplanner/agents/A/PROOF.canon,
-// with its SPEC.canon) with and without --bare, and checks both outputs with
+// Converts agent A's IsaPlanner proof (test/bench/isaplanner/agents/A/PROOF.provable,
+// with its SPEC.provable) with and without --bare, and checks both outputs with
 // canon (CANON, default src/canon/target/release/canon): no error, no defprop or
 // defproof left, the expected split between mechanical and needs-a-person,
 // and at least MIN proven (18 of 22 on 2026-11-28: rev-drop and rev-take
@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CANON = process.env.CANON ?? join(root, 'src/canon/target/release/canon');
 const MIN = 22;
-const src = join(root, 'test/bench/isaplanner/agents/A/PROOF.canon');
+const src = join(root, 'test/bench/isaplanner/agents/A/PROOF.provable');
 const work = mkdtempSync(join(tmpdir(), 'to-defthm-'));
 let fail = 0;
 const bad = (m) => { fail++; console.log(`FAIL ${m}`); };
@@ -39,11 +39,11 @@ const results = await Promise.all(['--bare', null].map(async (flag) => {
   const label = flag ?? 'with hints';
   if (conv.status !== 0) { bad(`${label}: to-defthm exited ${conv.status}: ${conv.stderr}`); return; }
   if (!/converted 22 theorems: 17 mechanically, 5 need a person, 0 obligations kept/.test(conv.stderr)) bad(`${label}: counts: ${conv.stderr.trim().split('\n').pop()}`);
-  const text = readFileSync(join(dir, 'PROOF.canon'), 'utf8') + readFileSync(join(dir, 'SPEC.canon'), 'utf8');
+  const text = readFileSync(join(dir, 'PROOF.provable'), 'utf8') + readFileSync(join(dir, 'SPEC.provable'), 'utf8');
   if (/^\((defprop|defproof) /m.test(text)) bad(`${label}: a defprop or defproof is left`);
   if (!flag && !/:hints \(\("Goal" :induct \(drop i xs\)\)\)/.test(text)) bad(`${label}: no :induct hint for len-drop`);
   if (flag && /:hints/.test(text)) bad(`${label}: --bare left a :hints`);
-  const out = await run(CANON, ['check', 'PROOF.canon'], dir);
+  const out = await run(CANON, ['check', 'PROOF.provable'], dir);
   const errors = out.split('\n').filter((l) => /^\((error|rejected)/.test(l));
   if (errors.length) bad(`${label}: ${errors.join('; ')}`);
   const proven = (out.match(/^\s*\(proven /gm) ?? []).length;
@@ -53,19 +53,19 @@ const results = await Promise.all(['--bare', null].map(async (flag) => {
 {
   const d = join(work, 'declare'), o = join(work, 'declare-out');
   mkdirSync(d);
-  writeFileSync(join(d, 'SPEC.canon'), [
+  writeFileSync(join(d, 'SPEC.provable'), [
     '(declare double ((x Nat)) Nat)',
     '(defun quad ((x Nat)) Nat (double (double x)))',
     '(defun inc ((x Nat)) Nat (+ x 1))',
     '(defprop double-def ((x Nat)) (= (double x) (+ x x)))',
     '(defprop quad-def ((x Nat)) (= (quad x) (* 4 x)))', ''].join('\n'));
-  writeFileSync(join(d, 'code.canon'), '(import "SPEC.canon")\n(defun double ((x Nat)) Nat (* 2 x))\n');
-  writeFileSync(join(d, 'PROOF.canon'), '(import "SPEC.canon")\n(import "code.canon")\n(defproof quad-def)\n');
-  const conv = spawnSync(process.execPath, [join(root, 'test/bench/to-defthm.mjs'), '-o', o, join(d, 'PROOF.canon')], { encoding: 'utf8' });
+  writeFileSync(join(d, 'code.provable'), '(import "SPEC.provable")\n(defun double ((x Nat)) Nat (* 2 x))\n');
+  writeFileSync(join(d, 'PROOF.provable'), '(import "SPEC.provable")\n(import "code.provable")\n(defproof quad-def)\n');
+  const conv = spawnSync(process.execPath, [join(root, 'test/bench/to-defthm.mjs'), '-o', o, join(d, 'PROOF.provable')], { encoding: 'utf8' });
   if (conv.status !== 0) bad(`declare: to-defthm exited ${conv.status}: ${conv.stderr}`);
-  const text = ['SPEC.canon', 'code.canon', 'PROOF.canon'].map((f) => readFileSync(join(o, f), 'utf8')).join('');
+  const text = ['SPEC.provable', 'code.provable', 'PROOF.provable'].map((f) => readFileSync(join(o, f), 'utf8')).join('');
   if (/\(declare /.test(text)) bad('declare: a declare is left');
-  const out = await run(CANON, ['check', 'PROOF.canon'], o);
+  const out = await run(CANON, ['check', 'PROOF.provable'], o);
   if (!/\(proven double-def/.test(out) || !/\(proven quad-def/.test(out) || !/PROVEN\)\s*$/.test(out)) bad(`declare: ${out.trim()}`);
   else results.push('declare: moved and proven');
 }

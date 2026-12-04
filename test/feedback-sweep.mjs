@@ -31,7 +31,7 @@ function specCases(path) {
     if (f) { file = f[1]; cur.files[file] = ''; header = false; continue; }
     if (header && line.startsWith(';;')) { const d = /^;;\s?\$\s+(.*)$/.exec(line); if (d && !cur.cmd) cur.cmd = d[1]; continue; }
     header = false;
-    if (file === null) { file = 'main.canon'; cur.files[file] = ''; }
+    if (file === null) { file = 'main.provable'; cur.files[file] = ''; }
     cur.files[file] += line + '\n';
   }
   return cases.map((c) => ({ label: `${basename(path)}:${c.name}`, files: c.files, main: (c.cmd ?? '').split(/\s+/).find((w) => c.files[w]) ?? Object.keys(c.files)[0] }));
@@ -40,7 +40,7 @@ function specCases(path) {
 if (isMainThread) {
   const filter = process.argv[2] ?? '';
   const corpus = [
-    ...readdirSync(join(root, 'test/spec')).filter((n) => n.endsWith('.canon')).sort().flatMap((n) => specCases(join(root, 'test/spec', n))),
+    ...readdirSync(join(root, 'test/spec')).filter((n) => n.endsWith('.provable')).sort().flatMap((n) => specCases(join(root, 'test/spec', n))),
     ...readdirSync(join(root, 'apps/web/examples')).sort().map((n) => ({ label: `apps/web/examples/${n}`, files: { [n]: readFileSync(join(root, 'apps/web/examples', n), 'utf8') }, main: n })),
   ].filter((c) => c.label.includes(filter));
   const n = Math.max(1, Math.min(cpus().length, corpus.length));

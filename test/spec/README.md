@@ -10,7 +10,7 @@ quietly break again.
 node test/spec.mjs                    # all cases
 node test/spec.mjs --list             # the checklist: [x] passing, [ ] not yet
 node test/spec.mjs --grep measure     # cases whose name or feature matches
-node test/spec.mjs --verbose test/spec/03-termination.canon
+node test/spec.mjs --verbose test/spec/03-termination.provable
 CANON=./target/canon node test/spec.mjs   # run another implementation
 ```
 
@@ -25,12 +25,12 @@ defaults to the Rust build, `src/canon/target/release/canon`.
 ;; feature: measure                       ; a short tag, used by --list and --grep
 ;; todo                                   ; not implemented yet (optionally `todo: reason`)
 ;; Free comment lines are allowed here.
-;; $ canon check main.canon               ; the command, run with sh in the case's directory
+;; $ canon check main.provable               ; the command, run with sh in the case's directory
                                           ; (VAR=value assignments may come before canon)
 ;; expect: (open range.measure.1 :code E030 ...)
 ;; expect-not: (proven range.measure.1 ...)
-(defun range ...)                         ; the case's files (main.canon unless named)
-;;; file lib.canon                        ; starts a named file
+(defun range ...)                         ; the case's files (main.provable unless named)
+;;; file lib.provable                        ; starts a named file
 ...
 ```
 
@@ -81,7 +81,7 @@ differently:
   spec, code or proof files (M8): a file is checked after what it imports.
 - `--verdict` prints a second `(verdict FILE ... PROVEN|OPEN)`
   from the kernel, which is mm0-c here.
-- `--require REQUIRED.canon` prints, after the verdict, `(require REQUIRED
+- `--require REQUIRED.provable` prints, after the verdict, `(require REQUIRED
   FILE PROBLEM... PROVEN|OPEN)`, each problem `(differs NAME :required
   STMT :found STMT)`, `(missing NAME)`, `(not-stated NAME :error E)`,
   `(definition-differs NAME)` or `(definition-missing NAME)`. The format of `-o PROOF.cert` is

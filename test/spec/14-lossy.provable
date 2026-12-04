@@ -1,0 +1,118 @@
+; The lossy processes of the waterfall (plan 0003, M5.2 to M5.4): fertilize,
+; generalize, eliminate irrelevance. Each runs on a pushed clause that
+; simplification did not prove, before its induction, and each step is gated
+; by the tester: a child clause it falsifies is a miss, recorded and shown
+; under CANON_WF_DEBUG as (miss PROCESS :clause C :counterexample ..).
+
+;;;; case fertilize-with-the-induction-hypothesis
+;; feature: lossy
+;; rev-rev's step case, after destructor elimination, is ACL2's Subgoal
+;; *1/3'4': (= (rev (append (rev d) (list a))) (cons a d)) under the
+;; induction hypothesis (= (rev (rev d)) d). The hypothesis is used by cross-
+;; fertilizing, as ACL2 does: d in the right side becomes (rev (rev d)), and the
+;; hypothesis is dropped (ACL2's Subgoal *1/3'5').
+;; $ CANON_WF_DEBUG=1 canon check main.provable 2>&1
+;; contains: *1.1 (Subgoal *1/1') fertilize: s0 by c_rev (c_rev s0) (from EQUAL (c_rev (c_rev s0)) s0)
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defthm rev-rev ((xs (List A))) (= (rev (rev xs)) xs))
+
+;;;; case fertilized-clause-gives-the-case-back
+;; feature: lossy
+;; IsaPlanner p60: the pushed step case has the hypothesis
+;; (= (last (append t ys)) (last ys)) and (last ys) in its goal; fertilizing
+;; replaces it by (last (append t ys)), and the new clause proves by
+;; induction. The case is its instance, rewritten back by the hypothesis.
+;; $ CANON_WF_DEBUG=1 canon check main.provable --verdict 2>&1
+;; contains: fertilize: c_last s2 by c_last (c_append s1 s2)
+;; contains: (verdict main.provable PROVEN)
+(defun null ((xs (List A))) Bool
+  (match xs (nil true) (_ false)))
+(defun last ((xs (List Nat))) Nat
+  (match xs
+    (nil 0)
+    ((cons x nil) x)
+    ((cons _ t) (last t))))
+(defthm p60 ((xs (List Nat)) (ys (List Nat)))
+  (implies (not (null ys)) (= (last (append xs ys)) (last ys))))
+
+;;;; case generalize-proves-rev-rev-without-rev-append
+;; feature: lossy
+;; After fertilization (above), (rev d) is common to both sides; it becomes a
+;; fresh variable typed by rev's result, a (List A) (ACL2's Subgoal *1/3'6',
+;; (= (rev (append rv (list a))) (cons a (rev rv)))), and that clause proves
+;; by induction: rev-rev needs no lemma, as in ACL2. The case is the
+;; generalized lemma's instance at (rev d).
+;; $ CANON_WF_DEBUG=1 canon check main.provable --verdict 2>&1
+;; contains: *1.1 (Subgoal *1/1') generalize: c_rev s0 to s2
+;; contains: (gate main.provable (proven rev-rev) PROVEN)
+;; contains: (verdict main.provable PROVEN)
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defthm rev-rev ((xs (List A))) (= (rev (rev xs)) xs))
+
+;;;; case generalize-ruled-out-by-do-not
+;; feature: lossy
+;; :do-not '(generalize) on "Goal" rules generalization out (ACL2's hint):
+;; rev-rev is fertilized and stuck.
+;; $ canon check main.provable
+;; expect: (open rev-rev :code E021)
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defthm rev-rev ((xs (List A))) (= (rev (rev xs)) xs)
+  :hints (("Goal" :do-not '(generalize))))
+
+;;;; case generalize-false-is-a-miss
+;; feature: lossy
+;; Generalizing (rev xs), common to both sides, to a variable gives a
+;; false clause. The tester falsifies it, the step is not taken, and the miss is
+;; shown with its counterexample. (With :otf-flg t the stuck goal is pushed,
+;; and the lossy processes run on it.)
+;; $ CANON_WF_DEBUG=1 canon check main.provable 2>&1
+;; contains: (miss generalize :clause (= (len (append s1 s0)) (len (append s1 s1))) :counterexample ((s1 (list 0)) (s0 nil)))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defthm len-rev-2 ((xs (List A)))
+  (= (len (append (rev xs) xs)) (len (append (rev xs) (rev xs))))
+  :otf-flg t)
+
+;;;; case substitute-equal-variables
+;; feature: lossy
+;; count-rev's step case where n is the head h: (= n h) is substituted (as
+;; ACL2's simplification does), and the clause is fertilized and generalized
+;; like rev-rev's. No lemma is needed.
+;; $ CANON_WF_DEBUG=1 canon check main.provable --verdict 2>&1
+;; contains: substitute: s2 by s0
+;; contains: (verdict main.provable PROVEN)
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defun count ((n Nat) (xs (List Nat))) Nat
+  (match xs
+    (nil 0)
+    ((cons h t) (if (= n h) (+ 1 (count n t)) (count n t)))))
+(defthm count-rev ((n Nat) (xs (List Nat)))
+  (= (count n (rev xs)) (count n xs)))
+
+;;;; case irrelevance-lets-the-pushed-clause-induct
+;; feature: lossy
+;; The hypothesis about ys has nothing to do with the goal about xs. In the
+;; pushed step case it is dropped (ACL2's eliminate-irrelevance), and *1.1
+;; inducts on the generalized (rev d) and proves. Kept, its calls of rev and
+;; append on ys win the induction (*1.1 inducts on ys) and the proof fails,
+;; as the second theorem, with the step ruled out, shows.
+;; $ CANON_WF_DEBUG=1 canon check main.provable 2>&1
+;; contains: irrelevance: drop p_List__ s0, p_List__ s2, EQUAL (c_len (c_append (c_rev s2) s2)) (BINARY_PLUS (c_len s2) (c_len (c_rev s2)))
+;; contains: (proven i4)
+;; contains: (open i4o :code E021)
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defthm i4 ((xs (List A)) (ys (List A)))
+  (implies (= (len (append (rev ys) ys)) (+ (len ys) (len (rev ys))))
+           (= (rev (rev xs)) xs))
+  :rule-classes nil
+  :hints (("Goal" :induct (rev xs))))
+(defthm i4o ((xs (List A)) (ys (List A)))
+  (implies (= (len (append (rev ys) ys)) (+ (len ys) (len (rev ys))))
+           (= (rev (rev xs)) xs))
+  :rule-classes nil
+  :hints (("Goal" :induct (rev xs) :do-not '(eliminate-irrelevance))))

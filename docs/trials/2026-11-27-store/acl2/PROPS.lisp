@@ -1,4 +1,4 @@
-; The theorems to prove, as SPEC.canon's properties. PROOF.lisp must prove
+; The theorems to prove, as SPEC.provable's properties. PROOF.lisp must prove
 ; each under the same name with exactly this statement; check.sh confirms it.
 
 (in-package "ACL2")

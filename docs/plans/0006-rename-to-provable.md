@@ -106,7 +106,7 @@ suggest-bench: top proves 9 of 10, file proves 10 of 10
 --bare: 22 of 22 proven; with hints: 22 of 22 proven
 require-store: ok (12 statements match ..)
 extract-run: 6 programs run alike
-syntax: 2 pairs convert both ways, 666 corpus chunks round-trip
+syntax: 2 pairs convert both ways, 664 corpus chunks round-trip
 feedback sweep: every line reaches a mark (522 files)
 browser tests: 9 passed
 GATE OK
@@ -176,29 +176,35 @@ Data only: the binary is still `canon`. Done first because it is the
 largest change by file count and the easiest to check (the gate's numbers
 must not move).
 
-- [ ] `git mv` the 140 `.canon` files and the 14 Provable Lisp `.lisp`
+- [x] `git mv` the 140 `.canon` files and the 14 Provable Lisp `.lisp`
       files of the table. Not the Common Lisp and ACL2 files
-- [ ] Inside spec cases: `main.canon`, `lib.canon`, `;;; file NAME.canon`,
+- [x] Inside spec cases: `main.canon`, `lib.canon`, `;;; file NAME.canon`,
       `$ canon check main.canon` and the expected output that names the
       file (`(gate main.canon ..)`): 770 uses of `main.canon` alone. One
       scripted pass, then the spec must report the same 514 passing
-- [ ] `import` lines in every renamed file and its importers
+- [x] `import` lines in every renamed file and its importers
       (`../../isaplanner/defs.canon`, `"lib.lisp"`)
-- [ ] The tools that pick files by extension: `test/spec.mjs`,
+- [x] The tools that pick files by extension: `test/spec.mjs`,
       `test/feedback-sweep.mjs`, `test/syntax.test.mjs` (its walk),
       `test/bench/suggest/make.mjs`, `test/bench/variants/run.mjs`,
       `test/extract/run.sh`, `test/require-store.test.mjs`,
       `test/waterfall-gate.sh` (the bench jobs), `apps/web/incremental-test.mjs`,
       `apps/web/serve.js`, `apps/web/build.sh` and the page's example list
-- [ ] `src/canon`: `BASE_SOURCE` / `BASE_NAME` (`base.lisp`), the
+- [x] `src/canon`: `BASE_SOURCE` / `BASE_NAME` (`base.lisp`), the
       `--steps` test in `main.rs`, `extract.rs`'s `stem` and its test,
       `require.rs`'s scratch file name, usage messages
-- [ ] Baselines and result tables that name files (`*.tsv` under
+- [x] Baselines and result tables that name files (`*.tsv` under
       `test/bench`)
-- [ ] The Zed extension: `path_suffixes = ["provable"]` only, and the
+- [x] The Zed extension: `path_suffixes = ["provable"]` only, and the
       README's sentence about claiming `.lisp`. The grammar's
       `package.json` `file-types`
-- [ ] Gate: every count as before the stage
+- [x] Gate: every count as before the stage
+
+Done 2026-12-04. The syntax test's corpus is 664 chunks, not 666: its walk
+read every `.lisp` file, which took in the two ACL2 files of `test/bench`
+(`generalize/acl2.lisp`, `store/acl2.lisp`); it now reads `.provable` only.
+The extension sweep did not touch the history files of decision 8 (their
+prose names `.canon` as written); `lsp.canon`/`language_servers.canon` wait for stage 7.
 
 ### 2. The folder, the crate and the binary
 

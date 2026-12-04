@@ -1,0 +1,180 @@
+; Proof steps and MM0 on demand (docs/language.md, Feedback, "Proof
+; steps"): `canon check FILE --steps [NAME,..]` prints how each proved
+; theorem was proved, after the normal output; `--mm0 NAME` the MM0 an item
+; added.
+
+;;;; case steps-rev-rev
+;; feature: steps
+;; The proof of rev-rev: the induction, the push of its step case, destructor
+;; elimination, fertilization, generalization, irrelevance and the nested
+;; induction, each goal by the name ACL2 gives it.
+;; $ canon check main.provable --steps
+;; expect: (gate main.provable (proven rev-rev) PROVEN)
+;; expect: (proof rev-rev (goal "Goal" (= (rev (rev xs)) xs)) (simplify "Goal" :no-change) (induct "*1" ...) (qed) (summary ...))
+;; expect: (induct "*1" :on (rev xs) :goal (= (rev (rev xs)) xs) (case "Subgoal *1/2" ...) (case "Subgoal *1/1" ...) (qed "*1"))
+;; expect: (case "Subgoal *1/2" :where ((xs nil)) :goal (= (rev (rev nil)) nil) (simplify :opened (rev)) (qed "Subgoal *1/2"))
+;; expect: (case "Subgoal *1/1"
+;;           :where ((xs (cons h t)))
+;;           :ih ((= (rev (rev t)) t))
+;;           :goal (= (rev (rev (cons h t))) (cons h t))
+;;           (simplify :opened (rev))
+;;           (push "*1.1" ...)
+;;           (qed "Subgoal *1/1"))
+;; expect: (push "*1.1"
+;;           :from "Subgoal *1/1'"
+;;           :hyps ((= (rev (rev t)) t))
+;;           :goal (= (rev (app (rev t) (cons h nil))) (cons h t))
+;;           (eliminate-destructors (= xs (cons h t)))
+;;           (fertilize :use (= (rev (rev t)) t) :replace t :by (rev (rev t)))
+;;           (generalize (rev t) :to rv :type (List A))
+;;           (eliminate-irrelevance :drop ((: t (List A))))
+;;           (induct "*1.1" ...))
+;; expect: (induct "*1.1"
+;;           :on (rev rv)
+;;           :merged ((app rv (cons h nil)))
+;;           :goal (= (rev (app rv (cons h nil))) (cons h (rev rv)))
+;;           (case "Subgoal *1.1/2" ...)
+;;           (case "Subgoal *1.1/1" :where ((rv (cons h2 t2))) ...)
+;;           (qed "*1.1"))
+;; expect: (summary :rules () :definitions (app rev) :induction (rev) :steps _)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rev t) (list h)))))
+(defthm rev-rev ((xs (List A)))
+  (= (rev (rev xs)) xs))
+
+;;;; case steps-rules-hints-nested
+;; feature: steps
+;; The proof of rev-app: the hints as applied (:induct on "Goal", :expand on its step
+;; case), the rule app-nil in the base case, the pushed clause generalized
+;; and proved by an induction of its own; the summary lists what was used.
+;; $ canon check main.provable --steps rev-app
+;; expect: (gate main.provable (proven app-nil) (proven rev-app :uses (app-nil)) PROVEN)
+;; expect-not: (proof app-nil ...)
+;; expect: (proof rev-app (goal "Goal" (= (rev (app xs ys)) (app (rev ys) (rev xs)))) (hints "Goal" :induct (app xs ys)) (induct "*1" ...) (qed) (summary ...))
+;; expect: (induct "*1" :on (app xs ys) :hint t ...)
+;; expect: (case "Subgoal *1/2" :where ((xs nil)) :goal _ (simplify :opened (app rev) :rules (app-nil) ...) (qed "Subgoal *1/2"))
+;; expect: (case "Subgoal *1/1" ... (hints "Subgoal *1/1" :expand ((rev (cons h t)))) (simplify ...) (push "*1.1" ...) (qed "Subgoal *1/1"))
+;; expect: (fertilize :drop (= (rev (app t ys)) (app (rev ys) (rev t))))
+;; expect: (generalize (rev ys) :to rv :type (List A))
+;; expect: (generalize (rev t) :to rv2 :type (List A))
+;; expect: (induct "*1.1" ... :goal (= (app (app rv rv2) (cons h nil)) (app rv (app rv2 (cons h nil)))) ... (qed "*1.1"))
+;; expect: (summary :rules (app-nil) :definitions (app rev) :induction (app) ...)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rev t) (list h)))))
+(defthm app-nil ((xs (List A))) (= (app xs nil) xs))
+(defthm rev-app ((xs (List A)) (ys (List A)))
+  (= (rev (app xs ys)) (app (rev ys) (rev xs)))
+  :hints (("Goal" :induct (app xs ys))
+          ("Subgoal *1/1" :expand ((rev (cons h t))))))
+
+;;;; case steps-mutual-group
+;; feature: steps
+;; A mutual group's one induction, under each theorem's name.
+;; $ canon check main.provable --steps
+;; expect: (proof rsum-dbl :mutual (rsum-dbl rsums-dbls) (goal "Goal" _) (goal "Goal" _) (induct "*1" :mutual (dbl dbls) ...) (qed) (summary ...))
+;; expect: (proof rsums-dbls :mutual (rsum-dbl rsums-dbls) ...)
+;; expect: (case "Subgoal *1/1" :where ((ts (cons head tail))) :ih ((= (rsum (dbl head)) (* 2 (rsum head))) (= (rsums (dbls tail)) (* 2 (rsums tail)))) ...)
+(deftype Rose (node (val Nat) (kids (List Rose))))
+(mutual
+  (defun rsum ((t Rose)) Nat
+    (match t ((node v ks) (+ v (rsums ks)))))
+  (defun rsums ((ts (List Rose))) Nat
+    (match ts (nil 0) ((cons h r) (+ (rsum h) (rsums r))))))
+(mutual
+  (defun dbl ((t Rose)) Rose
+    (match t ((node v ks) (node (* 2 v) (dbls ks)))))
+  (defun dbls ((ts (List Rose))) (List Rose)
+    (match ts (nil nil) ((cons h r) (cons (dbl h) (dbls r))))))
+(mutual
+  (defthm rsum-dbl ((t Rose)) (= (rsum (dbl t)) (* 2 (rsum t))))
+  (defthm rsums-dbls ((ts (List Rose))) (= (rsums (dbls ts)) (* 2 (rsums ts)))))
+
+;;;; case steps-only-for-the-names-given
+;; feature: steps
+;; With names, only their records; a name that proved nothing says so.
+;; $ canon check main.provable --steps nope,twice-3
+;; expect: (gate main.provable (proven twice-2) (proven twice-3 :uses (twice-2)) PROVEN)
+;; expect: (proof nope :none "no theorem of that name was proved")
+;; expect: (proof twice-3 (goal "Goal" _) (simplify "Goal" :rules (twice-2) :linear t) (qed "Goal") (qed) (summary :rules (twice-2) ...))
+;; expect-not: (proof twice-2 ...)
+(defun twice ((n Nat)) Nat (+ n n))
+(defthm twice-2 ((n Nat)) (= (twice n) (* 2 n)))
+(defthm twice-3 ((n Nat)) (= (twice (+ n 1)) (+ 2 (* 2 n))))
+
+;;;; case steps-simplification-only
+;; feature: steps
+;; A theorem simplification proves: the defs it opened (a non-recursive one
+;; too), linear arithmetic, Q.E.D. at "Goal".
+;; $ canon check main.provable --steps
+;; expect: (proof twice-2 (goal "Goal" (= (twice n) (* 2 n))) (simplify "Goal" :opened (twice) ...) (qed "Goal") (qed) (summary :rules () :definitions (twice) ...))
+(defun twice ((n Nat)) Nat (+ n n))
+(defthm twice-2 ((n Nat)) (= (twice n) (* 2 n)))
+
+;;;; case mm0-of-a-theorem
+;; feature: mm0-view
+;; With --mm0 NAME, the statements the item's form added, as in the session's
+;; .mm0 (its own first, then the helpers proved while checking it), and its
+;; proof, step by step, cut short.
+;; $ canon check main.provable --mm0 rev-rev
+;; expect: (gate main.provable (proven rev-rev) PROVEN)
+;; expect: (mm0 rev-rev
+;;           "-- rev-rev: the statements its form added, as in the session's .mm0"
+;;           "theorem t_rev_rev (v_xs: obj) {w: obj}:"
+;;           "  $ holds (IMPLIES (p_List__ v_xs) (EQUAL (c_rev (c_rev v_xs)) v_xs)) $;"
+;;           ""
+;;           "-- also added while checking it (type lemmas, pushed clauses, measures, defs on first use):"
+;;           ...
+;;           "-- proof of t_rev_rev (151 steps, 3 KB of proof stream):"
+;;           "  count_ind: $ holds (IMPLIES (p_List__ v_xs) (EQUAL (c_rev (c_rev v_xs)) v_xs)) $"
+;;           ...)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rev t) (list h)))))
+(defthm rev-rev ((xs (List A)))
+  (= (rev (rev xs)) xs))
+
+;;;; case mm0-of-a-def
+;; feature: mm0-view
+;; A recursive def: its term definition, its equation and type lemma, and
+;; their proofs.
+;; $ canon check main.provable --mm0 app
+;; expect: (mm0 app "-- app: the statements its form added, as in the session's .mm0" ... "def c_app (xs: obj) (ys: obj): obj =" ... "theorem c_app_def (xs: obj) (ys: obj):" ... "-- proof of c_app_def (37 steps, 1 KB of proof stream):" ...)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defthm app-nil ((xs (List A))) (= (app xs nil) xs))
+
+;;;; case mm0-of-a-type
+;; feature: mm0-view
+;; A type's predicate is made on first use, by a later form: listed as
+;; added there, after what the type's own form added (nothing).
+;; $ canon check main.provable --mm0 Rose
+;; expect: (mm0 Rose "-- Rose (Rose node): the statements its form added, as in the session's .mm0" "-- (none)" "" "-- its statements added while checking a later form (on first use):" ... "theorem p_Rose_def (x: obj):" ...)
+(deftype Rose (node (val Nat) (kids (List Rose))))
+(defun weight ((t Rose)) Nat (match t ((node v ks) (+ 1 v))))
+(defthm weight-pos ((t Rose)) (>= (weight t) 1))
+
+;;;; case mm0-of-a-mutual-group
+;; feature: mm0-view
+;; A mutual group of theorems: the group's theorem (a local one), then each
+;; theorem split from it; its measure helpers are not the group's.
+;; $ canon check main.provable --mm0 rsums-dbls
+;; expect: (mm0 rsums-dbls "-- rsums-dbls (rsum-dbl rsums-dbls): the statements its form added, as in the session's .mm0" _ "theorem t_rsum_dbl (v_t: obj):" _ "theorem t_rsums_dbls (v_ts: obj):" ...)
+(deftype Rose (node (val Nat) (kids (List Rose))))
+(mutual
+  (defun rsum ((t Rose)) Nat
+    (match t ((node v ks) (+ v (rsums ks)))))
+  (defun rsums ((ts (List Rose))) Nat
+    (match ts (nil 0) ((cons h r) (+ (rsum h) (rsums r))))))
+(mutual
+  (defun dbl ((t Rose)) Rose
+    (match t ((node v ks) (node (* 2 v) (dbls ks)))))
+  (defun dbls ((ts (List Rose))) (List Rose)
+    (match ts (nil nil) ((cons h r) (cons (dbl h) (dbls r))))))
+(mutual
+  (defthm rsum-dbl ((t Rose)) (= (rsum (dbl t)) (* 2 (rsum t))))
+  (defthm rsums-dbls ((ts (List Rose))) (= (rsums (dbls ts)) (* 2 (rsums ts)))))

@@ -954,7 +954,7 @@ mod tests {
       (defthm all-lt-mono ((xs (List Nat)) (a Nat) (b Nat)) (implies (and (all-lt xs b) (<= b a)) (all-lt xs a)))
       (defthm all-lt-succ ((xs (List Nat)) (k Nat)) (implies (all-lt xs k) (all-lt xs (+ k 1))))";
     // (the text is the overlay's: nothing is read from disk)
-    let (prog, _) = load(Path::new("/canon-advise-test/main.canon"), src).unwrap();
+    let (prog, _) = load(Path::new("/canon-advise-test/main.provable"), src).unwrap();
     let cp = Checkpoint {
       goal_name: "Goal'".into(),
       hyps: vec![r("(all-lt xs k)")],

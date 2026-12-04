@@ -33,16 +33,16 @@ import { library, search, rulesAbout, wordAt, describe, lookup, FORMS } from './
 import { MODES, MODE_HELP, queryOf, complete, atInInput, remember } from './query.js';
 
 const $ = (id) => document.getElementById(id);
-const MAIN = 'main.lisp';
+const MAIN = 'main.provable';
 const EXAMPLES = [
-  ['examples/rev.lisp', 'rev-rev: no helper lemma'],
-  ['examples/rev.pythonic.lisp', 'rev-rev, in the pythonic syntax'],
-  ['examples/sort.lisp', 'insertion sort over an order'],
-  ['examples/rle.lisp', 'run-length encoding'],
-  ['examples/merge.lisp', 'merge of ordered lists'],
-  ['examples/broken.lisp', 'a counterexample and a checkpoint'],
-  ['examples/store-types.lisp', 'AVL store: type lemmas'],
-  ['examples/compiler-01.lisp', 'compiler pass 01 (mutual recursion)'],
+  ['examples/rev.provable', 'rev-rev: no helper lemma'],
+  ['examples/rev.pythonic.provable', 'rev-rev, in the pythonic syntax'],
+  ['examples/sort.provable', 'insertion sort over an order'],
+  ['examples/rle.provable', 'run-length encoding'],
+  ['examples/merge.provable', 'merge of ordered lists'],
+  ['examples/broken.provable', 'a counterexample and a checkpoint'],
+  ['examples/store-types.provable', 'AVL store: type lemmas'],
+  ['examples/compiler-01.provable', 'compiler pass 01 (mutual recursion)'],
 ];
 const SAVED = 'canon-editor-text';
 const UI = 'canon-editor-ui'; // {tab, width, closed, mode, kinds, file}

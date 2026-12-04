@@ -44,7 +44,7 @@ The spec suite passes 161 of 161 against the Rust binary (56 before the prover),
 - **An `if` inside an arithmetic hypothesis** is split on (`fact_disjunction`).
 - **Large proofs.** A theorem whose proof would overflow mm0-c's heap (2^16 entries) has its large subproofs proved first as local lemmas over the same variables (`split_proof`), so the kernel accepts it.
 
-`test/bench/store/goals.canon` proves its five goals with the kernel in about 1.4 seconds; ACL2 proves the three it states (`acl2.lisp`) in about 12.
+`test/bench/store/goals.provable` proves its five goals with the kernel in about 1.4 seconds; ACL2 proves the three it states (`acl2.lisp`) in about 12.
 
 **Working on large proofs:** `canon check FILE --only a,b` checks only those items and what they cite (`GateOptions::only`), ending ITEMS-PROVEN or ITEMS-OPEN. A proof that runs out of steps reports `:opened` (the defs opened most, with counts) and `:splits`; rules in a cycle report `:looped` with `:rewrites`, what each last rewrote (`steps_report`). The guide's Workflow has a paragraph on larger programs.
 

@@ -3,7 +3,7 @@
 // theorems with a known missing lemma, made from files that prove by
 // deleting a helper lemma one of their theorems needs.
 //
-//   node test/bench/suggest/make.mjs          writes test/bench/suggest/cases/*.canon and cases.tsv
+//   node test/bench/suggest/make.mjs          writes test/bench/suggest/cases/*.provable and cases.tsv
 //
 // For each defthm L of a source file, and each later defthm T in order: the
 // file up to T without L. When T is not proven there, the other theorems
@@ -24,18 +24,18 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../../..');
 const CANON = process.env.CANON ?? join(root, 'src/canon/target/release/canon');
 const SOURCES = [
-  'test/bench/suggest/textbook/mynat.canon',
-  'test/bench/suggest/textbook/lists.canon',
-  'test/bench/suggest/textbook/tm.canon',
-  'test/bench/suggest/textbook/tm-result.canon',
-  'apps/web/examples/rle.lisp',
-  'apps/web/examples/sort.lisp',
-  'apps/web/examples/merge.lisp',
-  'test/bench/isaplanner/lemmas/A.canon',
-  'test/bench/isaplanner/lemmas/B.canon',
-  'test/bench/store/types.canon',
-  'test/bench/suggest/ports/run-length-encoding-proves.canon',
-  'test/bench/suggest/ports/merge-with-measure-proves.canon',
+  'test/bench/suggest/textbook/mynat.provable',
+  'test/bench/suggest/textbook/lists.provable',
+  'test/bench/suggest/textbook/tm.provable',
+  'test/bench/suggest/textbook/tm-result.provable',
+  'apps/web/examples/rle.provable',
+  'apps/web/examples/sort.provable',
+  'apps/web/examples/merge.provable',
+  'test/bench/isaplanner/lemmas/A.provable',
+  'test/bench/isaplanner/lemmas/B.provable',
+  'test/bench/store/types.provable',
+  'test/bench/suggest/ports/run-length-encoding-proves.provable',
+  'test/bench/suggest/ports/merge-with-measure-proves.provable',
 ];
 const casesDir = join(here, 'cases');
 // How many cases a lemma gives: the first theorems, in order, that need it.
@@ -46,7 +46,7 @@ const atom = (x) => (x?.kind === 'atom' ? x.text : null);
 /** `canon check FILE --verdict` on a text: {statuses: Map name -> status, verdict}. */
 export function check(text, dir, extra = []) {
   const tmp = mkdtempSync(join(tmpdir(), 'canon-sg-'));
-  const f = join(dir, `.make-${basename(tmp)}.canon`);
+  const f = join(dir, `.make-${basename(tmp)}.provable`);
   writeFileSync(f, text);
   const r = spawnSync(CANON, ['check', basename(f), '--verdict', ...extra], { cwd: dir, encoding: 'utf8', timeout: 300_000 });
   rmSync(f, { force: true }); rmSync(tmp, { recursive: true, force: true });
@@ -95,11 +95,11 @@ function main() {
         const withL = [...keep.filter(([, i]) => i < li), [L, li], ...keep.filter(([, i]) => i > li)];
         const r2 = check(build(withL), dir);
         if (r2.statuses.get(T.name) !== 'proven' || !r2.verdict) break;
-        const src = basename(rel, '.canon');
+        const src = basename(rel, '.provable');
         const id = `${src}--${T.name}--${L.name}`;
         // (imports by path relative to the case's directory)
         const body = build(keep).replace(/\(import "([^"]+)"\)/g, (_, p) => `(import "${relative(casesDir, resolve(dir, p))}")`);
-        writeFileSync(join(casesDir, `${id}.canon`), `; ${rel} up to ${T.name}, without ${L.name} (test/bench/suggest/make.mjs)\n${body}`);
+        writeFileSync(join(casesDir, `${id}.provable`), `; ${rel} up to ${T.name}, without ${L.name} (test/bench/suggest/make.mjs)\n${body}`);
         const stmt = L.x.items[3] ? text.slice(L.x.items[3].start, L.x.items[3].end).replace(/\s+/g, ' ') : '';
         rows.push([id, T.name, L.name, rel, stmt, L.src.replace(/\s+/g, ' ')]);
         console.error(`case ${id}`);

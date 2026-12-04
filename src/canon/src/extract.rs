@@ -32,7 +32,7 @@ pub fn target(lang: &str) -> Option<&'static dyn Target> {
   targets().iter().copied().find(|t| t.name() == lang)
 }
 
-/// One rendered file: its target file name (`lib.lisp` for `lib.lisp` in
+/// One rendered file: its target file name (`lib.provable` for `lib.provable` in
 /// Common Lisp) and its text.
 pub struct ExtractedFile {
   pub name: String,
@@ -172,7 +172,7 @@ fn visit(prog: &Program, id: FileId, out: &mut Vec<FileId>, seen: &mut HashSet<F
   out.push(id);
 }
 
-/// A Canon file name's stem: `lib.lisp` is `lib`.
+/// A Canon file name's stem: `lib.provable` is `lib`.
 pub fn stem(name: &str) -> &str {
   name.rsplit_once('.').map(|(s, _)| s).unwrap_or(name)
 }
@@ -216,8 +216,8 @@ mod tests {
     assert!(target("common-lisp").is_some() && target("racket").is_none());
     assert_eq!(language_names(), vec!["common-lisp"]);
     assert_eq!(target("common-lisp").unwrap().ext(), "lisp");
-    assert_eq!(stem("lib.lisp"), "lib");
-    assert_eq!(stem("base.lisp"), "base");
+    assert_eq!(stem("lib.provable"), "lib");
+    assert_eq!(stem("base.provable"), "base");
   }
 
   #[test]

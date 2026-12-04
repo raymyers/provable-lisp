@@ -33,4 +33,4 @@ Where the Rust prover stands after the program-sized trial (`docs/trials/2026-11
 ## 5. Measurement notes
 
 - Checks are not comparable between the systems: the ACL2 agent developed every lemma in free ACL2 sessions and ran its gate once. Wall time and success are the fair measures.
-- `bench/store/goals.canon` holds the helper-heavy goals that motivated the lazy-helper work; Canon now proves them faster than ACL2. The rerun shows that those goals did not cover the type-fact failures above. A benchmark item for item 1 (a recursive def calling a rebalancing helper on its recursive result, with a rule about it) should be added before fixing it.
+- `bench/store/goals.provable` holds the helper-heavy goals that motivated the lazy-helper work; Canon now proves them faster than ACL2. The rerun shows that those goals did not cover the type-fact failures above. A benchmark item for item 1 (a recursive def calling a rebalancing helper on its recursive result, with a rule about it) should be added before fixing it.

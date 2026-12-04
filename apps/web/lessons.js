@@ -40,7 +40,7 @@ const dedent = (src, b) => {
   return src.slice(b.start, b.end).split('\n').map((l, k) => (k ? l.replace(new RegExp(`^ {0,${col}}`), '') : l)).join('\n');
 };
 const kept = (key) => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
-const MAIN = 'lesson.lisp';
+const MAIN = 'lesson.provable';
 // (lessons/: the lessons, docs/lessons/typed/ copied in by build.sh)
 const DIR = new URL('./lessons/', import.meta.url);
 

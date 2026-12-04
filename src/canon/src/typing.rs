@@ -1729,7 +1729,7 @@ mod tests {
   fn program(src: &str) -> Program {
     let mut prog = Program::new();
     prog.load_base().unwrap();
-    prog.load_file(&PathBuf::from("/t/main.canon"), &Mem(src.into())).unwrap();
+    prog.load_file(&PathBuf::from("/t/main.provable"), &Mem(src.into())).unwrap();
     prog
   }
 
@@ -1788,7 +1788,7 @@ mod tests {
   }
 
   /// The files as they are, a trial's top-level `defprop`s (gone in M7.2) read
-  /// as `defthm`s. A trial's `SPEC.canon` with `declare`s (gone in M8) is read
+  /// as `defthm`s. A trial's `SPEC.provable` with `declare`s (gone in M8) is read
   /// into the file that imports it, as `test/bench/to-defthm.mjs` converts it: the
   /// declares dropped, its forms that call a declared function (or such a
   /// form's def) after the importing file's own, the others before.
@@ -1885,18 +1885,18 @@ mod tests {
   /// on among them.
   #[test]
   fn walk_nonrec_isaplanner() {
-    assert_eq!(walk_file("test/bench/isaplanner/defs.canon", false), ["last-of-two proved", "max2 proved", "min2 proved"]);
+    assert_eq!(walk_file("test/bench/isaplanner/defs.provable", false), ["last-of-two proved", "max2 proved", "min2 proved"]);
   }
 
   #[test]
   fn walk_nonrec_store_types() {
-    let out = walk_file("test/bench/store/types.canon", false);
+    let out = walk_file("test/bench/store/types.provable", false);
     assert_eq!(out, ["hgt", "mx", "mk", "rotr", "rotl", "bal"].map(|n| format!("{n} proved")));
   }
 
   #[test]
   fn walk_nonrec_trial_store() {
-    let out = walk_file("docs/trials/2026-11-27-store/rerun/store.canon", false);
+    let out = walk_file("docs/trials/2026-11-27-store/rerun/store.provable", false);
     let names = ["mx", "mk", "rotr", "rotl", "bal0", "join", "ekey", "eval"];
     assert_eq!(out, names.map(|n| format!("{n} proved")));
   }
@@ -1908,7 +1908,7 @@ mod tests {
   /// the statement does not have.
   #[test]
   fn walk_rec_isaplanner() {
-    let out = walk_file("test/bench/isaplanner/defs.canon", true);
+    let out = walk_file("test/bench/isaplanner/defs.provable", true);
     let other = not_proved(&out, 29);
     assert_eq!(other.len(), 1, "{other:#?}");
     assert!(other[0].starts_with("map@B=Nat - "), "{other:#?}");
@@ -1932,7 +1932,7 @@ mod tests {
 
   #[test]
   fn walk_rec_store_types() {
-    let out = walk_file("test/bench/store/types.canon", true);
+    let out = walk_file("test/bench/store/types.provable", true);
     assert_eq!(not_proved(&out, 11), Vec::<&str>::new());
   }
 
@@ -1942,16 +1942,16 @@ mod tests {
   /// the search both failed on them in M2.3).
   #[test]
   fn walk_rec_trial_store() {
-    let out = walk_file("docs/trials/2026-11-27-store/rerun/store.canon", true);
+    let out = walk_file("docs/trials/2026-11-27-store/rerun/store.provable", true);
     assert_eq!(not_proved(&out, 28), Vec::<&str>::new());
   }
 
   /// M2.1: the type lemmas of the rebalancing helper `bal` and of `put`, a
   /// recursive def that calls it on its recursive result
-  /// (`test/bench/store/types.canon`), by the walk; mm0-c accepts them.
+  /// (`test/bench/store/types.provable`), by the walk; mm0-c accepts them.
   #[test]
   fn store_type_lemmas_by_the_walk() {
-    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../test/bench/store/types.canon")).unwrap();
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../test/bench/store/types.provable")).unwrap();
     let prog = program(&src);
     let out = walk_and_check(&prog, &["bal", "put", "rm-min", "ins-min", "from-list", "keys", "cnt"]);
     for (n, r) in &out {

@@ -14,16 +14,16 @@ most two cases a lemma. The sources:
   its lemmas with fertilization and generalization ruled out; the term
   language `Tm` (small steps against big steps, its key lemma
   `big-step-small-step`), also with fuel and a result type;
-- `apps/web/examples/rle.lisp` (`decode-encode` without `decode-push`), `sort.lisp`, `merge.lisp`;
-- the IsaPlanner lemma files `isaplanner/lemmas/A.canon` and `B.canon` (the
+- `apps/web/examples/rle.provable` (`decode-encode` without `decode-push`), `sort.provable`, `merge.provable`;
+- the IsaPlanner lemma files `isaplanner/lemmas/A.provable` and `B.provable` (the
   agent trials' lemmas, `isaplanner/agents/`, as defthms);
-- the store benchmark `store/types.canon`;
-- two spec ports, `ports/` (from `test/spec/1[5-8]-port-*.canon`).
+- the store benchmark `store/types.provable`;
+- two spec ports, `ports/` (from `test/spec/1[5-8]-port-*.provable`).
 
-`textbook/tm-fuel.canon` is not in the corpus: its step-count lemma
+`textbook/tm-fuel.provable` is not in the corpus: its step-count lemma
 `pluses-small-step` proves (since ADR 0006, 3.7), but `tm-small-big-eq`
 proves only with that lemma as `:rule-classes (:rewrite :linear)`, so the
-file as written does not prove. `textbook/plus.canon` (a recursive `plus` on the built-in `Nat`) is
+file as written does not prove. `textbook/plus.provable` (a recursive `plus` on the built-in `Nat`) is
 not either: `plus-comm` and `plus-assoc` stay open even with their lemmas.
 
 **The measures** (`run.mjs`), per case:

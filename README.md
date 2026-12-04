@@ -18,9 +18,9 @@ Every proof the prover finds is emitted as an MM0 proof and re-checked by
 ```
 
 ```
-$ canon check rev.lisp --verdict
-(gate rev.lisp (proven rev-rev) PROVEN)
-(verdict rev.lisp PROVEN)
+$ canon check rev.provable --verdict
+(gate rev.provable (proven rev-rev) PROVEN)
+(verdict rev.provable PROVEN)
 ```
 
 `rev-rev` needs no helper lemma: the prover inducts, eliminates destructors,
@@ -67,7 +67,7 @@ the path). The binary is `src/canon/target/release/canon`.
 | --- | --- |
 | `canon check FILE [--verdict] [--only NAME,..] [-o CERT]` | test and prove every item; `--verdict` re-checks the proofs with mm0-c |
 | `canon check FILE --steps [NAME,..]`, `--mm0 NAME` | also print how each proved theorem was proved, or the MM0 an item added |
-| `canon check FILE --require REQUIRED.lisp` | a trial checker: FILE proves each required theorem with exactly its statement |
+| `canon check FILE --require REQUIRED.provable` | a trial checker: FILE proves each required theorem with exactly its statement |
 | `canon advise FILE NAME` | proposes lemmas and hints for a failed theorem, and prints only those it has verified |
 | `canon ask FILE 'QUERY'` | `(eval ..)`, `(test ..)`, `(simp ..)`, `(rules f)` |
 | `canon audit FILE` | how strong the theorems are: mutation survivors, vacuous hypotheses, uncovered defs |
@@ -139,7 +139,7 @@ or takes the arrow keys, to resize it.
     check --steps` and `--mm0`, the guide's Feedback).
 - **Browse** lists every definition the file sees (`apps/web/library.js`):
   - **The groups.** The file's own (with their markers), Base's
-    (`src/lib/base.lisp`), and the built-in types, constructors,
+    (`src/lib/base.provable`), and the built-in types, constructors,
     operators and forms.
   - **Search and filter.** A search box matches names, signatures and doc
     comments (the comment lines just above a form), and chips filter by
@@ -241,9 +241,9 @@ test/waterfall-gate.sh --bless  # also rewrite the benchmark baselines when more
 | IsaPlanner, each property alone | 80 of 86 |
 | IsaPlanner, in one file, earlier theorems as rules | 80 of 86 |
 | ACL2's generalization cases (`generalize/`: rev-rev and others) | 5 of 5 |
-| AVL store type lemmas (`store/types.canon`) | 13 of 13 |
+| AVL store type lemmas (`store/types.provable`) | 13 of 13 |
 | Agents' IsaPlanner lemma files (`isaplanner/lemmas/A`, `B`) | 20 of 22, 8 of 10 |
-| A compiler pass over a mutual expression family (`compiler/01-remove-one-armed-if.canon`, one `:expand` hint) | 25 of 25 |
+| A compiler pass over a mutual expression family (`compiler/01-remove-one-armed-if.provable`, one `:expand` hint) | 25 of 25 |
 
 `docs/lessons/typed/` has the ACL2 tutorial lessons in Provable Lisp, and a sixth
 on proving a compiler correct, checked by `node test/lessons.mjs`
@@ -274,7 +274,7 @@ required theorems.
   - `src/theories/acl2.mm0`, `.mm1`: the base logic, Kaufmann and Moore's
     ACL2 logic. With `mm0-c` (from mm0, see Building), these are all that is
     trusted.
-  - `src/lib/base.lisp`: Base, the library every file sees.
+  - `src/lib/base.provable`: Base, the library every file sees.
 - `apps/`: front ends. `apps/web/` (the editor and the lessons page) and
   `apps/editors/` (the Zed extension and the tree-sitter grammar).
 - `docs/`: `language.md` (the guide), `guides/` (Base's libraries),

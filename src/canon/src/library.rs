@@ -1,7 +1,7 @@
 //! The names a file sees, read from source text, for the language server's
 //! hovers, completion and go-to-definition (`lsp.rs`): a port of the web
 //! editor's `apps/web/library.js`. It reads the file's own declarations, those of
-//! the files it imports, Base's (`src/lib/base.lisp`), and the built-ins.
+//! the files it imports, Base's (`src/lib/base.provable`), and the built-ins.
 //! The built-ins are read from `apps/web/library.js` itself, its `B(..)` lines,
 //! so that both editors describe them alike. Read from the text, the names
 //! are there while the file does not check yet; the checker's own reading is

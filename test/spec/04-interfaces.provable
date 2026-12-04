@@ -1,0 +1,145 @@
+; Interfaces: definterface, defimpl, interface parameters, generic proofs,
+; impl obligations, witnesses.
+
+;;;; case impl-obligations-proven
+;; feature: defimpl
+;; $ canon check main.provable
+;; expect: (proven NatPre.refl ...)
+;; expect: (proven NatPre.trans ...)
+;; expect: (gate main.provable ... PROVEN)
+(definterface (Pre T)
+  (le ((a T) (b T)) Bool)
+  (defprop refl ((a T)) (le a a))
+  (defprop trans ((a T) (b T) (c T))
+    (implies (and (le a b) (le b c)) (le a c))))
+
+(defimpl NatPre (Pre Nat)
+  (le ((a Nat) (b Nat)) Bool (<= a b)))
+
+;;;; case impl-obligation-false
+;; feature: defimpl
+;; $ canon check main.provable
+;; expect: (false LtPre.refl :counterexample ...)
+;; expect: (gate main.provable ... OPEN)
+(definterface (Pre T)
+  (le ((a T) (b T)) Bool)
+  (defprop refl ((a T)) (le a a)))
+
+(defimpl LtPre (Pre Nat)
+  (le ((a Nat) (b Nat)) Bool (< a b)))
+
+;;;; case interface-parameter-runs
+;; feature: interface parameters
+;; $ canon ask main.provable '(eval (isort NatOrder (list 3 1 2)))'
+;; output: (list 1 2 3)
+(defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
+  (match xs
+    (nil (list x))
+    ((cons h t) (if (O.le x h) (cons x xs) (cons h (insert O x t))))))
+
+(defun isort ((O (Order T)) (xs (List T))) (List T)
+  (match xs
+    (nil nil)
+    ((cons h t) (insert O h (isort O t)))))
+
+;;;; case generic-proof-from-interface-properties
+;; feature: generic proofs
+;; $ canon check main.provable
+;; expect: (proven le-self ...)
+;; expect: (gate main.provable ... PROVEN)
+(definterface (Pre T)
+  (le ((a T) (b T)) Bool)
+  (defprop refl ((a T)) (le a a)))
+
+(defimpl NatPre (Pre Nat)
+  (le ((a Nat) (b Nat)) Bool (<= a b)))
+
+(defun le-both ((O (Pre T)) (a T) (b T)) Bool
+  (and (O.le a b) (O.le b a)))
+
+(defthm le-self ((O (Pre T)) (a T))
+  (le-both O a a)
+  :hints (("Goal" :use ((:instance O.refl (a a))))))
+
+;;;; case generic-proof-needs-its-hypotheses
+;; feature: generic proofs
+;; O.le is unknown in a generic proof: nothing makes it reflexive here.
+;; $ canon check main.provable
+;; expect: (open le-self ...)
+;; expect-not: (proven le-self ...)
+(definterface (Rel T)
+  (le ((a T) (b T)) Bool))
+
+(defimpl NatRel (Rel Nat)
+  (le ((a Nat) (b Nat)) Bool (<= a b)))
+
+(defthm le-self ((O (Rel T)) (a T))
+  (O.le a a))
+
+;;;; case concrete-use-replayed
+;; feature: generic proofs
+;; $ canon check main.provable
+;; expect: (proven nat-le-self ...)
+(definterface (Pre T)
+  (le ((a T) (b T)) Bool)
+  (defprop refl ((a T)) (le a a)))
+
+(defimpl NatPre (Pre Nat)
+  (le ((a Nat) (b Nat)) Bool (<= a b)))
+
+(defthm le-self ((O (Pre T)) (a T)) (O.le a a)
+  :hints (("Goal" :use ((:instance O.refl (a a))))))
+
+(defthm nat-le-self ((a Nat)) (NatPre.le a a)
+  :hints (("Goal" :use ((:instance le-self (O NatPre) (a a))))))
+
+;;;; case no-witness-is-vacuous-risk
+;; feature: witnesses
+;; $ canon check main.provable
+;; expect: (vacuous-risk le-self ...)
+;; expect: (gate main.provable ... OPEN)
+(definterface (Pre T)
+  (le ((a T) (b T)) Bool)
+  (defprop refl ((a T)) (le a a)))
+
+(defthm le-self ((O (Pre T)) (a T)) (O.le a a)
+  :hints (("Goal" :use ((:instance O.refl (a a))))))
+
+;;;; case contradictory-interface-has-no-witness
+;; feature: witnesses
+;; Every impl fails one of the two properties, so the generic proof of
+;; anything at all is reported vacuous-risk, not proven.
+;; $ canon check main.provable
+;; expect: (vacuous-risk anything ...)
+;; expect-not: (proven anything ...)
+(definterface (Odd T)
+  (p ((a T)) Bool)
+  (defprop yes ((a T)) (p a))
+  (defprop no ((a T)) (not (p a))))
+
+(defimpl NatOdd (Odd Nat)
+  (p ((a Nat)) Bool true))
+
+(defthm anything ((O (Odd T)) (a T) (n Nat)) (= n 0)
+  :hints (("Goal" :use ((:instance O.yes (a a)) (:instance O.no (a a))))))
+
+;;;; case interface-law-inside-induction
+;; feature: interfaces
+;; Laws cited in induction cases hold at those cases' terms: interface laws
+;; are hypotheses of the generic theorem for all arguments. A hint names the
+;; theorem's variables only, so the case's parts are written with tl and hd.
+;; $ canon check main.provable
+;; expect: (proven mx-ge-d ...)
+(defun mx ((O (Order T)) (d T) (xs (List T))) T
+  (match xs
+    (nil d)
+    ((cons h t) (if (O.le h (mx O d t)) (mx O d t) h))))
+
+(defun tl ((xs (List T))) (List T) (match xs (nil nil) ((cons _ t) t)))
+(defun hd ((d T) (xs (List T))) T (match xs (nil d) ((cons h _) h)))
+
+(defthm mx-ge-d ((O (Order T)) (d T) (xs (List T)))
+  (O.le d (mx O d xs))
+  :hints (("Subgoal *1/2" :use ((:instance O.total (a (hd d xs)) (b (mx O d (tl xs))))
+                                (:instance O.trans (a d) (b (mx O d (tl xs))) (c (hd d xs)))))
+          ("Subgoal *1/1" :use ((:instance O.total (a d) (b d))))))

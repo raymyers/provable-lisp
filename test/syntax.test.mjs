@@ -40,7 +40,7 @@ const canon = (args, cwd) => spawnSync(CANON, args, { cwd, encoding: 'utf8', max
 // ---- the converter
 let k = 0;
 const convert = (text, to) => {
-  const f = join(work, `c${k++}.lisp`);
+  const f = join(work, `c${k++}.provable`);
   writeFileSync(f, text);
   const r = canon(['convert', f, '--to', to]);
   return r.status === 0 ? r.stdout : null;
@@ -84,9 +84,9 @@ for (const name of PAIRS) for (const from of SYNTAXES) for (const to of SYNTAXES
 // (not the dot files: other tests of the gate write theirs while this runs, and remove them)
 const walk = (d) => readdirSync(d).filter((n) => !n.startsWith('.')).flatMap((n) => {
   const p = join(d, n);
-  return statSync(p).isDirectory() ? walk(p) : /\.(canon|lisp)$/.test(n) ? [p] : [];
+  return statSync(p).isDirectory() ? walk(p) : /\.provable$/.test(n) ? [p] : [];
 });
-const files = [...walk(join(root, 'test/spec')), join(root, 'src/lib/base.lisp'), ...walk(join(root, 'apps/web/examples')), ...walk(join(root, 'test/bench'))];
+const files = [...walk(join(root, 'test/spec')), join(root, 'src/lib/base.provable'), ...walk(join(root, 'apps/web/examples')), ...walk(join(root, 'test/bench'))];
 // (a spec file holds many cases, some unreadable on purpose: each is a chunk)
 const chunks = (src) => (/^;;;; case /m.test(src) ? src.split(/^(?=;;;; case |;;; file )/m) : [src]);
 const comments = (text, leader) => text.split('\n').filter((l) => new RegExp(`^[^"]*${leader}`).test(l) && !l.startsWith('#lang')).length;
@@ -131,7 +131,7 @@ for (const file of files) for (const chunk of chunks(readFileSync(file, 'utf8'))
 // the editor's pythonic example is its sexpr example, converted
 {
   const ex = (n) => readFileSync(join(root, 'apps/web/examples', n), 'utf8');
-  if (convert(ex('rev.lisp'), 'pythonic') !== ex('rev.pythonic.lisp')) bad('apps/web/examples/rev.pythonic.lisp is not rev.lisp in pythonic (canon convert apps/web/examples/rev.lisp --to pythonic)');
+  if (convert(ex('rev.provable'), 'pythonic') !== ex('rev.pythonic.provable')) bad('apps/web/examples/rev.pythonic.provable is not rev.provable in pythonic (canon convert apps/web/examples/rev.provable --to pythonic)');
 }
 if (converted < MIN_CHUNKS) bad(`only ${converted} chunks of the corpus converted (at least ${MIN_CHUNKS} do)`);
 

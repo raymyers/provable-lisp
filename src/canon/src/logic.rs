@@ -2621,7 +2621,7 @@ mod tests {
   fn program(src: &str) -> Program {
     let mut p = Program::new();
     p.load_base().unwrap();
-    p.load_file(&PathBuf::from("/t/main.canon"), &Mem(src.into())).unwrap();
+    p.load_file(&PathBuf::from("/t/main.provable"), &Mem(src.into())).unwrap();
     p
   }
 
@@ -2665,7 +2665,7 @@ mod rec_tests {
     prog.load_base().unwrap();
     prog
       .load_file(
-        &PathBuf::from("/t/main.canon"),
+        &PathBuf::from("/t/main.provable"),
         &Mem("(deftype Tree leaf (node (left Tree) (val Nat) (right Tree)))
               (defun ln ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
               (defun app ((xs (List Nat)) (ys (List Nat))) (List Nat) (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -2710,7 +2710,7 @@ mod pred_tests {
     prog.load_base().unwrap();
     prog
       .load_file(
-        &PathBuf::from("/t/main.canon"),
+        &PathBuf::from("/t/main.provable"),
         &Mem("(deftype Tree leaf (node (left Tree) (val Nat) (right Tree)))
               (deftype Run (run (count Nat) (item Nat)))
               (deftype Ex (lit (n Nat)) (add (a Ex) (b Ex)) (neg (e Ex)))".into()),

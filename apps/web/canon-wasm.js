@@ -1,6 +1,6 @@
 // The wasm build of canon (src/canon/src/web.rs), for a Web Worker or Node.
 //   const canon = await loadCanon(bytes);
-//   canon.check({'main.canon': text, ...}, 'main.canon', line => ...)
+//   canon.check({'main.provable': text, ...}, 'main.provable', line => ...)
 //     -> {proven, mmb: Uint8Array, mm0: string}
 //   canon.ask(files, main, '(eval (f 3))', line => ...)
 //   canon.convert(text, 'pythonic') -> {ok, text}   (ADR 0010)
@@ -117,7 +117,7 @@ export async function loadCanon(src) {
       x.canon_verify_end();
       return lines;
     },
-    /** Base's source (src/lib/base.lisp), the library every file sees. */
+    /** Base's source (src/lib/base.provable), the library every file sees. */
     base() {
       let out = '';
       sink = (l) => { out += l; };

@@ -4,7 +4,7 @@
 //   - add-comm over a MyNat without add-succ-right: the top suggestion is
 //     add-succ-right, which proves and makes add-comm prove; "Add lemma" makes
 //     the file prove, mm0-c accepting it;
-//   - apps/web/examples/rle.lisp without decode-push: likewise decode-push, and
+//   - apps/web/examples/rle.provable without decode-push: likewise decode-push, and
 //     Ctrl/Cmd-Z takes it back out;
 //   - a theorem whose :cases hint makes it prove: shown once checked, and
 //     merged into the entry for the same goal in its :hints ("Add hint").
@@ -72,10 +72,10 @@ if (!url) {
   process.exit(failed ? 1 : 0);
 }
 
-const rle = readFileSync(new URL('./examples/rle.lisp', import.meta.url), 'utf8');
+const rle = readFileSync(new URL('./examples/rle.provable', import.meta.url), 'utf8');
 const push = readAll(rle).find((f) => f.items?.[0]?.text === 'defthm' && f.items[1].text === 'decode-push');
 const noPush = rle.slice(0, push.start) + rle.slice(push.end).replace(/^\n/, '');
-// (17-port-07.canon's port-stuck-report-prints-nil: its checkpoint at Goal suggests :cases (xs))
+// (17-port-07.provable's port-stuck-report-prints-nil: its checkpoint at Goal suggests :cases (xs))
 const casesFile = `(defun app ((xs (List Nat)) (ys (List Nat))) (List Nat)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
 (defun ln ((xs (List Nat))) Nat
@@ -136,7 +136,7 @@ try {
   check(s0['add-succ-right'] === 'accepted' && s0['add-comm'] === 'accepted' && Object.values(s0).every((x) => x === 'accepted'), `with it, every item is proved and accepted by mm0-c: ${await page.textContent('#status')}`);
   await page.click('#suggest-close');
 
-  // 1. rle.canon without decode-push: "Add lemma"
+  // 1. rle.provable without decode-push: "Add lemma"
   await setText(noPush);
   await settled('not proved');
   check((await states())['decode-encode'] === 'failed', 'decode-encode is not proved without decode-push');

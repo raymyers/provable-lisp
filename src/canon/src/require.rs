@@ -1,7 +1,7 @@
-//! `canon check FILE --require REQUIRED.canon`: the trial checker (plan 0003, M8.2).
+//! `canon check FILE --require REQUIRED.provable`: the trial checker (plan 0003, M8.2).
 //!
 //! What a task requires is not a kind of file but a check, as ACL2's `:by`
-//! in a trial's `check.sh`. REQUIRED.canon (with the files it imports) holds
+//! in a trial's `check.sh`. REQUIRED.provable (with the files it imports) holds
 //! `defthm` statements and the definitions they mention. It passes when
 //!
 //! - FILE, with what it imports, checks with mm0-c's verdict (`PROVEN`: every
@@ -14,7 +14,7 @@
 //!   `defimpl`) is in FILE's closure as the same form (compared as read, so
 //!   up to layout and comments): a theorem about `mget` means FILE's `mget`.
 //!
-//! REQUIRED.canon is not checked on its own: its statements may mention the
+//! REQUIRED.provable is not checked on its own: its statements may mention the
 //! functions FILE is to define (there is no `declare`), and its definitions
 //! may call them, as `run` calls `put` in the store trial.
 
@@ -119,7 +119,7 @@ pub fn check(file: &str, required: &str, proven: bool, print: &mut dyn FnMut(&Se
     // the required statement, elaborated in FILE's scope under a fresh name
     let fresh = format!("required--{n}");
     let text = format!("(import {})\n(defthm {fresh} {} {} :rule-classes nil)\n", Sexp::str(&file_abs.to_string_lossy()), l[2], l[3]);
-    let vpath = file_abs.with_file_name(format!(".require-{n}.lisp"));
+    let vpath = file_abs.with_file_name(format!(".require-{n}.provable"));
     let src = Virtual { path: vpath.clone(), text };
     let mut prog = Program::new();
     let r = prog.load_base().and_then(|_| prog.load_file(&vpath, &src));

@@ -1,5 +1,5 @@
 ; RUN, over the agent's STORE-PUT, STORE-DEL and STORE-GET (loaded after
-; store.lisp, as SPEC.canon's run over the declared functions).
+; store.lisp, as SPEC.provable's run over the declared functions).
 
 (in-package "ACL2")
 

@@ -21,7 +21,7 @@ const quick = args.includes('--quick');
 const measure = args.includes('--measure');
 const wasm = await readFile(new URL('apps/web/canon.wasm', ROOT));
 // (the gate's run: the examples that check in well under a second)
-const QUICK = ['broken.lisp', 'rev.lisp', 'rle.lisp'];
+const QUICK = ['broken.provable', 'rev.provable', 'rle.provable'];
 // (errors found while proving, with an :at, in forms that are kept)
 const ERRORS = `(defun app ((xs (List A)) (ys (List A))) (List A)
   (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
@@ -44,20 +44,20 @@ const read = (p) => readFile(new URL(p, ROOT), 'utf8');
 // The files: {label, files: {name: text}, main}
 async function cases() {
   const out = [];
-  const ex = (await readdir(new URL('apps/web/examples/', ROOT))).filter((f) => f.endsWith('.lisp')).sort();
+  const ex = (await readdir(new URL('apps/web/examples/', ROOT))).filter((f) => f.endsWith('.provable')).sort();
   for (const f of quick ? QUICK : ex) {
-    out.push({ label: f, files: { 'main.lisp': await read(`apps/web/examples/${f}`) }, main: 'main.lisp' });
+    out.push({ label: f, files: { 'main.provable': await read(`apps/web/examples/${f}`) }, main: 'main.provable' });
   }
-  out.push({ label: 'proof-time errors', files: { 'main.canon': ERRORS }, main: 'main.canon' });
+  out.push({ label: 'proof-time errors', files: { 'main.provable': ERRORS }, main: 'main.provable' });
   if (quick) return out;
-  out.push({ label: 'store/types', files: { 'main.canon': await read('test/bench/store/types.canon') }, main: 'main.canon' });
-  out.push({ label: 'compiler-01', files: { 'main.canon': await read('test/bench/compiler/01-remove-one-armed-if.canon') }, main: 'main.canon' });
+  out.push({ label: 'store/types', files: { 'main.provable': await read('test/bench/store/types.provable') }, main: 'main.provable' });
+  out.push({ label: 'compiler-01', files: { 'main.provable': await read('test/bench/compiler/01-remove-one-armed-if.provable') }, main: 'main.provable' });
   // (as test/bench/defthm.sh cum builds it)
-  let props = '(import "defs.canon")\n' + await read('test/bench/isaplanner/props.canon');
+  let props = '(import "defs.provable")\n' + await read('test/bench/isaplanner/props.provable');
   for (const n of ['p04', 'p52', 'p53']) {
     props = props.replace(new RegExp(`(\\(defthm ${n} [\\s\\S]*?)\\)(\\s*)(?=\\n\\(defthm |$(?![\\s\\S]))`), '$1\n  :rule-classes nil)$2');
   }
-  out.push({ label: 'isaplanner-cum', files: { 'all.canon': props, 'defs.canon': await read('test/bench/isaplanner/defs.canon') }, main: 'all.canon' });
+  out.push({ label: 'isaplanner-cum', files: { 'all.provable': props, 'defs.provable': await read('test/bench/isaplanner/defs.provable') }, main: 'all.provable' });
   return out;
 }
 
@@ -146,13 +146,13 @@ for (const c of measure ? [] : await cases()) {
 
 if (measure) {
   // compiler-01: the last theorem edited, against a full check; then memory over many edits
-  const text = await read('test/bench/compiler/01-remove-one-armed-if.canon');
-  const c = { files: { 'main.canon': text }, main: 'main.canon' };
+  const text = await read('test/bench/compiler/01-remove-one-armed-if.provable');
+  const c = { files: { 'main.provable': text }, main: 'main.provable' };
   const canon = await loadCanon(wasm);
   const run = checker(canon);
   const full = await run(c);
   const last = edits(text).find((e) => e.name === 'end: change a theorem');
-  const c2 = { ...c, files: { 'main.canon': last.text } };
+  const c2 = { ...c, files: { 'main.provable': last.text } };
   const inc = await run(c2);
   console.log(`measure: compiler-01 full check ${(full.ms / 1000).toFixed(2)} s; after an edit to the last theorem ${(inc.ms / 1000).toFixed(2)} s (checked ${inc.steps} of ${inc.units} forms; mm0-c not counted)`);
   // (the heap in use with the file checked, after each round of edits; and the
@@ -160,7 +160,7 @@ if (measure) {
   const heap = [], mem = [];
   const es = edits(text);
   for (let i = 0; i < 24; i++) {
-    await run({ ...c, files: { 'main.canon': es[i % es.length].text } });
+    await run({ ...c, files: { 'main.provable': es[i % es.length].text } });
     await run(c);
     heap.push(canon.heap() / 2 ** 20);
     mem.push(canon.memory() / 2 ** 20);

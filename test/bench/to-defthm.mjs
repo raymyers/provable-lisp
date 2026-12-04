@@ -3,8 +3,8 @@
 //
 //   node test/bench/to-defthm.mjs [--bare] [-o DIR] FILE
 //
-// FILE and the .canon files it imports by relative path are read together, so
-// a defproof in PROOF.canon for a defprop in SPEC.canon becomes one defthm. A
+// FILE and the .provable files it imports by relative path are read together, so
+// a defproof in PROOF.provable for a defprop in SPEC.provable becomes one defthm. A
 // theorem is placed where its proof was (after the lemmas the proof follows),
 // and its defprop is removed from where it was stated.
 //

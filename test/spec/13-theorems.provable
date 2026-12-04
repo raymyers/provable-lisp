@@ -1,0 +1,728 @@
+; The guide's section "Theorems" (docs/language.md): defthm, rules,
+; theories, hints and the waterfall as M1 left them. Each case is an example
+; of that section, with the output the section shows or describes. Where a
+; case records a limitation the section states (a difference from ACL2 that
+; is a gap, not a choice), its comment says so: change the case and the guide
+; together when the gap closes.
+
+;;;; case guide-defthm-rev-rev
+;; feature: guide-theorems
+;; The section's first example: four theorems, no proof steps; each is a rule
+;; for the ones after it.
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven append-nil) (proven append-assoc) (proven rev-append :uses (append-nil append-assoc)) (proven rev-rev :uses (rev-append)) PROVEN)
+;; expect: (verdict main.provable PROVEN)
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+
+(defthm append-nil ((xs (List A))) (= (append xs nil) xs))
+(defthm append-assoc ((xs (List A)) (ys (List A)) (zs (List A)))
+  (= (append (append xs ys) zs) (append xs (append ys zs))))
+(defthm rev-append ((xs (List A)) (ys (List A)))
+  (= (rev (append xs ys)) (append (rev ys) (rev xs))))
+(defthm rev-rev ((xs (List A))) (= (rev (rev xs)) xs))
+
+;;;; case guide-defthm-rules-come-from-earlier-theorems
+;; feature: guide-theorems
+;; rev-rev moved before rev-append still proves: without that rule the
+;; waterfall generalizes, as ACL2 does (M5.3). rev-append-nil above
+;; append-nil does not see that rule, and is stuck.
+;; $ canon check main.provable
+;; expect: (proven rev-rev)
+;; expect: (checkpoint rev-append-nil :goal-name "Goal" :goal (= (append (rev xs) (append ys nil)) (append (rev xs) ys)) ...)
+;; expect: (open rev-append-nil :code E021)
+;; expect: (proven rev-append ...)
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+
+(defthm rev-rev ((xs (List A))) (= (rev (rev xs)) xs))
+(defthm rev-append-nil ((xs (List A)) (ys (List A)))
+  (= (append (rev xs) (append ys nil)) (append (rev xs) ys)))
+(defthm append-nil ((xs (List A))) (= (append xs nil) xs))
+(defthm append-assoc ((xs (List A)) (ys (List A)) (zs (List A)))
+  (= (append (append xs ys) zs) (append xs (append ys zs))))
+(defthm rev-append ((xs (List A)) (ys (List A)))
+  (= (rev (append xs ys)) (append (rev ys) (rev xs))))
+
+;;;; case guide-defthm-only-proves-earlier-theorems
+;; feature: guide-theorems
+;; --only proves the theorems before a defthm too, silently, so that their
+;; rules are there as in the full check: rev-rev proves alone. A theorem
+;; after it is not checked, and nothing but rev-rev is printed.
+;; $ canon check main.provable --only rev-rev
+;; expect: (gate main.provable (proven rev-rev :uses (rev-append)) ITEMS-PROVEN)
+;; expect-not: (proven append-nil)
+;; expect-not: (false bad ...)
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+
+(defthm append-nil ((xs (List A))) (= (append xs nil) xs))
+(defthm append-assoc ((xs (List A)) (ys (List A)) (zs (List A)))
+  (= (append (append xs ys) zs) (append xs (append ys zs))))
+(defthm rev-append ((xs (List A)) (ys (List A)))
+  (= (rev (append xs ys)) (append (rev ys) (rev xs))))
+(defthm rev-rev ((xs (List A))) (= (rev (rev xs)) xs))
+(defthm bad ((xs (List A))) (= (rev xs) xs))
+
+;;;; case guide-defthm-option-error-opens-the-theorem
+;; feature: guide-theorems
+;; An unsupported rule class is E020: that theorem is open, the rest of the
+;; file is checked.
+;; $ canon check main.provable
+;; expect: (error ln-rev :code E020 ...)
+;; contains: unknown rule class :forward-chaining
+;; expect: (gate main.provable (proven append-nil) (open ln-rev :code E020) (proven append-nil-2 :uses (append-nil)) OPEN)
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defthm append-nil ((xs (List A))) (= (append xs nil) xs))
+(defthm ln-rev ((xs (List A))) (= (len (rev xs)) (len xs))
+  :rule-classes :forward-chaining)
+(defthm append-nil-2 ((xs (List A))) (= (append xs nil) xs))
+
+;;;; case guide-rules-linear
+;; feature: guide-rules
+;; T5: :rule-classes :linear makes an inequality a fact of the arithmetic
+;; wherever a term of the goal matches a term of it that mentions every
+;; variable, its hypotheses relieved by the facts and by arithmetic: here
+;; (< 0 (len ys)) follows from (< 2 (len ys)). It is no rewrite rule.
+;; $ canon check main.provable --verdict
+;; expect: (proven len-app-lt)
+;; expect: (proven shorter :uses (len-app-lt))
+;; expect: (verdict main.provable PROVEN)
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defthm len-app-lt ((xs (List A)) (ys (List A)))
+  (implies (< 0 (len ys)) (< (len xs) (len (app xs ys))))
+  :rule-classes :linear)
+(in-theory (disable app))
+(defthm shorter ((xs (List A)) (ys (List A)) (n Nat))
+  (implies (and (< 2 (len ys)) (<= (len (app xs ys)) n)) (< (len xs) n))
+  :hints (("Goal" :do-not-induct t)))
+
+;;;; case guide-rules-linear-height-bounds
+;; feature: guide-rules
+;; T5, the store trial's height bounds: the bounds of a rotation as :linear
+;; rules (the trial gave them by :use, or through an if over a disabled
+;; Bool), used for a bound of a tree built with it; the hypothesis
+;; (< (+ 1 (ht l)) (ht r)) is relieved by arithmetic from the facts. The
+;; term (ht (rotl l r)) inside the sum (+ 1 ..) is the trigger: as :rewrite
+;; rules (the default) the bounds are not used here, and the theorem is stuck.
+;; $ canon check main.provable --verdict
+;; expect: (proven ht-node-rotl :uses (ht-rotl-lo ht-rotl-hi))
+;; expect: (verdict main.provable PROVEN)
+(deftype Tree tip (bin (l Tree) (r Tree)))
+(defun ht ((t Tree)) Nat
+  (match t (tip 0) ((bin l r) (+ 1 (if (< (ht l) (ht r)) (ht r) (ht l))))))
+(defun rotl ((l Tree) (r Tree)) Tree
+  (match r (tip (bin l r)) ((bin rl rr) (bin (bin l rl) rr))))
+(defthm ht-rotl-lo ((l Tree) (r Tree))
+  (implies (< (+ 1 (ht l)) (ht r)) (<= (ht r) (+ 1 (ht (rotl l r)))))
+  :rule-classes :linear)
+(defthm ht-rotl-hi ((l Tree) (r Tree))
+  (implies (< (+ 1 (ht l)) (ht r)) (<= (ht (rotl l r)) (+ 1 (ht r))))
+  :rule-classes :linear)
+(in-theory (disable rotl))
+(defthm ht-node-rotl ((l Tree) (r Tree) (x Tree))
+  (implies (and (< (+ 2 (ht l)) (ht r)) (= x (rotl l r)))
+           (and (< (ht r) (+ 2 (ht x))) (< (ht x) (+ 2 (ht r)))))
+  :hints (("Goal" :do-not-induct t)))
+
+;;;; case guide-rules-not-conclusion
+;; feature: guide-rules
+;; A conclusion (not P) rewrites P to false, as in ACL2: with mem disabled,
+;; mem-nil proves its own statement again, and so does the form (= P false).
+;; $ canon check main.provable --verdict
+;; expect: (proven again :uses (mem-nil))
+;; expect: (proven again-2 :uses (mem-nil-2))
+;; expect: (verdict main.provable PROVEN)
+(defun mem ((x Nat) (xs (List Nat))) Bool
+  (match xs (nil false) ((cons h t) (or (= x h) (mem x t)))))
+(defthm mem-nil ((x Nat)) (not (mem x nil)))
+(defthm mem-nil-2 ((x Nat)) (= (mem x nil) false))
+(in-theory (disable mem mem-nil-2))
+(defthm again ((x Nat)) (not (mem x nil)))
+(in-theory (disable mem-nil again))
+(in-theory (enable mem-nil-2))
+(defthm again-2 ((x Nat)) (not (mem x nil)))
+
+;;;; case guide-rules-equation-between-variables
+;; feature: guide-rules
+;; H22: a conclusion (= a b) between two variables is no rule (it would
+;; rewrite a variable; ACL2 refuses it), with W003; it was a rule proving
+;; (= a b) true and showed as (rev-injective true) in unrelated near-misses.
+;; $ canon check main.provable
+;; expect: (warning rev-injective :code W003 _ :vars (a b))
+;; expect: (proven rev-injective :uses (rev-rev))
+;; expect: (checkpoint len-app :goal-name "Goal" :goal _ :blocked _ :near-misses () ...)
+(defun app ((x (List A)) (y (List A))) (List A)
+  (match x
+    (nil y)
+    ((cons h t) (cons h (app t y)))))
+(defun rev ((x (List A))) (List A)
+  (match x
+    (nil nil)
+    ((cons h t) (app (rev t) (list h)))))
+(defthm app-nil ((x (List A))) (= (app x nil) x))
+(defthm app-assoc ((x (List A)) (y (List A)) (z (List A)))
+  (= (app (app x y) z) (app x (app y z))))
+(defthm rev-app ((x (List A)) (y (List A)))
+  (= (rev (app x y)) (app (rev y) (rev x))))
+(defthm rev-rev ((x (List A))) (= (rev (rev x)) x))
+(defthm rev-injective ((a (List A)) (b (List A)))
+  (implies (= (rev a) (rev b)) (= a b))
+  :hints (("Goal" :use ((:instance rev-rev (x a)) (:instance rev-rev (x b))))))
+(in-theory (disable app))
+(defthm len-app ((h A) (t (List A)) (y (List A)))
+  (= (len (app (cons h t) y)) (+ 1 (len (app t y)))))
+
+;;;; case guide-rules-constant-on-the-left
+;; feature: guide-rules
+;; (= c term), c a value (here zero, which is NIL): the rule rewrites the term
+;; to c, as for a variable. As written it would rewrite the constant zero to
+;; (add zero zero), which evaluates back to zero: add-test-2 looped (and in
+;; the browser ran out of stack). ACL2 refuses such a rule.
+;; $ canon check main.provable
+;; expect: (gate main.provable (proven add-test-1) (proven add-test-2 ...) PROVEN)
+;; expect-not: (warning add-test-1 ...)
+(deftype MyNat zero (succ (n MyNat)))
+(defun add ((a MyNat) (b MyNat)) MyNat
+  (match a (zero b) ((succ a-prev) (succ (add a-prev b)))))
+(defthm add-test-1 () (= zero (add zero zero)))
+(defthm add-test-2 () (= (succ (succ zero)) (add (succ zero) (succ zero))))
+
+;;;; case guide-rules-constants-only
+;; feature: guide-rules
+;; A conclusion between two values is no rule: it could only rewrite a
+;; constant, so it says so with W003.
+;; $ canon check main.provable
+;; expect: (warning two :code W003 _)
+;; expect: (gate main.provable (proven two) (proven after ...) PROVEN)
+(defthm two () (= (list 1 2) (list 1 2)))
+(defthm after ((n Nat)) (= (+ n 0) n))
+
+;;;; case guide-rules-free-variable
+;; feature: guide-rules
+;; R3: b occurs only in the hypotheses of all-lt-not-mem. It is a rule all
+;; the same (no W003): where it matches (mem (+ x 5) xs), b is bound by
+;; matching (all-lt xs b) against the hypotheses, to 5 (ACL2's free-variable
+;; matching). The instance by :use still works (below-5's rule fires there too).
+;; $ canon check main.provable --verdict
+;; expect-not: (warning all-lt-not-mem ...)
+;; expect: (proven all-lt-not-mem)
+;; expect: (proven below-5 :uses (all-lt-not-mem))
+;; expect: (proven below-5-2 :uses (all-lt-not-mem ...))
+;; expect: (verdict main.provable PROVEN)
+(defun mem ((x Nat) (xs (List Nat))) Bool
+  (match xs (nil false) ((cons h t) (or (= x h) (mem x t)))))
+(defun all-lt ((xs (List Nat)) (b Nat)) Bool
+  (match xs (nil true) ((cons h t) (and (< h b) (all-lt t b)))))
+(defthm all-lt-not-mem ((xs (List Nat)) (b Nat) (x Nat))
+  (implies (and (all-lt xs b) (>= x b)) (= (mem x xs) false)))
+(in-theory (disable mem all-lt))
+(defthm below-5 ((xs (List Nat)) (x Nat))
+  (implies (all-lt xs 5) (= (mem (+ x 5) xs) false)))
+(defthm below-5-2 ((xs (List Nat)) (x Nat))
+  (implies (all-lt xs 5) (= (mem (+ x 5) xs) false))
+  :hints (("Goal" :use ((:instance all-lt-not-mem (b 5) (x (+ x 5)))))))
+;;;; case guide-rules-free-variable-only-on-the-right
+;; feature: guide-rules
+;; A variable that neither the left side nor a hypothesis mentions gets no
+;; value, so the theorem is no rule, and W003 names it (R3 binds only the
+;; variables a hypothesis mentions).
+;; $ canon check main.provable
+;; expect: (warning len-cons-any :code W003 _ :vars (z))
+;; expect: (proven len-cons-any)
+(defthm len-cons-any ((y Nat) (z Nat) (xs (List Nat)))
+  (= (len (cons y xs)) (len (cons z xs))))
+
+;;;; case guide-rules-free-variable-tries-each-fact
+;; feature: guide-rules
+;; R3: each hypothesis that matches is tried, and the first binding that
+;; relieves the other conditions wins. (all-lt ys 2) does not match
+;; (all-lt xs b); (all-lt xs 9) gives b = 9, where (>= (+ x 5) 9) fails;
+;; (all-lt xs 5) gives b = 5, which relieves it.
+;; $ canon check main.provable --verdict
+;; expect: (proven below-5-of-two :uses (all-lt-not-mem))
+;; expect: (verdict main.provable PROVEN)
+(defun mem ((x Nat) (xs (List Nat))) Bool
+  (match xs (nil false) ((cons h t) (or (= x h) (mem x t)))))
+(defun all-lt ((xs (List Nat)) (b Nat)) Bool
+  (match xs (nil true) ((cons h t) (and (< h b) (all-lt t b)))))
+(defthm all-lt-not-mem ((xs (List Nat)) (b Nat) (x Nat))
+  (implies (and (all-lt xs b) (>= x b)) (= (mem x xs) false)))
+(in-theory (disable mem all-lt))
+(defthm below-5-of-two ((xs (List Nat)) (ys (List Nat)) (x Nat))
+  (implies (and (all-lt ys 2) (all-lt xs 9) (all-lt xs 5)) (= (mem (+ x 5) xs) false))
+  :hints (("Goal" :do-not-induct t)))
+
+;;;; case guide-rules-hypotheses-backchain
+;; feature: guide-rules
+;; R2: a rule's condition is relieved by the other rules (backchaining, as
+;; ACL2): ok-pos's (ok n) by big-ok, whose (big n) is a hypothesis.
+;; $ canon check main.provable --verdict
+;; expect: (proven big-pos :uses (big-ok ok-pos))
+;; expect: (verdict main.provable PROVEN)
+(defun big ((n Nat)) Bool (> n 10))
+(defun ok ((n Nat)) Bool (> n 1))
+(defun pos ((n Nat)) Bool (> n 0))
+(defthm big-ok ((n Nat)) (implies (big n) (ok n)))
+(defthm ok-pos ((n Nat)) (implies (ok n) (pos n)))
+(in-theory (disable big ok pos))
+(defthm big-pos ((n Nat)) (implies (big n) (pos n)))
+
+;;;; case guide-rules-backchain-no-loop
+;; feature: guide-rules
+;; R2's guards: allz-cons relieves (allz y) by (allz (cons 0 y)), which it
+;; would relieve by (allz (cons 0 (cons 0 y))), and so on. A condition like
+;; an ancestor's but larger fails at once (ACL2's ancestors check), so the
+;; theorem is a quick checkpoint with the near-miss, not a run out of steps.
+;; $ canon check main.provable
+;; expect: (checkpoint any-allz ... :near-misses ((allz-cons (allz (cons 0 y)))) ...)
+;; expect-not: (checkpoint any-allz ... :steps _ ...)
+(defun allz ((x (List Nat))) Bool
+  (match x
+    (nil true)
+    ((cons h t) (and (= h 0) (allz t)))))
+(defun app ((x (List A)) (y (List A))) (List A)
+  (match x
+    (nil y)
+    ((cons h t) (cons h (app t y)))))
+(defthm allz-cons ((x (List Nat))) (implies (allz (cons 0 x)) (allz x)))
+(in-theory (disable allz))
+(defthm any-allz ((y (List Nat)) (z (List Nat)))
+  (implies (allz (app y z)) (allz y))
+  :hints (("Goal" :do-not-induct t)))
+
+;;;; case guide-rules-permutative
+;; feature: guide-rules
+;; mx-comm is permutative: it rewrites one side of mx-swap and not back.
+;; $ canon check main.provable --verdict
+;; expect: (proven mx-comm)
+;; expect: (proven mx-swap :uses (mx-comm))
+;; expect: (verdict main.provable PROVEN)
+(defun mx ((a Nat) (b Nat)) Nat
+  :measure a
+  (if (= a 0) b (if (= b 0) a (+ 1 (mx (- a 1) (- b 1))))))
+(defthm mx-comm ((a Nat) (b Nat)) (= (mx a b) (mx b a)))
+(defthm mx-swap ((f (-> Nat Nat)) (a Nat) (b Nat))
+  (= (f (mx b a)) (f (mx a b))))
+
+;;;; case guide-rules-misoriented-loops
+;; feature: guide-rules
+;; len-rev rewrites (len xs) to a term containing (len _): the next theorem
+;; that meets len loops. The :rewrites terms are cut off below depth 6.
+;; $ canon check main.provable
+;; expect: (proven len-rev :uses (len-append))
+;; expect: (checkpoint len-rev-rev :goal-name "Subgoal *1/2" :steps _ :looped (len-rev) ...)
+;; expect: (checkpoint len-rev-rev ... :rewrites ((len-rev (len (rev (rev (rev (rev (rev ...)))))) :to (len (rev (rev (rev (rev (rev ...)))))))))
+;; contains: (len (rev (rev (rev (rev (rev ...))))))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defthm len-append ((xs (List A)) (ys (List A)))
+  (= (len (append xs ys)) (+ (len xs) (len ys))))
+(defthm len-rev ((xs (List A))) (= (len xs) (len (rev xs))))
+(defthm len-rev-rev ((xs (List A))) (= (len (rev (rev xs))) (len xs)))
+
+;;;; case guide-rules-misoriented-rule-classes-nil
+;; feature: guide-rules
+;; The same theorem as no rule, with instances where it is needed.
+;; $ canon check main.provable --verdict
+;; expect: (proven len-rev :uses (len-append))
+;; expect: (proven len-rev-rev :uses (len-rev))
+;; expect: (verdict main.provable PROVEN)
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defthm len-append ((xs (List A)) (ys (List A)))
+  (= (len (append xs ys)) (+ (len xs) (len ys))))
+(defthm len-rev ((xs (List A)))
+  (= (len xs) (len (rev xs)))
+  :rule-classes nil)
+(defthm len-rev-rev ((xs (List A)))
+  (= (len (rev (rev xs))) (len xs))
+  :hints (("Goal" :use (len-rev (:instance len-rev (xs (rev xs)))))))
+
+;;;; case guide-rules-w002
+;; feature: guide-rules
+;; max2-assoc's left side calls max2 below its head: W002. max2-comm's calls
+;; it only at the head, which is no problem in Canon (ACL2 warns for both).
+;; $ canon check main.provable
+;; expect: (warning max2-assoc :code W002 _ :defs (max2))
+;; expect-not: (warning max2-comm ...)
+;; expect: (proven max2-assoc)
+(defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
+(defthm max2-assoc ((a Nat) (b Nat) (c Nat))
+  (= (max2 (max2 a b) c) (max2 a (max2 b c))))
+(defthm max2-comm ((a Nat) (b Nat)) (= (max2 a b) (max2 b a)))
+
+;;;; case guide-rules-w002-written-call-matches
+;; feature: guide-rules
+;; H21: W002 says what is true: len-rot fires on (len (rot (rev y))), which
+;; the goal has as written, but not on the (len (rot y)) that opening rot2
+;; produces, where rot opens first.
+;; $ canon check main.provable
+;; expect: (warning len-rot :code W002 "the rule's left side calls the non-recursive def rot, which opens before the rule can match a call that rewriting produces (a call written in the goal still matches); disable rot once its lemmas are proved" :defs (rot))
+;; expect: (proven len-rot-rev :uses (len-rev len-rot))
+;; expect: (checkpoint len-rot2 ...)
+;; expect: (proven len-rot2-disabled :uses (len-rot))
+(defun app ((x (List A)) (y (List A))) (List A)
+  (match x
+    (nil y)
+    ((cons h t) (cons h (app t y)))))
+(defun rev ((x (List A))) (List A)
+  (match x
+    (nil nil)
+    ((cons h t) (app (rev t) (list h)))))
+(defun rot ((x (List A))) (List A) (match x (nil nil) ((cons h t) (app t (list h)))))
+(defthm len-app ((x (List A)) (y (List A))) (= (len (app x y)) (+ (len x) (len y))))
+(defthm len-rev ((x (List A))) (= (len (rev x)) (len x)))
+(defthm len-rot ((x (List A))) (= (len (rot x)) (len x)))
+(defthm len-rot-rev ((y (List A))) (= (len (rot (rev y))) (len y))
+  :hints (("Goal" :do-not-induct t)))
+(defun rot2 ((x (List A))) (List A) (rot x))
+(defthm len-rot2 ((y (List A))) (= (len (rot2 y)) (len y))
+  :hints (("Goal" :do-not-induct t :in-theory (disable len-app))))
+(defthm len-rot2-disabled ((y (List A))) (= (len (rot2 y)) (len y))
+  :hints (("Goal" :do-not-induct t :in-theory (disable len-app rot))))
+
+;;;; case guide-theories-max2
+;; feature: guide-theories
+;; The section's example: max2 disabled stays closed (max2-ge is stuck), is
+;; enabled by a hint (max2-ge-2), is still evaluated on constants (max2-3),
+;; and f-max2 is proved by max2-assoc and max2-comm as rules.
+;; $ canon check main.provable --verdict
+;; expect: (checkpoint max2-ge ... :goal (not (< (max2 a b) a)) ...)
+;; expect: (proven max2-ge-2)
+;; expect: (proven max2-3)
+;; expect: (proven f-max2 :uses (max2-comm max2-assoc))
+(defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
+(defthm max2-comm ((a Nat) (b Nat)) (= (max2 a b) (max2 b a)))
+(defthm max2-assoc ((a Nat) (b Nat) (c Nat))
+  (= (max2 (max2 a b) c) (max2 a (max2 b c))))
+(in-theory (disable max2))
+(defthm max2-ge ((a Nat) (b Nat)) (<= a (max2 a b)))
+(defthm max2-ge-2 ((a Nat) (b Nat)) (<= a (max2 a b))
+  :hints (("Goal" :in-theory (enable max2))))
+(defthm max2-3 () (= (max2 3 5) 5))
+(defthm f-max2 ((f (-> Nat Nat)) (a Nat) (b Nat) (c Nat))
+  (= (f (max2 a (max2 c b))) (f (max2 (max2 a b) c))))
+
+;;;; case guide-theories-rule-order
+;; feature: guide-theories
+;; Rules are tried newest first, as in ACL2: with max2-comm proved after
+;; max2-assoc, comm rewrites (max2 (max2 a b) c) to (max2 c (max2 a b))
+;; before assoc is tried, and f-max2 is stuck. (ACL2 warns that comm
+;; subsumes assoc here, and still proves f-max2.)
+;; $ canon check main.provable
+;; expect: (checkpoint f-max2 ... :goal (= (f (max2 a (max2 b c))) (f (max2 c (max2 a b)))) ...)
+(defun max2 ((a Nat) (b Nat)) Nat (if (<= a b) b a))
+(defthm max2-assoc ((a Nat) (b Nat) (c Nat))
+  (= (max2 (max2 a b) c) (max2 a (max2 b c))))
+(defthm max2-comm ((a Nat) (b Nat)) (= (max2 a b) (max2 b a)))
+(in-theory (disable max2))
+(defthm f-max2 ((f (-> Nat Nat)) (a Nat) (b Nat) (c Nat))
+  (= (f (max2 a (max2 c b))) (f (max2 (max2 a b) c))))
+
+;;;; case guide-theories-disabled-def-stays-closed-under-a-call
+;; feature: guide-theories
+;; A disabled non-recursive def stays closed under a recursive call too:
+;; len-dbl is stuck at (len (dbl xs)), as dbl-app is at (dbl xs); enabled by
+;; a hint it proves, and on constants it is still evaluated.
+;; $ canon check main.provable
+;; expect: (checkpoint len-dbl :goal-name "Goal'" :goal (= (len (dbl xs)) (+ (len xs) (len xs))) ...)
+;; expect: (checkpoint dbl-app ...)
+;; expect: (proven len-dbl-2 :uses (len-app))
+;; expect: (proven dbl-3 :uses (len-dbl-2))
+(defun app ((xs (List Nat)) (ys (List Nat))) (List Nat)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun dbl ((xs (List Nat))) (List Nat) (app xs xs))
+(defthm len-app ((xs (List Nat)) (ys (List Nat)))
+  (= (len (app xs ys)) (+ (len xs) (len ys))))
+(in-theory (disable dbl))
+(defthm len-dbl ((xs (List Nat)))
+  (= (len (dbl xs)) (* 2 (len xs))))
+(defthm dbl-app ((xs (List Nat))) (= (dbl xs) (app xs xs)))
+(defthm len-dbl-2 ((xs (List Nat)))
+  (= (len (dbl xs)) (* 2 (len xs)))
+  :hints (("Goal" :in-theory (enable dbl))))
+(defthm dbl-3 () (= (len (dbl (list 1 2))) 4))
+
+;;;; case guide-theories-generic-callee
+;; feature: guide-theories
+;; dbl written with Base's generic append, and disabled: len-dbl rewrites
+;; (len (dbl (dbl xs))), its condition that (dbl xs) is a (List Nat)
+;; relieved by dbl's type lemma, which the typing walk proves through
+;; append at A=Nat. (Until M2.4 the search did not, and the near-miss showed
+;; the condition as true: H7.)
+;; $ canon check main.provable
+;; expect: (proven len-dbl :uses (len-append))
+;; expect: (proven len-dbl-dbl :uses (len-dbl))
+(defun dbl ((xs (List Nat))) (List Nat) (append xs xs))
+(defthm len-append ((xs (List A)) (ys (List A)))
+  (= (len (append xs ys)) (+ (len xs) (len ys))))
+(in-theory (disable dbl))
+(defthm len-dbl ((xs (List Nat)))
+  (= (len (dbl xs)) (* 2 (len xs)))
+  :hints (("Goal" :in-theory (enable dbl))))
+(defthm len-dbl-dbl ((xs (List Nat)))
+  (= (len (dbl (dbl xs))) (* 4 (len xs))))
+
+;;;; case guide-hints-not-implemented
+;; feature: guide-hints
+;; Hints that parse but have no implementation yet leave the theorem open
+;; with E016; the rest of the file is checked.
+;; $ canon check main.provable
+;; expect: (error a2 :code E016 "defthm a2: the hint :induct on \"Subgoal *1/2\" is not implemented yet" :at (3 1))
+;; expect: (proven a1)
+;; expect: (open a2 :code E016)
+;; expect: (proven a3 ...)
+(defthm a1 ((xs (List A))) (= (append xs nil) xs)
+  :hints (("Goal" :expand ((append xs nil)))))
+(defthm a2 ((xs (List A))) (= (append xs nil) xs)
+  :hints (("Subgoal *1/2" :induct xs)))
+(defthm a3 ((xs (List A))) (= (append xs nil) xs)
+  :otf-flg t)
+
+;;;; case guide-hints-induct-t
+;; feature: guide-hints
+;; :induct t takes the waterfall's own best candidate, as ACL2 does: xs's list
+;; induction (merged with append's), not (induct)'s default call (append's).
+;; $ CANON_WF_DEBUG=1 canon check main.provable 2>&1
+;; contains: [wf] a1 induct hint: p_List__
+;; contains: [wf] a2 induct cand 0 of 1: p_List__
+;; expect: (proven a1)
+;; expect: (proven a2)
+(defthm a1 ((xs (List A))) (= (append xs nil) xs)
+  :hints (("Goal" :induct t))
+  :rule-classes nil)
+(defthm a2 ((xs (List A))) (= (append xs nil) xs))
+
+;;;; case guide-waterfall-merged-induction
+;; feature: guide-waterfall
+;; (zip xs ys), (take n xs) and (take n ys) change n, xs and ys consistently,
+;; and merge into one scheme.
+;; $ CANON_WF_DEBUG=1 canon check main.provable --verdict 2>&1
+;; contains: [wf] take-zip cands: (c_zip v_xs v_ys)+(c_take v_n v_xs)+(c_take v_n v_ys)
+;; expect: (proven take-zip)
+;; expect: (verdict main.provable PROVEN)
+(deftype (Pr A B) (pr (fst A) (snd B)))
+(defun take ((n Nat) (xs (List A))) (List A)
+  (if (= n 0)
+      nil
+      (match xs (nil nil) ((cons h t) (cons h (take (- n 1) t))))))
+(defun zip ((xs (List A)) (ys (List B))) (List (Pr A B))
+  (match xs
+    (nil nil)
+    ((cons x xt) (match ys
+                   (nil nil)
+                   ((cons y yt) (cons (pr x y) (zip xt yt)))))))
+(defthm take-zip ((n Nat) (xs (List Nat)) (ys (List Nat)))
+  (= (take n (zip xs ys)) (zip (take n xs) (take n ys))))
+
+;;;; case guide-waterfall-push
+;; feature: guide-waterfall
+;; The case (= n 0) of the induction on (take n xs) is (= nil xs) under
+;; (<= (len xs) 0): pushed, cleaned, and proved by an induction of its own.
+;; $ CANON_WF_DEBUG=1 canon check main.provable --verdict 2>&1
+;; contains: pushed and proved (depth 1, 4 literals)
+;; expect: (proven take-all)
+;; expect: (verdict main.provable PROVEN)
+(defun take ((n Nat) (xs (List A))) (List A)
+  (if (= n 0)
+      nil
+      (match xs (nil nil) ((cons h t) (cons h (take (- n 1) t))))))
+(defthm take-all ((n Nat) (xs (List A)))
+  (implies (>= n (len xs)) (= (take n xs) xs)))
+
+;;;; case guide-ask-simp-uses-theorems
+;; feature: guide-theorems
+;; (simp ..) proves the file's theorems first and uses their rules, in the
+;; theory at the end of the file: len-rev rewrites (len (rev xs)), with rev
+;; disabled, and is listed among the rules.
+;; $ canon ask main.provable '(simp (len (rev (rev xs))))'
+;; expect: (simp (len xs) :rules (len-rev))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defthm len-append ((xs (List A)) (ys (List A)))
+  (= (len (append xs ys)) (+ (len xs) (len ys))))
+(defthm len-rev ((xs (List A))) (= (len (rev xs)) (len xs)))
+(in-theory (disable rev))
+
+;;;; case guide-ask-rules-lists-defthms
+;; feature: guide-theorems
+;; (rules f) names a theorem as (defthm name).
+;; $ canon ask main.provable '(rules len)'
+;; expect: (rules len (defun len) (defthm len-append) (defthm len-rev))
+(defun rev ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (append (rev t) (list h)))))
+(defthm len-append ((xs (List A)) (ys (List A)))
+  (= (len (append xs ys)) (+ (len xs) (len ys))))
+(defthm len-rev ((xs (List A))) (= (len (rev xs)) (len xs)))
+
+;;;; case guide-feedback-checkpoint
+;; feature: checkpoints
+;; The checkpoint the guide shows under Feedback, Checkpoints.
+;; $ canon check main.provable
+;; expect: (checkpoint rv-ln :goal-name "Subgoal *1/1'"
+;;   :where ((xs (cons h t)))
+;;   :hyps ((= (ln (rv t)) (ln t)))
+;;   :goal (= (ln (app (rv t) (cons h nil))) (+ 1 (ln t)))
+;;   :blocked _ :near-misses () :counterexample (none :tested 2000)
+;;   :suggest ((lemma (defthm ln-app ((xs (List A)) (x A)) (= (ln (app xs (cons x nil))) (+ 1 (ln xs)))) :tested 2000) ...))
+;; A normal check prints no hint: a hint is printed only when a full check
+;; (--suggest full) shows that it makes the theorem prove.
+;; expect-not: (hint ...)
+;; The checkpoint at Goal suggests no split of xs, which the induction took apart.
+;; expect: (checkpoint rv-ln :goal-name "Goal" ... :suggest () :see ("Subgoal *1/1'"))
+(defun app ((xs (List A)) (ys (List A))) (List A)
+  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))
+(defun rv ((xs (List A))) (List A)
+  (match xs (nil nil) ((cons h t) (app (rv t) (cons h nil)))))
+(defun ln ((xs (List A))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+
+(defthm rv-ln ((xs (List A))) (= (ln (rv xs)) (ln xs))
+  :hints (("Goal" :do-not '(fertilize generalize))))
+
+;;;; case suggest-prints-the-defthm-to-add
+;; feature: checkpoints
+;; apps/web/examples/rle.provable without decode-push. The checkpoint at Goal
+;; suggests no split of xs, which the induction took apart, and points to the
+;; induction's checkpoint. That one suggests the generalized lemma as a
+;; complete defthm: named after the calls it is about, its parameters typed,
+;; the generalized hypothesis (= (decode ys) t) put into the conclusion, and
+;; push, disabled at the theorem, enabled for its proof. Its variables are
+;; renamed by their types, n for a number and xs for a list.
+;; $ canon check main.provable
+;; expect: (checkpoint decode-encode :goal-name "Goal" ... :suggest () :see ("Subgoal *1/1'"))
+;; expect-not: (hint ("Goal" :cases (xs)))
+;; expect: (checkpoint decode-encode :goal-name "Subgoal *1/1'" ...
+;;   :suggest ((lemma (defthm decode-push ((n Nat) (xs (List Run)))
+;;                      (= (decode (push n xs)) (cons n (decode xs)))
+;;                      :hints (("Goal" :in-theory (enable push))))
+;;                    :tested 2000) ...))
+(deftype Run (run (count Nat) (item Nat)))
+(defun repeat ((n Nat) (x Nat)) (List Nat)
+  (if (= n 0) nil (cons x (repeat (- n 1) x))))
+(defun decode ((rs (List Run))) (List Nat)
+  (match rs
+    (nil nil)
+    ((cons (run n x) t) (append (repeat n x) (decode t)))))
+(defun push ((x Nat) (rs (List Run))) (List Run)
+  (match rs
+    ((cons (run n y) t) (if (= x y) (cons (run (+ n 1) y) t) (cons (run 1 x) rs)))
+    (nil (cons (run 1 x) nil))))
+(defun encode ((xs (List Nat))) (List Run)
+  (match xs (nil nil) ((cons h t) (push h (encode t)))))
+(in-theory (disable push))
+(defthm decode-encode ((xs (List Nat))) (= (decode (encode xs)) xs))
+
+;;;; case suggest-defthm-pasted-proves
+;; feature: checkpoints
+;; The defthm suggest-prints-the-defthm-to-add suggests, pasted before the
+;; theorem as the editor's "Add lemma" writes it: both prove, and the kernel
+;; accepts the file.
+;; $ canon check main.provable --verdict
+;; expect: (proven decode-push)
+;; expect: (proven decode-encode :uses (decode-push))
+;; expect: (verdict main.provable PROVEN)
+(deftype Run (run (count Nat) (item Nat)))
+(defun repeat ((n Nat) (x Nat)) (List Nat)
+  (if (= n 0) nil (cons x (repeat (- n 1) x))))
+(defun decode ((rs (List Run))) (List Nat)
+  (match rs
+    (nil nil)
+    ((cons (run n x) t) (append (repeat n x) (decode t)))))
+(defun push ((x Nat) (rs (List Run))) (List Run)
+  (match rs
+    ((cons (run n y) t) (if (= x y) (cons (run (+ n 1) y) t) (cons (run 1 x) rs)))
+    (nil (cons (run 1 x) nil))))
+(defun encode ((xs (List Nat))) (List Run)
+  (match xs (nil nil) ((cons h t) (push h (encode t)))))
+(in-theory (disable push))
+(defthm decode-push ((h Nat) (ys (List Run)))
+  (= (decode (push h ys)) (cons h (decode ys)))
+  :hints (("Goal" :in-theory (enable push))))
+
+(defthm decode-encode ((xs (List Nat))) (= (decode (encode xs)) xs))
+
+;;;; case suggest-lemma-name-is-new
+;; feature: checkpoints
+;; A suggested lemma's name is none the file has, even below the theorem.
+;; $ canon check main.provable
+;; expect: (lemma (defthm decode-push-2 _ (= (decode (push n xs)) (cons n (decode xs))) ...) :tested 2000)
+(deftype Run (run (count Nat) (item Nat)))
+(defun repeat ((n Nat) (x Nat)) (List Nat)
+  (if (= n 0) nil (cons x (repeat (- n 1) x))))
+(defun decode ((rs (List Run))) (List Nat)
+  (match rs
+    (nil nil)
+    ((cons (run n x) t) (append (repeat n x) (decode t)))))
+(defun push ((x Nat) (rs (List Run))) (List Run)
+  (match rs
+    ((cons (run n y) t) (if (= x y) (cons (run (+ n 1) y) t) (cons (run 1 x) rs)))
+    (nil (cons (run 1 x) nil))))
+(defun encode ((xs (List Nat))) (List Run)
+  (match xs (nil nil) ((cons h t) (push h (encode t)))))
+(in-theory (disable push))
+(defthm decode-encode ((xs (List Nat))) (= (decode (encode xs)) xs))
+(defthm decode-push ((x Nat) (rs (List Run)))
+  (= (decode (push x rs)) (cons x (decode rs)))
+  :hints (("Goal" :in-theory (enable push))))
+
+;;;; case suggest-hint-pasted-proves
+;; feature: checkpoints
+;; A suggested :use hint, its entry put in the theorem's :hints on the goal
+;; it names (merged with the entry there): the theorem proves.
+;; $ canon check main.provable --verdict
+;; expect: (proven sorted-insert)
+;; expect: (verdict main.provable PROVEN)
+(defun sorted ((O (Order T)) (xs (List T))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
+    (_ true)))
+(defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
+  (match xs
+    (nil (list x))
+    ((cons h t) (if (O.le x h) (cons x xs) (cons h (insert O x t))))))
+(defthm sorted-insert ((O (Order T)) (x T) (xs (List T)))
+  (implies (sorted O xs) (sorted O (insert O x xs)))
+  :hints (("Goal" :induct (insert O x xs)) ("Subgoal *1/1" :use ((:instance O.total (a x) (b h))))))
+
+;;;; case guide-types-records-and-unions
+;; feature: guide-types
+;; A record is a type with one constructor, a tagged union one with several.
+;; $ canon ask main.provable '(eval (list (area (rect 3 4)) (px (point 1 2))))'
+;; output: (list 12 1)
+(deftype Point (point (x Nat) (y Nat)))
+(deftype Shape (circle (r Nat)) (rect (w Nat) (h Nat)) empty)
+(defun area ((s Shape)) Nat
+  (match s ((circle r) (* 3 (* r r))) ((rect w h) (* w h)) (empty 0)))
+(defun px ((p Point)) Nat (match p ((point x _) x)))
+
+;;;; case guide-types-field-names-are-not-functions
+;; feature: guide-types
+;; $ canon check main.provable
+;; expect: (error px :code E002 "unknown function x" :at (2 28))
+(deftype Point (point (x Nat) (y Nat)))
+(defun px ((p Point)) Nat (x p))
+
+;;;; case rule-rewrites-a-term-to-its-part
+;; feature: rewrite rules
+;; (= t (f t)) as a rule rewrites (f t) to t, as (= x (f x)) does for a
+;; variable (H3): left to right it would apply to its own result. One function
+;; decides the direction of a theorem's rule and of a hypothesis's equation
+;; (rules::orient). Before, app-idl rewrote (app xs ys) to (idl (app xs ys)),
+;; and ln-idl-app was not proved.
+;; $ canon check main.provable --verdict
+;; expect: (verdict main.provable PROVEN)
+(defun app ((x (List Nat)) (y (List Nat))) (List Nat)
+  (match x (nil y) ((cons h t) (cons h (app t y)))))
+(defun idl ((xs (List Nat))) (List Nat)
+  (match xs (nil nil) ((cons h t) (cons h (idl t)))))
+(defun ln ((xs (List Nat))) Nat
+  (match xs (nil 0) ((cons _ t) (+ 1 (ln t)))))
+(defthm idl-id ((xs (List Nat))) (= xs (idl xs)) :rule-classes nil)
+(defthm app-idl ((xs (List Nat)) (ys (List Nat))) (= (app xs ys) (idl (app xs ys)))
+  :hints (("Goal" :use ((:instance idl-id (xs (app xs ys)))))))
+(defthm ln-idl-app ((a (List Nat)) (b (List Nat))) (= (ln (idl (app a b))) (ln (app a b)))
+  :hints (("Goal" :do-not-induct t)))

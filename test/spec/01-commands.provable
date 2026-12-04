@@ -1,0 +1,52 @@
+; Hello, World! and the command table.
+
+;;;; case hello-world
+;; feature: run
+;; $ canon run main.provable
+;; output: Hello, world!
+(defun main () (IO Unit)
+  (print "Hello, world!"))
+
+;;;; case check-empty-is-proven
+;; feature: check/gate
+;; $ canon check main.provable
+;; expect: (gate main.provable ... PROVEN)
+(defun id ((x Nat)) Nat x)
+
+;;;; case check-ends-open
+;; feature: check/gate
+;; $ canon check main.provable
+;; A theorem the waterfall does not prove (kept from inducting) is open.
+;; expect: (gate main.provable ... OPEN)
+(defthm no-proof ((xs (List Nat))) (= (append xs nil) xs)
+  :hints (("Goal" :do-not-induct t)))
+
+;;;; case explain-code
+;; feature: explain
+;; $ canon explain E021
+;; contains: E021
+
+;;;; case guide-io
+;; feature: guide
+;; $ canon guide io
+;; contains: extern
+
+;;;; case guide-arrays
+;; feature: guide
+;; $ canon guide arrays
+;; contains: array
+
+;;;; case guide-par
+;; feature: guide
+;; $ canon guide par
+;; contains: (par
+
+;;;; case guide-ints
+;; feature: guide
+;; $ canon guide ints
+;; contains: U64
+
+;;;; case guide-base
+;; feature: guide
+;; $ canon guide base
+;; contains: NatOrder

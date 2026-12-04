@@ -1,0 +1,465 @@
+; Mutual recursion (ADR 0004, plan M9.3): (mutual (defun ..) ..) groups of
+; defs that call each other, run, tested and admitted in the logic as one
+; flag function; type predicates and sizes of types nested through each other;
+; (mutual (defthm ..) ..) groups of theorems proved by the group's induction.
+
+;;;; case mutual-defs-run
+;; feature: mutual
+;; $ canon run main.provable
+;; output: 10
+(deftype Rose (node (val Nat) (kids (List Rose))))
+
+(mutual
+  (defun rsum ((t Rose)) Nat
+    (match t ((node v ks) (+ v (rsums ks)))))
+  (defun rsums ((ts (List Rose))) Nat
+    (match ts (nil 0) ((cons h r) (+ (rsum h) (rsums r))))))
+
+(defun main () (IO Unit)
+  (print (rsum (node 1 (list (node 2 nil) (node 3 (list (node 4 nil))))))))
+
+;;;; case mutual-defs-eval-and-test
+;; feature: mutual
+;; $ canon ask main.provable '(test (= (rsums (list t)) (rsum t)))'
+;; expect: (pass ...)
+(deftype Rose (node (val Nat) (kids (List Rose))))
+
+(mutual
+  (defun rsum ((t Rose)) Nat
+    (match t ((node v ks) (+ v (rsums ks)))))
+  (defun rsums ((ts (List Rose))) Nat
+    (match ts (nil 0) ((cons h r) (+ (rsum h) (rsums r))))))
+
+;;;; case mutual-defs-admitted
+;; feature: mutual
+;; The group is admitted (one flag function, each member defined from it, its
+;; equation proved), so a theorem can open the members; mm0-c checks it.
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven rsum-leaf) (proven rsums-one) PROVEN)
+;; expect: (verdict main.provable PROVEN)
+(deftype Rose (node (val Nat) (kids (List Rose))))
+
+(mutual
+  (defun rsum ((t Rose)) Nat
+    (match t ((node v ks) (+ v (rsums ks)))))
+  (defun rsums ((ts (List Rose))) Nat
+    (match ts (nil 0) ((cons h r) (+ (rsum h) (rsums r))))))
+
+(defthm rsum-leaf ((v Nat)) (= (rsum (node v nil)) v))
+(defthm rsums-one ((t Rose)) (= (rsums (list t)) (rsum t)))
+
+;;;; case mutual-defs-not-shrinking
+;; feature: mutual
+;; g passes its argument unchanged to f, which passes it back: no measure.
+;; $ canon check main.provable
+;; expect: (open f.measure.1 :code E030)
+;; expect: (gate main.provable ... OPEN)
+(mutual
+  (defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (g xs))))
+  (defun g ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (+ 1 (f xs))))))
+
+;;;; case mutual-nested-recursion
+;; feature: mutual
+;; $ canon check main.provable
+;; expect: (error f :code E009 _ :at (2 64))
+(mutual
+  (defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (g (list (f t))))))
+  (defun g ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (f t)))))
+
+;;;; case mutual-forward-reference-outside-a-group
+;; feature: mutual
+;; Outside a mutual group a def still comes before its use.
+;; $ canon check main.provable
+;; expect: (error f :code E006 _ :at (1 63))
+(defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (g t))))
+(defun g ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (f t))))
+
+;;;; case mutual-group-mixes-forms
+;; feature: mutual
+;; $ canon check main.provable
+;; expect: (error f :code E001 _ :at (3 3))
+(mutual
+  (defun f ((xs (List Nat))) Nat (match xs (nil 0) ((cons _ t) (f t))))
+  (defthm f-nil () (= (f nil) 0)))
+
+;;;; case type-family-size-and-predicates
+;; feature: mutual
+;; Expr, (List Expr), (Bind Expr) and (List (Bind Expr)) are nested through
+;; each other: their sizes and type predicates are defined as one group (the
+;; size overflowed the stack before).
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven size-pos) PROVEN)
+;; expect: (verdict main.provable PROVEN)
+(deftype (Bind E) (bind (name Nat) (value E)))
+(deftype Expr
+  (var (name Nat))
+  (call (fn Expr) (args (List Expr)))
+  (letx (bindings (List (Bind Expr))) (last Expr)))
+
+(defthm size-pos ((e Expr)) (> (size e) 0))
+
+;;;; case mutual-type-lemmas
+;; feature: mutual
+;; The members' type lemmas are proved by one induction over the group, the
+;; typing walk closing its cases: (ro e) is an Expr, which relieves the
+;; hypothesis of size-pos's rule at (ro e), without an induction.
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven size-pos) (proven ro-size :uses (size-pos)) PROVEN)
+;; expect: (verdict main.provable PROVEN)
+(deftype Expr (var (name Nat)) (call (fn Expr) (args (List Expr))))
+
+(mutual
+  (defun ro ((e Expr)) Expr
+    (match e ((var n) (var n)) ((call f xs) (call (ro f) (ros xs)))))
+  (defun ros ((es (List Expr))) (List Expr)
+    (match es (nil nil) ((cons h t) (cons (ro h) (ros t))))))
+
+(defthm size-pos ((e Expr)) (> (size e) 0))
+(defthm ro-size ((e Expr)) (> (size (ro e)) 0) :hints (("Goal" :do-not-induct t)))
+
+;;;; case mutual-theorems-proved-together
+;; feature: mutual
+;; Three theorems, one per def of the group, proved by one induction that
+;; follows the group: each case's hypotheses are the theorems at the calls of
+;; the group's defs. Each is then a rule (ro-twice uses no-if1-ro); mm0-c
+;; checks it.
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven no-if1-ro) (proven no-if1s-ros) (proven no-if1b-rob) (proven ro-twice :uses (no-if1-ro)) PROVEN)
+;; expect: (verdict main.provable PROVEN)
+(deftype (Bind E) (bind (name Nat) (value E)))
+(deftype Expr
+  (var (name Nat))
+  (if1 (test Expr) (then Expr))
+  (if2 (test Expr) (then Expr) (else Expr))
+  (call (fn Expr) (args (List Expr)))
+  (letx (bindings (List (Bind Expr))) (body (List Expr)) (last Expr)))
+
+(mutual
+  (defun ro ((e Expr)) Expr
+    (match e
+      ((var n) (var n))
+      ((if1 a b) (if2 (ro a) (ro b) (var 0)))
+      ((if2 a b c) (if2 (ro a) (ro b) (ro c)))
+      ((call f xs) (call (ro f) (ros xs)))
+      ((letx bs es l) (letx (rob bs) (ros es) (ro l)))))
+  (defun ros ((es (List Expr))) (List Expr)
+    (match es (nil nil) ((cons h t) (cons (ro h) (ros t)))))
+  (defun rob ((bs (List (Bind Expr)))) (List (Bind Expr))
+    (match bs (nil nil) ((cons (bind n v) t) (cons (bind n (ro v)) (rob t))))))
+
+(mutual
+  (defun no-if1 ((e Expr)) Bool
+    (match e
+      ((var _) true)
+      ((if1 _ _) false)
+      ((if2 a b c) (and (no-if1 a) (and (no-if1 b) (no-if1 c))))
+      ((call f xs) (and (no-if1 f) (no-if1s xs)))
+      ((letx bs es l) (and (no-if1b bs) (and (no-if1s es) (no-if1 l))))))
+  (defun no-if1s ((es (List Expr))) Bool
+    (match es (nil true) ((cons h t) (and (no-if1 h) (no-if1s t)))))
+  (defun no-if1b ((bs (List (Bind Expr)))) Bool
+    (match bs (nil true) ((cons (bind _ v) t) (and (no-if1 v) (no-if1b t))))))
+
+(mutual
+  (defthm no-if1-ro ((e Expr)) (no-if1 (ro e)))
+  (defthm no-if1s-ros ((es (List Expr))) (no-if1s (ros es)))
+  (defthm no-if1b-rob ((bs (List (Bind Expr)))) (no-if1b (rob bs))))
+
+(defthm ro-twice ((e Expr)) (no-if1 (ro (ro e))))
+
+;;;; case mutual-theorems-checkpoint-names-the-member
+;; feature: mutual
+;; A failed group: the checkpoint names the theorem whose case failed, and the
+;; case by the group induction's numbering; every theorem of the group is open.
+;; $ canon check main.provable
+;; expect: (checkpoint ok-twice :goal-name "Subgoal *1/6'" :where ((e (var n))) ... :goal (< n (+ 2 (twice (+ -1 k)))) ...)
+;; expect: (gate main.provable (open ok-twice :code E021) (open oks-twice :code E021) OPEN)
+(deftype Expr (var (n Nat)) (call (f Expr) (args (List Expr))))
+
+(mutual
+  (defun ok ((k Nat) (e Expr)) Bool
+    (and (< 0 k) (match e ((var n) (< n k)) ((call f xs) (and (ok k f) (oks k xs))))))
+  (defun oks ((k Nat) (es (List Expr))) Bool
+    (match es (nil true) ((cons h t) (and (ok k h) (oks k t))))))
+
+(defun twice ((k Nat)) Nat (if (= k 0) 0 (+ 2 (twice (- k 1)))))
+
+(mutual
+(defthm ok-twice ((k Nat) (e Expr))
+  (implies (ok k e) (ok (twice k) e)))
+(defthm oks-twice ((k Nat) (es (List Expr)))
+  (implies (oks k es) (oks (twice k) es))))
+
+;;;; case mutual-theorems-with-a-lemma
+;; feature: mutual
+;; The same group, with the lemma its checkpoint asks for: every theorem of
+;; the group uses it.
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven twice-ge) (proven ok-twice :uses (twice-ge)) (proven oks-twice :uses (twice-ge)) PROVEN)
+;; expect: (verdict main.provable PROVEN)
+(deftype Expr (var (n Nat)) (call (f Expr) (args (List Expr))))
+
+(mutual
+  (defun ok ((k Nat) (e Expr)) Bool
+    (and (< 0 k) (match e ((var n) (< n k)) ((call f xs) (and (ok k f) (oks k xs))))))
+  (defun oks ((k Nat) (es (List Expr))) Bool
+    (match es (nil true) ((cons h t) (and (ok k h) (oks k t))))))
+
+(defun twice ((k Nat)) Nat (if (= k 0) 0 (+ 2 (twice (- k 1)))))
+
+(defthm twice-ge ((k Nat)) (>= (twice k) k) :rule-classes :linear)
+
+(mutual
+(defthm ok-twice ((k Nat) (e Expr))
+  (implies (ok k e) (ok (twice k) e)))
+(defthm oks-twice ((k Nat) (es (List Expr)))
+  (implies (oks k es) (oks (twice k) es))))
+
+;;;; case mutual-theorems-need-a-group-call
+;; feature: mutual
+;; $ canon check main.provable
+;; expect: (error c :code E020 _ :at (1 1))
+;; contains: no mutual group of defs has a call in every theorem
+(mutual
+  (defthm c ((x Nat)) (= (+ x 0) x))
+  (defthm d ((x Nat)) (= (+ 0 x) x)))
+
+;;;; case mutual-theorems-goal-hints
+;; feature: mutual
+;; A theorem's "Goal" hints are in force while its cases are proved: with
+;; vars-in disabled the case of a call cannot open it, and an :expand of the
+;; hypothesis puts it back.
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (open closed-up :code E021) (open closed-up-list :code E021) (proven open-up) (proven open-up-list) OPEN)
+(deftype Expr (var (n Nat)) (call (f Expr) (args (List Expr))))
+
+(mutual
+  (defun ok ((k Nat) (e Expr)) Bool
+    (and (< 0 k) (match e ((var n) (< n k)) ((call f xs) (and (ok k f) (oks k xs))))))
+  (defun oks ((k Nat) (es (List Expr))) Bool
+    (match es (nil true) ((cons h t) (and (ok k h) (oks k t))))))
+
+(mutual
+(defthm closed-up ((k Nat) (e Expr))
+  (implies (ok k e) (ok (+ k 1) e))
+  :hints (("Goal" :in-theory (disable ok))))
+(defthm closed-up-list ((k Nat) (es (List Expr)))
+  (implies (oks k es) (oks (+ k 1) es))))
+
+(mutual
+(defthm open-up ((k Nat) (e Expr))
+  (implies (ok k e) (ok (+ k 1) e))
+  :hints (("Goal" :in-theory (disable ok) :expand ((ok k e) (ok (+ k 1) e)))))
+(defthm open-up-list ((k Nat) (es (List Expr)))
+  (implies (oks k es) (oks (+ k 1) es))))
+
+;;;; case guide-mutual-recursion
+;; feature: guide-mutual
+;; The guide's example (Terms and Definitions, Mutual recursion): admitted, so
+;; its measure items are not listed.
+;; $ canon ask main.provable '(eval (rsum (node 1 (list (node 2 nil) (node 3 nil)))))'
+;; output: 6
+(deftype Rose (node (val Nat) (kids (List Rose))))
+
+(mutual
+  (defun rsum ((t Rose)) Nat
+    (match t ((node v ks) (+ v (rsums ks)))))
+  (defun rsums ((ts (List Rose))) Nat
+    (match ts (nil 0) ((cons h r) (+ (rsum h) (rsums r))))))
+
+;;;; case guide-mutual-theorems
+;; feature: guide-mutual
+;; The guide's example (Theorems, Mutual groups), with its gate.
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven rsum-dbl) (proven rsums-dbls) PROVEN)
+;; expect: (verdict main.provable PROVEN)
+(deftype Rose (node (val Nat) (kids (List Rose))))
+
+(mutual
+  (defun rsum ((t Rose)) Nat
+    (match t ((node v ks) (+ v (rsums ks)))))
+  (defun rsums ((ts (List Rose))) Nat
+    (match ts (nil 0) ((cons h r) (+ (rsum h) (rsums r))))))
+
+(mutual
+  (defun dbl ((t Rose)) Rose
+    (match t ((node v ks) (node (* 2 v) (dbls ks)))))
+  (defun dbls ((ts (List Rose))) (List Rose)
+    (match ts (nil nil) ((cons h r) (cons (dbl h) (dbls r))))))
+
+(mutual
+  (defthm rsum-dbl ((t Rose)) (= (rsum (dbl t)) (* 2 (rsum t))))
+  (defthm rsums-dbls ((ts (List Rose))) (= (rsums (dbls ts)) (* 2 (rsums ts)))))
+
+;;;; case guide-mutual-theorems-case-names
+;; feature: guide-mutual
+;; The cases of all the theorems are numbered as one induction's, dbl's
+;; first, then dbls's (the debug log on stderr names them).
+;; $ CANON_WF_DEBUG=1 canon check main.provable 2>&1 | grep -o 'Subgoal [*]1/[0-9]' | sort -u | tr '\n' ' '
+;; output: Subgoal *1/1 Subgoal *1/2 Subgoal *1/3 Subgoal *1/4
+(deftype Rose (node (val Nat) (kids (List Rose))))
+
+(mutual
+  (defun rsum ((t Rose)) Nat
+    (match t ((node v ks) (+ v (rsums ks)))))
+  (defun rsums ((ts (List Rose))) Nat
+    (match ts (nil 0) ((cons h r) (+ (rsum h) (rsums r))))))
+
+(mutual
+  (defun dbl ((t Rose)) Rose
+    (match t ((node v ks) (node (* 2 v) (dbls ks)))))
+  (defun dbls ((ts (List Rose))) (List Rose)
+    (match ts (nil nil) ((cons h r) (cons (dbl h) (dbls r))))))
+
+(mutual
+  (defthm rsum-dbl ((t Rose)) (= (rsum (dbl t)) (* 2 (rsum t))))
+  (defthm rsums-dbls ((ts (List Rose))) (= (rsums (dbls ts)) (* 2 (rsums ts)))))
+
+;;;; case mutual-theorems-generalize-a-changing-argument
+;; feature: mutual
+;; A compiler pass whose recursion extends an environment (ADR 0006 3.3):
+;; the group induction generalizes env, as ACL2's flag induction substitutes
+;; all of a call's arguments, so the case of tlam has the hypothesis at
+;; (cons x env); mm0-c checks it.
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven comp-size) (proven comps-size) PROVEN)
+;; expect: (verdict main.provable PROVEN)
+(deftype Tm (tv (name Nat)) (tlam (x Nat) (body Tm)) (tapp (f Tm) (args (List Tm))))
+(deftype Ix (ix (i Nat)) (ilam (body Ix)) (iapp (f Ix) (args (List Ix))))
+
+(defun index ((x Nat) (env (List Nat))) Nat
+  (match env (nil 0) ((cons h t) (if (= h x) 0 (+ 1 (index x t))))))
+
+(mutual
+  (defun comp ((env (List Nat)) (e Tm)) Ix
+    (match e
+      ((tv x) (ix (index x env)))
+      ((tlam x b) (ilam (comp (cons x env) b)))
+      ((tapp f as) (iapp (comp env f) (comps env as)))))
+  (defun comps ((env (List Nat)) (es (List Tm))) (List Ix)
+    (match es (nil nil) ((cons h t) (cons (comp env h) (comps env t))))))
+
+(mutual
+  (defun tsz ((e Tm)) Nat
+    (match e ((tv x) 1) ((tlam x b) (+ 1 (tsz b))) ((tapp f as) (+ (tsz f) (tszs as)))))
+  (defun tszs ((es (List Tm))) Nat
+    (match es (nil 0) ((cons h t) (+ (tsz h) (tszs t))))))
+
+(mutual
+  (defun isz ((e Ix)) Nat
+    (match e ((ix i) 1) ((ilam b) (+ 1 (isz b))) ((iapp f as) (+ (isz f) (iszs as)))))
+  (defun iszs ((es (List Ix))) Nat
+    (match es (nil 0) ((cons h t) (+ (isz h) (iszs t))))))
+
+(mutual
+  (defthm comp-size ((env (List Nat)) (e Tm)) (= (isz (comp env e)) (tsz e)))
+  (defthm comps-size ((env (List Nat)) (es (List Tm))) (= (iszs (comps env es)) (tszs es))))
+
+;;;; case mutual-member-measures
+;; feature: mutual
+;; Members with their own :measure (ADR 0006 3.4), as ACL2 takes one per
+;; member of a clique: even and odd count down a Nat, no argument shrinks
+;; structurally. Each call's obligation (the callee's measure at the call
+;; below the caller's) is proved; the members' equations open; mm0-c checks it.
+;; $ canon check main.provable --verdict
+;; expect: (gate main.provable (proven ev.measure.1) (proven od.measure.1) (proven ev-2) (proven od-3) (proven ev-od) PROVEN)
+;; expect: (verdict main.provable PROVEN)
+(mutual
+  (defun ev ((n Nat)) Bool :measure n
+    (if (= n 0) true (od (- n 1))))
+  (defun od ((n Nat)) Bool :measure n
+    (if (= n 0) false (ev (- n 1)))))
+
+(defthm ev-2 () (ev 2))
+(defthm od-3 () (od 3))
+(defthm ev-od ((n Nat)) (implies (> n 0) (= (ev n) (od (- n 1)))))
+
+;;;; case mutual-member-measures-not-decreasing
+;; feature: mutual
+;; ev calls od at the same n: the obligation fails, the items are open.
+;; $ canon check main.provable
+;; expect: (gate main.provable (open ev.measure.1 :code E030) (open od.measure.1 :code E030) (blocked ev-0 :waits-on (ev.measure.1)) OPEN)
+(mutual
+  (defun ev ((n Nat)) Bool :measure n
+    (if (= n 0) true (od n)))
+  (defun od ((n Nat)) Bool :measure n
+    (if (= n 0) false (ev (- n 1)))))
+
+(defthm ev-0 () (ev 0))
+
+;;;; case mutual-member-measures-all-or-none
+;; feature: mutual
+;; $ canon check main.provable
+;; expect: (error od :code E001 _ ...)
+;; contains: every member needs one
+(mutual
+  (defun ev ((n Nat)) Bool :measure n
+    (if (= n 0) true (od (- n 1))))
+  (defun od ((n Nat)) Bool
+    (if (= n 0) false (ev (- n 1)))))
+
+;;;; case mutual-member-measures-no-group-induction
+;; feature: mutual
+;; $ canon check main.provable
+;; expect: (gate main.provable (proven ev.measure.1) (proven od.measure.1) (open ev-or-od :code E016) (open od-or-ev :code E016) OPEN)
+(mutual
+  (defun ev ((n Nat)) Bool :measure n
+    (if (= n 0) true (od (- n 1))))
+  (defun od ((n Nat)) Bool :measure n
+    (if (= n 0) false (ev (- n 1)))))
+
+(mutual
+  (defthm ev-or-od ((n Nat)) (or (ev n) (od n)))
+  (defthm od-or-ev ((n Nat)) (or (od n) (ev n))))
+
+;;;; case mutual-theorems-subgoal-hints
+;; feature: mutual
+;; With ok disabled, closed-up's cases (Subgoal *1/6 .. *1/4, ok's) open it
+;; by hints on them; closed-up-list's cases (*1/3 .. *1/1) need none. A hint
+;; on a case of the other theorem is not used (W004).
+;; $ canon check main.provable --verdict
+;; expect: (warning closed-up :code W004 _ :goal-name "Subgoal *1/2")
+;; expect: (gate main.provable (proven closed-up) (proven closed-up-list) PROVEN)
+;; expect: (verdict main.provable PROVEN)
+(deftype Expr (var (n Nat)) (call (f Expr) (args (List Expr))))
+
+(mutual
+  (defun ok ((k Nat) (e Expr)) Bool
+    (and (< 0 k) (match e ((var n) (< n k)) ((call f xs) (and (ok k f) (oks k xs))))))
+  (defun oks ((k Nat) (es (List Expr))) Bool
+    (match es (nil true) ((cons h t) (and (ok k h) (oks k t))))))
+
+(mutual
+(defthm closed-up ((k Nat) (e Expr))
+  (implies (ok k e) (ok (+ k 1) e))
+  :hints (("Goal" :in-theory (disable ok))
+          ("Subgoal *1/6" :expand ((ok k e) (ok (+ k 1) e)))
+          ("Subgoal *1/5" :expand ((ok k e) (ok (+ k 1) e)))
+          ("Subgoal *1/4" :expand ((ok k e) (ok (+ k 1) e)))
+          ("Subgoal *1/2" :expand ((ok k e)))))
+(defthm closed-up-list ((k Nat) (es (List Expr)))
+  (implies (oks k es) (oks (+ k 1) es))))
+
+;;;; case mutual-theorems-advise
+;; feature: mutual
+;; The advisor runs on a theorem of a group: its trials prove the group, so
+;; the lemma it proposes (`len` of an `append`) is checked to make the group prove.
+;; $ canon advise main.provable len-vs
+;; expect: (advise len-vs (lemma (defthm _ _ (= (len (append _ _)) (+ (len _) (len _)))) :checked (proves makes-theorem-prove)))
+(deftype Expr (var (n Nat)) (call (f Expr) (args (List Expr))))
+
+(mutual
+  (defun vs ((e Expr)) (List Nat)
+    (match e ((var n) (list n)) ((call f xs) (append (vs f) (vss xs)))))
+  (defun vss ((es (List Expr))) (List Nat)
+    (match es (nil nil) ((cons h t) (append (vs h) (vss t))))))
+
+(mutual
+  (defun cnt ((e Expr)) Nat
+    (match e ((var n) 1) ((call f xs) (+ (cnt f) (cnts xs)))))
+  (defun cnts ((es (List Expr))) Nat
+    (match es (nil 0) ((cons h t) (+ (cnt h) (cnts t))))))
+
+(mutual
+  (defthm len-vs ((e Expr)) (= (len (vs e)) (cnt e)))
+  (defthm len-vss ((es (List Expr))) (= (len (vss es)) (cnts es))))

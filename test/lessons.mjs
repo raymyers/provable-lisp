@@ -59,7 +59,7 @@ function typedLessons() {
   const t00 = Date.now();
   // (a fragment of sexpr in pythonic and back, by `canon convert`)
   const convertTo = (to) => (text) => {
-    const path = join(tmp, 'fragment.lisp');
+    const path = join(tmp, 'fragment.provable');
     writeFileSync(path, `${to === 'pythonic' ? '#lang provable-lisp\n' : PY_LANG}${text}\n`);
     const r = spawnSync(CANON, ['convert', path, '--to', to], { encoding: 'utf8', cwd: tmp });
     if (r.status !== 0) throw new Error((r.stdout + r.stderr).trim().split('\n')[0]);
@@ -127,7 +127,7 @@ function typedLessons() {
 // Check a cell's forms after the session: {results: [{text, name, event, ok}], out}.
 function runForms(CANON, tmp, session, forms) {
   const { text, events } = cellFile(session, forms);
-  const path = join(tmp, 'lesson.canon');
+  const path = join(tmp, 'lesson.provable');
   writeFileSync(path, text);
   let out = '';
   const results = [];

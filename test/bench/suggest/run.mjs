@@ -183,8 +183,8 @@ function suggest(text, file, name) {
 
 const results = [];
 for (const c of cases) {
-  const file = join(casesDir, `.run-${c.id}.canon`);
-  const orig = readFileSync(join(casesDir, `${c.id}.canon`), 'utf8');
+  const file = join(casesDir, `.run-${c.id}.provable`);
+  const orig = readFileSync(join(casesDir, `${c.id}.provable`), 'utf8');
   const [lemma] = readSexps(c.defthm);
   let ms = 0;
   const s0 = suggest(orig, file, c.theorem);

@@ -1,0 +1,151 @@
+; Checking the theorems: canon audit's five checks. The audit looks at a
+; file and what it imports: every def is mutated, every theorem tested.
+
+;;;; case audit-mutation-survivor
+;; feature: audit/mutation
+;; The guide's example: with only isort-sorted, a sort returning nil survives.
+;; $ canon audit sort.provable
+;; expect: (survivor isort :code A003 ... :passes (isort-sorted))
+;; expect: (survivor isort ... :mutant (replace-branch (cons h t) nil) ...)
+;;; file sort.provable
+(defun sorted ((O (Order T)) (xs (List T))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
+    (_ true)))
+
+(defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
+  (match xs
+    (nil (list x))
+    ((cons h t) (if (O.le x h) (cons x xs) (cons h (insert O x t))))))
+
+(defun isort ((O (Order T)) (xs (List T))) (List T)
+  (match xs
+    (nil nil)
+    ((cons h t) (insert O h (isort O t)))))
+
+(defthm isort-sorted ((O (Order T)) (xs (List T)))
+  (sorted O (isort O xs)))
+
+;;;; case audit-no-survivor
+;; feature: audit/mutation
+;; With isort-count as well, the nil mutant is killed. (A mutant of count
+;; itself may survive: nothing proved about it pins down what it counts.)
+;; $ canon audit sort.provable
+;; expect-not: (survivor isort ...)
+;; expect-not: (survivor insert ...)
+;; expect: (audit sort.provable ...)
+;;; file sort.provable
+(defun sorted ((O (Order T)) (xs (List T))) Bool
+  (match xs
+    ((cons a (cons b t)) (and (O.le a b) (sorted O (cons b t))))
+    (_ true)))
+
+(defun count ((x T) (xs (List T))) Nat
+  (match xs
+    (nil 0)
+    ((cons h t) (+ (if (= h x) 1 0) (count x t)))))
+
+(defun insert ((O (Order T)) (x T) (xs (List T))) (List T)
+  (match xs
+    (nil (list x))
+    ((cons h t) (if (O.le x h) (cons x xs) (cons h (insert O x t))))))
+
+(defun isort ((O (Order T)) (xs (List T))) (List T)
+  (match xs
+    (nil nil)
+    ((cons h t) (insert O h (isort O t)))))
+
+(defthm isort-sorted ((O (Order T)) (xs (List T)))
+  (sorted O (isort O xs)))
+
+(defthm isort-count ((O (Order T)) (x T) (xs (List T)))
+  (= (count x (isort O xs)) (count x xs)))
+
+;;;; case audit-vacuity
+;; feature: audit/vacuity
+;; $ canon audit main.provable
+;; expect: (vacuous never ...)
+(defun double ((x Nat)) Nat (+ x x))
+
+(defthm never ((x Nat))
+  (implies (and (< x 3) (> x 5)) (= (double x) 0)))
+
+;;;; case audit-vacuity-no-witness
+;; feature: audit/vacuity
+;; $ canon audit main.provable
+;; expect: (vacuous le-self ...)
+(definterface (Pre T)
+  (le ((a T) (b T)) Bool)
+  (defprop refl ((a T)) (le a a)))
+
+(defthm le-self ((O (Pre T)) (a T)) (O.le a a))
+
+;;;; case audit-independence
+;; feature: audit/independence
+;; double-eq holds whatever double does.
+;; $ canon audit main.provable
+;; expect: (independent double-eq ...)
+;; expect-not: (independent double-def ...)
+(defun double ((x Nat)) Nat (+ x x))
+
+(defthm double-eq ((x Nat)) (= (double x) (double x))
+  ; (no rule: its right side contains its left side)
+  :rule-classes nil)
+(defthm double-def ((x Nat)) (= (double x) (+ x x)))
+
+;;;; case audit-coverage
+;; feature: audit/coverage
+;; helper is reachable from main, and no theorem mentions it.
+;; $ canon audit main.provable
+;; expect: (uncovered helper ...)
+;; expect-not: (uncovered double ...)
+(defun double ((x Nat)) Nat (+ x x))
+(defthm double-def ((x Nat)) (= (double x) (+ x x)))
+(defun helper ((x Nat)) Nat (+ x 1))
+(defun main () (IO Unit)
+  (print (helper (double 2))))
+
+;;;; case audit-unverified-io
+;; feature: audit/IO
+;; $ canon audit main.provable
+;; expect: (unverified-io main ...)
+(defun double ((x Nat)) Nat (+ x x))
+(defthm double-def ((x Nat)) (= (double x) (+ x x)))
+(defun main () (IO Unit)
+  (print (double 2)))
+
+;;;; case audit-survivor-only-where-theorems-are-silent
+;; feature: audit/mutation
+;; The theorem says what f does above 2 only. A mutant that differs at 2 or
+;; below, such as (>= x 2) or 1 in place of 0, is another correct f, not a
+;; survivor.
+;; $ canon audit main.provable
+;; expect: (audit main.provable)
+(defun f ((x Nat)) Nat (if (> x 2) x 0))
+(defthm f-above ((x Nat)) (implies (> x 2) (= (f x) x)))
+
+;;;; case audit-mutates-imported-defs
+;; feature: audit/mutation
+;; The audit takes the file and what it imports: f is in lib.provable, the
+;; weak theorem about it in main.provable.
+;; $ canon audit main.provable
+;; expect: (survivor f :code A003 ... :passes (f-ge))
+;;; file lib.provable
+(defun f ((x Nat)) Nat (if (= x 0) 0 (+ x x)))
+;;; file main.provable
+(import "lib.provable")
+(defthm f-ge ((x Nat)) (>= (f x) x))
+
+;;;; case audit-ignores-files-that-import-it
+;; feature: audit/mutation
+;; Only the file and its imports: a theorem in a file that imports lib.provable
+;; is not one of lib.provable's, and its defs are not mutated.
+;; $ canon audit lib.provable
+;; expect: (audit lib.provable)
+;;; file lib.provable
+(defun f ((x Nat)) Nat (+ x x))
+(defthm f-double ((x Nat)) (= (f x) (+ x x)))
+;;; file use.provable
+(import "lib.provable")
+(defun twice ((x Nat)) Nat (if (> x 100) (* 2 x) (+ x x)))
+(defthm twice-pos ((x Nat)) (>= (twice x) 0))

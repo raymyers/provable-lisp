@@ -2009,7 +2009,7 @@ mod tests {
   fn checkpoints(src: &str, names: &[&str]) -> Vec<(Option<Checkpoint>, Vec<Checkpoint>)> {
     let mut prog = Program::new();
     prog.load_base().unwrap();
-    prog.load_file(&PathBuf::from("/t/main.canon"), &Mem(format!("{DEFS}\n{src}"))).unwrap();
+    prog.load_file(&PathBuf::from("/t/main.provable"), &Mem(format!("{DEFS}\n{src}"))).unwrap();
     let mut lg = Logic::new(&prog).unwrap();
     let mut sess = Session::new(&mut lg);
     let mut out = vec![];
@@ -2084,7 +2084,7 @@ mod tests {
   fn run(name: &str, limit: Option<usize>) -> (bool, usize, usize) {
     let mut prog = Program::new();
     prog.load_base().unwrap();
-    prog.load_file(&PathBuf::from("/t/main.canon"), &Mem(SRC.into())).unwrap();
+    prog.load_file(&PathBuf::from("/t/main.provable"), &Mem(SRC.into())).unwrap();
     let mut lg = Logic::new(&prog).unwrap();
     let mut sess = Session::new(&mut lg);
     sess.pr.st.wf.limit = limit;

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Feature tests for Canon (docs/language.md): node test/spec.mjs [options] [file.canon ...]
+// Feature tests for Canon (docs/language.md): node test/spec.mjs [options] [file.provable ...]
 //
 // Each case runs the `canon` command on a few files and matches its output.
 // The command is a black box: CANON (default src/canon/target/release/canon) can be any
@@ -131,7 +131,7 @@ function parseFile(path) {
       continue;
     }
     inHeader = false;
-    if (file === null) { file = 'main.canon'; cur.files[file] = ''; }
+    if (file === null) { file = 'main.provable'; cur.files[file] = ''; }
     cur.files[file] += line + '\n';
   }
   for (const c of cases) {
@@ -190,7 +190,7 @@ const list = args.includes('--list'), verbose = args.includes('--verbose');
 const gi = args.indexOf('--grep');
 const grep = gi >= 0 ? args[gi + 1] : null;
 const files = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--grep' && args[i - 1] !== '--jobs');
-const paths = files.length ? files : readdirSync(specDir).filter((f) => f.endsWith('.canon')).sort().map((f) => join(specDir, f));
+const paths = files.length ? files : readdirSync(specDir).filter((f) => f.endsWith('.provable')).sort().map((f) => join(specDir, f));
 
 let pass = 0, fail = 0, todo = 0, newly = 0;
 const parsed = paths.map((path) => [path, parseFile(path).filter((c) => !grep || c.name.includes(grep) || c.feature.includes(grep))]);

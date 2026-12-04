@@ -373,7 +373,7 @@ mod tests {
   fn candidates(src: &str, names: &[&str]) -> Vec<Vec<String>> {
     let mut prog = Program::new();
     prog.load_base().unwrap();
-    prog.load_file(&PathBuf::from("/t/main.canon"), &Mem(src.into())).unwrap();
+    prog.load_file(&PathBuf::from("/t/main.provable"), &Mem(src.into())).unwrap();
     let mut lg = Logic::new(&prog).unwrap();
     let mut out = vec![];
     for name in names {

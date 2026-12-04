@@ -1,0 +1,7 @@
+(import "SPEC.provable")
+
+(defun compile ((e Expr)) (List Instr)
+  (match e
+    ((num n) (list (push n)))
+    ((var i) (list (load i)))
+    ((add l r) (append (compile l) (append (compile r) (list iadd))))))

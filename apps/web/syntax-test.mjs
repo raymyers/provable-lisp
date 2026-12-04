@@ -22,7 +22,7 @@ try {
   const states = () => page.evaluate(() => window.canonEditor.items().items.map((e) => `${e.head} ${e.name} ${e.state}`).join(', '));
   const shown = (re) => page.waitForFunction((src) => new RegExp(src).test(window.canonEditor.view.state.doc.toString()), re.source, { timeout: 60_000 });
 
-  await page.selectOption('#examples', 'examples/rev.pythonic.lisp');
+  await page.selectOption('#examples', 'examples/rev.pythonic.provable');
   await status(/mm0-c accepted/);
   const py = await text();
   check(py.startsWith('#lang provable-lisp :syntax pythonic\n') && py.includes('thm rev_rev(xs: List(A)): rev(rev(xs)) = xs'), 'the pythonic example is shown');

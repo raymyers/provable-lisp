@@ -1,0 +1,15 @@
+(import "SPEC.provable")
+(import "rle.provable")
+
+(defprop decode-push ((x Nat) (rs (List Run)))
+  (= (decode (push x rs)) (cons x (decode rs))))
+(defproof decode-push (cases rs))
+
+(defprop ok-push ((x Nat) (rs (List Run)))
+  (implies (runs-ok rs) (runs-ok (push x rs))))
+(defproof ok-push
+  (cases rs
+    (case (cons (run n y) t) (cases t))))
+
+(defproof decode-encode (use decode-push) (induct))
+(defproof encode-ok (use ok-push) (induct))

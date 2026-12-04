@@ -1,4 +1,4 @@
-; The ACL2 statement of goals.canon (its tree goals and the if hypothesis).
+; The ACL2 statement of goals.provable (its tree goals and the if hypothesis).
 (defun hh (x) (if (consp x) (nfix (cadr x)) 0))
 (defun mk (l k r) (list 'bin (+ 1 (max (hh l) (hh r))) l k 0 r))
 (defun bl (x) (caddr x)) (defun br (x) (cadr (cddddr x))) (defun bk (x) (cadddr x))

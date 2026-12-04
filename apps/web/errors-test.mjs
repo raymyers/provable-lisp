@@ -25,7 +25,7 @@ const eq = (a, b, what) => check(JSON.stringify(a) === JSON.stringify(b), what +
 // Reading :at
 
 eq(errorAt('(error f\n  :code E003\n  "x has type Nat, but f must return Bool."\n  :at (1 25))'), { file: null, line: 1, col: 25 }, ':at (LINE COL)');
-eq(errorAt('(error k :code E003 "..." :at ("lib.canon" 2 3))'), { file: 'lib.canon', line: 2, col: 3 }, ':at ("FILE" LINE COL)');
+eq(errorAt('(error k :code E003 "..." :at ("lib.provable" 2 3))'), { file: 'lib.provable', line: 2, col: 3 }, ':at ("FILE" LINE COL)');
 eq(errorAt('(error f :code E004 "..." :missing nil)'), null, 'no :at');
 const src = '(defun f ((x Nat)) Nat\n  (+ (g x) 1))';
 eq(extentAt(src, src.indexOf('(g x)')), src.indexOf('(g x)') + 5, 'the extent of a list');
@@ -39,11 +39,11 @@ const before = '(defthm p ((x Nat))\n  (= x x)\n  :hints (("Goal" :use ((nope x)
 const after = ';; a comment\n\n(defthm p ((x Nat)) ; and one here\n      (= x x) :hints\n (("Goal" :use ((nope x)))))';
 const line = '(error p :code E020 "defthm p: :use (nope x): .." :at (3 25))';
 eq(moveAt(line, before, after), '(error p :code E020 "defthm p: :use (nope x): .." :at (5 17))', 'an :at moved with its expression');
-eq(moveAt('(error p :code E020 "x" :at ("lib.canon" 3 25))', before, after), '(error p :code E020 "x" :at ("lib.canon" 3 25))', 'an :at in another file is left');
+eq(moveAt('(error p :code E020 "x" :at ("lib.provable" 3 25))', before, after), '(error p :code E020 "x" :at ("lib.provable" 3 25))', 'an :at in another file is left');
 eq(moveAt(line, before, before), line, 'an :at in the same text is left');
 eq(movePos('(a (b c))', '(a\n  (b   c))', 6), 10, 'a token inside a list');
 eq(movePos('(a (b c))', '(a b)', 6), null, 'a path no longer there');
-eq(importsOf('(import "lib/lib.canon")\n(defun f () Nat 1)'), [{ file: 'lib.canon', from: 8, to: 23 }], 'the imports of a file');
+eq(importsOf('(import "lib/lib.provable")\n(defun f () Nat 1)'), [{ file: 'lib.provable', from: 8, to: 26 }], 'the imports of a file');
 
 // ---------------------------------------------------------------------------
 // Items (each gets a gutter marker): a defalias is one, as a deftype is
@@ -60,7 +60,7 @@ const parts = fileItems(`(deftype Color (red) (green))
 (definterface (Sz T) (size ((x T)) Nat))
 (defimpl NatSz (Sz Nat) (size ((x Int)) Nat 0))
 (in-theory (disable nosuch))
-(import "lib.canon")`).items;
+(import "lib.provable")`).items;
 const on = (name, unit, pos) => lineTargets(parts, name, unit, pos).map(({ e, named }) => `${e.form}${named ? '' : '*'}`);
 eq(on('red', 1), ['1*'], 'a constructor that clashes with another type\'s (E011, named red): on the deftype that declares it');
 eq(on('NatSz.size', 3), ['3'], 'an impl\'s method (E010, named NatSz.size): on the impl');
@@ -68,7 +68,7 @@ eq(on('in-theory', 4), ['4*'], 'an (in-theory ..) (E020, named in-theory): on th
 eq(on('NatSz.law', 3), ['3'], 'an impl\'s law (W002): on the impl');
 eq(on('Color', 1), ['0', '1*'], 'a line printed by a form that names another form\'s item: on both');
 eq(on('Light', 1), ['1'], 'a form\'s own error: on it alone');
-eq(on('lib.canon', null, parts[5].from + 2), ['5*'], 'a file that does not load, named by the import (E002): on the form at its :at');
+eq(on('lib.provable', null, parts[5].from + 2), ['5*'], 'a file that does not load, named by the import (E002): on the form at its :at');
 eq(on('red', null), [], 'no form and no :at: nowhere');
 
 // ---------------------------------------------------------------------------
@@ -224,7 +224,7 @@ try {
   check(/already defined as a constructor of Color/.test(clashTip), `hovering it shows the error: ${JSON.stringify(clashTip.slice(0, 160))}`);
 
   // 5b. an import of a file the page does not have: the import fails
-  await setText('(import "lib.canon")\n(defthm n-id ((n Nat)) (= (+ n 0) n))\n');
+  await setText('(import "lib.provable")\n(defthm n-id ((n Nat)) (= (+ n 0) n))\n');
   await page.waitForFunction(() => window.canonEditor.items().items.some((e) => e.head === 'import' && e.state === 'failed'), null, { timeout: 300_000 });
   check((await underlined()).some((u) => u.includes('import')), `the import is underlined: ${JSON.stringify(await underlined())}`);
 } finally {
