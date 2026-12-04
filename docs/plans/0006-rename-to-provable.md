@@ -263,12 +263,17 @@ Done 2026-12-04. `suggest/run.mjs`'s `--canon` flag is `--provable`.
 
 ### 5. Extraction's output
 
-- [ ] `extract.rs` and the prelude it writes: package and function names
+- [x] `extract.rs` and the prelude it writes: package and function names
       (decision 5)
-- [ ] `test/extract/` expectations. Not
+- [x] `test/extract/` expectations. Not
       `examples/advent-of-code-2026/*/extracted/` and not the
       `solution-wrapper.lisp` files (decision 5)
-- [ ] Gate (`extract-run: 6 programs run alike`)
+- [x] Gate (`extract-run: 6 programs run alike`)
+
+Done 2026-12-04: `provable-prelude`, `provable-user`, `provable-show-*`,
+`provable=`, `provable-size`, `provable-default`, `provable-load`. The Advent
+examples' `extracted/` folders and wrappers still use the old names: the
+user regenerates them (decision 5).
 
 ### 6. The web editor and the lessons page
 

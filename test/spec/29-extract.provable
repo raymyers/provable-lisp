@@ -2,10 +2,10 @@
 ;; feature: extract
 ;; ADR 0008: canon extract FILE renders it (and what it imports, Base
 ;; first) to the target --target names, common-lisp by default. The
-;; Common Lisp is in the package canon-user, which shadows the common-lisp
+;; Common Lisp is in the package provable-user, which shadows the common-lisp
 ;; names the code defines (Base's append and nth), so names are kept.
 ;; $ provable extract main.provable
-;; contains: (cl:defpackage :canon-user
+;; contains: (cl:defpackage :provable-user
 ;; contains: (:shadow #:append #:nth)
 ;; contains: (defun area (s) (cond ((circle-p s) (let* ((r (circle-r s))) (* 3 (* r r)))) ((rect-p s) (let* ((w (rect-w s)) (h (rect-h s))) (* w h)))))
 ;; contains: (defstruct (circle (:constructor make-circle (r))) r)

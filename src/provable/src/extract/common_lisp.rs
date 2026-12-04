@@ -3,8 +3,8 @@
 //!
 //! The mapping (ADR 0008 points 5 and 6, made precise by running it):
 //!
-//! - **Packages.** The runtime is the package `canon-prelude`, emitted with
-//!   the base file. The extracted code is in `canon-user`, which uses
+//! - **Packages.** The runtime is the package `provable-prelude`, emitted with
+//!   the base file. The extracted code is in `provable-user`, which uses
 //!   `common-lisp` and the prelude and *shadows* every `common-lisp` symbol
 //!   the code defines (`append`, `nth`, ..), so names are kept. Any
 //!   `common-lisp` operator the code needs whose name it shadows is written
@@ -18,11 +18,11 @@
 //! - **Variables** whose names are `common-lisp` symbols (`t`, `list`, ..) are
 //!   renamed with a `%` suffix, since some (`t`, `pi`) cannot be bound.
 //! - **Equality, size and printing** follow Canon, not Common Lisp: `=` is
-//!   `=` at numbers, `eq` at Bools and the prelude's generic `canon=`
+//!   `=` at numbers, `eq` at Bools and the prelude's generic `provable=`
 //!   elsewhere (a method per struct; `equalp` would compare strings without
-//!   case). `print` shows a value as `canon run` does, `(list 1 2)`,
+//!   case). `print` shows a value as `provable run` does, `(list 1 2)`,
 //!   `(some 3)`, `"a"`, by its static type, since `nil` is false, the empty
-//!   list and `none` alike: each type gets a `canon-show-..` function.
+//!   list and `none` alike: each type gets a `provable-show-..` function.
 //! - **Arithmetic.** Nat `-` truncates at 0; `/` and `%` are `floor` and
 //!   `mod`, with `(/ x 0) = 0` and `(% x 0) = x`.
 //! - **Constants** are functions of no arguments, `(limit)`, whose value is
@@ -30,7 +30,7 @@
 //! - **Files.** With `-o DIR`, each file loads what it imports (once,
 //!   relative to itself). The file asked for ends with `(main)` when the
 //!   closure has a `main`, so `sbcl --script DIR/main.lisp` runs what
-//!   `canon run` runs.
+//!   `provable run` runs.
 
 use super::{show_ty, Target};
 use crate::elab::{Clause, Def, Expr, ExprK, FileId, Iface, Impl, ItemKind, Pat, Prim, Program, Targ, TypeDef};
@@ -53,8 +53,8 @@ fn cl_symbols() -> &'static HashSet<&'static str> {
 
 /// The names the prelude defines; the extracted code may not define them.
 const PRELUDE_NAMES: &[&str] = &[
-  "some", "make-some", "some-p", "some-value", "copy-some", "unit", "make-unit", "unit-p", "copy-unit", "canon=", "canon-size", "canon-default",
-  "canon-show-int", "canon-show-bool", "canon-show-string", "canon-show-unit", "canon-show-list", "canon-show-maybe", "canon-show-any",
+  "some", "make-some", "some-p", "some-value", "copy-some", "unit", "make-unit", "unit-p", "copy-unit", "provable=", "provable-size", "provable-default",
+  "provable-show-int", "provable-show-bool", "provable-show-string", "provable-show-unit", "provable-show-list", "provable-show-maybe", "provable-show-any",
 ];
 
 thread_local! {
@@ -65,45 +65,45 @@ thread_local! {
 
 /// The prelude: Canon's built-in types and operators, with Canon's semantics.
 const PRELUDE: &str = r#"(cl:in-package :cl-user)
-(defpackage :canon-prelude
+(defpackage :provable-prelude
   (:use :common-lisp)
   (:shadow #:some)
   (:export #:some #:make-some #:some-p #:some-value #:unit #:make-unit #:unit-p
-           #:canon= #:canon-size #:canon-default
-           #:canon-show-int #:canon-show-bool #:canon-show-string #:canon-show-unit
-           #:canon-show-list #:canon-show-maybe #:canon-show-any))
-(in-package :canon-prelude)
+           #:provable= #:provable-size #:provable-default
+           #:provable-show-int #:provable-show-bool #:provable-show-string #:provable-show-unit
+           #:provable-show-list #:provable-show-maybe #:provable-show-any))
+(in-package :provable-prelude)
 
 ;; (some x) is a struct, none is nil; unit is a struct
 (defstruct (some (:constructor make-some (value))) value)
 (defstruct (unit (:constructor make-unit ())))
 
 ;; Canon's =: structural, strings with case (a method per extracted struct)
-(defgeneric canon= (a b))
-(defmethod canon= (a b) (eql a b))
-(defmethod canon= ((a number) (b number)) (= a b))
-(defmethod canon= ((a string) (b string)) (string= a b))
-(defmethod canon= ((a cons) (b cons)) (and (canon= (car a) (car b)) (canon= (cdr a) (cdr b))))
-(defmethod canon= ((a some) (b some)) (canon= (some-value a) (some-value b)))
-(defmethod canon= ((a unit) (b unit)) t)
+(defgeneric provable= (a b))
+(defmethod provable= (a b) (eql a b))
+(defmethod provable= ((a number) (b number)) (= a b))
+(defmethod provable= ((a string) (b string)) (string= a b))
+(defmethod provable= ((a cons) (b cons)) (and (provable= (car a) (car b)) (provable= (cdr a) (cdr b))))
+(defmethod provable= ((a some) (b some)) (provable= (some-value a) (some-value b)))
+(defmethod provable= ((a unit) (b unit)) t)
 
 ;; size: constructors count 1, numbers, Bools and strings 0 (a method per
 ;; extracted struct; nil counts as the empty list's constructor)
-(defgeneric canon-size (x))
-(defmethod canon-size (x) 0)
-(defmethod canon-size ((x null)) 1)
-(defmethod canon-size ((x cons)) (+ 1 (canon-size (car x)) (canon-size (cdr x))))
-(defmethod canon-size ((x some)) (+ 1 (canon-size (some-value x))))
-(defmethod canon-size ((x unit)) 1)
+(defgeneric provable-size (x))
+(defmethod provable-size (x) 0)
+(defmethod provable-size ((x null)) 1)
+(defmethod provable-size ((x cons)) (+ 1 (provable-size (car x)) (provable-size (cdr x))))
+(defmethod provable-size ((x some)) (+ 1 (provable-size (some-value x))))
+(defmethod provable-size ((x unit)) 1)
 
 ;; (?? m d)
-(defun canon-default (m d) (if (some-p m) (some-value m) d))
+(defun provable-default (m d) (if (some-p m) (some-value m) d))
 
-;; values shown as canon run prints them, by type
-(defun canon-show-int (x) (format nil "~d" x))
-(defun canon-show-bool (x) (if x "true" "false"))
-(defun canon-show-unit (x) (declare (ignore x)) "unit")
-(defun canon-show-string (s)
+;; values shown as provable run prints them, by type
+(defun provable-show-int (x) (format nil "~d" x))
+(defun provable-show-bool (x) (if x "true" "false"))
+(defun provable-show-unit (x) (declare (ignore x)) "unit")
+(defun provable-show-string (s)
   (with-output-to-string (o)
     (write-char #\" o)
     (loop for c across s
@@ -118,11 +118,11 @@ const PRELUDE: &str = r#"(cl:in-package :cl-user)
                (#\Page (write-string "\\f" o))
                (t (if (< k 32) (format o "\\u~4,'0x" k) (write-char c o)))))
     (write-char #\" o)))
-(defun canon-show-list (show xs)
+(defun provable-show-list (show xs)
   (if (null xs) "nil" (format nil "(list~{ ~a~})" (mapcar show xs))))
-(defun canon-show-maybe (show m)
+(defun provable-show-maybe (show m)
   (if (some-p m) (format nil "(some ~a)" (funcall show (some-value m))) "none"))
-(defun canon-show-any (x) (format nil "~a" x))
+(defun provable-show-any (x) (format nil "~a" x))
 "#;
 
 /// The `defpackage` of the extracted code, the same in every file of one
@@ -130,7 +130,7 @@ const PRELUDE: &str = r#"(cl:in-package :cl-user)
 fn user_package(shadow: &HashSet<String>) -> String {
   let mut names: Vec<&String> = shadow.iter().collect();
   names.sort();
-  let mut s = String::from("(cl:defpackage :canon-user\n  (:use :common-lisp :canon-prelude)\n  (:shadowing-import-from :canon-prelude #:some)");
+  let mut s = String::from("(cl:defpackage :provable-user\n  (:use :common-lisp :provable-prelude)\n  (:shadowing-import-from :provable-prelude #:some)");
   if !names.is_empty() {
     s.push_str("\n  (:shadow");
     for n in names {
@@ -138,18 +138,18 @@ fn user_package(shadow: &HashSet<String>) -> String {
     }
     s.push(')');
   }
-  s.push_str(")\n(cl:in-package :canon-user)\n");
+  s.push_str(")\n(cl:in-package :provable-user)\n");
   s
 }
 
 /// How a file loads another beside it, once, wherever it is run from.
 const LOADER: &str = r#"(cl:in-package :cl-user)
-(defvar *canon-loaded* nil)
-(unless (fboundp 'canon-load)
-  (defun canon-load (name)
+(defvar *provable-loaded* nil)
+(unless (fboundp 'provable-load)
+  (defun provable-load (name)
     (let ((p (namestring (merge-pathnames name *load-truename*))))
-      (unless (member p *canon-loaded* :test #'string=)
-        (push p *canon-loaded*)
+      (unless (member p *provable-loaded* :test #'string=)
+        (push p *provable-loaded*)
         (load p)))))
 "#;
 
@@ -172,22 +172,22 @@ fn gensym() -> String {
   })
 }
 
-/// A function of one argument that shows a value of type `t` as `canon run`
+/// A function of one argument that shows a value of type `t` as `provable run`
 /// prints it; `tvars` names the show functions of the type variables in scope.
 fn show_fn(t: &Ty, tvars: &HashMap<String, String>) -> String {
   match t {
     Ty::Con(n, a) => match (&**n, &a[..]) {
-      ("Nat" | "Int", _) => "#'canon-show-int".into(),
-      ("Bool", _) => "#'canon-show-bool".into(),
-      ("String", _) => "#'canon-show-string".into(),
-      ("Unit", _) => "#'canon-show-unit".into(),
-      ("List", [x]) => format!("(lambda (x) (canon-show-list {} x))", show_fn(x, tvars)),
-      ("Maybe", [x]) => format!("(lambda (x) (canon-show-maybe {} x))", show_fn(x, tvars)),
-      (_, []) => format!("#'canon-show-{}", n.to_ascii_lowercase()),
-      (_, args) => format!("(lambda (x) (canon-show-{} {} x))", n.to_ascii_lowercase(), args.iter().map(|x| show_fn(x, tvars)).collect::<Vec<_>>().join(" ")),
+      ("Nat" | "Int", _) => "#'provable-show-int".into(),
+      ("Bool", _) => "#'provable-show-bool".into(),
+      ("String", _) => "#'provable-show-string".into(),
+      ("Unit", _) => "#'provable-show-unit".into(),
+      ("List", [x]) => format!("(lambda (x) (provable-show-list {} x))", show_fn(x, tvars)),
+      ("Maybe", [x]) => format!("(lambda (x) (provable-show-maybe {} x))", show_fn(x, tvars)),
+      (_, []) => format!("#'provable-show-{}", n.to_ascii_lowercase()),
+      (_, args) => format!("(lambda (x) (provable-show-{} {} x))", n.to_ascii_lowercase(), args.iter().map(|x| show_fn(x, tvars)).collect::<Vec<_>>().join(" ")),
     },
-    Ty::Tv(v) => tvars.get(&**v).cloned().unwrap_or_else(|| "#'canon-show-any".into()),
-    _ => "#'canon-show-any".into(),
+    Ty::Tv(v) => tvars.get(&**v).cloned().unwrap_or_else(|| "#'provable-show-any".into()),
+    _ => "#'provable-show-any".into(),
   }
 }
 
@@ -246,18 +246,18 @@ impl CommonLisp {
           // (t and nil, or any non-nil value from a predicate: as Booleans)
           format!("({} ({} {}) ({} {}))", cl("eq"), cl("not"), a[0], cl("not"), a[1])
         } else {
-          format!("(canon= {} {})", a[0], a[1])
+          format!("(provable= {} {})", a[0], a[1])
         }
       }
       Prim::And => format!("({}{})", cl("and"), a.iter().map(|x| format!(" {x}")).collect::<String>()),
       Prim::Or => format!("({}{})", cl("or"), a.iter().map(|x| format!(" {x}")).collect::<String>()),
       Prim::Not => format!("({} {})", cl("not"), a[0]),
       Prim::Implies => format!("({} ({} {}) {})", cl("or"), cl("not"), a[0], a[1]),
-      Prim::Default => format!("(canon-default {} {})", a[0], a[1]),
+      Prim::Default => format!("(provable-default {} {})", a[0], a[1]),
       // (a Bool counts 0, though false is nil, which counts as a list)
       Prim::Size if args[0].ty.is_con("Bool") => "0".into(),
-      Prim::Size => format!("(canon-size {})", a[0]),
-      // (a string prints without quotes, any other value as canon run shows it)
+      Prim::Size => format!("(provable-size {})", a[0]),
+      // (a string prints without quotes, any other value as provable run shows it)
       Prim::Print if args[0].ty.is_con("String") => format!("({} ({} {} \"~a~%\" {}) (make-unit))", cl("progn"), cl("format"), cl("t"), a[0]),
       Prim::Print => format!("({} ({} {} \"~a~%\" ({} {} {})) (make-unit))", cl("progn"), cl("format"), cl("t"), cl("funcall"), show_fn(&args[0].ty, &HashMap::new()), a[0]),
     };
@@ -352,7 +352,7 @@ fn defined_names(prog: &Program, files: &[FileId]) -> (Names, Names) {
         if !t.ctors.iter().any(|c| c.eq_ignore_ascii_case(&t.name)) {
           types.push((t.name.to_string(), format!("type {}", t.name)));
         }
-        funs.push((format!("canon-show-{}", t.name), format!("type {}", t.name)));
+        funs.push((format!("provable-show-{}", t.name), format!("type {}", t.name)));
         for cn in &t.ctors {
           let why = format!("constructor {cn}");
           types.push((cn.to_string(), why.clone()));
@@ -396,7 +396,7 @@ impl Target for CommonLisp {
   fn ext(&self) -> &'static str { "lisp" }
   fn comment(&self, text: &str) -> String { format!(";; {text}") }
   fn header(&self, name: &str) -> String { format!(";;;; {name}") }
-  fn load(&self, stem: &str) -> String { format!("(cl-user::canon-load \"{stem}.lisp\")") }
+  fn load(&self, stem: &str) -> String { format!("(cl-user::provable-load \"{stem}.lisp\")") }
   fn prelude(&self) -> String { PRELUDE.to_string() }
 
   /// The names this extraction defines: two that Common Lisp reads as one
@@ -430,7 +430,7 @@ impl Target for CommonLisp {
 
   fn emit_file(&self, prog: &Program, file: FileId, top: bool, standalone: bool, out: &mut String) {
     let fi = prog.file(file);
-    out.push_str(&format!("{}\n{}\n", self.header(&fi.name), self.comment(&format!("extracted by canon extract common-lisp from {}", fi.name))));
+    out.push_str(&format!("{}\n{}\n", self.header(&fi.name), self.comment(&format!("extracted by provable extract common-lisp from {}", fi.name))));
     if fi.base {
       out.push_str(PRELUDE);
       out.push('\n');
@@ -469,19 +469,19 @@ impl Target for CommonLisp {
       let c = &prog.ctors[cn];
       let fields: Vec<String> = c.fields.iter().map(|f| slot(&f.name)).collect();
       out.push_str(&format!("({} ({cn} (:constructor make-{cn} ({}))){})\n", cl("defstruct"), fields.join(" "), fields.iter().map(|f| format!(" {f}")).collect::<String>()));
-      let size = if fields.is_empty() { "1".to_string() } else { format!("(+ 1 {})", fields.iter().map(|f| format!("(canon-size ({cn}-{f} x))")).collect::<Vec<_>>().join(" ")) };
-      out.push_str(&format!("({} canon-size ((x {cn})) {size})\n", cl("defmethod")));
-      let eq = if fields.is_empty() { cl("t") } else { format!("({} {})", cl("and"), fields.iter().map(|f| format!("(canon= ({cn}-{f} a) ({cn}-{f} b))")).collect::<Vec<_>>().join(" ")) };
-      out.push_str(&format!("({} canon= ((a {cn}) (b {cn})) {eq})\n", cl("defmethod")));
+      let size = if fields.is_empty() { "1".to_string() } else { format!("(+ 1 {})", fields.iter().map(|f| format!("(provable-size ({cn}-{f} x))")).collect::<Vec<_>>().join(" ")) };
+      out.push_str(&format!("({} provable-size ((x {cn})) {size})\n", cl("defmethod")));
+      let eq = if fields.is_empty() { cl("t") } else { format!("({} {})", cl("and"), fields.iter().map(|f| format!("(provable= ({cn}-{f} a) ({cn}-{f} b))")).collect::<Vec<_>>().join(" ")) };
+      out.push_str(&format!("({} provable= ((a {cn}) (b {cn})) {eq})\n", cl("defmethod")));
     }
     if !t.ctors.iter().any(|c| c.eq_ignore_ascii_case(&t.name)) {
       out.push_str(&format!("({} {} () '({} {}))\n", cl("deftype"), t.name, cl("or"), t.ctors.iter().map(|c| &**c).collect::<Vec<_>>().join(" ")));
     }
-    // (how canon run prints a value of the type: a show function per type parameter)
+    // (how provable run prints a value of the type: a show function per type parameter)
     let tvars: HashMap<String, String> = t.params.iter().map(|p| (p.to_string(), format!("show-{}", p.to_ascii_lowercase()))).collect();
     let mut params: Vec<String> = t.params.iter().map(|p| format!("show-{}", p.to_ascii_lowercase())).collect();
     params.push("x".into());
-    out.push_str(&format!("({} canon-show-{} ({}) ({}", cl("defun"), t.name.to_ascii_lowercase(), params.join(" "), cl("cond")));
+    out.push_str(&format!("({} provable-show-{} ({}) ({}", cl("defun"), t.name.to_ascii_lowercase(), params.join(" "), cl("cond")));
     for cn in &t.ctors {
       let c = &prog.ctors[cn];
       let shown = if c.fields.is_empty() {
@@ -622,6 +622,6 @@ mod tests {
     assert!(cl_symbols().contains("append") && cl_symbols().contains("t") && cl_symbols().len() == 978);
     assert_eq!(var("t"), "t%");
     assert_eq!(var("xs"), "xs");
-    assert_eq!(show_fn(&crate::types::list_of(crate::types::nat()), &HashMap::new()), "(lambda (x) (canon-show-list #'canon-show-int x))");
+    assert_eq!(show_fn(&crate::types::list_of(crate::types::nat()), &HashMap::new()), "(lambda (x) (provable-show-list #'provable-show-int x))");
   }
 }
