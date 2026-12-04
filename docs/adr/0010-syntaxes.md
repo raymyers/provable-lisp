@@ -1,0 +1,269 @@
+# ADR 0010: Syntaxes: `sexpr` and `pythonic`, one-to-one
+
+- Status: proposed (2026-12-03). The samples and the test are in
+  (`test/syntax/`, `test/syntax.test.mjs`); canon does not implement it yet.
+  The plan is `docs/plans/0005-syntaxes.md`.
+- Date: 2026-12-03
+
+## Context
+
+A file names its dialect on its first line, `#lang provable-lisp`, as a
+Racket file does. The dialect has one syntax, s-expressions. Some readers
+and writers want an indented syntax with infix operators, and the editor
+should show a file either way, on demand.
+
+The requirement that shapes everything below: the two syntaxes are
+**one-to-one**. Every program in one has exactly one counterpart in the
+other, including every feature added later, and converting is trivial in
+both directions, as a lens between two views of one thing. Nothing may be
+expressible in only one syntax, and a round trip may lose nothing.
+
+The look asked for is Racket's Shrubbery notation (Rhombus), with two
+changes: a single colon between a name and its type (`x: Nat`, where
+Rhombus writes `x :: Nat`), and Python's arrow for a result type
+(`-> Nat:`).
+
+Approaches compared:
+
+| Approach | Total for future forms | `x: T`, `-> T:` | Verdict |
+| --- | --- | --- | --- |
+| A grammar per form (a parser that knows `defun`, `match`, ..) | no: a form without a rule cannot be written | yes | rejected: every new form would need a rule before the other syntax could say it |
+| A form-blind notation (M-expressions, sweet-expressions, Wisp): `f(a, b)` for `(f a b)` and nothing else | yes | no: `(x Nat)` is a list like any other, so it is `x(Nat)` | rejected alone: it is not the look asked for |
+| **Both: a form-blind plain layer, and a table of sugar over it** | yes, by the plain layer | yes, by the table | chosen |
+
+A prototype of the chosen design (`docs/notes/debug-scripts/syntax-prototype.mjs`,
+a reader and a printer for each syntax) converts every readable chunk of
+the repository's corpus to pythonic and back: 699 chunks of `test/spec`,
+Base, the trials, the benchmarks and the examples, with their comments. The
+only files it refuses are not Provable Lisp (extracted Common Lisp) or are
+unreadable on purpose. It also wrote the pythonic halves of the sample pairs.
+
+## Decision
+
+### 1. The `#lang` line takes arguments
+
+```
+#lang provable-lisp                       ; sexpr, the default
+#lang provable-lisp :syntax sexpr         ; the same
+#lang provable-lisp :syntax pythonic
+```
+
+- After the dialect come keyword and value pairs. `:syntax` is the only
+  keyword so far, and `sexpr` and `pythonic` its values. Another keyword or
+  value is E001 at the line.
+- A file without the line is sexpr, as now.
+- In a pythonic file `#` starts a comment, so the `#lang` line must be the
+  file's first line. A sexpr file may still have comments before it; the
+  canonical layout puts the line first in both.
+- Each file has its own line. A file imports files of either syntax. The
+  extension stays `.lisp`.
+
+### 2. One reader per syntax, one tree
+
+Each syntax has a reader that produces the same forms (`Sexp`, with the
+positions errors need). Everything after the reader is unchanged and does
+not know which syntax a file was in: the elaborator, the prover, the
+kernel, extraction, `--require`. A new language feature is written against
+the tree, as now, and is in both syntaxes at once.
+
+What the tool prints stays s-expressions (gates, checkpoints, errors,
+suggestions): that is the tool's protocol, and the spec cases compare it.
+Showing a term of the output in the file's syntax is a printer call, which
+the editor can make (plan, phase 4).
+
+### 3. What a conversion keeps: the document, not the layout
+
+The unit of conversion is the **document**: the `#lang` arguments, the
+forms, and the comments and blank lines, each attached to a form or a part
+of one.
+
+- A comment on its own line belongs to the next element (*before* it). A
+  comment at the end of a line belongs to the outermost element that ends
+  on that line (*after* it). A comment with no element after it in its list
+  belongs to the list (*before its close*), as does a comment after a
+  list's last element when the close is on a later line.
+- A blank line is kept as one blank line before the element it precedes.
+- A comment's leader keeps its length: `;;; x` is `### x`.
+- Line breaks and indentation are not part of the document. Each syntax has
+  one canonical layout (78 columns), and a conversion prints it.
+
+So for a document `d`, with `read` and `print` for either syntax:
+
+1. `read(print(d)) = d`, in each syntax. Nothing is lost, comments included.
+2. `print(read(text))` is the canonical layout of `text`, and is a fixed
+   point: canonical text converts to the other syntax and back to itself,
+   character for character.
+
+`canon convert FILE --to SYNTAX` prints FILE in SYNTAX. To the file's own
+syntax it is a formatter. A file with a reader error (E001) does not
+convert.
+
+A hand-made layout does not survive a round trip (it comes back canonical).
+The editor softens this: it keeps the text of the syntax it converted from,
+and puts it back unchanged if the other view was not edited.
+
+### 4. Pythonic, the plain layer: every list has a spelling
+
+These rules know no form. They alone make the conversion total, for
+today's forms, tomorrow's, and lists that are no program at all.
+
+| sexpr | pythonic | Rule |
+| --- | --- | --- |
+| `foo` `12` `-3` `"s"` `:key` | the same | An atom is spelled the same in both. No name is ever renamed. |
+| `(f a b)` | `f(a, b)` | A list with a symbol first is a call. The `(` touches the name. |
+| `(a b)` where `a` is no symbol, `()` | `[a, b]`, `[]` | Any other list is in brackets. Brackets may spell any list: `[f, a, b]` reads as `(f a b)`. |
+| `(+ a b c)` | `a + b + c` | A call of an operator with two or more arguments is infix, with spaces. `(- x)` is `-(x)`. |
+| `(f :k v :flag)` | `f(:k v, :flag)` | A keyword is followed by its value without a comma. This is spelling only: the list is flat in both. |
+| `; text` | `# text` | Comments. |
+
+- **Operators** are `->`, `??`, `or`, `and`, `= < <= > >=`, `+ -`,
+  `* / %`, each group binding tighter than the one before. One operator
+  chains: `a + b + c` is `(+ a b c)`. A nested call of the same group needs
+  parentheses, `(a - b) - c`, and two operators of one group never mix
+  without them. An operator alone is an atom: `apply-op(+, a, b)`.
+- **Parentheses** that touch no name group, and are not in the tree.
+- **Inside parentheses and brackets, line breaks are free.** Elsewhere a
+  line is one item.
+- **A call too long for its line** breaks after `(`, one argument to a
+  line. An infix expression too long for its line is written as a call,
+  `=(`..`)`.
+
+### 5. Pythonic, the sugar: a table over the plain layer
+
+A form whose shape fits a row is written the row's way. The rows:
+
+| sexpr | pythonic |
+| --- | --- |
+| `(defun f ((x T) ..) R item ..)` | `defun f(x: T, ..) -> R:` and a block |
+| `(defthm n ((x T) ..) item ..)`, `deftest`, `defprop` | `defthm n(x: T, ..):` and a block |
+| `(defconstant n v)`, `(defconstant n T v)` | `defconstant n: v`, `defconstant n -> T: v` |
+| `(deftype H ctor ..)` | `deftype H:` and a block; a constructor's fields are `c(x: T, ..)` |
+| `(defalias H T)` | `defalias H: T` |
+| `(definterface H member ..)`, `(defimpl N I member ..)` | `definterface H:`, `defimpl N I:` and a block; a member `(m ((x T) ..) R item ..)` is `m(x: T, ..) -> R`, with `:` and a block when it has a body |
+| `(mutual item ..)` | `mutual:` and a block |
+| `(match e (p item ..) ..)` | `match e` and one `\| p: item` per case |
+| `(if c a b)` | `if c \| a \| b` |
+| `(let ((x e) ..) item ..)` | `let x := e, ..:` and a block |
+| `(fn (x ..) e)` | `fn(x, ..): e` |
+| `(:instance thm (x e) ..)` | `:instance(thm, x: e, ..)` |
+| `:use (a b)`, `:do-not (..)`, `:rule-classes (..)` | the value in brackets: `:use [a, b]` |
+
+```
+defun insert(O: Order(T), x: T, xs: List(T)) -> List(T):
+  match xs
+  | nil: list(x)
+  | cons(h, t):
+    if O.le(x, h)
+    | cons(x, xs)
+    | cons(h, insert(O, x, t))
+
+defthm len-app-twice(xs: List(A)):
+  len(app(xs, xs)) = 2 * len(xs)
+  :hints [["Goal", :use [:instance(len-app, xs: xs, ys: xs)]]]
+```
+
+- **A block** is the items after a `:`, each on its own line, indented
+  more than the line its form starts on; or one item on the `:`'s line. A
+  keyword and its value share a line, `:measure hi - lo`.
+- **Alternatives** (`|`) are on the form's line, or each on a line of its
+  own with the `|` in the column where the form starts.
+- **A row is only spelling.** The reader maps it to the list of the left
+  column and nothing else. It checks no types and knows no semantics: a
+  `defun` with a wrong body converts as well as a right one.
+- **A list that does not fit its row is written plainly.** `(if a b)` has
+  no third part, so it is `[if, a, b]`. A row's keyword is that keyword
+  only where an expression follows it, so `f(if, match)` passes two
+  symbols. This is why malformed and half-written programs convert too,
+  and errors about them are the same in both syntaxes.
+- **Where the sugar has no place for a comment** (after `defun`, before a
+  name), the form is written plainly, in brackets, which hold a comment
+  anywhere. Where a part has no line of its own (a condition, an operand),
+  it is wrapped in parentheses, which do too.
+- **A form nested where it would be ambiguous is parenthesized**: an `if`
+  as an operand, or as an alternative of an `if` written on one line.
+
+`x: T` is only spelling as well: the reader takes `x: T` among any call's
+arguments as the list `(x T)`. The printer uses it where the table says
+(parameters, fields, `:instance`).
+
+### 6. What keeps it one-to-one
+
+- **The plain layer is total and the rows only replace spellings**, so
+  every tree has a pythonic text. Several texts may read as one tree (as
+  several layouts do); the printer picks one by the table.
+- **Reserved characters.** No symbol, in either syntax, contains
+  `, [ ] { } | #` or ends in `:`. Such a symbol becomes E001. Nothing in
+  the corpus uses one. This is a change to sexpr too, made so that every
+  sexpr symbol can be written in pythonic. (`{ }` are kept for later.)
+- **No renaming.** `=` is `=`, `defun` is `defun`, a keyword is `:key`.
+  A text search finds a name in either syntax.
+- **Adding a row later breaks no file.** Text written before the row is
+  still read (the plain spelling stays valid), and formatting rewrites it.
+
+### 7. The rule for future features
+
+1. A new form needs nothing here. It is written as a call, or in brackets,
+   until it has a row.
+2. A row may be added when a form deserves one. It comes with its lines in
+   `test/syntax/all.*.lisp`, and `shapes.*.lisp` gets the lists that just
+   miss it.
+3. A feature that needs new *reader* syntax (a new kind of atom, a prefix
+   character) defines it in both syntaxes in the same change, with the
+   spelling of each given.
+
+### 8. Testing
+
+`test/syntax.test.mjs`, in the gate:
+
+- **The pairs.** `test/syntax/all.sexpr.lisp` and `all.pythonic.lisp` are
+  one file in the two syntaxes, with every form of the language; `shapes.*`
+  likewise, with lists outside the sugar and comments in every kind of
+  place. Each file must convert to the other as written, and to itself:
+  four conversions a pair, compared as text.
+- **The same gate.** `all` checks PROVEN in both, with the same output.
+- **The corpus.** Every readable case of `test/spec`, Base, the editor's
+  examples and the benchmarks: sexpr to pythonic to sexpr gives the
+  canonical sexpr, the pythonic text is a fixed point, and the number of
+  comments does not change.
+- **In canon's unit tests**: random trees with random comments, for law 1
+  in both syntaxes. The corpus has few comments inside forms (under 40),
+  and the prototype's one real bug was a comment dropped from a parameter
+  list, which only `shapes` caught.
+
+Until canon has `convert`, the test checks that the pairs are in place and
+that `all.sexpr.lisp` is PROVEN, and says `todo`.
+
+## Consequences
+
+- A pythonic file is a full citizen: checked, imported, extracted, with
+  the same errors at its own positions.
+- Canon gets a formatter for both syntaxes, and sexpr gets a canonical
+  layout it did not have.
+- The editor's toggle is a conversion of the buffer and a change of the
+  `#lang` line. The parts of the editor that read text themselves (the
+  split into forms in `apps/web/forms.js`, the language server's outline
+  in `library.rs`, the tree-sitter grammar) each need the pythonic
+  reading. In pythonic a top-level form starts at column 0.
+- The guide, the lessons and what the tool prints stay sexpr. A pythonic
+  user reads checkpoints in sexpr until the editor converts them.
+- Hints are mostly plain: a goal's hints are a bracketed list. Rows for
+  them can come later (decision 6).
+- `'x` is read as the symbol `'` and then `x`, as now, so
+  `:do-not '(generalize)` is `:do-not ', [generalize]` in pythonic.
+  Write `:do-not (generalize)`, or give the quote a reading of its own
+  under rule 7.3.
+- There is no `elif`: an `if` in an `if`'s last alternative is indented
+  under it. A chain could get a row.
+- The prototype prints a whole form plainly when one comment in it has no
+  place. Canon may host more comments in sugar; the `shapes` pair pins
+  what it does.
+
+## Open questions for the user
+
+- **The spelling of each row** is this ADR's proposal, shown in
+  `test/syntax/all.pythonic.lisp`. The ones most a matter of taste: `|`
+  alternatives for `if` (Shrubbery's) rather than Python's `else:`; `:=`
+  in `let`, since `=` is equality; `#` for comments; `defconstant n -> T: v`.
+  Changing one is a change to the table and the samples.
+- **Reserving characters in sexpr symbols** (decision 6) is the one change
+  to the existing language.
