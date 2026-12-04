@@ -17,7 +17,7 @@ try {
   await page.goto(url);
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await page.waitForFunction(() => window.canonEditor);
+  await page.waitForFunction(() => window.provableEditor);
   const text = [
     '#lang provable-lisp',
     '; app: a comment naming app',
@@ -27,16 +27,16 @@ try {
     '(defthm app-nil ((xs (List A))) (= (app xs nil) xs))',
     '',
   ].join('\n');
-  await page.evaluate((t) => { const { view } = window.canonEditor; view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: t } }); }, text);
+  await page.evaluate((t) => { const { view } = window.provableEditor; view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: t } }); }, text);
   // (Base's source arrives from the worker: wait for it, so Base's names are there too)
-  await page.waitForFunction(() => window.canonEditor.library().some((e) => e.group === 'base'), null, { timeout: 60_000 });
+  await page.waitForFunction(() => window.provableEditor.library().some((e) => e.group === 'base'), null, { timeout: 60_000 });
 
   // hover the k-th occurrence of `word` (past `skip` characters): the name tip's text, or null
   const hover = async (needle, k = 0) => {
     await page.mouse.move(0, 0);
     await page.waitForTimeout(150);
     const at = await page.evaluate(([n, k]) => {
-      const { view } = window.canonEditor;
+      const { view } = window.provableEditor;
       const t = view.state.doc.toString();
       let i = -1;
       for (let j = 0; j <= k; j++) i = t.indexOf(n, i + 1);
@@ -68,7 +68,7 @@ try {
 
   // completion: type "(ap" in a new line and ask
   await page.mouse.move(0, 0);
-  await page.evaluate(() => { const { view } = window.canonEditor; const end = view.state.doc.length; view.dispatch({ selection: { anchor: end } }); view.focus(); });
+  await page.evaluate(() => { const { view } = window.provableEditor; const end = view.state.doc.length; view.dispatch({ selection: { anchor: end } }); view.focus(); });
   await page.keyboard.type('(defthm app-2 ((xs (List A))) (= (ap');
   // (the list waits for a pause in typing; Ctrl-Space asks at once)
   await page.waitForTimeout(150);
@@ -83,7 +83,7 @@ try {
   // (CodeMirror ignores Enter for 75 ms after the list changes, against accidents)
   await page.waitForTimeout(200);
   await page.keyboard.press('Enter');
-  const doc = await page.evaluate(() => window.canonEditor.view.state.doc.toString());
+  const doc = await page.evaluate(() => window.provableEditor.view.state.doc.toString());
   const last = doc.trimEnd().split('\n').slice(-2).join('⏎');
   check(/\(= \(app\)/.test(doc), `completion inserts the name (${last})`);
 } catch (e) {

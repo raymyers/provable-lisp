@@ -1,4 +1,4 @@
-// The console's queries (canon ask): what is typed, as the query canon
+// The console's queries (provable ask): what is typed, as the query provable
 // runs. A query written out, `(eval ..)`, `(test ..)`, `(simp ..)` or
 // `(rules f)`, runs as written; anything else is an expression or a name,
 // run in the console's mode: `(rev (list 1 2))` in eval mode is
@@ -14,7 +14,7 @@ export const MODE_HELP = {
   rules: 'the def and the theorems that rewrite its calls: app',
 };
 
-/** The query canon runs for `input` in `mode`: {query, mode} (mode: the query's own head), or {error}. */
+/** The query provable runs for `input` in `mode`: {query, mode} (mode: the query's own head), or {error}. */
 export function queryOf(input, mode = 'eval') {
   const text = input.trim();
   if (!text) return { error: 'type an expression' };
@@ -32,7 +32,7 @@ export function complete(text) {
   try { readAll(text); return true; } catch (e) { return !/unclosed/.test(e.message ?? ''); }
 }
 
-/** A query error's :at, in the query canon ran, moved into what was typed (`query` wraps `input` with `(mode `). */
+/** A query error's :at, in the query provable ran, moved into what was typed (`query` wraps `input` with `(mode `). */
 export function atInInput(at, input, query) {
   if (!at) return null;
   const shift = query === input.trim() ? 0 : query.indexOf(input.trim());

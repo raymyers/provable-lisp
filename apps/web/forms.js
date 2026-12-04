@@ -1,6 +1,6 @@
 // A small s-expression reader with source positions, for the editor: the
-// top-level forms of a Canon file and their names, and the items of the
-// lines `canon check` prints. (canon's own reader is the one that counts.)
+// top-level forms of a Provable Lisp file and their names, and the items of the
+// lines `provable check` prints. (provable's own reader is the one that counts.)
 
 /** Read `text`: [{start, end, kind: 'list'|'atom'|'str', text?, items?}], or throws {pos, message}. */
 export function readAll(text, sink) {
@@ -40,7 +40,7 @@ export function readAll(text, sink) {
   // (`sink`: the forms read so far are in it when a reading error is thrown)
   const out = sink ?? [];
   // (a `#lang provable-lisp` line before the first form declares the dialect:
-  // skipped like a comment, as canon's reader does, so the forms are numbered alike)
+  // skipped like a comment, as provable's reader does, so the forms are numbered alike)
   skip();
   if (text.startsWith('#lang', i)) { while (i < text.length && text[i] !== '\n') i++; }
   for (;;) {
@@ -56,12 +56,12 @@ const atom = (x) => (x?.kind === 'atom' ? x.text : null);
 // ---------------------------------------------------------------------------
 // The pythonic syntax (ADR 0010): a file whose first line is
 // `#lang provable-lisp :syntax pythonic`. Its top-level forms start in the
-// first column; canon's messages name its items as sexpr does (rev-append
+// first column; provable's messages name its items as sexpr does (rev-append
 // for rev_append, defun for fun).
 
 export const isPythonic = (text) => /^#lang[ \t]+\S+[^\n]*:syntax[ \t]+pythonic\b/.test(text);
 const PY_HEADS = { fun: 'defun', thm: 'defthm', test: 'deftest', prop: 'defprop', type: 'deftype', alias: 'defalias', const: 'defconstant', interface: 'definterface', impl: 'defimpl', mutual: 'mutual' };
-/** A pythonic name as sexpr has it (and canon's messages): `_` is `-`; between backticks it is the sexpr name as it is. */
+/** A pythonic name as sexpr has it (and provable's messages): `_` is `-`; between backticks it is the sexpr name as it is. */
 export const swapName = (v) => (v.startsWith('`') ? v.slice(1, -1) : /\p{L}/u.test(v) ? v.replace(/_/g, '-') : v);
 const PY_TOKEN = '(?:`[^`\\n]*`|[^\\s()\\[\\],:"#|`]+)';
 
@@ -132,9 +132,9 @@ function pyItems(text) {
 
 /** The named items of a file: [{name, head, from, to, form}], members of a `mutual` group each on their own (form: the index of the top-level form). */
 export function fileItems(text) {
-  // (a pythonic file's reading errors are canon's to report)
+  // (a pythonic file's reading errors are provable's to report)
   if (isPythonic(text)) return { items: pyItems(text), error: null };
-  // (after a reading error: the forms before it, which canon checks too)
+  // (after a reading error: the forms before it, which provable checks too)
   const forms = [];
   let error = null;
   try { readAll(text, forms); } catch (e) { error = e; }

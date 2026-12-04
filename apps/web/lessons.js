@@ -1,5 +1,5 @@
 // The lessons page: the lessons (docs/lessons/typed/*.md, copied to lessons/; the format
-// of lesson-format.js) one level at a time, every cell checked by canon
+// of lesson-format.js) one level at a time, every cell checked by provable
 // (wasm, in the editor's worker) and its proof by mm0-c. Modelled on the
 // untyped lessons page of nqthm-repl (the predecessor in the mm0 fork): the level
 // in hand at the top, an outline of its sections and levels on the left, a side panel of what
@@ -9,7 +9,7 @@
 // of lesson-session.js: the session before level k is the accepted
 // events of the levels before it (the reader's code where they ran it, or
 // the exercise's answer where they did not solve it), and a cell's events are
-// checked in the file cellFile(session, forms). One worker keeps one canon
+// checked in the file cellFile(session, forms). One worker keeps one provable
 // instance across checks (ADR 0005): the file of a level starts with the
 // session, which the last check had too, so a check redoes only the cell.
 //
@@ -52,7 +52,7 @@ const index = await fetch(new URL('index.json', DIR)).then((r) => r.json());
 // steps. The page runs a lesson in sexpr either way: in pythonic, a cell's
 // text is converted when it is run, and what the page shows of the session
 // (a goal, a theorem, a suggestion) is converted to be shown.
-const SYNTAX = 'canon-lessons:syntax';
+const SYNTAX = 'provable-lessons:syntax';
 const PY = (() => { try { return localStorage.getItem(SYNTAX) === 'pythonic'; } catch { return false; } })();
 /** A name as the reader's syntax writes it. */
 const nm = (name) => (PY && name ? name.replace(/-/g, '_') : name);
@@ -67,12 +67,12 @@ for (const [id, py] of [['syntax-sexpr', false], ['syntax-pythonic', true]]) {
 async function showMap() {
   const lessons = await Promise.all(index.lessons.map(async (entry) => {
     const lesson = parseLesson(await fetch(new URL(entry.file, DIR)).then((r) => r.text()));
-    const saved = kept(`canon-lessons:lesson:${entry.id}`);
+    const saved = kept(`provable-lessons:lesson:${entry.id}`);
     const done = lesson.steps.map((s, i) => { const o = saved?.steps?.[i]; return !!o?.done && o.code === (s.cell?.code ?? s.cell?.question ?? ''); });
     return { entry, lesson, done };
   }));
   const map = $('map');
-  const last = kept('canon-lessons:last');
+  const last = kept('provable-lessons:last');
   const lastL = lessons.find((l) => l.entry.id === last?.lesson);
   const top = el('div', 'top');
   top.append(text('h1', '', 'Learn to steer a theorem prover'));
@@ -82,7 +82,7 @@ async function showMap() {
     top.append(a);
   }
   map.append(top);
-  map.append(text('p', 'intro', 'The ACL2 tutorial, in Provable Lisp: define functions, prove theorems by induction, read the prover\'s checkpoints and give it the lemmas they call for. Every cell runs here, in your browser: canon proves it, and mm0-c checks the proof.'));
+  map.append(text('p', 'intro', 'The ACL2 tutorial, in Provable Lisp: define functions, prove theorems by induction, read the prover\'s checkpoints and give it the lemmas they call for. Every cell runs here, in your browser: provable proves it, and mm0-c checks the proof.'));
   const sec = el('section');
   sec.append(text('h2', '', 'Lessons'));
   const cards = el('div', 'cards');
@@ -105,11 +105,11 @@ async function showMap() {
 }
 
 // ---------------------------------------------------------------------------
-// The checker: one worker, one canon instance, kept across checks
+// The checker: one worker, one provable instance, kept across checks
 
 const module = WebAssembly.compileStreaming
-  ? WebAssembly.compileStreaming(fetch(new URL('./canon.wasm', import.meta.url)))
-  : fetch(new URL('./canon.wasm', import.meta.url)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b));
+  ? WebAssembly.compileStreaming(fetch(new URL('./provable.wasm', import.meta.url)))
+  : fetch(new URL('./provable.wasm', import.meta.url)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b));
 const newWorker = () => new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 let worker = null, seq = 0, live = null;
 
@@ -152,7 +152,7 @@ let onDetail = () => {};
 
 /**
  * Check `file`: a run {seq, file, outs, lines, size, verdict, proved, verified}.
- * `proved` resolves when canon is done (null if a newer check took over),
+ * `proved` resolves when provable is done (null if a newer check took over),
  * `verified` when mm0-c is (with verdict: false, never). `onUpdate` is called
  * on each step.
  */
@@ -250,7 +250,7 @@ async function showLesson(entry) {
   const plain = (t) => t.replace(/`/g, '');
 
   // ---- state: what the reader typed, ran and answered (kept in localStorage)
-  const KEY = `canon-lessons:lesson:${entry.id}`;
+  const KEY = `provable-lessons:lesson:${entry.id}`;
   const saved = kept(KEY) ?? {};
   // results of cells by their file's hash: [accepted, ...] for the cell's events
   const known = new Map(Object.entries(saved.known ?? {}));
@@ -284,7 +284,7 @@ async function showLesson(entry) {
       steps: st.map((x, i) => ({ code: steps[i].cell?.code ?? steps[i].cell?.question ?? '', text: x.text, ran: x.ran, guess: x.guess, pick: x.pick, submitted: x.submitted, done: x.done, solved: x.solved, last: lastOf(x) })),
       known: Object.fromEntries([...known].slice(-200)),
     };
-    try { localStorage.setItem(KEY, JSON.stringify(data)); localStorage.setItem('canon-lessons:last', JSON.stringify({ lesson: entry.id, level: cur })); } catch { /* private window */ }
+    try { localStorage.setItem(KEY, JSON.stringify(data)); localStorage.setItem('provable-lessons:last', JSON.stringify({ lesson: entry.id, level: cur })); } catch { /* private window */ }
   }
 
   /** A level's last run, as kept: what was checked and what it printed (null if too large to keep). */
@@ -636,7 +636,7 @@ async function showLesson(entry) {
     }
     if (c.kind !== 'predict') x.ran = src;
     save();
-    // (a reading error: shown at once, as canon would report it)
+    // (a reading error: shown at once, as provable would report it)
     if (src === shown) { try { readAll(src); } catch (e) { x.syntax = { from: e.pos, to: e.pos + 1, message: e.message }; } }
     const forms = topForms(src);
     const { text: file, kept: nk, events } = cellFile(S, forms);
@@ -753,13 +753,13 @@ async function showLesson(entry) {
       if (!val.ok) return v('info', 'It is an error.', `You said ${x.guess.trim()}.`);
       return sameValue(x.guess, val.out) || (x.guessS != null && sameValue(x.guessS, val.out)) ? v('good', 'Yes.', 'That is what it returns.') : v('soso', 'Not quite.', `You said ${x.guess.trim()}; the value is above.`);
     }
-    if (c.expect === 'fail') return all ? v('good', 'Accepted.', 'This one was expected to fail; you found a way.') : v('info', 'It fails, as intended here.', 'Read what canon printed: the text below is about it.');
+    if (c.expect === 'fail') return all ? v('good', 'Accepted.', 'This one was expected to fail; you found a way.') : v('info', 'It fails, as intended here.', 'Read what provable printed: the text below is about it.');
     if (c.kind === 'run') return all ? v('good', 'Accepted.', 'Later levels can use it.') : v('soso', 'Not accepted.', 'The levels after this one use the code as the lesson wrote it. "Start over" restores it here.');
     const goal = c.goal;
     if (x.solved) return v('good', 'Proved.', goal ? `${goal} is in the session, and the levels after this one use it.` : 'Everything here was accepted.');
     const wrongName = goal && x.results.some((r) => r.ok) && !x.results.some((r) => r.name === goal);
     if (wrongName) return v('soso', 'Accepted, under another name.', `Later levels refer to ${goal}; name it that.`);
-    return v('soso', 'Not yet.', `Read what canon printed (hover an underline, or click a failed theorem's for suggestions), change it and check again, or go on.${steps[i].answer ? " If you go on, the later levels use the lesson's answer." : ''}`);
+    return v('soso', 'Not yet.', `Read what provable printed (hover an underline, or click a failed theorem's for suggestions), change it and check again, or go on.${steps[i].answer ? " If you go on, the later levels use the lesson's answer." : ''}`);
   }
 
   function renderChoice(i) {

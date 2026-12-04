@@ -1,5 +1,5 @@
-// The editor's Web Worker. It keeps one canon instance (wasm) across edits:
-// an edit sends the new text, canon keeps every top-level form above the
+// The editor's Web Worker. It keeps one provable instance (wasm) across edits:
+// an edit sends the new text, provable keeps every top-level form above the
 // first changed one and checks the rest one form at a time, and mm0-c (its
 // own wasm build) checks the whole proof at the end. A newer edit takes
 // effect at the next form boundary. A query runs in a worker of its own.
@@ -27,17 +27,17 @@
 //      {type: 'verified', seq, name, lines}        (its checkpoints with what was checked)
 //
 // The suggestions are checked in a worker of their own (the editor makes a
-// second one), with its own canon instance in the full suggestion mode: it
+// second one), with its own provable instance in the full suggestion mode: it
 // checks the forms up to the theorem (keeping them between requests, as
 // the check does), then runs one trial at a time, each put back after it
 // (suggest.rs). It never changes the main worker's checker, and a newer
 // request or a cancel takes effect at its next step.
 
-import { loadCanon } from './canon-wasm.js';
+import { loadProvable } from './provable-wasm.js';
 import { checkMMB } from './check.js';
 import { moveAt } from './forms.js';
 
-let canon = null, asker = null, last = null, pending = null, running = false;
+let provable = null, asker = null, last = null, pending = null, running = false;
 // The main file's text when each form was checked: a kept form's output
 // is what it printed then, and its :at is moved to the text now (the form
 // reads the same, but comments and layout above it or in it may differ).
@@ -51,16 +51,16 @@ async function run() {
     pending = null;
     let unit = null; // (the form being checked, for an error)
     try {
-      canon ??= await loadCanon(m.module);
+      provable ??= await loadProvable(m.module);
       const t0 = performance.now();
-      const { kept, units } = canon.update(m.files, m.main);
+      const { kept, units } = provable.update(m.files, m.main);
       // (the kept forms' outputs, from the checker: the page rebuilds their
       // results from these, whatever it showed in between)
       const text = m.files[m.main];
       checkedIn = checkedIn.slice(0, kept);
       const outputs = [];
       for (let k = 0; k < kept; k++) {
-        const o = canon.keptOutput(k);
+        const o = provable.keptOutput(k);
         const was = checkedIn[k];
         outputs.push(o && was != null && was !== text ? { printed: o.printed.map((l) => moveAt(l, was, text)), status: o.status } : o);
       }
@@ -70,13 +70,13 @@ async function run() {
       for (;;) {
         await tick(); // (a newer edit, if one came, is in `pending` now)
         if (pending) { stale = true; break; }
-        const s = canon.step();
+        const s = provable.step();
         if (!s) break;
         checkedIn[unit] = text;
         postMessage({ type: 'step', seq: m.seq, unit: unit++, printed: s.printed, status: s.status });
       }
       if (stale) continue;
-      const r = canon.finish();
+      const r = provable.finish();
       last = r;
       postMessage({ type: 'proved', seq: m.seq, proven: r.proven, lines: r.lines, size: r.mmb.length, ms: performance.now() - t0 });
       if (!r.mmb.length || m.verdict === false) continue;
@@ -85,7 +85,7 @@ async function run() {
       postMessage({ type: 'verdict', seq: m.seq, ok: v.ok, output: v.output, ms: performance.now() - t1 });
     } catch (err) {
       // (a trap leaves the instance unusable: the next edit starts a new one)
-      canon = null;
+      provable = null;
       postMessage({ type: 'error', seq: m.seq, unit, message: String(err?.stack ?? err) });
     }
   }
@@ -101,31 +101,31 @@ async function verify() {
     cancelled = false;
     const stop = () => cancelled || vpending;
     try {
-      if (!canon) { canon = await loadCanon(m.module); canon.setFull(true); }
-      canon.update(m.files, m.main);
+      if (!provable) { provable = await loadProvable(m.module); provable.setFull(true); }
+      provable.update(m.files, m.main);
       postMessage({ type: 'seeking', seq: m.seq, name: m.name });
       let where;
       for (;;) {
         await tick();
         if (stop()) break;
-        where = canon.seek(m.name);
+        where = provable.seek(m.name);
         if (where !== 'stepped') break;
       }
       if (stop()) continue;
-      const n = where === 'there' ? canon.verifyBegin(m.name, m.steps ?? 0) : null;
+      const n = where === 'there' ? provable.verifyBegin(m.name, m.steps ?? 0) : null;
       postMessage({ type: 'trials', seq: m.seq, name: m.name, n: n ?? 0 });
       if (n == null) { postMessage({ type: 'verified', seq: m.seq, name: m.name, lines: [] }); continue; }
       for (let k = 0; ; k++) {
         await tick();
         if (stop()) break;
-        const item = canon.verifyNext();
+        const item = provable.verifyNext();
         if (item == null) break;
         postMessage({ type: 'trial', seq: m.seq, name: m.name, k: k + 1, n, item });
       }
       if (stop()) continue;
-      postMessage({ type: 'verified', seq: m.seq, name: m.name, lines: canon.verifyEnd() });
+      postMessage({ type: 'verified', seq: m.seq, name: m.name, lines: provable.verifyEnd() });
     } catch (err) {
-      canon = null;
+      provable = null;
       postMessage({ type: 'error', seq: m.seq, message: String(err?.stack ?? err) });
     }
   }
@@ -145,7 +145,7 @@ onmessage = async (e) => {
       if (!running) run();
     } else if (m.type === 'ask') {
       // (a query worker keeps its instance between queries; a trap starts a new one)
-      asker ??= await loadCanon(m.module);
+      asker ??= await loadProvable(m.module);
       const t0 = performance.now();
       let ok;
       try { ok = asker.ask(m.files, m.main, m.query, (text) => postMessage({ type: 'line', id: m.id, text })); }
@@ -153,16 +153,16 @@ onmessage = async (e) => {
       postMessage({ type: 'answered', id: m.id, ok, ms: performance.now() - t0 });
     } else if (m.type === 'convert') {
       // (a converting worker keeps its instance, as a query worker does)
-      asker ??= await loadCanon(m.module);
+      asker ??= await loadProvable(m.module);
       let r;
       try { r = asker.convert(m.text, m.to); } catch (err) { asker = null; throw err; }
       postMessage({ type: 'converted', id: m.id, ...r });
     } else if (m.type === 'library') {
-      const c = await loadCanon(m.module);
+      const c = await loadProvable(m.module);
       postMessage({ type: 'library', base: c.base(), codes: c.codes() });
     } else if (m.type === 'detail') {
       // (between two steps of a check: the forms kept and checked so far)
-      postMessage({ type: 'detail', name: m.name, steps: canon?.steps(m.name) ?? null, mm0: canon?.mm0(m.name) ?? null });
+      postMessage({ type: 'detail', name: m.name, steps: provable?.steps(m.name) ?? null, mm0: provable?.mm0(m.name) ?? null });
     } else if (m.type === 'session') {
       postMessage({ type: 'session', mm0: last?.mm0 ?? '', mmb: last?.mmb ?? null });
     }

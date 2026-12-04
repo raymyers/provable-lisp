@@ -1,8 +1,8 @@
 # The Provable Lisp site (apps/web/: the editor and the lessons) on
 # GitHub Pages. It builds what apps/web/ needs and is gitignored: mm0-rs (to
-# compile the ACL2 base theory canon embeds) and mm0-c's wasm build (emcc),
+# compile the ACL2 base theory provable embeds) and mm0-c's wasm build (emcc),
 # both from mm0 at the pinned revision; the CodeMirror bundle (npm); and
-# canon's wasm build. Then it publishes apps/web/ as it is, less its tests and
+# provable's wasm build. Then it publishes apps/web/ as it is, less its tests and
 # local tools.
 name: Provable Lisp site
 

@@ -1,4 +1,4 @@
-// What canon printed about an item, read for the editor's Problems tab:
+// What provable printed about an item, read for the editor's Problems tab:
 // `reading(line)` takes one printed line (a gate result, a checkpoint, an
 // error, a warning) apart into its fields; `summary(item)` says in one line
 // why an item is where it is; `renderLine` shows a line as a card (goal and
@@ -83,7 +83,7 @@ export function renderLine(text, ctx = {}) {
     d.append(el('span', 'rlabel', label), node);
     card.append(d);
   };
-  const block = (t) => codeBlock(t, width, 'canon rcode');
+  const block = (t) => codeBlock(t, width, 'provable rcode');
   const chip = (c) => {
     const k = el('span', 'chip code', c);
     const info = ctx.codes?.get(c);
@@ -151,7 +151,7 @@ export function renderLine(text, ctx = {}) {
   } else {
     card.append(block(text));
   }
-  // (the line as canon printed it)
+  // (the line as provable printed it)
   if (r.head && r.head !== 'proven' && r.head !== 'passed') {
     const raw = el('details', 'raw');
     raw.append(el('summary', null, 'as printed'), el('pre', 'rawtext', text));
@@ -161,7 +161,7 @@ export function renderLine(text, ctx = {}) {
 }
 
 /**
- * A query's answer (canon ask) as a card or a block: `(pass :tested N)`,
+ * A query's answer (provable ask) as a card or a block: `(pass :tested N)`,
  * `(fail :counterexample ..)`, `(simp TERM :rules (..))`, `(rules f (defun f)
  * (defthm t) ..)`, an error; else the value, laid out. `ctx.name(n)`: a click
  * on a rule's name.

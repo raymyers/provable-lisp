@@ -198,14 +198,14 @@ the cell; what the earlier levels contribute is taken from the lesson where
 the gate's checker settles it, and checked level by level after a reader's
 own code.
 
-**Deploying.** `apps/web/` is the whole site. `apps/web/build.sh` builds `canon.wasm`
+**Deploying.** `apps/web/` is the whole site. `apps/web/build.sh` builds `provable.wasm`
 and copies in what the pages need from outside it (mm0-c's wasm build, the
 lessons, two examples from `test/bench/`, the CodeMirror bundle); then publish
 `apps/web/` as it is on any static host. The editor is its `index.html`, the
 lessons its `lessons.html`.
 
 ```sh
-apps/web/build.sh                # apps/web/canon.wasm, apps/web/vendor/, and apps/web/wasm/, lessons/, two examples copied in
+apps/web/build.sh                # apps/web/provable.wasm, apps/web/vendor/, and apps/web/wasm/, lessons/, two examples copied in
 node apps/web/serve.js 8000      # http://127.0.0.1:8000/ (apps/web/, as a static host serves it)
 node apps/web/cli.mjs FILE       # the wasm build in Node, like canon check FILE --verdict
 node apps/web/incremental-test.mjs   # resumed checks against fresh ones, after edits

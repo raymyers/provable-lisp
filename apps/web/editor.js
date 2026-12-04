@@ -1,14 +1,14 @@
-// The Canon editor: a CodeMirror document, checked by canon (wasm) in a
+// The Provable Lisp editor: a CodeMirror document, checked by provable (wasm) in a
 // worker after each pause in typing, then re-checked by mm0-c. The worker
 // keeps what it checked above the first changed top-level form. Each item
 // (defun, deftype, defalias, defthm, ..) gets a gutter marker; a click on it
-// shows what canon printed about it. An error's :at underlines the expression
+// shows what provable printed about it. An error's :at underlines the expression
 // it is about, and a hover there shows the error; an item that is well has
 // no tip.
 //
 // Beside the code, a panel with three tabs:
 // - Problems: every problem with, in one line, why; an item's
-//   inspector (a click on its row or its marker) shows what canon printed
+//   inspector (a click on its row or its marker) shows what provable printed
 //   about it as cards (apps/web/report.js), a failed theorem's suggestions, each
 //   with a button that adds it to the file (apps/web/suggest.js), and a proved
 //   item's proof steps and MM0 (apps/web/steps.js).
@@ -16,7 +16,7 @@
 //   built-ins (apps/web/library.js), searchable; F12 or Ctrl/Cmd-click on a name
 //   in the code goes to its definition. In the code, a hover on a name says
 //   what it is, and completion offers the names the file sees.
-// - Console: queries (canon ask) with their answers kept above; an
+// - Console: queries (provable ask) with their answers kept above; an
 //   expression runs in the chosen mode, eval by default (apps/web/query.js).
 
 import { setup, EditorState, Prec, EditorView, keymap, hoverTooltip } from './vendor/codemirror.js';
@@ -44,9 +44,9 @@ const EXAMPLES = [
   ['examples/store-types.provable', 'AVL store: type lemmas'],
   ['examples/compiler-01.provable', 'compiler pass 01 (mutual recursion)'],
 ];
-const SAVED = 'canon-editor-text';
-const UI = 'canon-editor-ui'; // {tab, width, closed, mode, kinds, file}
-const HISTORY = 'canon-editor-console';
+const SAVED = 'provable-editor-text';
+const UI = 'provable-editor-ui'; // {tab, width, closed, mode, kinds, file}
+const HISTORY = 'provable-editor-console';
 const ui = { tab: 'problems', width: null, closed: false, mode: 'eval', kinds: 'all', ...JSON.parse(localStorage.getItem(UI) ?? '{}') };
 const saveUi = () => localStorage.setItem(UI, JSON.stringify(ui));
 
@@ -77,8 +77,8 @@ const theme = EditorView.theme({
 // keep their markers and output here) and checks the rest one form at a time.
 
 const module = WebAssembly.compileStreaming
-  ? WebAssembly.compileStreaming(fetch(new URL('./canon.wasm', import.meta.url)))
-  : fetch(new URL('./canon.wasm', import.meta.url)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b));
+  ? WebAssembly.compileStreaming(fetch(new URL('./provable.wasm', import.meta.url)))
+  : fetch(new URL('./provable.wasm', import.meta.url)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b));
 const newWorker = () => new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 let worker = null, run = null, seq = 0;
 // What each top-level form printed, by form index (kept across checks).
@@ -316,7 +316,7 @@ const codeEl = (t) => code(flat(t));
  * The inspector: what stopped the item, in a few lines (the key
  * checkpoint's goal, the call it is stuck on; an error's message; a
  * counterexample), then its suggestions or its proof; the rest of what
- * canon printed (earlier checkpoints, the gate's line, codes) under Details.
+ * provable printed (earlier checkpoints, the gate's line, codes) under Details.
  */
 function renderInspector(view) {
   const e = findItem(view, selected);
@@ -469,7 +469,7 @@ function nextProblem(v, dir = 1) {
 let panel = null; // {name, applied: message or null}
 
 // Checking suggestions, on demand: when a failed theorem's panel opens, a
-// second worker (its own canon instance, in the full suggestion mode) checks
+// second worker (its own provable instance, in the full suggestion mode) checks
 // the forms up to it and tries each suggestion, one trial at a time
 // (suggest.rs): the lemma proved, then the theorem with it. On demand, not
 // in the background after every check: a trial costs up to a few seconds,
@@ -605,7 +605,7 @@ $('suggest-close').onclick = () => { panel = null; renderSuggestions(view); };
 
 // ---------------------------------------------------------------------------
 // A proved item's details, on demand: the steps by which the waterfall
-// proved a theorem (its `canon check --steps` record) and the MM0 the item
+// proved a theorem (its `provable check --steps` record) and the MM0 the item
 // added (`--mm0`). The worker answers from the forms it has checked: after
 // an edit, a kept form's are those it kept (ADR 0005), and a form checked
 // again is asked again once it is proved.
@@ -643,11 +643,11 @@ function renderDetail(view) {
   }
   if (detail.tab === 'steps') {
     if (!detail.data.steps) { body.append(el('p', 'note', 'No proof record: the item is no theorem, or it was proved before this check began.')); return; }
-    body.append(el('p', 'note', 'How the waterfall proved it, as ACL2 prints a proof: each goal by name, what simplification used, the inductions and their cases, the clauses pushed and what was done to them. The same as canon check FILE --steps.'));
+    body.append(el('p', 'note', 'How the waterfall proved it, as ACL2 prints a proof: each goal by name, what simplification used, the inductions and their cases, the clauses pushed and what was done to them. The same as provable check FILE --steps.'));
     body.append(renderSteps(detail.data.steps));
   } else {
     if (!detail.data.mm0) { body.append(el('p', 'note', 'Nothing to show.')); return; }
-    body.append(el('p', 'note', 'The statements its form added to the proof, as in the .mm0 text, and its proof, cut short. "Download proof" gives the whole .mmb and .mm0; canon check FILE --mm0 NAME prints this.'));
+    body.append(el('p', 'note', 'The statements its form added to the proof, as in the .mm0 text, and its proof, cut short. "Download proof" gives the whole .mmb and .mm0; provable check FILE --mm0 NAME prints this.'));
     body.append(el('pre', 'mm0', detail.data.mm0));
   }
 }
@@ -660,7 +660,7 @@ function showOut() {
   $('out').textContent = lines.map((l) => l + '\n').join('');
 }
 
-// (a line canon printed, and one form's output, noted on the items: apps/web/marks.js)
+// (a line provable printed, and one form's output, noted on the items: apps/web/marks.js)
 const noteLine = (view, items, syntax, text) => noteLineIn(view, items, syntax, text, MAIN);
 const applyUnit = (view, items, syntax, unit, printed, status) => applyUnitIn(view, items, syntax, unit, printed, status, MAIN);
 
@@ -728,11 +728,11 @@ function onMessage(view, m) {
     console.error(m.message);
     // (the form being checked failed, with the reason, and the check stopped
     // there: what is below it is not checked. In the browser the stack is
-    // far smaller than canon's on the command line, so a looping rule runs
+    // far smaller than provable's on the command line, so a looping rule runs
     // out of it before the prover's own step limit stops it.)
     const stack = /Maximum call stack|too much recursion|stack overflow/i.test(m.message);
     const why = stack
-      ? 'the prover ran out of stack in the browser: a rule probably loops (canon check on the command line reports where)'
+      ? 'the prover ran out of stack in the browser: a rule probably loops (provable check on the command line reports where)'
       : `internal error: ${m.message.split('\n')[0]}`;
     update(view, (items) => {
       for (const e of items) {
@@ -793,7 +793,7 @@ setInterval(() => run && $('status').textContent.startsWith('checking') && statu
 // edit (apps/web/library.js), so they are there before the check finishes; a
 // file item's marker state is shown beside it.
 
-let baseText = null; // Base's source, from the wasm canon
+let baseText = null; // Base's source, from the wasm provable
 let openDefs = new Set(); // `${group} ${kind} ${name}` of the expanded entries
 let browseQuery = '';
 const KINDS = {
@@ -1042,7 +1042,7 @@ function renderConsole(view) {
           const pos = at && offsetOf(entry.input, at.line, at.col);
           if (pos != null) {
             const end = extentAt(entry.input, pos);
-            const shown = el('code', 'canon');
+            const shown = el('code', 'provable');
             const bad = code(entry.input.slice(pos, end), 'span', 'err');
             shown.append(code(entry.input.slice(0, pos), 'span', ''), bad, code(entry.input.slice(end), 'span', ''));
             q.children[2].replaceWith(shown);
@@ -1236,7 +1236,7 @@ const view = new EditorView({
     ],
   }),
 });
-window.canonEditor = { view, items: () => view.state.field(itemsField), suggestions: () => panel, detail: () => detail, verifying: () => vstate, selected: () => selected, console: () => log, library: () => library(view.state.doc.toString(), baseText) };
+window.provableEditor = { view, items: () => view.state.field(itemsField), suggestions: () => panel, detail: () => detail, verifying: () => vstate, selected: () => selected, console: () => log, library: () => library(view.state.doc.toString(), baseText) };
 
 // (panel keys, anywhere on the page: F6 moves between the code and the
 // panel; Ctrl-digit on a Mac, Alt-digit elsewhere, picks a tab, 0 hides the

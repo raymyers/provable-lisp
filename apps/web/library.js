@@ -1,4 +1,4 @@
-// The definitions a Canon file sees, for the editor's browser: the file's
+// The definitions a Provable Lisp file sees, for the editor's browser: the file's
 // own top-level declarations, Base's (src/lib/base.provable, which every file
 // sees) and the built-in types, constructors, operators and forms
 // (docs/guides/base.md, docs/language.md). Read from the source text, so that
@@ -108,7 +108,7 @@ export const BUILTINS = [
   B('type', 'Maybe', '(Maybe A) = none | (some (value A))', 'What partial operations return.'),
   B('constructor', 'none', 'none : (Maybe A)', ''),
   B('constructor', 'some', '(some (value A)) : (Maybe A)', ''),
-  B('type', 'IO', '(IO A)', 'Actions; see canon guide io.'),
+  B('type', 'IO', '(IO A)', 'Actions; see provable guide io.'),
   B('type', '->', '(-> A B C)', 'The type of a function parameter: a def name or a (fn ...) lambda, given at compile time.'),
   B('operator', '+', '(+ a b ...) → Nat or Int', ''),
   B('operator', '*', '(* a b ...) → Nat or Int', ''),
@@ -137,7 +137,7 @@ export const BUILTINS = [
 ];
 
 // The forms that make a file's items, and the keys of hints and rules: for
-// completion and hovers (Browse lists the definitions only). canon lsp
+// completion and hovers (Browse lists the definitions only). provable lsp
 // (src/provable/src/lsp.rs) reads the B(..) lines of this file too, so keep each on
 // one line.
 export const FORMS = [

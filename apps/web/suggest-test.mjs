@@ -99,16 +99,16 @@ try {
   await page.goto(url);
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await page.waitForFunction(() => window.canonEditor);
+  await page.waitForFunction(() => window.provableEditor);
   const settled = (re) => page.waitForFunction((re) => new RegExp(re).test(document.getElementById('status').textContent) && !/Edited|checking/.test(document.getElementById('status').textContent)
-    && !window.canonEditor.items().items.some((e) => e.state === 'running' || e.state === 'proved'), re, { timeout: 300_000 });
-  const setText = (t) => page.evaluate((t) => { const { view } = window.canonEditor; view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: t } }); }, t);
-  const doc = () => page.evaluate(() => window.canonEditor.view.state.doc.toString());
-  const states = () => page.evaluate(() => Object.fromEntries(window.canonEditor.items().items.map((e) => [e.name, e.state])));
+    && !window.provableEditor.items().items.some((e) => e.state === 'running' || e.state === 'proved'), re, { timeout: 300_000 });
+  const setText = (t) => page.evaluate((t) => { const { view } = window.provableEditor; view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: t } }); }, t);
+  const doc = () => page.evaluate(() => window.provableEditor.view.state.doc.toString());
+  const states = () => page.evaluate(() => Object.fromEntries(window.provableEditor.items().items.map((e) => [e.name, e.state])));
   // a click on the theorem's gutter marker
   const clickMarker = async (name) => {
     const xy = await page.evaluate((name) => {
-      const { view, items } = window.canonEditor;
+      const { view, items } = window.provableEditor;
       const e = items().items.find((x) => x.name === name && x.head === 'defthm');
       const y = view.coordsAtPos(e.from);
       const g = document.querySelector('.cm-status-gutter').getBoundingClientRect();
@@ -117,7 +117,7 @@ try {
     await page.mouse.click(xy.x, xy.y);
   };
 
-  const verified = (name) => page.waitForFunction((name) => { const v = window.canonEditor.verifying(); return v && v.name === name && v.phase === 'done'; }, name, { timeout: 300_000 });
+  const verified = (name) => page.waitForFunction((name) => { const v = window.provableEditor.verifying(); return v && v.name === name && v.phase === 'done'; }, name, { timeout: 300_000 });
   const cardsOf = () => page.$$eval('#suggest .card', (cs) => cs.map((c) => c.textContent));
 
   // 0. add-comm without add-succ-right: the checked top suggestion, accepted

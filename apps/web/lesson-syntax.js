@@ -1,9 +1,9 @@
 // A lesson in the pythonic syntax, made from the lesson as it is written (in
-// sexpr; the format of lesson-format.js): the code is converted, by canon
+// sexpr; the format of lesson-format.js): the code is converted, by provable
 // (ADR 0010), and the prose is kept.
 //
 //   - a fenced block of code (```lisp ..) and an :::answer are converted as
-//     files are; a block marked `output` is what canon prints, and stays;
+//     files are; a block marked `output` is what provable prints, and stays;
 //   - a code span in the prose (`(rev (rev a))`, `app-nil`, `:do-not-induct`)
 //     is converted and written on one line; a form's keyword alone (`defthm`)
 //     becomes its pythonic keyword (`thm`);

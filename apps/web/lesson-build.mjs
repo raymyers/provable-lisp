@@ -3,16 +3,16 @@
 //   OUT/NAME.md            the lesson in sexpr (its marks resolved)
 //   OUT/NAME.pythonic.md   the lesson in pythonic (lesson-syntax.js)
 //   OUT/index.json
-// The code is converted by canon's wasm build (canon.wasm, built before this).
+// The code is converted by provable's wasm build (provable.wasm, built before this).
 import { readFile, writeFile, readdir, copyFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { loadCanon } from './canon-wasm.js';
+import { loadProvable } from './provable-wasm.js';
 import { lessonIn } from './lesson-syntax.js';
 
 const [src, out] = process.argv.slice(2);
-const canon = await loadCanon(await readFile(new URL('./canon.wasm', import.meta.url)));
+const provable = await loadProvable(await readFile(new URL('./provable.wasm', import.meta.url)));
 const convert = (text) => {
-  const r = canon.convert(`#lang provable-lisp\n${text}\n`, 'pythonic');
+  const r = provable.convert(`#lang provable-lisp\n${text}\n`, 'pythonic');
   if (!r.ok) throw new Error(r.text.trim());
   return r.text.slice(r.text.indexOf('\n') + 1);
 };

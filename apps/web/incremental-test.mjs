@@ -11,7 +11,7 @@
 //   node apps/web/incremental-test.mjs --measure  only measure: a re-check after an edit to compiler-01's
 //                                            last theorem against a full check, and memory over many edits
 import { readFile, readdir } from 'node:fs/promises';
-import { loadCanon } from './canon-wasm.js';
+import { loadProvable } from './provable-wasm.js';
 import { checkMMB } from './check.js';
 import { readAll, moveAt } from './forms.js';
 
@@ -19,7 +19,7 @@ const ROOT = new URL('../../', import.meta.url);
 const args = process.argv.slice(2);
 const quick = args.includes('--quick');
 const measure = args.includes('--measure');
-const wasm = await readFile(new URL('apps/web/canon.wasm', ROOT));
+const wasm = await readFile(new URL('apps/web/provable.wasm', ROOT));
 // (the gate's run: the examples that check in well under a second)
 const QUICK = ['broken.provable', 'rev.provable', 'rle.provable'];
 // (errors found while proving, with an :at, in forms that are kept)
@@ -61,30 +61,30 @@ async function cases() {
   return out;
 }
 
-// A fresh check (canon_check in a new instance): its lines and mm0-c's verdict.
+// A fresh check (provable_check in a new instance): its lines and mm0-c's verdict.
 async function fresh(c) {
-  const canon = await loadCanon(wasm);
+  const provable = await loadProvable(wasm);
   const lines = [];
   const t0 = performance.now();
-  const r = canon.check(c.files, c.main, (l) => lines.push(l));
+  const r = provable.check(c.files, c.main, (l) => lines.push(l));
   const ms = performance.now() - t0;
   const v = r.mmb.length ? (await checkMMB(r.mmb, r.mm0)).ok : null;
   return { lines, verdict: v, ms };
 }
 
 // The incremental checker: one instance across edits, as the editor's worker.
-function checker(canon) {
+function checker(provable) {
   let outs = [], texts = [];
   return async (c) => {
     const t0 = performance.now();
-    const { kept, units } = canon.update(c.files, c.main);
+    const { kept, units } = provable.update(c.files, c.main);
     const text = c.files[c.main];
     // (a kept form's output as the worker gives it: its :at moved to the text now)
     outs = outs.slice(0, kept).map((o, k) => ({ ...o, printed: o.printed.map((l) => moveAt(l, texts[k], text)) }));
     texts = texts.slice(0, kept).map(() => text);
     let steps = 0;
-    for (let s; (s = canon.step()); steps++) { outs.push(s); texts.push(text); }
-    const f = canon.finish();
+    for (let s; (s = provable.step()); steps++) { outs.push(s); texts.push(text); }
+    const f = provable.finish();
     const ms = performance.now() - t0;
     const lines = [...outs.flatMap((s) => s.printed), ...f.lines];
     const v = f.mmb.length ? (await checkMMB(f.mmb, f.mm0)).ok : null;
@@ -127,8 +127,8 @@ function report(label, name, inc, fr) {
 }
 
 for (const c of measure ? [] : await cases()) {
-  const canon = await loadCanon(wasm);
-  const run = checker(canon);
+  const provable = await loadProvable(wasm);
+  const run = checker(provable);
   const base = await fresh(c);
   report(c.label, 'first check', await run(c), base);
   for (const e of edits(c.files[c.main])) {
@@ -148,8 +148,8 @@ if (measure) {
   // compiler-01: the last theorem edited, against a full check; then memory over many edits
   const text = await read('test/bench/compiler/01-remove-one-armed-if.provable');
   const c = { files: { 'main.provable': text }, main: 'main.provable' };
-  const canon = await loadCanon(wasm);
-  const run = checker(canon);
+  const provable = await loadProvable(wasm);
+  const run = checker(provable);
   const full = await run(c);
   const last = edits(text).find((e) => e.name === 'end: change a theorem');
   const c2 = { ...c, files: { 'main.provable': last.text } };
@@ -162,8 +162,8 @@ if (measure) {
   for (let i = 0; i < 24; i++) {
     await run({ ...c, files: { 'main.provable': es[i % es.length].text } });
     await run(c);
-    heap.push(canon.heap() / 2 ** 20);
-    mem.push(canon.memory() / 2 ** 20);
+    heap.push(provable.heap() / 2 ** 20);
+    mem.push(provable.memory() / 2 ** 20);
   }
   console.log(`measure: compiler-01, heap in use after edit i and back (MB): ${heap.map((m) => m.toFixed(0)).join(' ')}`);
   console.log(`measure: wasm memory (MB): ${mem.map((m) => m.toFixed(0)).join(' ')}`);

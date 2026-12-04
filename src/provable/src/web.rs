@@ -1,10 +1,10 @@
 //! The browser build (wasm32-unknown-unknown): plain C-ABI exports for the
-//! editor's Web Worker (`apps/web/canon-wasm.js`), with no bindings generator.
+//! editor's Web Worker (`apps/web/provable-wasm.js`), with no bindings generator.
 //!
 //! The files of a check come in one buffer, `name NUL text NUL name NUL text
-//! ..`, the first being the file checked. Each output line (what `canon check`
-//! prints) goes to the imported `canon.emit` as it is made. The proof is kept
-//! for `canon_result`, and the worker checks it with mm0-c's own wasm build:
+//! ..`, the first being the file checked. Each output line (what `provable check`
+//! prints) goes to the imported `provable.emit` as it is made. The proof is kept
+//! for `provable_result`, and the worker checks it with mm0-c's own wasm build:
 //! nothing here is trusted, as on the command line.
 
 use crate::ask::Answer;
@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 
-#[link(wasm_import_module = "canon")]
+#[link(wasm_import_module = "provable")]
 unsafe extern "C" {
   #[link_name = "emit"]
   fn js_emit(ptr: *const u8, len: usize);
@@ -25,7 +25,7 @@ unsafe extern "C" {
 
 pub fn now_ms() -> f64 { unsafe { js_now_ms() } }
 
-/// The system allocator, counting the bytes in use (`canon_heap`: the
+/// The system allocator, counting the bytes in use (`provable_heap`: the
 /// incremental test's check that a rollback frees what it cut).
 struct Counting;
 static LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -54,11 +54,11 @@ static ALLOC: Counting = Counting;
 
 /// The bytes the allocator has handed out and not taken back.
 #[unsafe(no_mangle)]
-pub extern "C" fn canon_heap() -> usize { LIVE.load(std::sync::atomic::Ordering::Relaxed) }
+pub extern "C" fn provable_heap() -> usize { LIVE.load(std::sync::atomic::Ordering::Relaxed) }
 
 /// The most bytes in use since the last call (which starts a new count).
 #[unsafe(no_mangle)]
-pub extern "C" fn canon_heap_peak() -> usize { PEAK.swap(LIVE.load(std::sync::atomic::Ordering::Relaxed), std::sync::atomic::Ordering::Relaxed) }
+pub extern "C" fn provable_heap_peak() -> usize { PEAK.swap(LIVE.load(std::sync::atomic::Ordering::Relaxed), std::sync::atomic::Ordering::Relaxed) }
 
 fn emit(s: &str) { unsafe { js_emit(s.as_ptr(), s.len()) } }
 
@@ -115,28 +115,28 @@ fn hook() {
 
 /// A buffer of `n` bytes for the caller to fill.
 #[unsafe(no_mangle)]
-pub extern "C" fn canon_alloc(n: usize) -> *mut u8 {
+pub extern "C" fn provable_alloc(n: usize) -> *mut u8 {
   let mut v = Vec::<u8>::with_capacity(n.max(1));
   let p = v.as_mut_ptr();
   std::mem::forget(v);
   p
 }
 
-/// Free a buffer from `canon_alloc`.
+/// Free a buffer from `provable_alloc`.
 ///
 /// # Safety
-/// `p` and `n` must be from one `canon_alloc` call.
+/// `p` and `n` must be from one `provable_alloc` call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn canon_free(p: *mut u8, n: usize) { drop(unsafe { Vec::from_raw_parts(p, 0, n.max(1)) }) }
+pub unsafe extern "C" fn provable_free(p: *mut u8, n: usize) { drop(unsafe { Vec::from_raw_parts(p, 0, n.max(1)) }) }
 
-/// `canon check` on the files in `input` (see the module comment): 1 when
-/// every item is proven. The proof is then `canon_result(0)` (`.mmb`) and
-/// `canon_result(1)` (`.mm0`), for mm0-c.
+/// `provable check` on the files in `input` (see the module comment): 1 when
+/// every item is proven. The proof is then `provable_result(0)` (`.mmb`) and
+/// `provable_result(1)` (`.mm0`), for mm0-c.
 ///
 /// # Safety
 /// `input` must point to `len` readable bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn canon_check(input: *const u8, len: usize) -> u32 {
+pub unsafe extern "C" fn provable_check(input: *const u8, len: usize) -> u32 {
   hook();
   let input = unsafe { std::slice::from_raw_parts(input, len) };
   RESULT.with(|r| *r.borrow_mut() = (vec![], vec![]));
@@ -158,13 +158,13 @@ pub unsafe extern "C" fn canon_check(input: *const u8, len: usize) -> u32 {
 
 /// The incremental check (the editor's worker): take the files in `input`
 /// after an edit, and return how many top-level forms are kept (checked
-/// before and unchanged up to comments and layout). Then `canon_step` until
-/// it returns 0, then `canon_finish`.
+/// before and unchanged up to comments and layout). Then `provable_step` until
+/// it returns 0, then `provable_finish`.
 ///
 /// # Safety
 /// `input` must point to `len` readable bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn canon_update(input: *const u8, len: usize) -> u32 {
+pub unsafe extern "C" fn provable_update(input: *const u8, len: usize) -> u32 {
   hook();
   let input = unsafe { std::slice::from_raw_parts(input, len) };
   let (main, table) = files(input);
@@ -175,12 +175,12 @@ pub unsafe extern "C" fn canon_update(input: *const u8, len: usize) -> u32 {
 
 /// The number of top-level forms of the last update's file (0: it did not load).
 #[unsafe(no_mangle)]
-pub extern "C" fn canon_units() -> u32 { CHECKER.with(|c| c.borrow().len()) as u32 }
+pub extern "C" fn provable_units() -> u32 { CHECKER.with(|c| c.borrow().len()) as u32 }
 
 /// Check the next top-level form: emit what it printed, then its gate lines.
 /// 0 when every form is checked, else 1 + the number of gate lines.
 #[unsafe(no_mangle)]
-pub extern "C" fn canon_step() -> u32 {
+pub extern "C" fn provable_step() -> u32 {
   hook();
   let Some(out) = CHECKER.with(|c| c.borrow_mut().step()) else { return 0 };
   for x in out.printed.iter().chain(&out.status) {
@@ -189,12 +189,12 @@ pub extern "C" fn canon_step() -> u32 {
   1 + out.status.len() as u32
 }
 
-/// A kept form's output, as `canon_step` gave it when it was checked: emit
+/// A kept form's output, as `provable_step` gave it when it was checked: emit
 /// what form `k` printed, then its gate lines. 0 when `k` is not kept, else 1
 /// + the number of gate lines. (The editor rebuilds the kept forms' results
 /// from these after an update, rather than from what it showed before.)
 #[unsafe(no_mangle)]
-pub extern "C" fn canon_kept(k: u32) -> u32 {
+pub extern "C" fn provable_kept(k: u32) -> u32 {
   hook();
   CHECKER.with(|c| {
     let c = c.borrow();
@@ -207,9 +207,9 @@ pub extern "C" fn canon_kept(k: u32) -> u32 {
 }
 
 /// After the last step: emit the gate's line (or the load error), keep the
-/// proof for `canon_result`, and return 1 when every item is proven.
+/// proof for `provable_result`, and return 1 when every item is proven.
 #[unsafe(no_mangle)]
-pub extern "C" fn canon_finish() -> u32 {
+pub extern "C" fn provable_finish() -> u32 {
   hook();
   let f = CHECKER.with(|c| c.borrow().finish());
   for x in &f.lines {
@@ -220,13 +220,13 @@ pub extern "C" fn canon_finish() -> u32 {
   f.proven as u32
 }
 
-/// `canon ask` on the files in `input` and the query `q` (`(eval ..)`,
+/// `provable ask` on the files in `input` and the query `q` (`(eval ..)`,
 /// `(test ..)`, `(simp ..)`, `(rules f)`): each answer goes to `emit`.
 ///
 /// # Safety
 /// `input` and `q` must point to `len` and `qlen` readable bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn canon_ask(input: *const u8, len: usize, q: *const u8, qlen: usize) -> u32 {
+pub unsafe extern "C" fn provable_ask(input: *const u8, len: usize, q: *const u8, qlen: usize) -> u32 {
   hook();
   let input = unsafe { std::slice::from_raw_parts(input, len) };
   let q = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(q, qlen) }).into_owned();
@@ -255,7 +255,7 @@ pub unsafe extern "C" fn canon_ask(input: *const u8, len: usize, q: *const u8, q
 /// # Safety
 /// `input` must point to `len` readable bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn canon_convert(input: *const u8, len: usize, to: u32) -> u32 {
+pub unsafe extern "C" fn provable_convert(input: *const u8, len: usize, to: u32) -> u32 {
   hook();
   let text = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(input, len) }).into_owned();
   let to = if to == 1 { crate::doc::Syntax::Pythonic } else { crate::doc::Syntax::Sexpr };
@@ -280,7 +280,7 @@ unsafe fn name_of(name: *const u8, len: usize) -> String { String::from_utf8_los
 /// # Safety
 /// `name` must point to `len` readable bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn canon_steps(name: *const u8, len: usize) -> u32 {
+pub unsafe extern "C" fn provable_steps(name: *const u8, len: usize) -> u32 {
   hook();
   let n = unsafe { name_of(name, len) };
   match CHECKER.with(|c| c.borrow().steps_of(&n).map(pretty)) {
@@ -298,7 +298,7 @@ pub unsafe extern "C" fn canon_steps(name: *const u8, len: usize) -> u32 {
 /// # Safety
 /// `name` must point to `len` readable bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn canon_mm0(name: *const u8, len: usize) -> u32 {
+pub unsafe extern "C" fn provable_mm0(name: *const u8, len: usize) -> u32 {
   hook();
   let n = unsafe { name_of(name, len) };
   match CHECKER.with(|c| c.borrow().mm0_of(&n, crate::gate::MM0_PROOF_CAP)) {
@@ -312,16 +312,16 @@ pub unsafe extern "C" fn canon_mm0(name: *const u8, len: usize) -> u32 {
 
 /// Where the last check's result `k` is (0: `.mmb`, 1: `.mm0`).
 #[unsafe(no_mangle)]
-pub extern "C" fn canon_result_ptr(k: u32) -> *const u8 { RESULT.with(|r| if k == 0 { r.borrow().0.as_ptr() } else { r.borrow().1.as_ptr() }) }
+pub extern "C" fn provable_result_ptr(k: u32) -> *const u8 { RESULT.with(|r| if k == 0 { r.borrow().0.as_ptr() } else { r.borrow().1.as_ptr() }) }
 
 /// The length of the last check's result `k`.
 #[unsafe(no_mangle)]
-pub extern "C" fn canon_result_len(k: u32) -> usize { RESULT.with(|r| if k == 0 { r.borrow().0.len() } else { r.borrow().1.len() }) }
+pub extern "C" fn provable_result_len(k: u32) -> usize { RESULT.with(|r| if k == 0 { r.borrow().0.len() } else { r.borrow().1.len() }) }
 
 /// The editor's checker of suggestions (its second worker): check in the
 /// full suggestion mode, so that a failed theorem keeps what its trials need.
 #[unsafe(no_mangle)]
-pub extern "C" fn canon_set_full(on: u32) { CHECKER.with(|c| c.borrow_mut().set_full(on == 1)) }
+pub extern "C" fn provable_set_full(on: u32) { CHECKER.with(|c| c.borrow_mut().set_full(on == 1)) }
 
 /// Move the checker to just after theorem `name`'s form: 0 when there, 1
 /// after checking one more form (call again), 2 when there is no such theorem.
@@ -329,7 +329,7 @@ pub extern "C" fn canon_set_full(on: u32) { CHECKER.with(|c| c.borrow_mut().set_
 /// # Safety
 /// `name` must point to `len` readable bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn canon_seek(name: *const u8, len: usize) -> u32 {
+pub unsafe extern "C" fn provable_seek(name: *const u8, len: usize) -> u32 {
   hook();
   let n = unsafe { name_of(name, len) };
   match CHECKER.with(|c| c.borrow_mut().seek(&n)) {
@@ -345,7 +345,7 @@ pub unsafe extern "C" fn canon_seek(name: *const u8, len: usize) -> u32 {
 /// # Safety
 /// `name` must point to `len` readable bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn canon_verify_begin(name: *const u8, len: usize, steps: u32) -> u32 {
+pub unsafe extern "C" fn provable_verify_begin(name: *const u8, len: usize, steps: u32) -> u32 {
   hook();
   let n = unsafe { name_of(name, len) };
   let mut b = crate::suggest::Budget::check();
@@ -357,7 +357,7 @@ pub unsafe extern "C" fn canon_verify_begin(name: *const u8, len: usize, steps: 
 
 /// Run the next trial: emit the suggestion with what it found, and 1; 0 when done.
 #[unsafe(no_mangle)]
-pub extern "C" fn canon_verify_next() -> u32 {
+pub extern "C" fn provable_verify_next() -> u32 {
   hook();
   match CHECKER.with(|c| c.borrow_mut().verify_next()) {
     Some(x) => {
@@ -370,7 +370,7 @@ pub extern "C" fn canon_verify_next() -> u32 {
 
 /// Emit the theorem's checkpoints with what the trials found.
 #[unsafe(no_mangle)]
-pub extern "C" fn canon_verify_end() -> u32 {
+pub extern "C" fn provable_verify_end() -> u32 {
   hook();
   let cps = CHECKER.with(|c| c.borrow_mut().verify_end());
   for x in &cps {
@@ -382,16 +382,16 @@ pub extern "C" fn canon_verify_end() -> u32 {
 /// Base's source (`src/lib/base.provable`), emitted, for the editor's browser
 /// of definitions.
 #[unsafe(no_mangle)]
-pub extern "C" fn canon_base() -> u32 {
+pub extern "C" fn provable_base() -> u32 {
   hook();
   emit(crate::elab::BASE_SOURCE);
   1
 }
 
 /// The error codes, one emitted line each: `CODE\tTITLE\tWHAT` (what
-/// `canon explain CODE` prints first), for the editor's error chips.
+/// `provable explain CODE` prints first), for the editor's error chips.
 #[unsafe(no_mangle)]
-pub extern "C" fn canon_codes() -> u32 {
+pub extern "C" fn provable_codes() -> u32 {
   hook();
   for (code, title, what, _, _) in crate::docs::CODES {
     emit(&format!("{code}\t{title}\t{what}"));

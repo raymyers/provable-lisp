@@ -1,6 +1,6 @@
-// Showing Canon text in the editor's side panel: s-expressions laid out to a
+// Showing Provable Lisp text in the editor's side panel: s-expressions laid out to a
 // width (`pretty`), and coloured as the editor colours them (`code`), with
-// the same --tok-* variables. Used for what canon printed, query answers and
+// the same --tok-* variables. Used for what provable printed, query answers and
 // the definitions the browser lists.
 
 import { readAll } from './forms.js';
@@ -64,7 +64,7 @@ const KEYWORDS = new Set(['defun', 'defconstant', 'defthm', 'deftype', 'defalias
   'match', 'get', 'change', 'if', 'let', 'fn', 'implies', 'and', 'or', 'not', 'list', 'enable', 'disable', 'lambda']);
 
 /** `text` as a <code> element (or `tag`) with its tokens coloured (classes tk-*). */
-export function code(text, tag = 'code', cls = 'canon') {
+export function code(text, tag = 'code', cls = 'provable') {
   const out = el(tag, cls);
   const re = /(;[^\n]*)|("(?:[^"\\]|\\.)*"?)|([()])|(:[^\s()";]+)|(-?\d+(?![^\s()";]))|([^\s()";]+)|(\s+)/g;
   let m, prevParen = false;
@@ -86,6 +86,6 @@ export function code(text, tag = 'code', cls = 'canon') {
 }
 
 /** `text` pretty-printed and coloured, in a <pre>. */
-export function codeBlock(text, width = 72, cls = 'canon') {
+export function codeBlock(text, width = 72, cls = 'provable') {
   return code(pretty(text, width), 'pre', cls);
 }

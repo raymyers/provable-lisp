@@ -30,13 +30,13 @@ try {
   await page.goto(url);
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await page.waitForFunction(() => window.canonEditor);
+  await page.waitForFunction(() => window.provableEditor);
   const settled = (re) => page.waitForFunction((re) => new RegExp(re).test(document.getElementById('status').textContent) && !/Edited|checking/.test(document.getElementById('status').textContent)
-    && !window.canonEditor.items().items.some((e) => e.state === 'running' || e.state === 'proved'), re, { timeout: 300_000 });
-  const setText = (t) => page.evaluate((t) => { const { view } = window.canonEditor; view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: t } }); }, t);
+    && !window.provableEditor.items().items.some((e) => e.state === 'running' || e.state === 'proved'), re, { timeout: 300_000 });
+  const setText = (t) => page.evaluate((t) => { const { view } = window.provableEditor; view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: t } }); }, t);
   const clickMarker = async (name) => {
     const xy = await page.evaluate((name) => {
-      const { view, items } = window.canonEditor;
+      const { view, items } = window.provableEditor;
       const e = items().items.find((x) => x.name === name);
       const y = view.coordsAtPos(e.from);
       const g = document.querySelector('.cm-status-gutter').getBoundingClientRect();
@@ -66,9 +66,9 @@ try {
   // 1. rev-rev's steps and MM0
   await settled('mm0-c accepted'); // (the example the page loads first)
   await setText(text1);
-  await page.waitForFunction(() => window.canonEditor.items().items.some((e) => e.name === 'app-nil'));
+  await page.waitForFunction(() => window.provableEditor.items().items.some((e) => e.name === 'app-nil'));
   await settled('mm0-c accepted');
-  check(Object.values(await page.evaluate(() => Object.fromEntries(window.canonEditor.items().items.map((e) => [e.name, e.state])))).every((s) => s === 'accepted'), 'every item is proved and accepted');
+  check(Object.values(await page.evaluate(() => Object.fromEntries(window.provableEditor.items().items.map((e) => [e.name, e.state])))).every((s) => s === 'accepted'), 'every item is proved and accepted');
   check(await page.isHidden('#detail'), 'the details are hidden until asked for');
   await clickMarker('rev-rev');
   const s1 = await steps();

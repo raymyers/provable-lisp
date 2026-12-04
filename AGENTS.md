@@ -53,7 +53,7 @@ the default PATH.
 ```sh
 ./build.sh                                   # src/theories/acl2.mmb, apps/web/wasm/
 (cd src/provable && cargo build --release)      # src/provable/target/release/provable
-apps/web/build.sh                            # the site (canon.wasm, CodeMirror, lessons)
+apps/web/build.sh                            # the site (provable.wasm, CodeMirror, lessons)
 test/waterfall-gate.sh                       # the gate: every commit passes it
 test/waterfall-gate.sh --quick               # build, cargo test, spec, lessons
 node test/spec.mjs --grep NAME               # some spec cases (PROVABLE=... to pick a binary)

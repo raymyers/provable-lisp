@@ -8,7 +8,7 @@
 // and a form whose error is dropped would show ✓. A form's error that reaches
 // another form's item but none of its own is misplaced.
 //
-//   node test/feedback-sweep.mjs [FILTER]      (needs apps/web/canon.wasm: apps/web/build.sh)
+//   node test/feedback-sweep.mjs [FILTER]      (needs apps/web/provable.wasm: apps/web/build.sh)
 //
 // Exit status 1 on any finding.
 import { readFileSync, readdirSync } from 'node:fs';
@@ -56,9 +56,9 @@ if (isMainThread) {
   console.log(findings.length ? `feedback sweep: ${findings.length} line(s) the editor misses, in ${corpus.length} files` : `feedback sweep: every line reaches a mark (${corpus.length} files)`);
   process.exit(findings.length ? 1 : 0);
 } else {
-  const { loadCanon } = await import(join(root, 'apps/web/canon-wasm.js'));
+  const { loadProvable } = await import(join(root, 'apps/web/provable-wasm.js'));
   const { fileItems, parseLine, readAll, lineTargets, ownsItem, errorAt, isPythonic, pyForms } = await import(join(root, 'apps/web/forms.js'));
-  const module = new WebAssembly.Module(readFileSync(join(root, 'apps/web/canon.wasm')));
+  const module = new WebAssembly.Module(readFileSync(join(root, 'apps/web/provable.wasm')));
   const findings = [];
   for (const c of workerData.cases) {
     const text = c.files[c.main];
@@ -82,7 +82,7 @@ if (isMainThread) {
       else if (!gate && form != null && !hit.some((e) => e.form === form)) findings.push({ kind: 'misplaced', label: c.label, form, text: first(t) });
     };
     try {
-      const canon = await loadCanon(module);
+      const canon = await loadProvable(module);
       const { units } = canon.update(c.files, c.main);
       // (the forms of the files it imports come first: the file's own form k is unit off + k)
       const off = units - forms.length;

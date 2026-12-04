@@ -157,7 +157,7 @@ try {
   }
 
   // the lessons in pythonic: the header's button shows them so, and an
-  // exercise runs as before (its results under the names canon gives)
+  // exercise runs as before (its results under the names provable gives)
   {
     const { k } = await open('the-method', () => window.lessonView.steps.findIndex((s) => s.cell?.kind === 'exercise' && s.cell.goal === 'app-nil'));
     await page.click('#syntax-pythonic');

@@ -1,7 +1,7 @@
-// How a typed-Canon lesson runs (docs/lessons/typed/, the format of
+// How a typed Provable Lisp lesson runs (docs/lessons/typed/, the format of
 // lesson-format.js): its cells in order, as one session. Shared by the
-// checker (test/lessons.mjs --typed, on the Rust `canon`) and the lessons
-// page (apps/web/lessons.js, on canon's wasm build), so that a cell means the same
+// checker (test/lessons.mjs --typed, on the Rust `provable`) and the lessons
+// page (apps/web/lessons.js, on provable's wasm build), so that a cell means the same
 // in both.
 //
 //   - A cell's top-level forms are events (defun, defthm, deftype, ...) or
@@ -10,7 +10,7 @@
 //     the cell's (cellFile). Its expressions are evaluated with
 //     `(eval e)` on that same file.
 //   - A lesson shown in the pythonic syntax (ADR 0010, lesson-syntax.js) runs
-//     by the same rules: a cell's text is converted to sexpr (by canon), and
+//     by the same rules: a cell's text is converted to sexpr (by provable), and
 //     that is what joins the session. Its forms are the same ones in the
 //     same order, so a result is shown on the pythonic form of its index
 //     (topForms(src, true)).
@@ -24,7 +24,7 @@
 
 import { pyForms, pyHead } from './forms.js';
 
-/** The first line of a pythonic file: before a cell's text, it makes the file canon converts. */
+/** The first line of a pythonic file: before a cell's text, it makes the file provable converts. */
 export const PY_LANG = '#lang provable-lisp :syntax pythonic\n';
 
 export const EVENTS = new Set(['defun', 'defconstant', 'defthm', 'defprop', 'defproof', 'deftype', 'defalias', 'definterface', 'defimpl', 'in-theory', 'import']);
@@ -32,7 +32,7 @@ export const EVENTS = new Set(['defun', 'defconstant', 'defthm', 'defprop', 'def
 /**
  * The top-level forms of a cell: [{text, head, event, name, start, end}]
  * (offsets in `src`). `py`: the cell is in the pythonic syntax (a form starts
- * in the first column); heads and names are as sexpr has them, and canon's
+ * in the first column); heads and names are as sexpr has them, and provable's
  * output (`defthm`, `rev-app`).
  */
 export function topForms(src, py = false) {
@@ -114,7 +114,7 @@ export function nextSession(session, results) {
   return s;
 }
 
-/** canon's printed s-expressions: lists as arrays, strings as {str}, atoms as strings. Throws on a bad text. */
+/** provable's printed s-expressions: lists as arrays, strings as {str}, atoms as strings. Throws on a bad text. */
 export function readSexps(text) {
   const out = [];
   let i = 0;

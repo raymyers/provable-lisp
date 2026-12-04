@@ -1,13 +1,13 @@
 // The marks a checked document gets in a code editor: the items of its text
 // (defun, deftype, defalias, defthm, ..) each with a gutter marker for its
 // state, the expression an error's :at is about underlined, and a hover that
-// shows what canon printed about an item. Used by the editor (editor.js), on
+// shows what provable printed about an item. Used by the editor (editor.js), on
 // the whole file, and by the lessons page (lessons.js), on each cell, whose
 // forms are part of a larger file.
 //
 // An item is {name, head, from, to, form, state, lines, warned, at}: `form`
 // the index of its top-level form in the checked file, `state` one of
-// LABEL's, `lines` what canon printed about it, `at` the range its error is
+// LABEL's, `lines` what provable printed about it, `at` the range its error is
 // about (an error's :at; else, for an item that failed, as a theorem the
 // waterfall could not prove (E021) or a def's open measure (E030), its name).
 
@@ -150,7 +150,7 @@ export function atRange(view, text, main, toDoc) {
 }
 
 /**
- * A line canon printed about an item (a report, an error, a warning): noted
+ * A line provable printed about an item (a report, an error, a warning): noted
  * on the items it names. `unit`: the form whose check printed it, if any. An
  * error or warning that names none of that form's items (a constructor's
  * clash, an impl's method) is that form's too (`lineTargets`), and the :at

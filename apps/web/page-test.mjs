@@ -20,11 +20,11 @@ try {
   await page.goto(url);
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await page.waitForFunction(() => window.canonEditor);
+  await page.waitForFunction(() => window.provableEditor);
   await page.selectOption('#examples', example);
   const accepted = () => page.waitForFunction(() => /mm0-c accepted/.test(document.getElementById('status').textContent), null, { timeout: 300_000 });
   await accepted();
-  const states = () => page.evaluate(() => window.canonEditor.items().items.map((e) => ({ name: e.name, head: e.head, form: e.form, state: e.state })));
+  const states = () => page.evaluate(() => window.provableEditor.items().items.map((e) => ({ name: e.name, head: e.head, form: e.form, state: e.state })));
   const first = await states();
   console.log(`loaded ${example}: ${first.length} items; status: ${await page.textContent('#status')}`);
   check(first.every((e) => e.state === 'accepted'), 'every item accepted after the first check');
@@ -35,7 +35,7 @@ try {
   const t0 = Date.now();
   const lastForm = await page.evaluate(async () => {
     const { readAll } = await import('./forms.js');
-    const { view } = window.canonEditor;
+    const { view } = window.provableEditor;
     const forms = readAll(view.state.doc.toString());
     const k = forms.findLastIndex((f) => f.kind === 'list' && f.items[0]?.text === 'defthm');
     const body = forms[k].items[3];
@@ -64,7 +64,7 @@ try {
 
   // a comment-only edit near the top keeps every form
   await page.evaluate(() => {
-    const { view, items } = window.canonEditor;
+    const { view, items } = window.provableEditor;
     const e = items().items[1];
     view.dispatch({ changes: [{ from: e.from, insert: ';; a comment\n' }] });
   });
@@ -80,7 +80,7 @@ try {
   // next form boundary, and the check ends with every item accepted
   const wrap = (which) => page.evaluate(async (which) => {
     const { readAll } = await import('./forms.js');
-    const { view } = window.canonEditor;
+    const { view } = window.provableEditor;
     const forms = readAll(view.state.doc.toString());
     const thm = (f) => f.kind === 'list' && f.items[0]?.text === 'defthm';
     const k = which === 'first' ? forms.findIndex(thm) : forms.findLastIndex(thm);
@@ -92,7 +92,7 @@ try {
   await page.waitForFunction(() => /checking…/.test(document.getElementById('status').textContent), null, { timeout: 60_000 });
   await page.waitForTimeout(500);
   await wrap('last');
-  await page.waitForFunction(() => /mm0-c accepted|REJECTED/.test(document.getElementById('status').textContent) && !window.canonEditor.items().items.some((e) => e.state === 'running' || e.state === 'proved'), null, { timeout: 300_000 });
+  await page.waitForFunction(() => /mm0-c accepted|REJECTED/.test(document.getElementById('status').textContent) && !window.provableEditor.items().items.some((e) => e.state === 'running' || e.state === 'proved'), null, { timeout: 300_000 });
   const st3 = await page.textContent('#status');
   console.log(`after an edit during a check (first theorem: form ${k1}): ${st3}`);
   check((await states()).every((e) => e.state === 'accepted'), 'every item accepted after an edit during a check');

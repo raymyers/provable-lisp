@@ -96,9 +96,9 @@ try {
   await page.goto(url);
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await page.waitForFunction(() => window.canonEditor);
+  await page.waitForFunction(() => window.provableEditor);
   const settled = () => page.waitForFunction(() => !/Edited|checking|Checking/.test(document.getElementById('status').textContent)
-    && window.canonEditor.items().items.length && !window.canonEditor.items().items.some((e) => e.state === 'running' || e.state === 'proved'), null, { timeout: 300_000 });
+    && window.provableEditor.items().items.length && !window.provableEditor.items().items.some((e) => e.state === 'running' || e.state === 'proved'), null, { timeout: 300_000 });
   await page.selectOption('#examples', 'examples/broken.provable');
   await settled();
 
@@ -121,7 +121,7 @@ try {
   check(/Stuck at Subgoal \*1\/1'/.test(rep) && /can’t open: t is unknown/.test(rep), `the inspector says where it is stuck, and on what: ${rep.slice(0, 160)}`);
   check(await page.evaluate(() => document.activeElement.id === 'inspector-back'), 'Enter on a row opens it, and the focus follows into the inspector');
   check((await page.$$('#inspector-more-body .report.r-checkpoint')).length === 2, 'the checkpoints as printed are under Details');
-  const sel = await page.evaluate(() => { const { view } = window.canonEditor; return view.state.doc.lineAt(view.state.selection.main.head).text; });
+  const sel = await page.evaluate(() => { const { view } = window.provableEditor; return view.state.doc.lineAt(view.state.selection.main.head).text; });
   check(/defthm length-rv-nil/.test(sel), 'the code shows the item opened');
   await page.waitForSelector('#suggest:not([hidden]) .card button', { timeout: 300_000 });
   check((await page.$$('#suggest .card')).length > 0, 'its suggestions are in the inspector');
@@ -130,12 +130,12 @@ try {
   check(!(await page.$('#summary')) && !(await page.$('#pane-problems button:text-is("All 5")')), 'no All / Problems switch: the tab lists the problems');
 
   // F8 in the code: the next problem, opened and said
-  await page.evaluate(() => { const { view } = window.canonEditor; view.dispatch({ selection: { anchor: 0 } }); view.focus(); });
+  await page.evaluate(() => { const { view } = window.provableEditor; view.dispatch({ selection: { anchor: 0 } }); view.focus(); });
   await page.keyboard.press('F8');
-  const f8 = await page.evaluate(() => { const { view } = window.canonEditor; return view.state.doc.lineAt(view.state.selection.main.head).text; });
+  const f8 = await page.evaluate(() => { const { view } = window.provableEditor; return view.state.doc.lineAt(view.state.selection.main.head).text; });
   check(/defthm app-comm/.test(f8) && /app-comm: false/.test(await page.textContent('#announce')), `F8 moves to the first problem and says it (${await page.textContent('#announce')})`);
   await page.keyboard.press('F8');
-  check(/length-rv-nil/.test(await page.evaluate(() => window.canonEditor.selected()?.name)), 'F8 again: the next one');
+  check(/length-rv-nil/.test(await page.evaluate(() => window.provableEditor.selected()?.name)), 'F8 again: the next one');
 
   // the tabs: one Tab stop, arrows move between them
   await page.focus('#tab-problems');
@@ -164,59 +164,59 @@ try {
   check(/Rules about it:\s*length-rv-nil/.test(await page.textContent('#browse-list .def.open')), "an open def lists the theorems about it");
   check(await page.getAttribute('#browse-list .def.open > .line', 'aria-expanded') === 'true', 'an entry is a button that says it is expanded');
   await page.click('#browse-list .def.open button:has-text("Go to")');
-  const at = await page.evaluate(() => { const { view } = window.canonEditor; return view.state.doc.lineAt(view.state.selection.main.head).text; });
+  const at = await page.evaluate(() => { const { view } = window.provableEditor; return view.state.doc.lineAt(view.state.selection.main.head).text; });
   check(/defun length/.test(at), 'Go to puts the cursor on the def');
 
   // F12 on a name in the code: Base's `len` opens in Browse; a file def is gone to
   await page.evaluate(() => {
-    const { view } = window.canonEditor;
+    const { view } = window.provableEditor;
     const t = view.state.doc.toString();
     view.dispatch({ changes: { from: t.length, insert: '\n(defun two ((xs (List Nat))) Nat (+ (len xs) (length xs)))\n' } });
   });
   await settled();
-  const put = (word) => page.evaluate((w) => { const { view } = window.canonEditor; const p = view.state.doc.toString().lastIndexOf(w) + 1; view.dispatch({ selection: { anchor: p } }); view.focus(); }, word);
+  const put = (word) => page.evaluate((w) => { const { view } = window.provableEditor; const p = view.state.doc.toString().lastIndexOf(w) + 1; view.dispatch({ selection: { anchor: p } }); view.focus(); }, word);
   await put('(len xs)');
   await page.keyboard.press('F12');
   await page.waitForSelector('#browse-list .def.open');
   check(/len/.test(await page.textContent('#browse-list .def.open .name')) && (await page.inputValue('#browse-q')) === 'len', "F12 on Base's len opens it in Browse");
   await put('(length xs)))');
   await page.keyboard.press('F12');
-  const at2 = await page.evaluate(() => { const { view } = window.canonEditor; return view.state.doc.lineAt(view.state.selection.main.head).text; });
+  const at2 = await page.evaluate(() => { const { view } = window.provableEditor; return view.state.doc.lineAt(view.state.selection.main.head).text; });
   check(/defun length/.test(at2), "F12 on the file's length goes to its def");
 
   // Console: an expression, an error with its place, a test, the history, Ctrl/Cmd-E
   await tabKey(3);
   await page.fill('#query', '(rv (list 1 2 3) nil)');
   await page.keyboard.press('Enter');
-  await page.waitForFunction(() => window.canonEditor.console().length === 1 && window.canonEditor.console()[0].ok !== null);
+  await page.waitForFunction(() => window.provableEditor.console().length === 1 && window.provableEditor.console()[0].ok !== null);
   check(/\(list 3 2 1\)/.test(await page.textContent('#console-log .entry >> nth=0')), 'an expression is evaluated: (list 3 2 1)');
   await page.fill('#query', '(length 1)');
   await page.keyboard.press('Enter');
-  await page.waitForFunction(() => window.canonEditor.console().length === 2 && window.canonEditor.console()[1].ok !== null);
+  await page.waitForFunction(() => window.provableEditor.console().length === 2 && window.provableEditor.console()[1].ok !== null);
   check(/E003/.test(await page.textContent('#console-log .entry >> nth=1')) && (await page.textContent('#console-log .entry >> nth=1 >> .err')) === '1', "an error names its code and underlines the 1 in what was typed");
   await page.click('#console-modes button:has-text("test")');
   await page.fill('#query', '(= (app xs ys) (app ys xs))');
   await page.keyboard.press('Enter');
-  await page.waitForFunction(() => window.canonEditor.console().length === 3 && window.canonEditor.console()[2].ok !== null);
+  await page.waitForFunction(() => window.provableEditor.console().length === 3 && window.provableEditor.console()[2].ok !== null);
   check(/Fails.*counterexample/s.test(await page.textContent('#console-log .entry >> nth=2')), 'a test in test mode shows its counterexample');
   await page.click('#query');
   await page.keyboard.press('ArrowUp');
   check((await page.inputValue('#query')) === '(= (app xs ys) (app ys xs))', '↑ recalls the last query');
   await page.fill('#query', '(rv (list 1');
   await page.keyboard.press('Enter');
-  check((await page.inputValue('#query')).includes('\n') && (await page.evaluate(() => window.canonEditor.console().length)) === 3, 'Enter in an open list is a new line');
+  check((await page.inputValue('#query')).includes('\n') && (await page.evaluate(() => window.provableEditor.console().length)) === 3, 'Enter in an open list is a new line');
   await page.fill('#query', '');
   await page.click('#console-modes button:has-text("eval")');
-  await page.evaluate(() => { const { view } = window.canonEditor; const t = view.state.doc.toString(); const p = t.indexOf('(rv xs nil)'); view.dispatch({ selection: { anchor: p, head: p + '(rv xs nil)'.length } }); view.focus(); });
+  await page.evaluate(() => { const { view } = window.provableEditor; const t = view.state.doc.toString(); const p = t.indexOf('(rv xs nil)'); view.dispatch({ selection: { anchor: p, head: p + '(rv xs nil)'.length } }); view.focus(); });
   await page.keyboard.press('ControlOrMeta+e');
-  await page.waitForFunction(() => window.canonEditor.console().length === 4 && window.canonEditor.console()[3].ok !== null);
-  const last = await page.evaluate(() => window.canonEditor.console()[3]);
+  await page.waitForFunction(() => window.provableEditor.console().length === 4 && window.provableEditor.console()[3].ok !== null);
+  const last = await page.evaluate(() => window.provableEditor.console()[3]);
   check(last.input === '(rv xs nil)' && last.query === '(eval (rv xs nil))', 'Ctrl/Cmd-E runs the selection from the code');
 
   // Tab in the code: indents the selected lines, Shift-Tab takes it back; Esc, then Tab, leaves
-  const lines2 = () => page.evaluate(() => { const d = window.canonEditor.view.state.doc; return [d.line(1).text, d.line(2).text]; });
+  const lines2 = () => page.evaluate(() => { const d = window.provableEditor.view.state.doc; return [d.line(1).text, d.line(2).text]; });
   const before2 = await lines2();
-  await page.evaluate(() => { const { view } = window.canonEditor; view.dispatch({ selection: { anchor: 0, head: view.state.doc.line(2).to } }); view.focus(); });
+  await page.evaluate(() => { const { view } = window.provableEditor; view.dispatch({ selection: { anchor: 0, head: view.state.doc.line(2).to } }); view.focus(); });
   await page.keyboard.press('Tab');
   const tabbed = await lines2();
   check(tabbed[0] === '  ' + before2[0] && tabbed[1] === '  ' + before2[1] && await page.evaluate(() => !!document.activeElement.closest('.cm-editor')), 'Tab indents the selected lines, and the focus stays in the code');
@@ -235,13 +235,13 @@ try {
   if (await page.isVisible('#inspector')) await page.click('#inspector-back');
   await page.click('#items-list .item:has-text("length-rv-nil")');
   await page.waitForSelector('#inspector:not([hidden])');
-  await page.evaluate(() => { const { view } = window.canonEditor; view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '(defun one () Nat 1)\n' } }); });
+  await page.evaluate(() => { const { view } = window.provableEditor; view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '(defun one () Nat 1)\n' } }); });
   await settled();
   check(await page.isHidden('#inspector') && !(await page.textContent('#pane-problems')).includes('no longer in the file') && /No problems\./.test(await page.textContent('#items-list')), 'after a paste of a clean file, the inspector gives way to "No problems."');
   await page.click('#tab-console');
 
   // a theorem that proves with a warning is listed, with the warning; the badge is not red
-  await page.evaluate(() => { const { view } = window.canonEditor; view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '(defthm len-cons-any ((y Nat) (z Nat) (xs (List Nat)))\n  (= (len (cons y xs)) (len (cons z xs))))\n' } }); });
+  await page.evaluate(() => { const { view } = window.provableEditor; view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '(defthm len-cons-any ((y Nat) (z Nat) (xs (List Nat)))\n  (= (len (cons y xs)) (len (cons z xs))))\n' } }); });
   await settled();
   await page.click('#tab-problems');
   const wrows = await page.$$eval('#items-list .item', (rs) => rs.map((r) => r.textContent));
@@ -258,7 +258,7 @@ try {
   await tabKey(0);
   check(await page.isVisible('#side'), 'Ctrl-0 (Mac) or Alt-0 shows it again');
   await page.reload();
-  await page.waitForFunction(() => window.canonEditor);
+  await page.waitForFunction(() => window.provableEditor);
   check(await page.isVisible('#pane-console') && (await page.$$('#console-log .entry')).length === 4, 'after a reload: the Console tab, with its entries');
 } finally {
   await browser.close();

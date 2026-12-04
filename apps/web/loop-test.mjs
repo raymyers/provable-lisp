@@ -1,5 +1,5 @@
 // A rule that loops, in the editor page in headless Chromium. In the browser
-// the stack is far smaller than canon's on the command line, so the prover
+// the stack is far smaller than provable's on the command line, so the prover
 // runs out of it before its step limit stops the loop. The theorem being
 // checked must then fail with that reason and the status say the check
 // stopped; it used to stay "checking" (pending) for good.
@@ -16,7 +16,7 @@ try {
   await page.goto(url);
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await page.waitForFunction(() => window.canonEditor);
+  await page.waitForFunction(() => window.provableEditor);
   const text = [
     '(defun f ((n Nat)) Nat (+ n 1))',
     '(defun g ((n Nat)) Nat (+ n 1))',
@@ -26,16 +26,16 @@ try {
     '(defthm uses ((n Nat)) (= (f (+ n 1)) (g (+ 1 n))))',
     '(defthm after ((n Nat)) (= (+ n 0) n))',
   ].join('\n');
-  await page.evaluate((t) => { const { view } = window.canonEditor; view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: t } }); }, text);
+  await page.evaluate((t) => { const { view } = window.provableEditor; view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: t } }); }, text);
   // (until this text's check is over: uses is decided and nothing is running)
   await page.waitForFunction(() => {
-    const items = window.canonEditor.items().items;
+    const items = window.provableEditor.items().items;
     const u = items.find((e) => e.name === 'uses');
     return u && !['running', 'pending'].includes(u.state) && !items.some((e) => e.state === 'running');
   }, null, { timeout: 60_000 });
   await page.waitForTimeout(300);
   const status = await page.textContent('#status');
-  const items = await page.evaluate(() => window.canonEditor.items().items.map((e) => ({ name: e.name, state: e.state, lines: e.lines })));
+  const items = await page.evaluate(() => window.provableEditor.items().items.map((e) => ({ name: e.name, state: e.state, lines: e.lines })));
   const uses = items.find((e) => e.name === 'uses');
   const after = items.find((e) => e.name === 'after');
   if (/^stopped/.test(status)) {

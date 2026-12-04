@@ -1,4 +1,4 @@
-// A proof record (`canon check FILE --steps`, src/provable/src/steps.rs) as an
+// A proof record (`provable check FILE --steps`, src/provable/src/steps.rs) as an
 // indented outline for the editor's side panel: one line per step, its goal
 // name in bold, its terms after it, the steps inside it (an induction's
 // cases, what was done to a pushed clause) indented below.

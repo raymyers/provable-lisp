@@ -277,16 +277,22 @@ user regenerates them (decision 5).
 
 ### 6. The web editor and the lessons page
 
-- [ ] `canon.wasm` → `provable.wasm`, `canon-wasm.js` →
+- [x] `canon.wasm` → `provable.wasm`, `canon-wasm.js` →
       `provable-wasm.js`, `loadCanon`, the wasm exports (`canon_convert`,
       `canon_free`, ..: named in the Rust wasm entry and called from the
       page, so both sides change in one commit), `window.canonEditor` → `window.provableEditor`
       (the browser tests drive the page through it: 38 uses), the events
       `canon-load` / `canon-loaded`, CSS classes and ids with the word
-- [ ] `localStorage` keys, renamed with no copy (decision 6)
-- [ ] Texts the page shows
-- [ ] The Pages workflow's build and publish steps
-- [ ] Gate (`browser tests: 9 passed`)
+- [x] `localStorage` keys, renamed with no copy (decision 6)
+- [x] Texts the page shows
+- [x] The Pages workflow's build and publish steps
+- [x] Gate (`browser tests: 9 passed`)
+
+Done 2026-12-04: `provable.wasm`, `provable-wasm.js`, `loadProvable`, the exports
+`provable_*` and the import module `provable`, `window.provableEditor`,
+the events `provable-load`/`provable-loaded`, the CSS class `provable`, the
+localStorage keys `provable-editor-*` and `provable-lessons:*`. The bare
+word in `apps/web` (comments, variables) became `provable`.
 
 ### 7. The Zed extension and the language server
 

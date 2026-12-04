@@ -120,16 +120,16 @@ try {
   await page.goto(url);
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await page.waitForFunction(() => window.canonEditor);
+  await page.waitForFunction(() => window.provableEditor);
   // (the check of the text set, done: its items are there and none is running)
   const settled = (name) => page.waitForFunction((name) => !/Edited|checking|Checking/.test(document.getElementById('status').textContent)
-    && window.canonEditor.items().items.some((e) => e.name === name)
-    && !window.canonEditor.items().items.some((e) => e.state === 'running'), name, { timeout: 300_000 });
-  const setText = (t) => page.evaluate((t) => { const { view } = window.canonEditor; view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: t } }); }, t);
+    && window.provableEditor.items().items.some((e) => e.name === name)
+    && !window.provableEditor.items().items.some((e) => e.state === 'running'), name, { timeout: 300_000 });
+  const setText = (t) => page.evaluate((t) => { const { view } = window.provableEditor; view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: t } }); }, t);
   const underlined = () => page.$$eval('.cm-content .cm-ev-error', (es) => es.map((e) => e.textContent));
   const hover = async (text) => {
     const xy = await page.evaluate((text) => {
-      const { view } = window.canonEditor;
+      const { view } = window.provableEditor;
       const r = view.coordsAtPos(view.state.doc.toString().indexOf(text) + 1);
       return { x: r.left + 2, y: (r.top + r.bottom) / 2 };
     }, text);
@@ -142,7 +142,7 @@ try {
   // 1. the wrong branch: the branch's body underlined, the error on hover
   await setText(applyOp);
   await settled('apply-op');
-  const item = await page.evaluate(() => window.canonEditor.items().items.find((e) => e.name === 'apply-op'));
+  const item = await page.evaluate(() => window.provableEditor.items().items.find((e) => e.name === 'apply-op'));
   check(item.state === 'failed', 'apply-op is not checked');
   eq(await underlined(), ['(op a2 b2)'], 'the branch\'s body (op a2 b2) is underlined, and nothing else');
   const tip = await hover('(op a2 b2)');
@@ -156,7 +156,7 @@ try {
 
   // 3. the fix: no underline left
   await setText(unknown.replace('lenn', 'len'));
-  await page.waitForFunction(() => window.canonEditor.items().items.some((e) => e.name === 'total' && e.state === 'accepted'), null, { timeout: 300_000 });
+  await page.waitForFunction(() => window.provableEditor.items().items.some((e) => e.name === 'total' && e.state === 'accepted'), null, { timeout: 300_000 });
   eq(await underlined(), [], 'fixed: nothing underlined');
 
   // 3b. edits faster than checks (good, broken, good, .. ending good):
@@ -167,7 +167,7 @@ try {
     await page.waitForTimeout([40, 250, 700][i % 3]);
   }
   await setText(fixedOp);
-  await page.waitForFunction(() => window.canonEditor.items().items.some((e) => e.name === 'apply-op' && e.state === 'accepted'), null, { timeout: 300_000 });
+  await page.waitForFunction(() => window.provableEditor.items().items.some((e) => e.name === 'apply-op' && e.state === 'accepted'), null, { timeout: 300_000 });
   await page.waitForTimeout(1500);
   eq(await underlined(), [], 'after edits faster than checks, ending fixed: nothing underlined');
 
@@ -189,34 +189,34 @@ try {
   // 4c. a form in error is left out: the forms before and after it are
   // checked and marked, and the console evaluates with them
   await setText('(defun inc ((n Nat)) Nat (+ n 1))\n\n(defun g ((n Nat)) Nat (+ n "x"))\n\n(defthm n-id ((n Nat)) (= (+ n 0) n))\n\n(defthm g-pos ((n Nat)) (> (g n) 0))\n');
-  await page.waitForFunction(() => window.canonEditor.items().items.some((e) => e.name === 'n-id' && e.state === 'accepted'), null, { timeout: 300_000 });
-  const midStates = await page.evaluate(() => window.canonEditor.items().items.map((e) => `${e.name} ${e.state}`));
+  await page.waitForFunction(() => window.provableEditor.items().items.some((e) => e.name === 'n-id' && e.state === 'accepted'), null, { timeout: 300_000 });
+  const midStates = await page.evaluate(() => window.provableEditor.items().items.map((e) => `${e.name} ${e.state}`));
   eq(midStates, ['inc accepted', 'g failed', 'n-id accepted', 'g-pos failed'], 'a form in error: the forms before and after it are accepted');
   eq(await underlined(), ['"x"', 'g'], 'its error, and the use of what it would define, are underlined');
   await page.keyboard.press(`${await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform)) ? 'Control' : 'Alt'}+Digit3`);
   await page.fill('#query', '(inc 41)');
   await page.keyboard.press('Enter');
-  await page.waitForFunction(() => window.canonEditor.console().length === 1 && window.canonEditor.console()[0].ok !== null);
+  await page.waitForFunction(() => window.provableEditor.console().length === 1 && window.provableEditor.console()[0].ok !== null);
   check(/42/.test(await page.textContent('#console-log .entry >> nth=0')), `the console evaluates with the forms that are accepted: ${await page.textContent('#console-log .entry >> nth=0')}`);
 
   // 5. a reading error: from its position to the end of the line
   await setText(reading);
-  await page.waitForFunction(() => window.canonEditor.items().syntax, null, { timeout: 300_000 });
+  await page.waitForFunction(() => window.provableEditor.items().syntax, null, { timeout: 300_000 });
   eq(await underlined(), ['1', ')'], 'the stray ) is underlined, and the error of the form before it (g has no return type)');
   // 5b. an unclosed form, as while typing: the forms above it are checked and marked, and the console evaluates with them
   await setText('(defun inc ((n Nat)) Nat (+ n 1))\n\n(defthm n-id ((n Nat)) (= (+ n 0) n))\n\n(defun h ((n Nat)) Nat (+ n\n');
-  await page.waitForFunction(() => window.canonEditor.items().syntax && window.canonEditor.items().items.some((e) => e.name === 'n-id' && e.state === 'accepted'), null, { timeout: 300_000 });
-  eq((await page.evaluate(() => window.canonEditor.items().items.map((e) => `${e.name} ${e.state}`))).slice(0, 2), ['inc accepted', 'n-id accepted'], 'above an unclosed form: the forms are accepted');
+  await page.waitForFunction(() => window.provableEditor.items().syntax && window.provableEditor.items().items.some((e) => e.name === 'n-id' && e.state === 'accepted'), null, { timeout: 300_000 });
+  eq((await page.evaluate(() => window.provableEditor.items().items.map((e) => `${e.name} ${e.state}`))).slice(0, 2), ['inc accepted', 'n-id accepted'], 'above an unclosed form: the forms are accepted');
   await page.fill('#query', '(inc 1)');
   await page.keyboard.press('Enter');
-  await page.waitForFunction(() => window.canonEditor.console().length === 2 && window.canonEditor.console()[1].ok !== null);
+  await page.waitForFunction(() => window.provableEditor.console().length === 2 && window.provableEditor.console()[1].ok !== null);
   check(/edit2/.test(await page.textContent('#console-log .entry >> nth=1')), `and the console evaluates with them: ${await page.textContent('#console-log .entry >> nth=1')}`);
 
   // 5. errors that name a part of a form: the form fails, where the error is
   // (a constructor clashing with another type's, an impl's method, an in-theory)
   await setText('(deftype Color (red) (green))\n(deftype Light (red) (off))\n(definterface (Sz T) (size ((x T)) Nat))\n(defimpl NatSz (Sz Nat) (size ((x Int)) Nat 0))\n(in-theory (disable nosuch))\n(defthm n-id ((n Nat)) (= (+ n 0) n))\n');
-  await page.waitForFunction(() => { const xs = window.canonEditor.items().items; return xs.some((e) => e.name === 'NatSz') && xs.some((e) => e.name === 'n-id' && e.state === 'accepted'); }, null, { timeout: 300_000 });
-  eq(await page.evaluate(() => window.canonEditor.items().items.map((e) => `${e.head} ${e.name} ${e.state}`)),
+  await page.waitForFunction(() => { const xs = window.provableEditor.items().items; return xs.some((e) => e.name === 'NatSz') && xs.some((e) => e.name === 'n-id' && e.state === 'accepted'); }, null, { timeout: 300_000 });
+  eq(await page.evaluate(() => window.provableEditor.items().items.map((e) => `${e.head} ${e.name} ${e.state}`)),
     ['deftype Color accepted', 'deftype Light failed', 'definterface Sz accepted', 'defimpl NatSz failed', 'in-theory disable failed', 'defthm n-id accepted'],
     'a clashing constructor, an impl method\'s type and an in-theory\'s unknown name fail their forms');
   check((await underlined()).includes('red'), `the clashing constructor is underlined: ${JSON.stringify(await underlined())}`);
@@ -225,7 +225,7 @@ try {
 
   // 5b. an import of a file the page does not have: the import fails
   await setText('(import "lib.provable")\n(defthm n-id ((n Nat)) (= (+ n 0) n))\n');
-  await page.waitForFunction(() => window.canonEditor.items().items.some((e) => e.head === 'import' && e.state === 'failed'), null, { timeout: 300_000 });
+  await page.waitForFunction(() => window.provableEditor.items().items.some((e) => e.head === 'import' && e.state === 'failed'), null, { timeout: 300_000 });
   check((await underlined()).some((u) => u.includes('import')), `the import is underlined: ${JSON.stringify(await underlined())}`);
 } finally {
   await browser.close();
