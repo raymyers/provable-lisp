@@ -31,18 +31,23 @@ export const itemsField = StateField.define({
 });
 
 class StatusMarker extends GutterMarker {
-  constructor(state, title) { super(); this.state = state; this.title = title; }
-  eq(o) { return o.state === this.state && o.title === this.title; }
+  constructor(state, title, tip = true) { super(); this.state = state; this.title = title; this.tip = tip; }
+  eq(o) { return o.state === this.state && o.title === this.title && o.tip === this.tip; }
   toDOM() {
     const d = document.createElement('span');
     d.className = `dot s-${this.state}`;
-    d.title = this.title;
+    // (a marker that says all is well has no tip: its colour says it)
+    if (this.tip) d.title = this.title;
+    d.setAttribute('aria-label', this.title);
     return d;
   }
 }
 
 export const PROVED = ['proved', 'accepted'];
 export const LABEL = { pending: 'not checked', running: 'checking', proved: 'proved; mm0-c is checking the proof', accepted: 'proved, and accepted by mm0-c', failed: 'not proved', rejected: 'rejected by mm0-c' };
+
+/** Whether item `e` has something to say: it failed, or it has a warning. Its marker and its first line have a tip only then. */
+export const loud = (e) => e.state === 'failed' || e.state === 'rejected' || e.warned;
 
 /** The gutter of markers; `click(view, item)` is called on a click on an item's marker (true: handled). */
 export function statusGutter(click) {
@@ -51,7 +56,7 @@ export function statusGutter(click) {
     markers(view) {
       const { items, syntax } = view.state.field(itemsField);
       const doc = view.state.doc;
-      const ms = items.map((e) => new StatusMarker(e.state + (e.warned ? ' s-warn' : ''), LABEL[e.state]).range(doc.lineAt(Math.min(e.from, doc.length)).from));
+      const ms = items.map((e) => new StatusMarker(e.state + (e.warned ? ' s-warn' : ''), LABEL[e.state], loud(e)).range(doc.lineAt(Math.min(e.from, doc.length)).from));
       if (syntax) ms.push(new StatusMarker('syntax', syntax.message).range(doc.lineAt(Math.min(syntax.from, doc.length)).from));
       ms.sort((a, b) => a.from - b.from);
       return RangeSet.of(ms.filter((m, i) => i === 0 || m.from !== ms[i - 1].from));
@@ -78,7 +83,11 @@ export const decorations = EditorView.decorations.compute([itemsField], (state) 
   return Decoration.set(ds, true);
 });
 
-/** The hover: an item's report near its first line or on its underline; `more(item)` adds lines. */
+/**
+ * The hover: an item's report on its underline, and near its first line when
+ * it failed or has a warning; `more(item)` adds lines. An item that is well
+ * says nothing (its marker is enough; a click on it opens what it printed).
+ */
 export function details(more = () => []) {
   return hoverTooltip((view, pos) => {
     const { items, syntax } = view.state.field(itemsField);
@@ -88,7 +97,7 @@ export function details(more = () => []) {
     const under = items.find((x) => x.at && pos >= x.at.from && pos <= x.at.to);
     if (under) return tip(under.at.from, under.state, [`${under.head} ${under.name ?? ''}: ${LABEL[under.state]}`, ...under.lines].join('\n\n'));
     const e = items.find((x) => pos >= x.from && pos <= x.to && view.state.doc.lineAt(pos).number === view.state.doc.lineAt(x.from).number);
-    if (!e) return null;
+    if (!e || !loud(e)) return null;
     return tip(e.from, e.state, [`${e.head} ${e.name ?? ''}: ${LABEL[e.state]}`, ...e.lines, ...more(e)].join('\n\n'));
   });
 }

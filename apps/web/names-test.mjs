@@ -1,7 +1,7 @@
 // Names in the editor page, in headless Chromium: a hover on a name shows
 // what it is (a def of the file with the theorems about it, a built-in
 // constructor, a form), and nothing in a comment or on an item's own name
-// (its status tip says that); completion offers the file's names first and
+// (a proved item has no tip at all); completion comes after a pause, and offers the file's names first and
 // inserts the one picked.
 //
 //   node apps/web/serve.js 8790 &
@@ -59,11 +59,21 @@ try {
   check(comment === null, `nothing in a comment (${comment})`);
   const own = await hover('app ((xs');
   check(own === null, `nothing on an item's own name (${own})`);
+  // (an item that is well is quiet: no tip on its first line or its marker)
+  await page.waitForSelector('.cm-status-gutter .s-accepted, .cm-status-gutter .s-proved', { timeout: 60_000 });
+  await hover('app ((xs');
+  const tips = await page.$$eval('.cm-ev-tip', (es) => es.length);
+  const titles = await page.$$eval('.cm-status-gutter .s-accepted, .cm-status-gutter .s-proved', (es) => es.filter((e) => e.title).length);
+  check(tips === 0 && titles === 0, `a proved item has no tip (${tips} tips, ${titles} marker titles)`);
 
   // completion: type "(ap" in a new line and ask
   await page.mouse.move(0, 0);
   await page.evaluate(() => { const { view } = window.canonEditor; const end = view.state.doc.length; view.dispatch({ selection: { anchor: end } }); view.focus(); });
   await page.keyboard.type('(defthm app-2 ((xs (List A))) (= (ap');
+  // (the list waits for a pause in typing; Ctrl-Space asks at once)
+  await page.waitForTimeout(150);
+  const early = await page.$$eval('.cm-tooltip-autocomplete', (es) => es.length);
+  check(early === 0, `no completion list right after a key (${early})`);
   await page.keyboard.press('Control+Space');
   await page.waitForSelector('.cm-tooltip-autocomplete', { timeout: 5000 });
   const labels = await page.$$eval('.cm-tooltip-autocomplete li', (ls) => ls.map((l) => l.querySelector('.cm-completionLabel')?.textContent));

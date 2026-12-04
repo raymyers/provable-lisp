@@ -1,9 +1,10 @@
 // The Canon editor: a CodeMirror document, checked by canon (wasm) in a
 // worker after each pause in typing, then re-checked by mm0-c. The worker
 // keeps what it checked above the first changed top-level form. Each item
-// (defun, deftype, defalias, defthm, ..) gets a gutter marker; hover it for
-// what canon printed about it. An error's :at underlines the expression it
-// is about.
+// (defun, deftype, defalias, defthm, ..) gets a gutter marker; a click on it
+// shows what canon printed about it. An error's :at underlines the expression
+// it is about, and a hover there shows the error; an item that is well has
+// no tip.
 //
 // Beside the code, a panel with three tabs:
 // - Problems: every problem with, in one line, why; an item's
@@ -18,7 +19,7 @@
 // - Console: queries (canon ask) with their answers kept above; an
 //   expression runs in the chosen mode, eval by default (apps/web/query.js).
 
-import { basicSetup, EditorState, Prec, EditorView, keymap, StreamLanguage, commonLisp, hoverTooltip } from './vendor/codemirror.js';
+import { setup, EditorState, Prec, EditorView, keymap, StreamLanguage, commonLisp, hoverTooltip } from './vendor/codemirror.js';
 import { highlight } from './highlight.js';
 import { tabIndent } from './indent.js';
 import { fileItems, parseLine, errorAt, readAll, offsetOf, extentAt, isPythonic } from './forms.js';
@@ -58,7 +59,7 @@ const statusGutter = gutterOf((view, e) => { inspect(view, e, { from: 'gutter' }
 const details = hoverOf((e) => {
   const n = suggestionsOf(e).reduce((k, c) => k + c.list.length, 0);
   return n ? [`Click the marker for ${n === 1 ? 'the suggestion' : `the ${n} suggestions`}, with buttons that add ${n === 1 ? 'it' : 'them'} to the file.`]
-    : PROVED.includes(e.state) && e.name ? [`Click the marker for ${e.head === 'defthm' ? 'its proof steps and ' : ''}the MM0 it added.`] : [];
+    : [];
 });
 
 const theme = EditorView.theme({
@@ -1157,13 +1158,18 @@ function describeDom(e, entries) {
   return box;
 }
 
+// (quiet: the list comes after a pause in typing, from a name's second
+// character on, or at once on Ctrl-Space; a name's hover after the mouse
+// has rested on it)
+const COMPLETE_AFTER = 400, HOVER_AFTER = 700;
+
 const nameHover = hoverTooltip((view, pos) => {
   const text = view.state.doc.toString();
   const line = view.state.doc.lineAt(pos);
   if (inCommentOrString(line.text, pos - line.from)) return null;
   const word = wordAt(text, pos);
   if (!word) return null;
-  // (an item's own head and name: its status tip says that)
+  // (an item's own head and name: nothing, it is being defined right there)
   const { items } = view.state.field(itemsField);
   if (items.some((x) => pos >= x.from && pos <= x.to && view.state.doc.lineAt(x.from).number === line.number && (word === x.head || word === x.name))) return null;
   // (an underlined error: its tip alone, as a name's doc there, such as a
@@ -1175,13 +1181,13 @@ const nameHover = hoverTooltip((view, pos) => {
   let from = pos;
   while (from > line.from && !/[\s()";]/.test(text[from - 1])) from--;
   return { pos: from, above: true, create: () => ({ dom: Object.assign(describeDom(e, entries), { className: 'cm-ev-tip tip-name name-doc' }) }) };
-});
+}, { hoverTime: HOVER_AFTER });
 
 const KIND_TYPE = { type: 'type', alias: 'type', constructor: 'enum', function: 'function', constant: 'constant', method: 'method', operator: 'function', form: 'keyword', theorem: 'variable', interface: 'class', impl: 'namespace' };
 
 function completeNames(ctx) {
   const word = ctx.matchBefore(/[^\s()";]+/);
-  if (!word || (word.from === word.to && !ctx.explicit)) return null;
+  if (!word || (word.to - word.from < 2 && !ctx.explicit)) return null;
   const line = ctx.state.doc.lineAt(ctx.pos);
   if (inCommentOrString(line.text, ctx.pos - line.from)) return null;
   const entries = names(ctx.state);
@@ -1245,7 +1251,7 @@ const view = new EditorView({
         { key: 'F8', run: (v) => nextProblem(v, 1) },
         { key: 'Shift-F8', run: (v) => nextProblem(v, -1) },
       ])),
-      tabIndent, basicSetup, lisp, highlight, lisp.data.of({ autocomplete: completeNames }), nameHover,
+      tabIndent, setup({ activateOnTypingDelay: COMPLETE_AFTER }), lisp, highlight, lisp.data.of({ autocomplete: completeNames }), nameHover,
       itemsField, statusGutter, decorations, details, markTheme, theme,
       EditorView.domEventHandlers({
         mousedown(e, v) {

@@ -295,7 +295,7 @@ async function showLesson(entry) {
     const hover = details((e) => {
       const n = e.lines.filter((l) => l.startsWith('(checkpoint ')).map(suggestions).reduce((k, c) => k + c.list.length, 0);
       return n ? [`Click the marker for ${n === 1 ? 'the suggestion' : `the ${n} suggestions`}.`]
-        : PROVED.includes(e.state) && e.name ? [`Click the marker for ${e.head === 'defthm' ? 'its proof steps and ' : ''}the MM0 it added.`] : [];
+        : [];
     });
     return new EditorView({
       parent,
@@ -671,7 +671,7 @@ async function showLesson(entry) {
     if (x.solved) return v('good', 'Proved.', goal ? `${goal} is in the session, and the levels after this one use it.` : 'Everything here was accepted.');
     const wrongName = goal && x.results.some((r) => r.ok) && !x.results.some((r) => r.name === goal);
     if (wrongName) return v('soso', 'Accepted, under another name.', `Later levels refer to ${goal}; name it that.`);
-    return v('soso', 'Not yet.', `Read what canon printed (hover a marker, or click a failed theorem's for suggestions), change it and check again, or go on.${steps[i].answer ? " If you go on, the later levels use the lesson's answer." : ''}`);
+    return v('soso', 'Not yet.', `Read what canon printed (hover an underline, or click a failed theorem's for suggestions), change it and check again, or go on.${steps[i].answer ? " If you go on, the later levels use the lesson's answer." : ''}`);
   }
 
   function renderChoice(i) {
