@@ -105,7 +105,7 @@ impl Node {
   /// Its text in pythonic: a name has `_` where sexpr has `-`.
   fn ptext(&self) -> String {
     match &self.kind {
-      Kind::Sym(s) => swap(s),
+      Kind::Sym(s) => pname(s),
       _ => self.text(),
     }
   }
@@ -174,24 +174,49 @@ fn names_kw(s: &str) -> bool { matches!(s, ":use" | ":do-not" | ":rule-classes")
 
 /// The characters no symbol contains, in either syntax, so that both read it
 /// back; nor does a symbol end in `:`.
-pub fn reserved(tok: &str) -> bool { tok.ends_with(':') || tok.bytes().any(|b| matches!(b, b',' | b'[' | b']' | b'{' | b'}' | b'|' | b'#')) }
-pub const RESERVED_MSG: &str = "a symbol does not contain , [ ] { } | or #, and does not end in : (they are punctuation in the pythonic syntax)";
+pub fn reserved(tok: &str) -> bool { tok.ends_with(':') || tok.bytes().any(|b| matches!(b, b',' | b'[' | b']' | b'{' | b'}' | b'|' | b'#' | b'`')) }
+pub const RESERVED_MSG: &str = "a symbol does not contain , [ ] { } | # or `, and does not end in : (they are punctuation in the pythonic syntax)";
 
-/// A name between the syntaxes: sexpr's `rev-append` is pythonic's
-/// `rev_append`, and the other way round, so that each has a spelling for
-/// every name of the other. A symbol without a letter (`-`, `->`, `_`) is the
-/// same in both.
-fn swap(s: &str) -> String {
-  if !s.chars().any(char::is_alphabetic) {
-    return s.to_string();
+fn has_letter(s: &str) -> bool { s.chars().any(char::is_alphabetic) }
+/// The characters of the symbol operators: in pythonic they end a name
+/// (`a+b` is `a + b`), and a run of them is a token (`<=`, `->`).
+fn is_opc(b: u8) -> bool { matches!(b, b'+' | b'-' | b'*' | b'/' | b'%' | b'=' | b'<' | b'>') }
+fn is_delim(b: u8) -> bool { b.is_ascii_whitespace() || matches!(b, b'(' | b')' | b'[' | b']' | b',' | b'"' | b'#' | b'|' | b'`') }
+/// How long the pythonic token at the start of `s` is (`s` starts with no
+/// delimiter): `:=`, `??`, a run of operator characters, or a name, which
+/// goes up to an operator. A `-` before a digit starts a number, unless it
+/// touches what is before it (`glued`: `x-1` is `x - 1`).
+fn word(s: &[u8], glued: bool) -> usize {
+  if s.starts_with(b":=") || s.starts_with(b"??") {
+    return 2;
   }
-  s.chars()
-    .map(|c| match c {
-      '-' => '_',
-      '_' => '-',
-      c => c,
-    })
-    .collect()
+  let mut j = 0;
+  if is_opc(s[0]) {
+    while j < s.len() && is_opc(s[j]) {
+      j += 1;
+    }
+    if !(j == 1 && s[0] == b'-' && !glued && s.get(1).is_some_and(u8::is_ascii_digit)) {
+      return j;
+    }
+  }
+  while j < s.len() && !is_delim(s[j]) && !is_opc(s[j]) && !s[j..].starts_with(b":=") && !s[j..].starts_with(b"??") {
+    j += 1;
+  }
+  j
+}
+/// A pythonic name as sexpr has it: `rev_append` is `rev-append`. A symbol
+/// without a letter (`_`, `->`) is the same in both.
+fn rname(t: &str) -> String {
+  if has_letter(t) { t.replace('_', "-") } else { t.to_string() }
+}
+/// A sexpr symbol as pythonic writes it: `rev-append` is `rev_append`. One
+/// that pythonic would read otherwise (it has an operator's character, as
+/// `string->list` or `1+` do, or a `_`) is written as it is between
+/// backticks.
+fn pname(s: &str) -> String {
+  let c = if has_letter(s) && !s.contains('_') { s.replace('-', "_") } else { s.to_string() };
+  let plain = !c.is_empty() && !c.as_bytes().iter().any(|&b| is_delim(b)) && word(c.as_bytes(), false) == c.len() && rname(&c) == s && matches!(atom_kind(&c), Kind::Sym(_));
+  if plain { c } else { format!("`{s}`") }
 }
 
 fn is_integer(tok: &str) -> bool {
@@ -1031,7 +1056,28 @@ fn broken_p(n: &Node, pos: Pos, ind: usize, ctx: Ctx) -> String {
       }
     };
   }
-  // (an operator's call too long for its line is written as a call)
+  // an operator's call too long for its line: on a line of its own it goes
+  // on over lines indented more, the operator ending each
+  if is_infix(n) && pos == Pos::Item && ctx == Ctx::None && it.iter().all(|a| !a.own()) {
+    let op = it[0].ptext();
+    let mut s = String::new();
+    for (k, a) in it[1..].iter().enumerate() {
+      let c = if k == 0 { ind } else { ind + 4 };
+      let lower = is_infix(a) && op_level(a) <= op_level(n);
+      let p = match flat_p(a, Pos::Tight, Ctx::None).filter(|f| c + width(f) + width(&op) + 3 <= W) {
+        Some(f) if lower => format!("({f})"),
+        Some(f) => f,
+        None if lower => broken_p(a, Pos::Tight, c, Ctx::None),
+        None => tight(a, c, c),
+      };
+      s.push_str(&p);
+      if k + 2 < it.len() {
+        s.push_str(&format!(" {op}\n{}", sp(ind + 4)));
+      }
+    }
+    return s;
+  }
+  // (elsewhere it is written as a call)
   if is_call(n) && ctx != Ctx::Names {
     let h = it[0].ptext();
     return format!("{h}(\n{}{})", broken_parts(&it[1..], ctx == Ctx::Ctor || h == ":instance", ind, &n.dangle), sp(ind));
@@ -1155,16 +1201,25 @@ fn lex(text: &str, file: &str) -> Result<(Vec<Tok>, Vec<Trivia>)> {
         push(&mut toks, t, None, false, i, &mut pending, !line_has_tok, col);
         i += 1;
       }
+      b'`' => {
+        // a symbol as sexpr writes it
+        let end = s[i + 1..].iter().position(|&b| b == b'`' || b == b'\n').map(|k| i + 1 + k).filter(|&e| s[e] == b'`');
+        let Some(end) = end else { return Err(error(text, file, "unclosed `", i)) };
+        let name = &text[i + 1..end];
+        if name.is_empty() || reserved(name) || name.bytes().any(|b| b.is_ascii_whitespace() || matches!(b, b'(' | b')' | b'"' | b';')) {
+          return Err(error(text, file, "between ` and ` is one symbol, as sexpr writes it", i));
+        }
+        push(&mut toks, T::Atom, Some(atom_kind(name)), false, i, &mut pending, !line_has_tok, col);
+        i = end + 1;
+      }
       b'"' => {
         let Some((v, j)) = read_string(text, i) else { return Err(error(text, file, "unclosed string", i)) };
         push(&mut toks, T::Atom, Some(Kind::Str(v)), false, i, &mut pending, !line_has_tok, col);
         i = j;
       }
       _ => {
-        let mut j = i;
-        while j < s.len() && !s[j].is_ascii_whitespace() && !matches!(s[j], b'(' | b')' | b'[' | b']' | b',' | b'"' | b'#' | b'|') {
-          j += 1;
-        }
+        let glued = i > 0 && !s[i - 1].is_ascii_whitespace() && !matches!(s[i - 1], b'(' | b'[' | b',' | b'|' | b':');
+        let j = i + word(&s[i..], glued);
         let mut tok = &text[i..j];
         let colon = tok.ends_with(':');
         if colon {
@@ -1176,7 +1231,7 @@ fn lex(text: &str, file: &str) -> Result<(Vec<Tok>, Vec<Trivia>)> {
             return Err(error(text, file, RESERVED_MSG, i));
           }
           let kind = match atom_kind(tok) {
-            Kind::Sym(s) => Kind::Sym(swap(&s)),
+            Kind::Sym(s) => Kind::Sym(rname(&s)),
             k => k,
           };
           push(&mut toks, T::Atom, Some(kind), false, i, &mut pending, first, col);
@@ -1216,7 +1271,21 @@ impl Parser<'_> {
   /// The next token of the item being read, if there is one.
   fn pk(&self) -> Option<usize> {
     let t = self.toks.get(self.i)?;
-    (!(self.free == 0 && t.first && self.i != self.item_start)).then_some(self.i)
+    let _ = t;
+    self.in_item(self.i).then_some(self.i)
+  }
+  /// Token `k` goes on with the item being read: it is inside brackets, or
+  /// on the item's line, or starts a line indented more than the item's.
+  fn in_item(&self, k: usize) -> bool {
+    let t = &self.toks[k];
+    !(self.free == 0 && t.first && k != self.item_start && self.toks.get(self.item_start).map_or(true, |s| t.col <= s.col))
+  }
+  /// Token `k` starts a line that goes on with the form at token `form` (a
+  /// `|`, an `else`): in the form's column, or, when the form does not start
+  /// its line (it follows a `:`), indented more than that line.
+  fn lined(&self, form: usize, k: usize) -> bool {
+    let (f, t) = (&self.toks[form], &self.toks[k]);
+    t.first && if f.first { t.col == f.col } else { t.col > self.indent[&f.line] }
   }
   fn kind(&self, k: Option<usize>) -> Option<T> { k.map(|k| self.toks[k].t) }
   fn sym_at(&self, k: usize) -> Option<&str> { self.toks.get(k).and_then(Tok::sym) }
@@ -1229,7 +1298,7 @@ impl Parser<'_> {
     if t.adj {
       return true;
     }
-    !(self.free == 0 && t.first) && self.strict != Some(self.free) && self.sym_at(k).is_some_and(|s| !s.starts_with(':') && infix(s).is_none() && !is_row_kw(s))
+    self.in_item(k + 1) && self.strict != Some(self.free) && self.sym_at(k).is_some_and(|s| !s.starts_with(':') && infix(s).is_none() && !is_row_kw(s))
   }
   fn is_kw(&self, k: usize) -> bool { self.sym_at(k).is_some_and(|s| s.starts_with(':')) && !self.next_adj(k) }
   fn is_op(&self, k: usize, level: u8) -> bool { self.sym_at(k).is_some_and(|s| infix(s) == Some(level)) && !self.next_adj(k) }
@@ -1351,6 +1420,7 @@ impl Parser<'_> {
     }
     let col = t.col;
     let saved = std::mem::replace(&mut self.free, 0);
+    let saved_item = self.item_start;
     let mut out = vec![];
     while let Some(t) = self.toks.get(self.i) {
       if !(t.first && t.col == col) || matches!(t.t, T::RP | T::RB) {
@@ -1359,6 +1429,7 @@ impl Parser<'_> {
       out.extend(self.item_line(ctx)?);
     }
     self.free = saved;
+    self.item_start = saved_item;
     Ok(out)
   }
   /// A line of a block: an item, or a keyword and its value.
@@ -1416,7 +1487,7 @@ impl Parser<'_> {
   }
   /// The next token is an alternative of the form at token `form`: a `|` on
   /// the line, or starting a line in the form's column.
-  fn alt(&self, form: usize) -> bool { self.toks.get(self.i).is_some_and(|t| t.t == T::Bar && (t.line == self.toks[self.i - 1].line || (t.first && t.col == self.toks[form].col))) }
+  fn alt(&self, form: usize) -> bool { self.toks.get(self.i).is_some_and(|t| t.t == T::Bar && (t.line == self.toks[self.i - 1].line || self.lined(form, self.i))) }
   fn operand(&mut self) -> Result<Node> {
     let Some(k) = self.pk() else { return self.err("expected an expression", self.i) };
     match self.toks[k].t {
@@ -1442,7 +1513,7 @@ impl Parser<'_> {
         Ok(self.bracketed(xs, k, c))
       }
       T::Atom => {
-        let nx = self.toks.get(k + 1).filter(|t| !(self.free == 0 && t.first)).map(|_| k + 1);
+        let nx = (k + 1 < self.toks.len() && self.in_item(k + 1)).then_some(k + 1);
         if let Some(s) = self.sym_at(k).filter(|s| is_row_kw(s)) {
           let starts = match nx {
             None => false,
@@ -1488,20 +1559,20 @@ impl Parser<'_> {
     }
     Ok(out)
   }
-  /// An `if` after its keyword (`if` or `elif`, token `t`), in column `col`.
-  fn if_p(&mut self, t: usize, col: usize) -> Result<Node> {
+  /// An `if` after its keyword (`if` or `elif`, token `t`); `anchor` is the `if` its `elif`s and `else` line up with.
+  fn if_p(&mut self, t: usize, anchor: usize) -> Result<Node> {
     let mut items = vec![self.synth("if", t), self.expr()?];
     self.expect(T::Colon, ":")?;
     items.extend(self.block_of(t, Ctx::None)?);
     let e = self.i;
     let word = self.sym_at(e).filter(|w| matches!(*w, "else" | "elif")).filter(|_| {
       let x = &self.toks[e];
-      x.line == self.toks[e - 1].line || (x.first && x.col == col)
+      x.line == self.toks[e - 1].line || self.lined(anchor, e)
     });
     let Some(elif) = word.map(|w| w == "elif") else { return self.err("expected else: or elif (an if has both its parts)", e) };
     self.i += 1;
     if elif {
-      items.push(self.if_p(e, col)?);
+      items.push(self.if_p(e, anchor)?);
     } else {
       if !self.toks.get(self.i).is_some_and(|x| x.t == T::Colon) {
         return self.err("expected : after else", self.i);
@@ -1560,7 +1631,7 @@ impl Parser<'_> {
         self.expect(T::Colon, ":")?;
         items.extend(self.block_of(k, Ctx::None)?);
       }
-      "if" => return self.if_p(k, self.toks[k].col),
+      "if" => return self.if_p(k, k),
       "match" => {
         items.push(self.expr()?);
         while self.alt(k) {
@@ -1586,7 +1657,6 @@ impl Parser<'_> {
           bs.push(self.list(vec![self.atom(n), v], n));
           if self.kind(self.pk()) == Some(T::Comma) {
             self.i += 1;
-            self.item_start = self.i;
             continue;
           }
           break;
@@ -1802,6 +1872,7 @@ mod tests {
     both("(- (- a b) c)", "(a - b) - c");
     both("(= (+ a 1) (* 2 b))", "a + 1 = 2 * b");
     both("(- x)", "-(x)");
+    both("(f -1 (- a -1) (- a 1))", "f(-1, a - -1, a - 1)");
     both("(f + :k v :flag)", "f(+, :k v, :flag)");
     both("(if a b)", "[if, a, b]");
     both("(g if fun)", "g(if, fun)");
@@ -1826,6 +1897,29 @@ mod tests {
     // (not after an operator or a keyword, and not on the next line of a block)
     assert_eq!(s("f(a - (b), :k (c))"), "#lang provable-lisp\n(f (- a b) :k c)\n");
     assert_eq!(s("thm t(x: Nat):\n  :hints [h]\n  (x = x)"), "#lang provable-lisp\n(defthm t ((x Nat)) :hints (h) (= x x))\n");
+  }
+
+  #[test]
+  fn names() {
+    both("(rev-append xs)", "rev_append(xs)");
+    both("(f _ a_b string->list 1+ *x* <=> :do-not what??)", "f(_, `a_b`, `string->list`, `1+`, `*x*`, <=>, :do_not `what??`)");
+    let s = |p: &str| convert(&format!("#lang provable-lisp :syntax pythonic\n{p}\n"), "t", Syntax::Sexpr).unwrap();
+    // (an operator ends a name)
+    assert_eq!(s("f(a+b, x-1, rev(xs)=xs, a<=b)"), "#lang provable-lisp\n(f (+ a b) (- x 1) (= (rev xs) xs) (<= a b))\n");
+    assert_eq!(s("f(`rev-append`, `x`)"), "#lang provable-lisp\n(f rev-append x)\n");
+  }
+
+  #[test]
+  fn lines_that_go_on() {
+    both(
+      "(defthm t ((xs L))\n  (and\n    (first-condition-holds xs)\n    (second-condition-holds ys)\n    (third-condition-holds zs)))",
+      "thm t(xs: L):\n  first_condition_holds(xs) and\n      second_condition_holds(ys) and\n      third_condition_holds(zs)",
+    );
+    let s = |p: &str| convert(&format!("#lang provable-lisp :syntax pythonic\n{p}\n"), "t", Syntax::Sexpr).unwrap();
+    assert_eq!(s("thm t(x: Nat): a and b\n    and c\ng()"), "#lang provable-lisp\n(defthm t ((x Nat)) (and a b c))\n(g)\n");
+    // (a form after a colon: its cases, and its else, are indented more than the line)
+    assert_eq!(s("fun f(x: T) -> Nat: match x\n  | a: 1\n  | b: match y\n    | c: 2\n    | d: 3"), "#lang provable-lisp\n(defun f ((x T)) Nat\n  (match x (a 1) (b (match y (c 2) (d 3)))))\n");
+    assert_eq!(s("fun f(x: Nat) -> Nat: if x = 0:\n    1\n  else:\n    2"), "#lang provable-lisp\n(defun f ((x Nat)) Nat\n  (if (= x 0) 1 2))\n");
   }
 
   #[test]

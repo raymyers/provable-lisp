@@ -118,7 +118,7 @@ fun f(x: Nat) -> Nat:
 ;;;; case symbol-reserved-character
 ;; feature: #lang
 ;; $ canon check main.lisp
-;; expect: (error main.lisp :code E001 "a symbol does not contain , [ ] { } | or #, and does not end in : (they are punctuation in the pythonic syntax)" :at (2 8))
+;; expect: (error main.lisp :code E001 "a symbol does not contain , [ ] { } | # or `, and does not end in : (they are punctuation in the pythonic syntax)" :at (2 8))
 ;;; file main.lisp
 #lang provable-lisp
 (defun f|g ((x Nat)) Nat x)

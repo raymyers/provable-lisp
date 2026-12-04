@@ -61,9 +61,9 @@ const atom = (x) => (x?.kind === 'atom' ? x.text : null);
 
 export const isPythonic = (text) => /^#lang[ \t]+\S+[^\n]*:syntax[ \t]+pythonic\b/.test(text);
 const PY_HEADS = { fun: 'defun', thm: 'defthm', test: 'deftest', prop: 'defprop', type: 'deftype', alias: 'defalias', const: 'defconstant', interface: 'definterface', impl: 'defimpl', mutual: 'mutual' };
-/** A name between the syntaxes: `-` and `_` change places (a symbol without a letter stays). */
-export const swapName = (v) => (/\p{L}/u.test(v) ? v.replace(/[-_]/g, (c) => (c === '-' ? '_' : '-')) : v);
-const PY_TOKEN = '[^\\s()\\[\\],:"#|]+';
+/** A pythonic name as sexpr has it (and canon's messages): `_` is `-`; between backticks it is the sexpr name as it is. */
+export const swapName = (v) => (v.startsWith('`') ? v.slice(1, -1) : /\p{L}/u.test(v) ? v.replace(/_/g, '-') : v);
+const PY_TOKEN = '(?:`[^`\\n]*`|[^\\s()\\[\\],:"#|`]+)';
 
 /** The lines of pythonic `text` that start outside every bracket: [{start, end, indent}] (end: of the code that follows, up to the next such line). */
 function pyLines(text) {

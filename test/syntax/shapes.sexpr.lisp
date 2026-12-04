@@ -104,3 +104,7 @@ a-symbol
   (a 1) ; after a case
   ; before a case
   (b 2))
+
+; ---- names that pythonic writes between backticks: an operator's character
+; ends a name there, and its _ is sexpr's -
+(odd-names a_b string->list 1+ *global* nat< <=> _ -5 (- x-1 1))

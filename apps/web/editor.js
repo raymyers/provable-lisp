@@ -1210,7 +1210,10 @@ function pythonicToken(stream) {
   }
   if ('()[]'.includes(c)) { stream.next(); return 'bracket'; }
   if (c === ',' || c === '|') { stream.next(); return 'punctuation'; }
-  stream.eatWhile(/[^\s()\[\],"#|]/);
+  if (c === '`') { stream.next(); stream.eatWhile(/[^`]/); stream.next(); return 'variableName'; }
+  // (an operator ends a name: a+b is a + b)
+  if (stream.match(':=') || stream.match('??') || stream.match(/^[-+*\/%=<>]+/)) return stream.current() === '-' && stream.match(/^\d+/) ? 'number' : 'punctuation';
+  while (!stream.eol() && !stream.match(/^(?:[\s()\[\],"#|`\-+*\/%=<>]|:=|\?\?)/, false)) stream.next();
   let w = stream.current();
   if (w.length > 1 && w.endsWith(':')) { stream.backUp(1); w = w.slice(0, -1); }
   if (w === ':' || w === ':=' || w === '->') return 'punctuation';

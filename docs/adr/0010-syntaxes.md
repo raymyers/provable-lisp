@@ -135,11 +135,32 @@ today's forms, tomorrow's, and lists that are no program at all.
   (`:k (v)` against `:instance(thm)`), and between the two heads of an
   `impl` (`impl A (B)` against `impl A(B) C`). A `(` that starts a line
   of a block starts an item, and is no call's.
-- **Inside parentheses and brackets, line breaks are free.** Elsewhere a
-  line is one item.
+- **Inside parentheses and brackets, line breaks are free.** Elsewhere an
+  item is its line and the lines after it that are indented more than the
+  line it starts on (and are no block: a block follows a `:`). So a long
+  expression goes on without parentheses:
+
+  ```
+  thm t(xs: L):
+    first_condition(xs) and
+        second_condition(xs)
+  ```
 - **A call too long for its line** breaks after `(`, one argument to a
-  line. An infix expression too long for its line is written as a call,
-  `=(`..`)`.
+  line. An infix expression too long for its line, on a line of its own,
+  goes on over lines indented four more, the operator ending each line
+  (it may also start one, when read). Where it has no line of its own (an
+  argument, a keyword's value) or an operand carries a comment, it is
+  written as a call, `=(`..`)`.
+- **An operator's character ends a name.** `a+b` is `a + b` and
+  `rev(xs)=xs` is `rev(xs) = xs`: a name stops at `+ - * / % = < >`, at
+  `??` and at `:=`, and a run of operator characters is one token (`<=`,
+  `->`). A `-` before a digit starts a number unless it touches what is
+  before it: `f(-1)` and `a - -1`, but `x-1` is `x - 1`.
+- **Backticks hold a symbol as sexpr writes it**: `` `string->list` ``,
+  `` `1+` ``, `` `*global*` ``, `` `my_name` ``. That is the way to write
+  the names pythonic would read otherwise (they have an operator's
+  character, or a `_`, see decision 6). The canonical layout uses
+  backticks only for those.
 
 ### 5. Pythonic, the sugar: a table over the plain layer
 
@@ -192,6 +213,10 @@ thm len-app-twice(xs: List(A)):
 - **Alternatives** (`|`, in `type` and `match`) are on the form's line,
   or each on a line of its own with the `|` in the column where the form
   starts.
+- **A form may start after a colon**, on that line (`fun f(x: T) -> Nat:
+  match x`). Its `|` lines, or its `elif` and `else`, are then indented
+  more than the line it starts on (and an `if`'s blocks more than its
+  `else`). The canonical layout starts such a form on a line of its own.
 - **`if`** on a line of its own is written over lines, with `elif` and
   `else` in its column. An `if` in the else place is always an `elif`.
   Inside an expression it is `if c: a else: b` on one line. A comment
@@ -222,20 +247,21 @@ arguments as the list `(x T)`. The printer uses it where the table says
   every tree has a pythonic text. Several texts may read as one tree (as
   several layouts do); the printer picks one by the table.
 - **Reserved characters.** No symbol, in either syntax, contains
-  `, [ ] { } | #` or ends in `:`. Such a symbol becomes E001. Nothing in
+  ``, [ ] { } | # ` `` or ends in `:`. Such a symbol becomes E001. Nothing in
   the corpus uses one. This is a change to sexpr too, made so that every
   sexpr symbol can be written in pythonic. (`{ }` are kept for later.)
 - **A name has `_` in pythonic where sexpr has `-`** (the user,
-  2026-12-03: a hyphen in a name reads as a minus there). The two
-  characters change places in every symbol that has a letter, keywords
-  too: `rev-append` is `rev_append`, `:do-not` is `:do_not`, and a sexpr
-  `my_name` is pythonic `my-name`. Changing places, not replacing, is
-  what keeps it one-to-one: every name of one syntax has exactly one
-  spelling in the other. A symbol without a letter (`-`, `->`, `_`) is
-  the same in both. Strings and comments are not touched. Nothing else is
-  renamed: `=` is `=`, a keyword is `:key`. A row's own keyword differs
-  (`defun` and `fun`), and that is part of the row's spelling
-  (decision 5).
+  2026-12-03: a hyphen in a name reads as a minus there, and it is one:
+  an operator's character ends a name). `rev-append` is `rev_append`,
+  `:do-not` is `:do_not`. A symbol without a letter (`-`, `->`, `_`) is
+  the same in both. What keeps it one-to-one is the backticks (decision
+  4): a sexpr symbol that has a `_`, or an operator's character besides
+  its hyphens, is written between them as it is (`` `my_name` ``,
+  `` `string->list` ``), so every sexpr symbol has exactly one canonical
+  pythonic spelling, and reading it gives the symbol back. Strings and
+  comments are not touched. Nothing else is renamed: `=` is `=`, a keyword
+  is `:key`. A row's own keyword differs (`defun` and `fun`), and that is
+  part of the row's spelling (decision 5).
 - **Canon's output names things as sexpr does.** An error or a gate line
   about pythonic `rev_append` says `rev-append`. The editor matches its
   items to them by the sexpr name.
@@ -308,7 +334,10 @@ that `all.sexpr.lisp` is PROVEN, and says `todo`.
   too).
 - `const n := v` and `const n: T := v`, with `:=` as in `let`.
 - A space before a call's parenthesis is read.
-- Names have `_` where sexpr has `-`.
+- Names have `_` where sexpr has `-`; an operator's character ends a name,
+  and backticks hold a name as sexpr writes it.
+- An expression goes on over lines indented more; a form may start after
+  a colon.
 - Reserved characters in sexpr symbols (decision 6): the one change to the
   existing language.
 
