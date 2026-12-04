@@ -26,7 +26,7 @@ use crate::proofs::{self as pf, Context};
 use crate::logic::mangle;
 use crate::lossy::Elim;
 use crate::prover::{rule_of, Prover};
-use crate::syntax::{show, CanonError, Sexp, Sym};
+use crate::syntax::{show, Error, Sexp, Sym};
 use crate::types::Ty;
 use std::collections::HashMap;
 
@@ -359,9 +359,9 @@ impl<'a, 'p> Session<'a, 'p> {
     let pname = plan.prop.name.clone();
     let thy = |s: &Self, x: &Sexp, d: &mut std::collections::BTreeSet<String>| -> R<()> {
       let prog = &s.prog;
-      crate::hints::apply_theory(x, d, |n| prog.props.contains_key(n) || prog.defs.contains_key(n)).map_err(|m| Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {}: :in-theory: {m}", pname)).about(x)))
+      crate::hints::apply_theory(x, d, |n| prog.props.contains_key(n) || prog.defs.contains_key(n)).map_err(|m| Fail::Checker(Error::new(&*pname, "E020", format!("defthm {}: :in-theory: {m}", pname)).about(x)))
     };
-    let bad_do_not = |x: &Sexp| Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {}: :do-not: {} is not a process (preprocess, simplify, eliminate-destructors, fertilize, generalize, eliminate-irrelevance, induct)", pname, show(x))).about(x));
+    let bad_do_not = |x: &Sexp| Fail::Checker(Error::new(&*pname, "E020", format!("defthm {}: :do-not: {} is not a process (preprocess, simplify, eliminate-destructors, fertilize, generalize, eliminate-irrelevance, induct)", pname, show(x))).about(x));
     for g in spec.hints.iter().filter(|g| g.goal.eq_ignore_ascii_case("Goal")) {
       for h in &g.hints {
         match h {
@@ -385,7 +385,7 @@ impl<'a, 'p> Session<'a, 'p> {
           }
           Hint::Cases(ts) => {
             for t in ts {
-              let (x, ty) = self.canon_term(cx, plan, t)?;
+              let (x, ty) = self.term(cx, plan, t)?;
               let sp = self.split_terms(cx, plan, t, x, &ty)?;
               cited.splits.extend(sp);
             }
@@ -413,7 +413,7 @@ impl<'a, 'p> Session<'a, 'p> {
       let cand = match arg {
         None => match self.pr.induction_candidates(cx, goal, plan.hyps.len())?.into_iter().next() {
           Some(c) => c,
-          None => return Err(Fail::Canon(CanonError::new(&*plan.prop.name, "E020", format!("defthm {}: :induct t: the goal suggests no induction", plan.prop.name)))),
+          None => return Err(Fail::Checker(Error::new(&*plan.prop.name, "E020", format!("defthm {}: :induct t: the goal suggests no induction", plan.prop.name)))),
         },
         Some(a) => {
           let (_, f, args, _) = self.induction(cx, plan, a)?;
@@ -635,13 +635,13 @@ impl<'a, 'p> Session<'a, 'p> {
   pub(crate) fn prove_group(&mut self, names: &[Sym]) -> R<Vec<Sym>> {
     for n in names {
       if let Some(e) = self.prog.thm_errors.get(n) {
-        return Err(Fail::Canon(e.clone()));
+        return Err(Fail::Checker(e.clone()));
       }
     }
     let props: Vec<crate::elab::Prop> = names.iter().map(|n| self.prog.props[n].clone()).collect();
     let specs: Vec<ThmSpec> = names.iter().map(|n| self.prog.thms.get(n).cloned().unwrap_or_default()).collect();
     let first = names[0].clone();
-    let gerr = |code: &'static str, m: String| Fail::Canon(CanonError::new(&*first, code, m));
+    let gerr = |code: &'static str, m: String| Fail::Checker(Error::new(&*first, code, m));
     for p in &props {
       if p.params.iter().any(|q| q.ty.is_template()) {
         return Err(gerr("E020", format!("mutual {}: a theorem of a mutual group cannot take function or interface parameters ({})", first, p.name)));
@@ -681,7 +681,7 @@ impl<'a, 'p> Session<'a, 'p> {
 
   fn prove_group1(&mut self, names: &[Sym], props: &[crate::elab::Prop], specs: &[ThmSpec], cx: &mut Ctx, tys: &[(Sym, Ty)]) -> R<Vec<Sym>> {
     let first = names[0].clone();
-    let gerr = |code: &'static str, m: String| Fail::Canon(CanonError::new(&*first, code, m));
+    let gerr = |code: &'static str, m: String| Fail::Checker(Error::new(&*first, code, m));
     let all: Vec<(Sym, E, Ty)> = tys.iter().enumerate().map(|(i, (n, t))| (n.clone(), cx.var(i), t.clone())).collect();
     let sc: Vec<(Sym, E)> = all.iter().map(|(n, v, _)| (n.clone(), *v)).collect();
     // each theorem's plan and goal
@@ -801,7 +801,7 @@ impl<'a, 'p> Session<'a, 'p> {
         match h {
           Hint::InTheory(x) => {
             let prog = &self.prog;
-            crate::hints::apply_theory(x, &mut disabled, |n| prog.props.contains_key(n) || prog.defs.contains_key(n)).map_err(|m| Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {pname}: :in-theory: {m}"))))?;
+            crate::hints::apply_theory(x, &mut disabled, |n| prog.props.contains_key(n) || prog.defs.contains_key(n)).map_err(|m| Fail::Checker(Error::new(&*pname, "E020", format!("defthm {pname}: :in-theory: {m}"))))?;
           }
           Hint::DoNotInduct => ms.on = false,
           Hint::DoNot(xs) => {
@@ -809,7 +809,7 @@ impl<'a, 'p> Session<'a, 'p> {
               match x.as_sym() {
                 Some("induct") => ms.on = false,
                 Some(p) if PROCESSES.contains(&p) => do_not.push(p.into()),
-                _ => return Err(Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {pname}: :do-not: {} is not a process", show(x))))),
+                _ => return Err(Fail::Checker(Error::new(&*pname, "E020", format!("defthm {pname}: :do-not: {} is not a process", show(x))))),
               }
             }
           }
@@ -822,7 +822,7 @@ impl<'a, 'p> Session<'a, 'p> {
           }
           Hint::Cases(ts) => {
             for t in ts {
-              let (x, ty) = self.canon_term(cx, &plans[i], t)?;
+              let (x, ty) = self.term(cx, &plans[i], t)?;
               let sp = self.split_terms(cx, &plans[i], t, x, &ty)?;
               cited.splits.extend(sp);
             }
@@ -1053,19 +1053,19 @@ impl<'a, 'p> Session<'a, 'p> {
     let pname = plan.prop.name.clone();
     let thy = |s: &Self, x: &Sexp, d: &mut std::collections::BTreeSet<String>| -> R<()> {
       let prog = &s.prog;
-      crate::hints::apply_theory(x, d, |n| prog.props.contains_key(n) || prog.defs.contains_key(n)).map_err(|m| Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {}: :in-theory: {m}", pname)).about(x)))
+      crate::hints::apply_theory(x, d, |n| prog.props.contains_key(n) || prog.defs.contains_key(n)).map_err(|m| Fail::Checker(Error::new(&*pname, "E020", format!("defthm {}: :in-theory: {m}", pname)).about(x)))
     };
-    let unimpl = |h: &Hint, g: &str| Fail::Canon(CanonError::new(&*pname, "E016", format!("defthm {}: the hint {} on \"{}\" is not implemented yet", pname, h.key(), g)));
-    let bad_do_not = |x: &Sexp| Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {}: :do-not: {} is not a process (preprocess, simplify, eliminate-destructors, fertilize, generalize, eliminate-irrelevance, induct)", pname, show(x))));
+    let unimpl = |h: &Hint, g: &str| Fail::Checker(Error::new(&*pname, "E016", format!("defthm {}: the hint {} on \"{}\" is not implemented yet", pname, h.key(), g)));
+    let bad_do_not = |x: &Sexp| Fail::Checker(Error::new(&*pname, "E020", format!("defthm {}: :do-not: {} is not a process (preprocess, simplify, eliminate-destructors, fertilize, generalize, eliminate-irrelevance, induct)", pname, show(x))));
     // (a name neither the theorem's variable nor the case's: E020, naming both)
     let n_own = plan.vars.len() - case_vars.len();
     let own: Vec<String> = plan.vars[..n_own].iter().map(|(n, _, _)| n.to_string()).collect();
     let theirs: Vec<String> = case_vars.iter().map(|(n, _, _)| n.to_string()).collect();
     let unknown = |e: Fail, g: &str| match e {
-      Fail::Canon(c) if c.code == "E002" && c.message.starts_with("unknown name ") => {
+      Fail::Checker(c) if c.code == "E002" && c.message.starts_with("unknown name ") => {
         let n = &c.message["unknown name ".len()..];
         let case = if theirs.is_empty() { "the induction takes no value apart".to_string() } else { format!("the case's, as its checkpoint's :where names them: {}", theirs.join(" ")) };
-        Fail::Canon(CanonError::new(&*pname, "E020", format!("defthm {}: the hints on \"{g}\": {n} is neither a variable of the theorem nor of the case (the theorem's: {}; {case})", pname, own.join(" "))))
+        Fail::Checker(Error::new(&*pname, "E020", format!("defthm {}: the hints on \"{g}\": {n} is neither a variable of the theorem nor of the case (the theorem's: {}; {case})", pname, own.join(" "))))
       }
       e => e,
     };
@@ -1073,7 +1073,7 @@ impl<'a, 'p> Session<'a, 'p> {
       // "Subgoal *1/2": a case of the induction on the original goal
       let case = g.goal.strip_prefix("Subgoal *1/").or_else(|| g.goal.strip_prefix("subgoal *1/")).filter(|k| k.parse::<usize>().is_ok());
       if case.is_none() {
-        return Err(Fail::Canon(CanonError::new(&*pname, "E016", format!("defthm {}: hints on \"{}\" are not implemented yet (only \"Goal\" and the induction cases \"Subgoal *1/k\")", pname, g.goal))));
+        return Err(Fail::Checker(Error::new(&*pname, "E016", format!("defthm {}: hints on \"{}\" are not implemented yet (only \"Goal\" and the induction cases \"Subgoal *1/k\")", pname, g.goal))));
       }
       let mut sh = SubHints { name: g.goal.clone(), src: g.hints.iter().flat_map(|h| h.sexp()).collect(), ..Default::default() };
       let mut hs = Hints::default();
@@ -1102,7 +1102,7 @@ impl<'a, 'p> Session<'a, 'p> {
           }
           Hint::Cases(ts) => {
             for t in ts {
-              let (x, ty) = self.canon_term(cx, plan, t).map_err(|e| unknown(e, &g.goal))?;
+              let (x, ty) = self.term(cx, plan, t).map_err(|e| unknown(e, &g.goal))?;
               let sp = self.split_terms(cx, plan, t, x, &ty)?;
               hs.splits.extend(sp);
             }
@@ -1221,7 +1221,7 @@ impl<'a, 'p> Session<'a, 'p> {
   /// `(:instance thm (v term) ..)`; a variable not bound is the variable of
   /// the same name in this theorem.
   fn use_instance(&self, plan: &Plan, u: &Sexp) -> R<Sexp> {
-    let bad = |m: String| Fail::Canon(CanonError::new(&*plan.prop.name, "E020", format!("defthm {}: :use {}: {m}", plan.prop.name, show(u))).about(u));
+    let bad = |m: String| Fail::Checker(Error::new(&*plan.prop.name, "E020", format!("defthm {}: :use {}: {m}", plan.prop.name, show(u))).about(u));
     let (thm, binds): (&str, &[Sexp]) = match (u.as_sym(), u.as_list()) {
       (Some(n), _) => (n, &[]),
       (_, Some(l)) if l.first().is_some_and(|h| h.is_sym(":instance")) => match l.get(1).and_then(Sexp::as_sym) {
@@ -1268,10 +1268,10 @@ impl<'a, 'p> Session<'a, 'p> {
 
   /// An `:expand` term: a call of a def, over the theorem's variables.
   fn expand_term(&mut self, cx: &mut Ctx, plan: &Plan, t: &Sexp) -> R<E> {
-    let (x, _) = self.canon_term(cx, plan, t)?;
+    let (x, _) = self.term(cx, plan, t)?;
     let ok = matches!(cx.node(x), Node::App(f, _) if self.pr.lg.env.terms[*f as usize].def.is_some() || self.pr.lg.st.measured.contains_key(f) || self.pr.lg.st.lex.contains_key(f));
     if !ok {
-      return Err(Fail::Canon(CanonError::new(&*plan.prop.name, "E020", format!("defthm {}: :expand {}: expected a call of a def", plan.prop.name, show(t)))));
+      return Err(Fail::Checker(Error::new(&*plan.prop.name, "E020", format!("defthm {}: :expand {}: expected a call of a def", plan.prop.name, show(t)))));
     }
     Ok(x)
   }

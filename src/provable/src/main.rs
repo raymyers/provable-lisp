@@ -1,19 +1,19 @@
-//! The `canon` command:
-//!   canon run FILE | check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED] [--steps [NAME,...]] [--mm0 NAME] [--suggest fast|full] [--suggest-budget STEPS] | ask FILE 'QUERY' | advise FILE NAME [--candidates] [--budget N]
+//! The `provable` command:
+//!   provable run FILE | check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED] [--steps [NAME,...]] [--mm0 NAME] [--suggest fast|full] [--suggest-budget STEPS] | ask FILE 'QUERY' | advise FILE NAME [--candidates] [--budget N]
 //!   | audit FILE | explain CODE | guide TOPIC | lsp | convert FILE --to sexpr|pythonic   (ADR 0010)
 //!   | extract FILE [--target LANG] [-o DIR]   (LANG: common-lisp, the default; ADR 0008)
 
 use provable::ask::Answer;
 use provable::elab::{FileId, FsSource, Program};
 use provable::eval::Interp;
-use provable::syntax::{pretty, CanonError, Sexp};
+use provable::syntax::{pretty, Error, Sexp};
 use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
 
 fn print(x: &Sexp) { println!("{}", pretty(x)); }
 
-/// A name of the command line as canon has it (`doc::name_arg`: a pythonic file's names are read as pythonic).
+/// A name of the command line as provable has it (`doc::name_arg`: a pythonic file's names are read as pythonic).
 fn name_arg(file: &str, name: &str) -> String {
   std::fs::read_to_string(file).map_or_else(|_| name.to_string(), |text| provable::doc::name_arg(&text, name))
 }
@@ -32,7 +32,7 @@ fn check(args: &[String]) -> u8 {
   let takes_value = |i: usize| ["-o", "--only", "--require", "--mm0", "--suggest", "--suggest-budget"].contains(&args[i - 1].as_str()) || (args[i - 1] == "--steps" && steps_names.is_some());
   let file = args.iter().enumerate().find(|(i, a)| !a.starts_with('-') && (*i == 0 || !takes_value(*i))).map(|(_, a)| a.clone());
   let Some(file) = file else {
-    eprintln!("usage: canon check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED.provable] [--steps [NAME,...]] [--mm0 NAME] [--suggest fast|full] [--suggest-budget STEPS]");
+    eprintln!("usage: provable check FILE [--verdict] [-o CERT] [--only NAME,...] [--require REQUIRED.provable] [--steps [NAME,...]] [--mm0 NAME] [--suggest fast|full] [--suggest-budget STEPS]");
     return 2;
   };
   // (--suggest full: check a failed theorem's suggestions by trials, within --suggest-budget steps)
@@ -45,7 +45,7 @@ fn check(args: &[String]) -> u8 {
         match n.parse() {
           Ok(n) => b.total = n,
           Err(_) => {
-            eprintln!("canon check: --suggest-budget takes a number of steps, got {n}");
+            eprintln!("provable check: --suggest-budget takes a number of steps, got {n}");
             return 2;
           }
         }
@@ -53,7 +53,7 @@ fn check(args: &[String]) -> u8 {
       Some(b)
     }
     Some(m) => {
-      eprintln!("canon check: --suggest takes fast or full, got {m}");
+      eprintln!("provable check: --suggest takes fast or full, got {m}");
       return 2;
     }
   };
@@ -81,7 +81,7 @@ fn check(args: &[String]) -> u8 {
     suggest,
   };
   if require.is_some() && opts.only.is_some() {
-    eprintln!("canon check: --require checks the whole file, not --only items");
+    eprintln!("provable check: --require checks the whole file, not --only items");
     return 2;
   }
   let r = provable::gate::gate_with(&prog, id, &opts, &mut |x| print(x));
@@ -109,16 +109,16 @@ fn check(args: &[String]) -> u8 {
   if r.proven { 0 } else { 1 }
 }
 
-fn run(args: &[String]) -> Result<u8, CanonError> {
+fn run(args: &[String]) -> Result<u8, Error> {
   let (prog, _) = load(args.first().map(String::as_str).unwrap_or(""))?;
   if !prog.defs.contains_key("main") {
-    return Err(CanonError::new("main", "E002", format!("{} has no main", args[0])));
+    return Err(Error::new("main", "E002", format!("{} has no main", args[0])));
   }
   Interp::new(&prog).call("main", vec![], vec![])?;
   Ok(0)
 }
 
-fn ask_cmd(args: &[String]) -> Result<u8, CanonError> {
+fn ask_cmd(args: &[String]) -> Result<u8, Error> {
   let (mut prog, id) = load(args.first().map(String::as_str).unwrap_or(""))?;
   for a in provable::ask::ask_text(&mut prog, id, args.get(1).map(String::as_str).unwrap_or(""))? {
     match a {
@@ -129,11 +129,11 @@ fn ask_cmd(args: &[String]) -> Result<u8, CanonError> {
   Ok(0)
 }
 
-fn advise_cmd(args: &[String]) -> Result<u8, CanonError> {
+fn advise_cmd(args: &[String]) -> Result<u8, Error> {
   let pos: Vec<&String> = args.iter().enumerate().filter(|(i, a)| !a.starts_with("--") && (*i == 0 || args[i - 1] != "--budget")).map(|(_, a)| a).collect();
   let budget = args.iter().position(|a| a == "--budget").and_then(|i| args.get(i + 1)).and_then(|n| n.parse().ok());
   let [file, name] = pos[..] else {
-    eprintln!("usage: canon advise FILE NAME [--candidates] [--budget N]");
+    eprintln!("usage: provable advise FILE NAME [--candidates] [--budget N]");
     return Ok(2);
   };
   let opts = provable::advise::AdviseOptions { candidates: args.iter().any(|a| a == "--candidates"), budget: budget.unwrap_or(provable::advise::BUDGET) };
@@ -141,12 +141,12 @@ fn advise_cmd(args: &[String]) -> Result<u8, CanonError> {
   Ok(if found { 0 } else { 1 })
 }
 
-fn extract_cmd(args: &[String]) -> Result<u8, CanonError> {
+fn extract_cmd(args: &[String]) -> Result<u8, Error> {
   let value = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
   let takes_value = |i: usize| i > 0 && ["-o", "--target"].contains(&args[i - 1].as_str());
   let pos: Vec<&String> = args.iter().enumerate().filter(|(i, a)| !a.starts_with('-') && !takes_value(*i)).map(|(_, a)| a).collect();
   let [file] = pos[..] else {
-    eprintln!("usage: canon extract FILE [--target LANG] [-o DIR]   (LANG: {}; default common-lisp)", provable::extract::language_names().join(", "));
+    eprintln!("usage: provable extract FILE [--target LANG] [-o DIR]   (LANG: {}; default common-lisp)", provable::extract::language_names().join(", "));
     return Ok(2);
   };
   let lang = value("--target").unwrap_or_else(|| "common-lisp".to_string());
@@ -155,10 +155,10 @@ fn extract_cmd(args: &[String]) -> Result<u8, CanonError> {
   let files = provable::extract::extract(&prog, id, &lang, out_dir.is_some())?;
   match &out_dir {
     Some(dir) => {
-      std::fs::create_dir_all(dir).map_err(|e| CanonError::new(file, "E002", format!("cannot create {dir}: {e}")))?;
+      std::fs::create_dir_all(dir).map_err(|e| Error::new(file, "E002", format!("cannot create {dir}: {e}")))?;
       for f in &files {
         let p = Path::new(dir).join(&f.name);
-        std::fs::write(&p, &f.text).map_err(|e| CanonError::new(file, "E002", format!("cannot write {}: {e}", p.display())))?;
+        std::fs::write(&p, &f.text).map_err(|e| Error::new(file, "E002", format!("cannot write {}: {e}", p.display())))?;
         println!("wrote {}", p.display());
       }
     }
@@ -214,18 +214,18 @@ fn main_inner(args: Vec<String>) -> u8 {
         2
       }
     }),
-    // canon convert FILE --to sexpr|pythonic: FILE in that syntax (ADR 0010); to its own, formatted
+    // provable convert FILE --to sexpr|pythonic: FILE in that syntax (ADR 0010); to its own, formatted
     Some("convert") => {
       let to = args.iter().position(|a| a == "--to").and_then(|i| args.get(i + 1)).and_then(|s| provable::doc::Syntax::parse(s));
       let file = args.iter().enumerate().skip(1).find(|(i, a)| !a.starts_with('-') && args[i - 1] != "--to").map(|(_, a)| a.clone());
       let (Some(to), Some(file)) = (to, file) else {
-        eprintln!("usage: canon convert FILE --to sexpr|pythonic");
+        eprintln!("usage: provable convert FILE --to sexpr|pythonic");
         return 2;
       };
       let text = match std::fs::read_to_string(&file) {
         Ok(t) => t,
         Err(e) => {
-          eprintln!("canon convert: {file}: {e}");
+          eprintln!("provable convert: {file}: {e}");
           return 2;
         }
       };
@@ -247,7 +247,7 @@ fn main_inner(args: Vec<String>) -> u8 {
       }
     }),
     _ => {
-      eprintln!("usage: canon (run|check|ask|advise|audit|explain|guide|extract|convert|lsp) ...");
+      eprintln!("usage: provable (run|check|ask|advise|audit|explain|guide|extract|convert|lsp) ...");
       Ok(2)
     }
   };

@@ -1,4 +1,4 @@
-//! Canon: a typed Lisp whose programs are proved by their theorems. Every proof
+//! Provable Lisp: a typed Lisp whose programs are proved by their theorems. Every proof
 //! is checked by Metamath Zero (mm0-c). See
 //! `docs/adr/0002-rust-rewrite-and-proof-steps.md`.
 

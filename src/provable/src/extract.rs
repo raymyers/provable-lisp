@@ -1,23 +1,23 @@
-//! Extraction: a Canon file's types and defuns as code in another language
+//! Extraction: a Provable Lisp file's types and defuns as code in another language
 //! (ADR `docs/adr/0008-extract.md`).
 //!
-//! `canon extract FILE [--target LANG] [-o DIR]` renders the file and its
+//! `provable extract FILE [--target LANG] [-o DIR]` renders the file and its
 //! import closure through a [`Target`] (LANG defaults to `common-lisp`). Adding a
 //! language is one module under `extract/` plus one line in [`targets`];
-//! the driver below (the import closure, one output file per Canon file,
+//! the driver below (the import closure, one output file per Provable Lisp file,
 //! the per-file walk over types, interfaces, impls and defs) is shared, so
 //! a target implements only the rendering hooks.
 
 pub mod common_lisp;
 
 use crate::elab::{FileId, ItemKind, Program};
-use crate::syntax::{CanonError, Result};
+use crate::syntax::{Error, Result};
 use crate::types::Ty;
 use std::collections::HashSet;
 
 static TARGETS: &[&'static dyn Target] = &[&common_lisp::COMMON_LISP];
 
-/// Every target canon knows, by its `--target` name.
+/// Every target provable knows, by its `--target` name.
 pub fn targets() -> &'static [&'static dyn Target] {
   TARGETS
 }
@@ -27,7 +27,7 @@ pub fn language_names() -> Vec<&'static str> {
   targets().iter().map(|t| t.name()).collect()
 }
 
-/// The target named `lang`, if canon knows it.
+/// The target named `lang`, if provable knows it.
 pub fn target(lang: &str) -> Option<&'static dyn Target> {
   targets().iter().copied().find(|t| t.name() == lang)
 }
@@ -39,7 +39,7 @@ pub struct ExtractedFile {
   pub text: String,
 }
 
-/// A target language: how a checked Canon program renders as its code.
+/// A target language: how a checked Provable Lisp program renders as its code.
 ///
 /// The default [`Target::emit_file`] walks one file of the import closure —
 /// its types and interfaces in source order, then its impls and defs — and
@@ -52,7 +52,7 @@ pub trait Target: Sync {
   fn ext(&self) -> &'static str;
   /// One comment line.
   fn comment(&self, text: &str) -> String;
-  /// The header line naming the extracted Canon file.
+  /// The header line naming the extracted Provable Lisp file.
   fn header(&self, name: &str) -> String {
     self.comment(name)
   }
@@ -93,7 +93,7 @@ pub trait Target: Sync {
     let fi = prog.file(file);
     out.push_str(&self.header(&fi.name));
     out.push('\n');
-    out.push_str(&self.comment(&format!("extracted by canon extract {} from {}", self.name(), fi.name)));
+    out.push_str(&self.comment(&format!("extracted by provable extract {} from {}", self.name(), fi.name)));
     out.push('\n');
     if fi.base {
       let p = self.prelude();
@@ -172,18 +172,18 @@ fn visit(prog: &Program, id: FileId, out: &mut Vec<FileId>, seen: &mut HashSet<F
   out.push(id);
 }
 
-/// A Canon file name's stem: `lib.provable` is `lib`.
+/// A Provable Lisp file name's stem: `lib.provable` is `lib`.
 pub fn stem(name: &str) -> &str {
   name.rsplit_once('.').map(|(s, _)| s).unwrap_or(name)
 }
 
 /// Render `file` and its import closure to the target `lang`, one
-/// [`ExtractedFile`] per Canon file, dependencies first. `standalone`: the
+/// [`ExtractedFile`] per Provable Lisp file, dependencies first. `standalone`: the
 /// files load each other (the `-o DIR` case).
 pub fn extract(prog: &Program, file: FileId, lang: &str, standalone: bool) -> Result<Vec<ExtractedFile>> {
   let t = target(lang).ok_or_else(|| {
     let known = language_names().join(", ");
-    CanonError::new(&prog.file(file).name, "E001", format!("unknown --target {lang}: canon extracts to {known}"))
+    Error::new(&prog.file(file).name, "E001", format!("unknown --target {lang}: provable extracts to {known}"))
   })?;
   let files = closure(prog, file);
   t.prepare(prog, &files)?;
@@ -194,7 +194,7 @@ pub fn extract(prog: &Program, file: FileId, lang: &str, standalone: bool) -> Re
   }).collect())
 }
 
-/// A Canon type as source text, for the extracted code's comments.
+/// A Provable Lisp type as source text, for the extracted code's comments.
 pub fn show_ty(t: &Ty) -> String {
   match t {
     Ty::Con(n, a) if a.is_empty() => n.to_string(),

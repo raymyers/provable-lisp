@@ -1,6 +1,6 @@
 //! The suggestions of a failed theorem (docs/language.md, Feedback,
 //! `:suggest`), by ACL2's Method: the key checkpoint is the next lemma to
-//! prove. One pipeline, shared by `canon check`, the editor and `canon advise`.
+//! prove. One pipeline, shared by `provable check`, the editor and `provable advise`.
 //!
 //! The fast steps, in every check ([`lemma_candidates`], for each checkpoint):
 //! 1. **The checkpoint's goal is a lemma**: alone, else under the fewest of
@@ -22,8 +22,8 @@
 //!    no orientation makes a rule is dropped. Its variables are renamed
 //!    after the theorem's ([`clean_names`]).
 //!
-//! The full steps, when asked (`canon check --suggest full`, the editor on
-//! demand, `canon advise`; [`Verifier`]), each a trial on the checker as it
+//! The full steps, when asked (`provable check --suggest full`, the editor on
+//! demand, `provable advise`; [`Verifier`]), each a trial on the checker as it
 //! is just after the failed theorem, which puts everything back after it
 //! ([`crate::gate::Stepper::trial`]):
 //! 4. **Does it help?** The theorem is proved again with the lemma as a rule
@@ -82,13 +82,13 @@ pub struct Budget {
 }
 
 impl Budget {
-  /// `canon check --suggest full` and the editor: a few seconds a theorem.
+  /// `provable check --suggest full` and the editor: a few seconds a theorem.
   pub fn check() -> Budget { Budget { lemma_steps: 20_000, thm_steps: 50_000, total: 150_000, more: 75_000, lemmas: FULL_SHOWN, more_lemmas: MORE_SHOWN, hints: 4 } }
-  /// `canon advise`: the same pipeline, with more of everything.
+  /// `provable advise`: the same pipeline, with more of everything.
   pub fn advise() -> Budget { Budget { lemma_steps: crate::waterfall::BUDGET, thm_steps: crate::waterfall::BUDGET, total: 3_000_000, more: 1_000_000, lemmas: 12, more_lemmas: 6, hints: 12 } }
 }
 
-/// A candidate lemma's statement, and where it came from (`canon advise --candidates` prints it).
+/// A candidate lemma's statement, and where it came from (`provable advise --candidates` prints it).
 pub struct Cand {
   pub stmt: Sexp,
   pub by: &'static str,
@@ -305,7 +305,7 @@ fn relevant(prog: &Program, hs: &[Sexp], g: &Sexp) -> Vec<Sexp> {
 #[allow(clippy::too_many_arguments)]
 pub fn lemma_candidates(prog: &mut Program, s: &Subject<'_>, goal: Option<&Sexp>, hyps: &[Sexp], blocked: &[Blocked], near: &[Sexp], where_: &[(Sym, Sexp)], inducting: bool) -> Vec<Cand> {
   let stuck: Vec<Sexp> = blocked.iter().map(|b| b.term.clone()).collect();
-  // (Nat subtraction as Canon writes it, so that the candidates elaborate)
+  // (Nat subtraction as Provable Lisp writes it, so that the candidates elaborate)
   // (and an equation of two values of one constructor, which differ in one
   // field, as that field's equation: constructors are injective)
   let goal_n = goal.map(nat_sub).map(|g| injective(prog, &g));
@@ -1146,7 +1146,7 @@ fn injective(prog: &Program, g: &Sexp) -> Sexp {
   g.clone()
 }
 
-/// A checkpoint's term with Nat subtraction written as Canon writes it:
+/// A checkpoint's term with Nat subtraction written as Provable Lisp writes it:
 /// `(if (< a k) 0 (+ -k a))` and `(+ -k a)` are `(- a k)` (the second is
 /// the same where the checkpoint knows `a >= k`, as a case of `(- a 1)`).
 fn nat_sub(x: &Sexp) -> Sexp {

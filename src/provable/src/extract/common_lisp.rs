@@ -34,7 +34,7 @@
 
 use super::{show_ty, Target};
 use crate::elab::{Clause, Def, Expr, ExprK, FileId, Iface, Impl, ItemKind, Pat, Prim, Program, Targ, TypeDef};
-use crate::syntax::{CanonError, Result};
+use crate::syntax::{Error, Result};
 use crate::types::Ty;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -411,13 +411,13 @@ impl Target for CommonLisp {
       for (n, why) in names {
         let k = n.to_ascii_lowercase();
         if PRELUDE_NAMES.contains(&k.as_str()) {
-          return Err(CanonError::new(file.as_str(), "E040", format!("{why} defines {n}, which the Common Lisp prelude defines: rename it")));
+          return Err(Error::new(file.as_str(), "E040", format!("{why} defines {n}, which the Common Lisp prelude defines: rename it")));
         }
         if let Some((other, spelt)) = seen.insert(k.clone(), (why, n))
           && other != why
         {
           let case = if spelt != n { ", which reads names without case" } else { "" };
-          return Err(CanonError::new(file.as_str(), "E040", format!("{other} and {why} both define the {space} {n} in Common Lisp{case}: rename one")));
+          return Err(Error::new(file.as_str(), "E040", format!("{other} and {why} both define the {space} {n} in Common Lisp{case}: rename one")));
         }
         if cl_symbols().contains(k.as_str()) {
           shadow.insert(k);

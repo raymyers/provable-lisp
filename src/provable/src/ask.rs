@@ -1,10 +1,10 @@
-//! `canon ask`: queries.
+//! `provable ask`: queries.
 
 use crate::elab::{Expr, FileId, ItemKind, Program};
 use crate::logic::Logic;
 use crate::proof::Session;
 use crate::eval::{value_sexp, Interp};
-use crate::syntax::{read_spans, At, CanonError, Result, Sexp};
+use crate::syntax::{read_spans, At, Error, Result, Sexp};
 use crate::testing::{Options, Tester};
 use num_bigint::BigInt;
 use std::rc::Rc;
@@ -15,13 +15,13 @@ pub enum Answer {
   Text(String),
 }
 
-/// A query as written (`canon ask FILE QUERY`, the editor's query box): read,
+/// A query as written (`provable ask FILE QUERY`, the editor's query box): read,
 /// then [`ask`]. An error's `:at` is in the query's text: where the
 /// expression it is about starts, else where the query does.
 pub fn ask_text(prog: &mut Program, file: FileId, text: &str) -> Result<Vec<Answer>> {
   let (q, spans) = read_spans(text, "query")?;
   if q.len() != 1 {
-    return Err(CanonError::new("query", "E001", "a query is one form, such as (eval term)"));
+    return Err(Error::new("query", "E001", "a query is one form, such as (eval term)"));
   }
   ask(prog, file, &q[0]).map_err(|mut e| {
     if e.at.is_none() {
@@ -36,7 +36,7 @@ pub fn ask_text(prog: &mut Program, file: FileId, text: &str) -> Result<Vec<Answ
 
 pub fn ask(prog: &mut Program, _file: FileId, q: &Sexp) -> Result<Vec<Answer>> {
   let Some(l) = q.as_list().filter(|l| l.first().and_then(Sexp::as_sym).is_some()) else {
-    return Err(CanonError::new("query", "E001", format!("unknown query {q}")));
+    return Err(Error::new("query", "E001", format!("unknown query {q}")));
   };
   let kind = l[0].as_sym().unwrap();
   let arg = l.get(1).cloned().unwrap_or(Sexp::sym("?"));
@@ -77,7 +77,7 @@ pub fn ask(prog: &mut Program, _file: FileId, q: &Sexp) -> Result<Vec<Answer>> {
       let (params, body) = prog.term_free(&arg, "query")?;
       let body = Expr { ty: prog.metas.zonk(&body.ty, false), ..body };
       let prog: &Program = prog;
-      let mut lg = Logic::new(prog).map_err(|e| CanonError::new("query", "E021", e.0))?;
+      let mut lg = Logic::new(prog).map_err(|e| Error::new("query", "E021", e.0))?;
       let mut sess = Session::new(&mut lg);
       // (the file's theorems, tested and proved first in file order, silently,
       // as `check --only` does: their rules are the query's)
@@ -92,7 +92,7 @@ pub fn ask(prog: &mut Program, _file: FileId, q: &Sexp) -> Result<Vec<Answer>> {
     }
     "rules" => {
       let Some(f) = arg.as_sym().filter(|n| prog.defs.contains_key(*n)) else {
-        return Err(CanonError::new("query", "E002", format!("unknown function {arg}")));
+        return Err(Error::new("query", "E002", format!("unknown function {arg}")));
       };
       let mut out = vec![Sexp::sym("rules"), arg.clone(), Sexp::list(vec![Sexp::sym("defun"), arg.clone()])];
       for it in prog.items.iter().filter(|it| matches!(it.kind, ItemKind::Prop)) {
@@ -108,6 +108,6 @@ pub fn ask(prog: &mut Program, _file: FileId, q: &Sexp) -> Result<Vec<Answer>> {
       }
       Ok(vec![Answer::Sexp(Sexp::list(out))])
     }
-    _ => Err(CanonError::new("query", "E016", format!("query {kind} is not implemented yet"))),
+    _ => Err(Error::new("query", "E016", format!("query {kind} is not implemented yet"))),
   }
 }

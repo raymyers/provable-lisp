@@ -1,6 +1,6 @@
 # Arrays
 
-`canon guide arrays` prints this page.
+`provable guide arrays` prints this page.
 
 **Status: planned, not implemented.** This page is a design for future work; don't write code that depends on it yet. `Array` is not a type yet (E002). This page is the contract for implementing it.
 

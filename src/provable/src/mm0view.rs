@@ -1,4 +1,4 @@
-//! The MM0 an item added (`canon check FILE --mm0 NAME`, the editor's "MM0"
+//! The MM0 an item added (`provable check FILE --mm0 NAME`, the editor's "MM0"
 //! tab): its statements as in the session's `.mm0` text, and a readable
 //! rendering of a theorem's proof, decoded from its MMB proof stream. Each
 //! line of the rendering is one step: the theorem applied and what it proves.
@@ -197,7 +197,7 @@ pub fn proof_text(env: &Env, st: &StmtInfo<'_>, cap: usize) -> String {
   let mut lines = 0;
   while let Some((p, depth)) = stack.pop() {
     if out.len() > cap {
-      let _ = writeln!(out, "... (cut at {} KB, {lines} lines; Download proof gives the whole proof, as `canon check FILE -o CERT` does)", cap / 1024);
+      let _ = writeln!(out, "... (cut at {} KB, {lines} lines; Download proof gives the whole proof, as `provable check FILE -o CERT` does)", cap / 1024);
       return out;
     }
     lines += 1;

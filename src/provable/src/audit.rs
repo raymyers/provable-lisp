@@ -1,4 +1,4 @@
-//! `canon audit FILE`: how much do the theorems say? (the JS `audit.js`)
+//! `provable audit FILE`: how much do the theorems say? (the JS `audit.js`)
 //!
 //! It looks at the file and what it imports (Base aside): every def is
 //! mutated, every theorem is tested.

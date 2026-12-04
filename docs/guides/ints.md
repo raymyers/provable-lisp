@@ -1,6 +1,6 @@
 # Fixed-width integers
 
-`canon guide ints` prints this page.
+`provable guide ints` prints this page.
 
 **Status: planned, not implemented.** This page is a design for future work; don't write code that depends on it yet. `U8`, `U32` and `U64` are unknown types today (E002), and so are the conversions below. This page is the contract for implementing them.
 
@@ -49,7 +49,7 @@ A `U32` is a `Nat` below 2^32. Each def taking one gets the hypothesis `(< (nat 
 (= (nat (- a b)) (% (- (+ (nat a) 4294967296) (nat b)) 4294967296))
 ```
 
-Each fixed-width operation is defined by its `Nat` form, so the simplifier opens it like any non-recursive def. The simplifier doesn't reason about `%` itself (see `canon guide base`), so Base also has the rule it needs whenever nothing wraps:
+Each fixed-width operation is defined by its `Nat` form, so the simplifier opens it like any non-recursive def. The simplifier doesn't reason about `%` itself (see `provable guide base`), so Base also has the rule it needs whenever nothing wraps:
 
 ```lisp
 (defthm mod-below ((x Nat) (m Nat)) (implies (< x m) (= (% x m) x)))

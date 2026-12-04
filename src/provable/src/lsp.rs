@@ -1,4 +1,4 @@
-//! `canon lsp`: a language server over stdio, for editors (the Zed extension,
+//! `provable lsp`: a language server over stdio, for editors (the Zed extension,
 //! `apps/editors/zed`). It checks each open file as the editor's page does: one
 //! incremental [`Checker`] per file (ADR 0005), so an edit checks again only
 //! the forms from the first changed one, and what the forms before it printed
@@ -95,7 +95,7 @@ pub fn serve() -> u8 {
       ("textDocument/completion", Some(id)) => reply(&out, id, shared.completion(&params)),
       ("textDocument/definition", Some(id)) => reply(&out, id, shared.definition(&params)),
       (_, Some(id)) => {
-        let e = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": format!("canon lsp: no method {method}") } });
+        let e = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": format!("provable lsp: no method {method}") } });
         send(&out, &e);
       }
       _ => {}
@@ -116,7 +116,7 @@ fn capabilities() -> Value {
       "definitionProvider": true,
       "inlayHintProvider": true,
     },
-    "serverInfo": { "name": "canon", "version": env!("CARGO_PKG_VERSION") },
+    "serverInfo": { "name": "provable", "version": env!("CARGO_PKG_VERSION") },
   })
 }
 
@@ -607,7 +607,7 @@ fn publish(shared: &Shared, out: &Out, uri: &str, checker: &Checker, path: &Path
     changed
   };
   if changed && shared.refresh.load(std::sync::atomic::Ordering::Relaxed) {
-    send(out, &json!({ "jsonrpc": "2.0", "id": "canon/marks", "method": "workspace/inlayHint/refresh" }));
+    send(out, &json!({ "jsonrpc": "2.0", "id": "provable/marks", "method": "workspace/inlayHint/refresh" }));
   }
 }
 
@@ -631,8 +631,8 @@ fn marks(checker: &Checker, forms: &[Node], text: &str, finished: bool) -> Vec<M
     let (label, tip) = match kept.get(start + k) {
       Some(o) => unit_mark(o, form, text),
       None if finished => continue,
-      None if start + k == kept.len() => ("… checking".to_string(), "canon is checking this form".to_string()),
-      None => ("·".to_string(), "not checked yet: canon checks the forms in order".to_string()),
+      None if start + k == kept.len() => ("… checking".to_string(), "provable is checking this form".to_string()),
+      None => ("·".to_string(), "not checked yet: provable checks the forms in order".to_string()),
     };
     out.push(Mark { at, label, tip });
   }
@@ -881,7 +881,7 @@ fn message_of(l: &Sexp, where_: Option<String>) -> String {
 }
 
 fn diagnostic(lines: &Lines, range: (usize, usize), severity: u8, l: &Sexp, message: &str) -> Value {
-  let mut d = json!({ "range": lines.range(range), "severity": severity, "source": "canon", "message": message });
+  let mut d = json!({ "range": lines.range(range), "severity": severity, "source": "provable", "message": message });
   if let Some(c) = l.as_list().and_then(|v| key(v, ":code")).and_then(Sexp::as_sym) {
     d["code"] = json!(c);
   }
@@ -948,7 +948,7 @@ fn clip_lines(s: &str, n: usize) -> String {
 }
 
 /// Line starts of a text, for LSP positions (lines from 0, characters in
-/// UTF-16 code units) and canon's `:at` (lines and characters from 1).
+/// UTF-16 code units) and the checker's `:at` (lines and characters from 1).
 #[derive(Clone)]
 struct Lines {
   text: String,
@@ -988,7 +988,7 @@ impl Lines {
     Some(end)
   }
 
-  /// The byte offset of canon's `(LINE COL)`.
+  /// The byte offset of the checker's `(LINE COL)`.
   fn char_offset(&self, line: usize, col: usize, text: &str) -> usize {
     let Some(&start) = self.starts.get(line.saturating_sub(1)) else { return text.len() };
     text[start..].char_indices().nth(col.saturating_sub(1)).map_or(text.len(), |(i, _)| start + i)

@@ -10,7 +10,7 @@
 use crate::ask::Answer;
 use crate::elab::{Program, Source};
 use crate::gate::{gate_with, Checker, GateOptions};
-use crate::syntax::{pretty, CanonError, Sexp};
+use crate::syntax::{pretty, Error, Sexp};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
@@ -96,10 +96,10 @@ fn files(input: &[u8]) -> (String, Table) {
   (first, Table(m))
 }
 
-fn load(input: &[u8]) -> Result<(Program, usize, String), (CanonError, String)> { load_with(input, false) }
+fn load(input: &[u8]) -> Result<(Program, usize, String), (Error, String)> { load_with(input, false) }
 
 /// `tolerant`: a form in error is left out (a query runs on the rest of the file).
-fn load_with(input: &[u8], tolerant: bool) -> Result<(Program, usize, String), (CanonError, String)> {
+fn load_with(input: &[u8], tolerant: bool) -> Result<(Program, usize, String), (Error, String)> {
   let (main, table) = files(input);
   let mut prog = Program::new();
   prog.load_base().map_err(|e| (e, main.clone()))?;
@@ -230,7 +230,7 @@ pub unsafe extern "C" fn canon_ask(input: *const u8, len: usize, q: *const u8, q
   hook();
   let input = unsafe { std::slice::from_raw_parts(input, len) };
   let q = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(q, qlen) }).into_owned();
-  let run = || -> Result<(), CanonError> {
+  let run = || -> Result<(), Error> {
     let (mut prog, id, _) = load_with(input, true).map_err(|(e, _)| e)?;
     for a in crate::ask::ask_text(&mut prog, id, &q)? {
       match a {

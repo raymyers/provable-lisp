@@ -1,4 +1,4 @@
-//! Stuck reports (milestone 4f): logic terms decoded back to Canon syntax,
+//! Stuck reports (milestone 4f): logic terms decoded back to Provable Lisp syntax,
 //! the destructured variables shown as patterns (`:where`), the calls that
 //! cannot open (`:blocked`), a counterexample search, and suggestions. The
 //! JS references are `src/provable/decode.js` and `src/provable/proof.js` (`stuck`,
@@ -7,8 +7,8 @@
 //! Decoding goes in two steps, as the JS: a logic term is first written as an
 //! s-expression of the logic's own names ([`tree`]: `(CAR v_xs)`, numerals
 //! folded), the variables an induction put in its place renamed back; that is
-//! then decoded to Canon ([`Names::decode`]), with the fields of destructured
-//! values by name. Everything after works on Canon terms.
+//! then decoded to Provable Lisp ([`Names::decode`]), with the fields of destructured
+//! values by name. Everything after works on Provable Lisp terms.
 
 use crate::elab::{ExprK, Pat, Program};
 use crate::kernel::{Ctx, Env, Node, E};
@@ -134,10 +134,10 @@ fn want_of(t: Option<&Ty>) -> Want {
 
 fn list_ty() -> Ty { Ty::Con("List".into(), vec![].into()) }
 
-/// What the logic's names stand for in Canon.
+/// What the logic's names stand for in Provable Lisp.
 pub struct Names<'a> {
   prog: &'a Program,
-  /// Variables (`v_xs`) to the Canon variables and their types.
+  /// Variables (`v_xs`) to the Provable Lisp variables and their types.
   pub vars: HashMap<String, (Sym, Ty)>,
   /// The variables' logic names in the order given (`vars` is unordered).
   order: Vec<String>,
@@ -168,7 +168,7 @@ impl<'a> Names<'a> {
     Names { prog, vars: HashMap::new(), order: vec![], keys: HashMap::new(), defs, tags, types: HashMap::new(), eq_ty: None, pat_names: HashMap::new() }
   }
 
-  /// A variable of the property: its logic name, Canon name and type.
+  /// A variable of the property: its logic name, Provable Lisp name and type.
   pub fn var(&mut self, lname: &str, name: Sym, ty: Ty) {
     if self.vars.insert(lname.into(), (name, ty)).is_none() {
       self.order.push(lname.into());
@@ -243,11 +243,11 @@ impl<'a> Names<'a> {
     sub
   }
 
-  /// A logic s-expression in Canon syntax; `fields` names accessor terms
+  /// A logic s-expression in Provable Lisp syntax; `fields` names accessor terms
   /// (by their text): `(CAR v_xs)` is `h` in the case `(cons h t)`.
   pub fn decode(&self, x: &Sexp, fields: &HashMap<String, Sexp>) -> Sexp { self.dec(x, fields, Want::Bool) }
 
-  /// A logic s-expression for a value of Canon type `ty`.
+  /// A logic s-expression for a value of Provable Lisp type `ty`.
   pub fn decode_as(&self, x: &Sexp, ty: &Ty) -> Sexp { self.dec(x, &HashMap::new(), want_of(Some(ty))) }
 
   fn dec(&self, x: &Sexp, f: &HashMap<String, Sexp>, want: Want) -> Sexp {
@@ -649,7 +649,7 @@ fn untuple(t: &Sexp, n: usize) -> Vec<Sexp> {
   out
 }
 
-/// Nested sums flattened, constants folded and put first, as written in Canon: `(+ 2 (ln t))`.
+/// Nested sums flattened, constants folded and put first, as written in Provable Lisp: `(+ 2 (ln t))`.
 fn flat(op: &str, xs: Vec<Sexp>) -> Sexp {
   let items: Vec<Sexp> = xs.into_iter().flat_map(|y| if y.head() == Some(op) { y.as_list().unwrap()[1..].to_vec() } else { vec![y] }).collect();
   let nums: Vec<BigInt> = items.iter().filter_map(|y| if let Sexp::Num(n) = y { Some(n.clone()) } else { None }).collect();
@@ -818,7 +818,7 @@ pub struct Shapes {
 
 /// For each variable of a datatype whose fields the terms take apart with
 /// CAR/CDR: the constructor it was built by and a name for each field
-/// (`fields`, logic text to Canon, is extended in place, keeping the names
+/// (`fields`, logic text to Provable Lisp, is extended in place, keeping the names
 /// already in it). Fields that are taken apart in turn become nested patterns.
 ///
 /// `hyps`: how many of the terms, the first ones, are hypotheses (a
@@ -1057,7 +1057,7 @@ fn expand(names: &Names<'_>, y: &Sexp, t: &Ty, depth: usize, keys: &HashSet<Stri
 }
 
 // ---------------------------------------------------------------------------
-// Canon terms
+// Provable Lisp terms
 
 /// A decoded term without the noise of the encoding: `true` dropped from
 /// `(and ..)`, nested `and`s flattened, and `(not (< x 0))` dropped for `x` a Nat.
@@ -1223,7 +1223,7 @@ fn because(prog: &Program, z: Sexp) -> Option<(Sexp, Sexp)> {
   None
 }
 
-/// The calls in a goal (Canon syntax) of recursive defs that cannot open.
+/// The calls in a goal (Provable Lisp syntax) of recursive defs that cannot open.
 pub fn blocked_calls(prog: &Program, goal: &Sexp) -> Vec<Blocked> {
   let mut out: Vec<Blocked> = vec![];
   fn visit(prog: &Program, x: &Sexp, out: &mut Vec<Blocked>) {
@@ -1296,7 +1296,7 @@ pub struct Subject<'a> {
   pub body: Option<Sexp>,
 }
 
-/// Test a Canon term (2000 cases): the result, or None when it is no term testing can run.
+/// Test a Provable Lisp term (2000 cases): the result, or None when it is no term testing can run.
 pub fn test_term(prog: &mut Program, s: &Subject<'_>, term: &Sexp) -> Option<crate::testing::TestResult> {
   let known: Vec<(Sym, Ty)> = s.params.iter().map(|q| (q.name.clone(), q.ty.clone())).collect();
   let (params, body) = prog.term_typed(term, &known, &s.name).ok()?;

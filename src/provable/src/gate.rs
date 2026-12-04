@@ -1,4 +1,4 @@
-//! `canon check`: test every item, check every proof, print the gate.
+//! `provable check`: test every item, check every proof, print the gate.
 
 use crate::elab::{ItemKind, Param, Program};
 use crate::eval::Closure;
@@ -6,7 +6,7 @@ use crate::kernel::Env;
 use crate::logic::{Logic, LogicState};
 use crate::proof::{Session, SessionState, Status};
 use crate::prover::ProverState;
-use crate::syntax::{show, CanonError, Sexp, Sym};
+use crate::syntax::{show, Error, Sexp, Sym};
 use crate::testing::{Options, Tester, TesterState};
 use crate::types::subst;
 use std::collections::{HashMap, HashSet};
@@ -75,7 +75,7 @@ pub fn gate_with(prog: &Program, file: usize, opts: &GateOptions, print: &mut dy
     let files = prog.closure(file);
     for n in o {
       if !prog.items.iter().any(|it| files.contains(&it.file) && &*it.name == n.as_str()) {
-        let e = CanonError::new(n.as_str(), "E002", format!("--only {n}: no property, measure obligation or impl obligation of that name"));
+        let e = Error::new(n.as_str(), "E002", format!("--only {n}: no property, measure obligation or impl obligation of that name"));
         print(&e.to_sexp());
       }
     }
@@ -112,7 +112,7 @@ fn gate_end(prog: &Program, file: usize, opts: &GateOptions, print: &mut dyn FnM
   let mut wrote = true;
   if let Some(cert) = &opts.cert {
     if let Err(e) = std::fs::write(cert, &mmb).and_then(|_| std::fs::write(format!("{cert}.mm0"), &text)) {
-      eprintln!("canon: could not write the certificate {cert}: {e}");
+      eprintln!("provable: could not write the certificate {cert}: {e}");
       wrote = false; // the exit status says the run did not do what was asked
     }
   }
@@ -401,7 +401,7 @@ impl Stepper {
     }
   }
 
-  /// Check suggestions fully (`--suggest full`, `canon advise`): a failed
+  /// Check suggestions fully (`--suggest full`, `provable advise`): a failed
   /// theorem's checkpoints give the lemmas and hints to verify too, and
   /// [`Stepper::step`] verifies them after its unit, within `b`.
   pub fn suggest_full(&mut self, b: crate::suggest::Budget) {
@@ -412,7 +412,7 @@ impl Stepper {
     self.full = Some(b);
   }
 
-  /// The suggestion mode of the checks to come (`suggest.rs`): `canon
+  /// The suggestion mode of the checks to come (`suggest.rs`): `provable
   /// advise` wants the full mode's candidates without the trials of every
   /// failed theorem before its own.
   pub fn set_suggest_mode(&mut self, m: crate::suggest::Mode) { self.live.as_mut().unwrap().snap.session.suggest = m; }
@@ -721,7 +721,7 @@ fn item_line(prog: &Program, main: usize, tester: &Tester<'_>, sess: &mut Sessio
           Err(e) => error_line(prog, main, it, e, print),
           Ok(t) if !t.ok => line("false", &it.name, counterexample(&t.counterexample)),
           Ok(t) => match t.untestable {
-            Some(why) => error_line(prog, main, it, CanonError::new(&*it.name, "E019", format!("deftest {}: cannot test: {why}", it.name)), print),
+            Some(why) => error_line(prog, main, it, Error::new(&*it.name, "E019", format!("deftest {}: cannot test: {why}", it.name)), print),
             None => line("passed", &it.name, vec![Sexp::sym(":tested"), Sexp::Num(num_bigint::BigInt::from(t.tested))]),
           },
         }
@@ -741,7 +741,7 @@ pub struct Checker {
   prog: Option<(Program, usize)>,
   st: Option<Stepper>,
   /// The last update's load error, and the file's name.
-  error: Option<(CanonError, String)>,
+  error: Option<(Error, String)>,
   /// Record proof steps (the editor's "Steps").
   record: bool,
   /// The editor's checker of suggestions: checks in the full suggestion
@@ -752,7 +752,7 @@ pub struct Checker {
   /// and every form before it was checked already: those forms' results
   /// stand (so many units), nothing is checked, and what was checked of
   /// the forms after it is kept for when the text reads again.
-  frozen: Option<(usize, CanonError, String)>,
+  frozen: Option<(usize, Error, String)>,
 }
 
 /// The end of a check: the lines to print (a load error, the gate's line),
@@ -952,7 +952,7 @@ impl Checker {
         Finish { lines, proven, proof: Some((env.mmb_bytes(), env.mm0_text())) }
       }
       _ => {
-        let (e, main) = self.error.clone().unwrap_or_else(|| (CanonError::new("check", "E002", "nothing to check"), String::new()));
+        let (e, main) = self.error.clone().unwrap_or_else(|| (Error::new("check", "E002", "nothing to check"), String::new()));
         Finish { lines: vec![e.to_sexp(), Sexp::list(vec![Sexp::sym("gate"), Sexp::sym(&main), Sexp::sym("OPEN")])], proven: false, proof: None }
       }
     }
@@ -988,7 +988,7 @@ fn status_line(name: &Sym, st: &Status) -> Sexp {
 }
 
 /// An error found while checking an item: printed with its source position.
-fn error_line(prog: &Program, main: usize, it: &crate::elab::Item, mut e: CanonError, print: &mut dyn FnMut(&Sexp)) -> Sexp {
+fn error_line(prog: &Program, main: usize, it: &crate::elab::Item, mut e: Error, print: &mut dyn FnMut(&Sexp)) -> Sexp {
   prog.place(&mut e, it, main);
   print(&e.to_sexp());
   line("open", &it.name, code(e.code))
@@ -1014,7 +1014,7 @@ mod tests {
     out
   }
 
-  /// The resumed check's lines (as `canon check` prints them), the forms kept, the forms checked.
+  /// The resumed check's lines (as `provable check` prints them), the forms kept, the forms checked.
   fn resumed(c: &mut Checker, text: &str) -> (Vec<String>, usize, usize) {
     let kept = c.update("main.provable", &Text(text.into()));
     let mut steps = 0;

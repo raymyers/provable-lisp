@@ -228,14 +228,23 @@ with it; the server id and task labels wait for stage 7.
 
 ### 3. Names inside the Rust code
 
-- [ ] `CanonError`, `Fail::Canon`, `Body::Canon`, `canon_term` and any
+- [x] `CanonError`, `Fail::Canon`, `Body::Canon`, `canon_term` and any
       other identifier with the word (decision 3)
-- [ ] Comments and doc comments in `src/provable/src`
-- [ ] Messages the tool prints that say `canon` (usage lines, "run
+- [x] Comments and doc comments in `src/provable/src`
+- [x] Messages the tool prints that say `canon` (usage lines, "run
       `canon guide ..`", error texts), and the spec cases that expect them
-- [ ] `docs/guides/` (compiled into `provable doc`) and `docs/language.md`:
+- [x] `docs/guides/` (compiled into `provable doc`) and `docs/language.md`:
       the command in every example
-- [ ] Gate
+- [x] Gate
+
+Done 2026-12-04. Chosen from the code: `CanonError` → `Error`,
+`Fail::Canon` → `Fail::Checker`, `Body::Canon` → `Body::Provable`,
+`canon_term` → `term` (a method of the proof session, no clash),
+`canon_name` (a closure in `proof.rs`) → `source_name`, `lossy.rs`'s local
+`canon` map → `renaming`. Left for their stages: `CANON_*` and the temp
+prefixes (4), `canon-prelude` and the rest of what extraction writes (5),
+the wasm module and exports `canon_*` (6). The language server's name and
+diagnostic source are now `provable`.
 
 ### 4. Environment variables
 

@@ -1,5 +1,5 @@
-//! Proof records (`canon check --steps`): how the waterfall proved a theorem,
-//! step by step, in Canon syntax, as ACL2 prints a proof and its summary.
+//! Proof records (`provable check --steps`): how the waterfall proved a theorem,
+//! step by step, in Provable Lisp syntax, as ACL2 prints a proof and its summary.
 //!
 //! While a `defthm` is proved with recording on ([`Rec::on`]), the waterfall
 //! appends events ([`Ev`]) at the points where `CANON_WF_DEBUG` logs: the
@@ -653,7 +653,7 @@ impl Dec<'_> {
 
 impl<'a, 'p> Session<'a, 'p> {
   /// The proof record of the theorem (or mutual group `mutual`) just proved:
-  /// the events recorded, nested and in Canon syntax. `vars` are the
+  /// the events recorded, nested and in Provable Lisp syntax. `vars` are the
   /// theorem's variables, `goals` its statements as written, `used` what its
   /// own proof used, `steps` the simplifier steps it took.
   #[allow(clippy::too_many_arguments)]

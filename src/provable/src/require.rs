@@ -1,4 +1,4 @@
-//! `canon check FILE --require REQUIRED.provable`: the trial checker (plan 0003, M8.2).
+//! `provable check FILE --require REQUIRED.provable`: the trial checker (plan 0003, M8.2).
 //!
 //! What a task requires is not a kind of file but a check, as ACL2's `:by`
 //! in a trial's `check.sh`. REQUIRED.provable (with the files it imports) holds
@@ -19,7 +19,7 @@
 //! may call them, as `run` calls `put` in the store trial.
 
 use crate::elab::{absolute, FsSource, Program, Source};
-use crate::syntax::{read, CanonError, Sexp};
+use crate::syntax::{read, Error, Sexp};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -27,14 +27,14 @@ fn sym(s: &str) -> Sexp { Sexp::sym(s) }
 fn list(v: Vec<Sexp>) -> Sexp { Sexp::list(v) }
 
 /// The forms of `path` and of what it imports (imported files first), each once.
-fn closure_forms(path: &Path, out: &mut Vec<Sexp>, seen: &mut Vec<PathBuf>) -> Result<(), CanonError> {
+fn closure_forms(path: &Path, out: &mut Vec<Sexp>, seen: &mut Vec<PathBuf>) -> Result<(), Error> {
   let path = absolute(path);
   if seen.contains(&path) {
     return Ok(());
   }
   seen.push(path.clone());
   let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-  let Some(text) = FsSource.read(&path) else { return Err(CanonError::new(&name, "E002", format!("no file {}", path.display()))) };
+  let Some(text) = FsSource.read(&path) else { return Err(Error::new(&name, "E002", format!("no file {}", path.display()))) };
   let forms = read(&text, &name)?;
   for f in &forms {
     if let Some([h, Sexp::Str(rel)]) = f.as_list() {

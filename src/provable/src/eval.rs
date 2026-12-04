@@ -1,11 +1,11 @@
 //! The evaluator: runs core terms.
 //!
 //! Values are numbers (`Nat`, `Int`), booleans, strings and constructor
-//! values. Canon is first order, so functions are never values: function and
+//! values. Provable Lisp is first order, so functions are never values: function and
 //! interface parameters are bound in a separate template environment.
 
 use crate::elab::{Expr, ExprK, Pat, Prim, Program, Targ};
-use crate::syntax::{CanonError, Result, Sexp, Sym};
+use crate::syntax::{Error, Result, Sexp, Sym};
 use crate::types::Ty;
 use num_bigint::BigInt;
 use num_integer::Integer;
@@ -88,8 +88,8 @@ impl<'p> Interp<'p> {
         Override::Body(b) => return self.call_body(name, b, args, targs),
       }
     }
-    let Some(d) = self.prog.defs.get(name) else { return Err(CanonError::new(name, "E017", format!("{name} is not defined"))) };
-    let Some(body) = &d.body else { return Err(CanonError::new(name, "E017", format!("{name} has no definition"))) };
+    let Some(d) = self.prog.defs.get(name) else { return Err(Error::new(name, "E017", format!("{name} is not defined"))) };
+    let Some(body) = &d.body else { return Err(Error::new(name, "E017", format!("{name} has no definition"))) };
     self.call_body(name, body, args, targs)
   }
 
@@ -105,7 +105,7 @@ impl<'p> Interp<'p> {
     self.depth += 1;
     if self.depth > self.max_depth {
       self.depth -= 1;
-      return Err(CanonError::new("eval", "E018", "evaluation recursed too deeply"));
+      return Err(Error::new("eval", "E018", "evaluation recursed too deeply"));
     }
     let r = self.ev(body, &Rc::new(env), &Rc::new(targs));
     self.depth -= 1;
@@ -130,13 +130,13 @@ impl<'p> Interp<'p> {
         e.extend(params.iter().cloned().zip(args));
         self.ev(body, &Rc::new(e), tenv)
       }
-      Closure::Impl(n) => Err(CanonError::new("eval", "E017", format!("{n} is an impl, not a function"))),
+      Closure::Impl(n) => Err(Error::new("eval", "E017", format!("{n} is an impl, not a function"))),
     }
   }
 
   pub fn ev(&mut self, e: &'p Expr, env: &Env, tenv: &TEnv<'p>) -> Result<Value> {
     if self.fuel == 0 {
-      return Err(CanonError::new("eval", "E018", "evaluation ran out of steps"));
+      return Err(Error::new("eval", "E018", "evaluation ran out of steps"));
     }
     self.fuel -= 1;
     Ok(match &e.k {
@@ -145,7 +145,7 @@ impl<'p> Interp<'p> {
       ExprK::Str(s) => Value::Str(s.clone()),
       ExprK::Var(n) => match lookup(env, n) {
         Some(v) => v.clone(),
-        None => return Err(CanonError::new("eval", "E002", format!("{n} has no value"))),
+        None => return Err(Error::new("eval", "E002", format!("{n} has no value"))),
       },
       ExprK::Ctor { name, args } => {
         let vs = args.iter().map(|y| self.ev(y, env, tenv)).collect::<Result<Vec<_>>>()?;
@@ -170,7 +170,7 @@ impl<'p> Interp<'p> {
             return self.ev(&cl.body, &Rc::new(b), tenv);
           }
         }
-        return Err(CanonError::new("eval", "E004", "no case of a match applies"));
+        return Err(Error::new("eval", "E004", "no case of a match applies"));
       }
       ExprK::Call { name, targs, args } => {
         let d = &self.prog.defs[name];
@@ -193,7 +193,7 @@ impl<'p> Interp<'p> {
       ExprK::ICall { param, method, args, .. } => {
         let imp = match lookup(tenv, param) {
           Some(Closure::Impl(n)) => n.clone(),
-          _ => return Err(CanonError::new("eval", "E017", format!("{param}.{method} has no impl here"))),
+          _ => return Err(Error::new("eval", "E017", format!("{param}.{method} has no impl here"))),
         };
         let vs = args.iter().map(|y| self.ev(y, env, tenv)).collect::<Result<Vec<_>>>()?;
         self.call(&format!("{imp}.{method}"), vs, vec![])?
@@ -232,7 +232,7 @@ impl<'p> Interp<'p> {
     if cost > 0 {
       if cost >= self.fuel {
         self.fuel = 0;
-        return Err(CanonError::new("eval", "E018", "evaluation ran out of steps (arithmetic on very large numbers)"));
+        return Err(Error::new("eval", "E018", "evaluation ran out of steps (arithmetic on very large numbers)"));
       }
       self.fuel -= cost;
     }
@@ -297,7 +297,7 @@ pub fn size(v: &Value) -> BigInt {
   }
 }
 
-/// A value as Canon source: lists as `(list ...)`.
+/// A value as Provable Lisp source: lists as `(list ...)`.
 pub fn value_sexp(v: &Value) -> Sexp {
   match v {
     Value::Num(n) => Sexp::Num(n.clone()),

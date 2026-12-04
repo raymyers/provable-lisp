@@ -1,4 +1,4 @@
-//! Canon types and unification.
+//! Provable Lisp types and unification.
 //!
 //! A type is a datatype or base type (`Nat`, `(List A)`), a type variable of
 //! a signature (rigid inside its def), an inference variable (a meta, held in
@@ -6,7 +6,7 @@
 //! parameter type `(Order T)`. A meta may be marked numeric: it then only
 //! unifies with `Nat` or `Int`, and defaults to `Nat`.
 
-use crate::syntax::{CanonError, Result, Sexp, Sym};
+use crate::syntax::{Error, Result, Sexp, Sym};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -157,7 +157,7 @@ impl Metas {
     if self.unify(got, want) {
       Ok(())
     } else {
-      Err(CanonError::new(name, "E003", format!("{what}: expected {}, got {}", self.show(want), self.show(got))))
+      Err(Error::new(name, "E003", format!("{what}: expected {}, got {}", self.show(want), self.show(got))))
     }
   }
 
@@ -227,20 +227,20 @@ fn expand(params: &[Sym], body: &Ty, args: Vec<Ty>) -> Ty {
   subst(body, &m)
 }
 
-fn arity_error(head: &str, n: usize, x: &Sexp, got: usize, where_: &str) -> CanonError {
-  CanonError::new(where_, "E003", format!("{head} takes {n} type argument{}, but {x} gives it {got}", if n == 1 { "" } else { "s" })).about(x)
+fn arity_error(head: &str, n: usize, x: &Sexp, got: usize, where_: &str) -> Error {
+  Error::new(where_, "E003", format!("{head} takes {n} type argument{}, but {x} gives it {got}", if n == 1 { "" } else { "s" })).about(x)
 }
 
-fn unknown(s: &str, sc: &impl TypeScope, where_: &str, x: &Sexp) -> CanonError {
+fn unknown(s: &str, sc: &impl TypeScope, where_: &str, x: &Sexp) -> Error {
   if sc.later(s) {
-    return CanonError::new(where_, "E006", format!("{s} is used before its definition (definitions come before use)")).about(x);
+    return Error::new(where_, "E006", format!("{s} is used before its definition (definitions come before use)")).about(x);
   }
-  CanonError::new(where_, "E002", format!("unknown type {s}")).about(x)
+  Error::new(where_, "E002", format!("unknown type {s}")).about(x)
 }
 
 /// Parse a type written in source.
 pub fn parse_type(x: &Sexp, sc: &impl TypeScope, where_: &str) -> Result<Ty> {
-  let bad = || CanonError::new(where_, "E003", format!("bad type {x}")).about(x);
+  let bad = || Error::new(where_, "E003", format!("bad type {x}")).about(x);
   if let Some(s) = x.as_sym() {
     if let Some((ps, body)) = sc.alias(s) {
       if !ps.is_empty() {
@@ -261,7 +261,7 @@ pub fn parse_type(x: &Sexp, sc: &impl TypeScope, where_: &str) -> Result<Ty> {
   }
   let items = x.as_list().filter(|l| !l.is_empty()).ok_or_else(bad)?;
   if !items[0].is_sym("->") && items.iter().any(|y| y.is_sym("->")) {
-    return Err(CanonError::new(where_, "E001", format!("a function type has -> first, then the argument types and the result: write (-> A B), not {x}")).about(x));
+    return Err(Error::new(where_, "E001", format!("a function type has -> first, then the argument types and the result: write (-> A B), not {x}")).about(x));
   }
   let head = items[0].as_sym().ok_or_else(bad)?;
   if head == "->" {

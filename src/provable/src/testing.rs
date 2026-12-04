@@ -19,7 +19,7 @@ const SHRINK_TRIALS: usize = 500;
 
 /// The tester's recursion limit.
 const TEST_DEPTH: usize = 2_000;
-use crate::syntax::{CanonError, Result, Sexp, Sym};
+use crate::syntax::{Error, Result, Sexp, Sym};
 use crate::types::{nat, subst, Ty};
 use num_bigint::BigInt;
 use std::cell::RefCell;
@@ -121,7 +121,7 @@ impl<'p> Tester<'p> {
       Ty::Tv(_) | Ty::Meta(_) => nat(),
       _ => t.clone(),
     };
-    let Ty::Con(name, args) = &t else { return Err(CanonError::new("test", "E019", "cannot generate values of a function or interface type")) };
+    let Ty::Con(name, args) = &t else { return Err(Error::new("test", "E019", "cannot generate values of a function or interface type")) };
     match &**name {
       "Nat" => return Ok(Value::Num(BigInt::from(r.below(n + 1)))),
       "Int" => return Ok(Value::Num(BigInt::from(r.below(2 * n + 1) as i64 - n as i64))),
@@ -130,7 +130,7 @@ impl<'p> Tester<'p> {
       _ => {}
     }
     let Some(d) = self.prog.types.get(name).filter(|d| !d.opaque) else {
-      return Err(CanonError::new("test", "E019", format!("cannot generate values of {name}")));
+      return Err(Error::new("test", "E019", format!("cannot generate values of {name}")));
     };
     let m: HashMap<Sym, Ty> = d.params.iter().cloned().zip(args.iter().cloned()).collect();
     let ctors: Vec<_> = d.ctors.iter().map(|c| &self.prog.ctors[c]).collect();

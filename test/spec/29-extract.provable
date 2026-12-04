@@ -33,7 +33,7 @@
 ;;;; case extract-unknown-target
 ;; feature: extract
 ;; $ provable extract main.provable --target racket
-;; expect: (error main.provable :code E001 "unknown --target racket: canon extracts to common-lisp")
+;; expect: (error main.provable :code E001 "unknown --target racket: provable extracts to common-lisp")
 (defun double ((n Nat)) Nat (+ n n))
 
 ;;;; case extract-to-a-directory

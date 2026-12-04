@@ -10,7 +10,7 @@ use crate::kernel::{Ctx, KernelError, Node, VarInfo, E, P};
 use crate::logic::{mangle, Logic};
 use crate::proofs::Context;
 use crate::prover::{rule_of, Prover};
-use crate::syntax::{show, CanonError, Sexp, Sym};
+use crate::syntax::{show, Error, Sexp, Sym};
 use crate::types::Ty;
 use std::collections::{HashMap, HashSet};
 
@@ -23,7 +23,7 @@ pub enum Status {
 
 /// Why a proof did not finish.
 pub(crate) enum Fail {
-  Canon(CanonError),
+  Checker(Error),
   Open(&'static str),
   Blocked(Vec<Sym>),
   Kernel(KernelError),
@@ -31,8 +31,8 @@ pub(crate) enum Fail {
 impl From<KernelError> for Fail {
   fn from(e: KernelError) -> Fail { Fail::Kernel(e) }
 }
-impl From<CanonError> for Fail {
-  fn from(e: CanonError) -> Fail { Fail::Canon(e) }
+impl From<Error> for Fail {
+  fn from(e: Error) -> Fail { Fail::Checker(e) }
 }
 pub(crate) type R<T> = Result<T, Fail>;
 
@@ -97,9 +97,9 @@ pub(crate) struct Plan {
 /// How many near-misses a checkpoint lists.
 pub(crate) const NEAR_MISSES: usize = 8;
 
-fn err(p: &Prop, code: &'static str, msg: impl Into<String>) -> Fail { Fail::Canon(CanonError::new(&*p.name, code, msg)) }
+fn err(p: &Prop, code: &'static str, msg: impl Into<String>) -> Fail { Fail::Checker(Error::new(&*p.name, code, msg)) }
 /// [`err`], about the form `x` of the theorem's hints (its `:at`).
-fn err_at(p: &Prop, code: &'static str, msg: impl Into<String>, x: &Sexp) -> Fail { Fail::Canon(CanonError::new(&*p.name, code, msg).about(x)) }
+fn err_at(p: &Prop, code: &'static str, msg: impl Into<String>, x: &Sexp) -> Fail { Fail::Checker(Error::new(&*p.name, code, msg).about(x)) }
 
 /// Where a checkpoint's hints go (`hgoal`) and the names they may use: the
 /// theorem's variables, and on a case of the induction the case's; `split`,
@@ -151,7 +151,7 @@ impl<'a, 'p> Session<'a, 'p> {
     // (a lambda capturing a value of the def, or of a def of its group: E016 at the lambda)
     for g in std::iter::once(&d.name).chain(d.group.iter()) {
       if let Some(e) = self.prog.capture_errors.get(g) {
-        return Err(Fail::Canon(e.clone()));
+        return Err(Fail::Checker(e.clone()));
       }
     }
     for c in crate::prover::callees(&d) {
@@ -171,29 +171,29 @@ impl<'a, 'p> Session<'a, 'p> {
   /// The status of a def's measure items: proven when it is admitted (listed
   /// only for a def with its own `:measure`), open when it cannot be shown
   /// to terminate.
-  pub fn prove_measure(&mut self, def: &str) -> Result<Option<Status>, CanonError> {
+  pub fn prove_measure(&mut self, def: &str) -> Result<Option<Status>, Error> {
     let has = self.prog.defs.get(def).is_some_and(|d| d.measure.is_some());
     match self.admit(def) {
       Ok(_) if has => Ok(Some(Status::Proven { uses: vec![] })),
       Ok(_) => Ok(None),
       // (a lambda capturing a value: a structural recursion is not in question)
-      Err(Fail::Canon(e)) if e.code == "E016" && !has => Ok(None),
-      Err(Fail::Canon(e)) => Err(e),
+      Err(Fail::Checker(e)) if e.code == "E016" && !has => Ok(None),
+      Err(Fail::Checker(e)) => Err(e),
       Err(_) if self.pr.st.unadmitted.contains_key(def) || has => Ok(Some(Status::Open { code: "E030" })),
       Err(_) => Ok(None),
     }
   }
 
   /// Prove property `name` with its proof (or report why not). Errors in the
-  /// proof's text are CanonErrors.
-  pub fn prove_prop(&mut self, name: &str) -> Result<Status, CanonError> {
-    let Some(prop) = self.prog.props.get(name).cloned() else { return Err(CanonError::new(name, "E020", format!("{name} is not a property"))) };
+  /// proof's text are Errors.
+  pub fn prove_prop(&mut self, name: &str) -> Result<Status, Error> {
+    let Some(prop) = self.prog.props.get(name).cloned() else { return Err(Error::new(name, "E020", format!("{name} is not a property"))) };
     self.prove_named(name, prop, None)
   }
 
   /// An impl's obligation for an interface property (`NatPre.refl`): the
   /// property at the impl's types, its methods the impl's.
-  pub fn prove_impl(&mut self, impl_: &str, prop: &str) -> Result<Status, CanonError> {
+  pub fn prove_impl(&mut self, impl_: &str, prop: &str) -> Result<Status, Error> {
     let imp = &self.prog.impls[impl_];
     let iface = &self.prog.ifaces[&imp.iface];
     let p = iface.props.iter().find(|q| &*q.name == prop || &*q.short == prop).expect("interface property").clone();
@@ -204,10 +204,10 @@ impl<'a, 'p> Session<'a, 'p> {
   }
 
   /// `(simp term)`: the term simplified by the closing step's rewriting (defs
-  /// by Canon's rule, no cited rules; the variables' types assumed), in Canon
+  /// by Provable Lisp's rule, no cited rules; the variables' types assumed), in Provable Lisp
   /// syntax, with the defs it opened.
-  pub fn simp_query(&mut self, params: &[crate::elab::Param], body: &Expr) -> Result<Sexp, CanonError> {
-    let kerr = |e: KernelError| CanonError::new("query", "E021", format!("the simplifier failed: {}", e.0));
+  pub fn simp_query(&mut self, params: &[crate::elab::Param], body: &Expr) -> Result<Sexp, Error> {
+    let kerr = |e: KernelError| Error::new("query", "E021", format!("the simplifier failed: {}", e.0));
     let mut calls = vec![];
     crate::elab::walk(body, &mut |x| {
       if let ExprK::Call { name, .. } = &x.k {
@@ -217,9 +217,9 @@ impl<'a, 'p> Session<'a, 'p> {
     for c in calls {
       match self.admit(&c) {
         Ok(_) => {}
-        Err(Fail::Canon(e)) => return Err(e),
+        Err(Fail::Checker(e)) => return Err(e),
         Err(Fail::Kernel(e)) => return Err(kerr(e)),
-        Err(_) => return Err(CanonError::new("query", "E030", format!("{c} is not admitted"))),
+        Err(_) => return Err(Error::new("query", "E030", format!("{c} is not admitted"))),
       }
     }
     let obj = self.pr.lg.obj();
@@ -285,7 +285,7 @@ impl<'a, 'p> Session<'a, 'p> {
     Ok(Sexp::list(vec![Sexp::sym("simp"), d, Sexp::sym(":rules"), Sexp::list(rules)]))
   }
 
-  fn prove_named(&mut self, name: &str, prop: Prop, self_impl: Option<Sym>) -> Result<Status, CanonError> {
+  fn prove_named(&mut self, name: &str, prop: Prop, self_impl: Option<Sym>) -> Result<Status, Error> {
     if let Some(r) = self.st.results.get(name) {
       return Ok(r.clone());
     }
@@ -302,7 +302,7 @@ impl<'a, 'p> Session<'a, 'p> {
           self.st.reports.push(Sexp::list(vec![Sexp::sym("stuck"), Sexp::sym(name), Sexp::sym(":code"), Sexp::sym("E021"), Sexp::sym(":message"), Sexp::str(&e.0)]));
           Status::Open { code: "E021" }
         }
-        Err(Fail::Canon(e)) => {
+        Err(Fail::Checker(e)) => {
           for g in &group {
             self.st.results.insert(g.clone(), Status::Open { code: e.code });
           }
@@ -318,7 +318,7 @@ impl<'a, 'p> Session<'a, 'p> {
       let mut cycle: Vec<Sym> = self.st.stack.iter().skip_while(|n| &***n != name).cloned().collect();
       cycle.push(name.into());
       let text = cycle.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(" -> ");
-      return Err(CanonError::new(&*cycle[0], "E013", format!("circular citation: {text}")).with_extra(vec![Sexp::sym(":cycle"), Sexp::list(cycle.iter().map(|s| Sexp::Sym(s.clone())).collect())]));
+      return Err(Error::new(&*cycle[0], "E013", format!("circular citation: {text}")).with_extra(vec![Sexp::sym(":cycle"), Sexp::list(cycle.iter().map(|s| Sexp::Sym(s.clone())).collect())]));
     }
     self.st.stack.push(name.into());
     // (a cited proof runs inside another: keep the outer one's hints)
@@ -350,7 +350,7 @@ impl<'a, 'p> Session<'a, 'p> {
         self.st.reports.push(Sexp::list(r));
         Status::Open { code: "E021" }
       }
-      Err(Fail::Canon(e)) => {
+      Err(Fail::Checker(e)) => {
         self.st.results.insert(name.into(), Status::Open { code: e.code });
         return Err(e);
       }
@@ -362,7 +362,7 @@ impl<'a, 'p> Session<'a, 'p> {
   fn prove_prop1(&mut self, name: &str, prop: Prop, self_impl: Option<Sym>) -> R<Vec<Sym>> {
     // (a defthm whose options are in error is open with that error)
     if let Some(e) = self.prog.thm_errors.get(name) {
-      return Err(Fail::Canon(e.clone()));
+      return Err(Fail::Checker(e.clone()));
     }
     // the defs it mentions
     let mut calls = vec![];
@@ -591,13 +591,13 @@ impl<'a, 'p> Session<'a, 'p> {
       r.extend([Sexp::sym(":message"), Sexp::str(msg)]);
       let mut opened: Vec<(u32, usize)> = self.pr.st.open_counts.iter().map(|(&t, &n)| (t, n)).collect();
       opened.sort_by(|a, b| b.1.cmp(&a.1));
-      let canon_name = |t: u32| -> Sexp {
+      let source_name = |t: u32| -> Sexp {
         match self.pr.lg.st.defs.iter().find(|(_, d)| d.term == t) {
           Some((n, _)) => Sexp::Sym(n.clone()),
           None => Sexp::sym(&env.terms[t as usize].name.to_lowercase()),
         }
       };
-      let top: Vec<Sexp> = opened.iter().filter(|(t, _)| !env.terms[*t as usize].name.starts_with("p_")).take(4).map(|&(t, n)| Sexp::list(vec![canon_name(t), Sexp::num(n as u64)])).collect();
+      let top: Vec<Sexp> = opened.iter().filter(|(t, _)| !env.terms[*t as usize].name.starts_with("p_")).take(4).map(|&(t, n)| Sexp::list(vec![source_name(t), Sexp::num(n as u64)])).collect();
       if !top.is_empty() {
         r.extend([Sexp::sym(":opened"), Sexp::list(top)]);
       }
@@ -606,7 +606,7 @@ impl<'a, 'p> Session<'a, 'p> {
     Sexp::list(r)
   }
 
-  /// The stuck report of a goal the closing step could not prove: in Canon
+  /// The stuck report of a goal the closing step could not prove: in Provable Lisp
   /// syntax, with the case's destructured variables as patterns, its
   /// hypotheses, the calls that cannot open, a counterexample search and
   /// suggestions (as the JS `stuck` and `report`).
@@ -670,7 +670,7 @@ impl<'a, 'p> Session<'a, 'p> {
   }
 
   /// The body of a stuck report or a checkpoint, after `head`: a case given
-  /// by its hypotheses, goal and near-misses as logic trees, in Canon syntax.
+  /// by its hypotheses, goal and near-misses as logic trees, in Provable Lisp syntax.
   #[allow(clippy::too_many_arguments)]
   fn case_report(&mut self, head: Vec<Sexp>, cx: &Ctx, plan: &Plan, (htrees, gtree, near_trees): (&[Sexp], &Sexp, &[(String, Sexp, Sexp)]), cap: usize, ind: Option<&(u32, Vec<E>)>, inducting: bool, site: &crate::report::HintSite<'_>) -> Sexp {
     use crate::report::{self as rp, Names};
@@ -835,7 +835,7 @@ impl<'a, 'p> Session<'a, 'p> {
       }
       let mut es = vec![];
       for a in args {
-        es.push(self.canon_term(cx, plan, a)?.0);
+        es.push(self.term(cx, plan, a)?.0);
       }
       h.law_insts.push((lp, vars, es));
       return Ok(());
@@ -880,7 +880,7 @@ impl<'a, 'p> Session<'a, 'p> {
           fi += 1;
         }
       } else {
-        sub[vi] = Some(self.canon_term(cx, plan, a)?.0);
+        sub[vi] = Some(self.term(cx, plan, a)?.0);
         vi += 1;
       }
     }
@@ -997,8 +997,8 @@ impl<'a, 'p> Session<'a, 'p> {
     Ok(self.pr.lg.targ_funs(cx, &ta, pty, &plan.tsc)?)
   }
 
-  /// A Canon term written in the proof, in the property's scope plus the case's bindings.
-  pub(crate) fn canon_term(&mut self, cx: &mut Ctx, plan: &Plan, x: &Sexp) -> R<(E, Ty)> {
+  /// A Provable Lisp term written in the proof, in the property's scope plus the case's bindings.
+  pub(crate) fn term(&mut self, cx: &mut Ctx, plan: &Plan, x: &Sexp) -> R<(E, Ty)> {
     let mut vars: Vec<(Sym, Ty)> = plan.tparams.clone();
     vars.extend(plan.vars.iter().map(|(n, _, t)| (n.clone(), t.clone())));
     let e: Expr = self.prog.term(x, &vars, &plan.prop.name)?;
@@ -1055,7 +1055,7 @@ impl<'a, 'p> Session<'a, 'p> {
         p
       }
       None => {
-        let (t, _) = self.canon_term(cx, plan, a)?;
+        let (t, _) = self.term(cx, plan, a)?;
         if let Node::App(f, _) = cx.node(t) {
           if let Some((dn, _)) = self.pr.lg.st.defs.iter().find(|(_, d)| d.term == *f && !d.recursive) {
             return Err(err_at(&plan.prop, "E020", format!(":induct {}: {dn} is not recursive, so it gives no induction; split its cases with :cases instead", show(a)), a));

@@ -16,7 +16,7 @@
 //! (`fun f(x: T) -> R:`, `match e` with `| p: e`, `if c:` .. `else:` ..):
 //! [`row`] is that table for the printer, `row_p` for the reader.
 
-use crate::syntax::{line_col_of, At, CanonError, Result, Sexp, Spans, DIALECT};
+use crate::syntax::{line_col_of, At, Error, Result, Sexp, Spans, DIALECT};
 use std::collections::HashMap;
 
 /// The width of the canonical layout.
@@ -210,7 +210,7 @@ fn rname(t: &str) -> String {
   if has_letter(t) { t.replace('_', "-") } else { t.to_string() }
 }
 /// A name given on the command line (`--only NAME`, `advise FILE NAME`), as
-/// canon has it: for a file whose text is pythonic, the name is read as
+/// the checker has it: for a file whose text is pythonic, the name is read as
 /// pythonic writes it (`app_nil` is `app-nil`, and backticks hold a sexpr
 /// name), so an editor can pass the name as it stands in the file.
 pub fn name_arg(text: &str, name: &str) -> String {
@@ -269,9 +269,9 @@ fn push_blank(xs: &mut Vec<Trivia>) {
   }
 }
 
-fn error(text: &str, file: &str, msg: &str, pos: usize) -> CanonError {
+fn error(text: &str, file: &str, msg: &str, pos: usize) -> Error {
   let (line, col) = line_col_of(text, pos);
-  let mut e = CanonError::new(if file.is_empty() { "input" } else { file }, "E001", msg);
+  let mut e = Error::new(if file.is_empty() { "input" } else { file }, "E001", msg);
   e.at = Some(At { file: None, line, col });
   e
 }

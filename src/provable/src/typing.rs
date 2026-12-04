@@ -1774,7 +1774,7 @@ mod tests {
     v
   }
 
-  /// The walk on one file: every def admitted as `canon check` does (the
+  /// The walk on one file: every def admitted as `provable check` does (the
   /// type lemmas made), then per def the prover asks for one (and, `rec`,
   /// each generic def at each instance whose predicate exists, as
   /// `Prover::by_rule` asks [`instance_rule`]) the line `key proved` or
@@ -1991,7 +1991,7 @@ mod tests {
   /// M2.4: where the walk fails without a bug, there is no lemma and no
   /// error (`absent`): a function's result (`map` at `B=Nat`, and `inc-all`,
   /// which calls it: `mp` is recursive, so its body is not walked at the
-  /// call). `canon check` admits them without an internal error. A product of
+  /// call). `provable check` admits them without an internal error. A product of
   /// Nats has its lemma (`STAR_nonneg`).
   #[test]
   fn walk_absent() {

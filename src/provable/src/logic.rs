@@ -1,4 +1,4 @@
-//! The encoding of Canon into the base theory's logic (ACL2 objects, `acl2.mm0`).
+//! The encoding of Provable Lisp into the base theory's logic (ACL2 objects, `acl2.mm0`).
 //!
 //! - **Numbers** are ACL2 integers, written as the paper's numerals:
 //!   `'0` is `ZERO`, `'1` is `ONE`, `'(n+1)` is `(BINARY_PLUS ONE 'n)`, and
@@ -25,7 +25,7 @@ use std::collections::HashMap;
 
 fn kerr<T>(msg: impl Into<String>) -> KResult<T> { Err(KernelError(msg.into())) }
 
-/// An MM0 identifier for a Canon name: letters, digits and `_`, other characters as `_xx_`.
+/// An MM0 identifier for a Provable Lisp name: letters, digits and `_`, other characters as `_xx_`.
 pub fn mangle(s: &str) -> String {
   let mut out = String::new();
   for c in s.chars() {
@@ -92,7 +92,7 @@ pub struct DefInfo {
   pub recursive: bool,
 }
 
-/// The logic of a Canon program: the base theory, grown by the program's
+/// The logic of a Provable Lisp program: the base theory, grown by the program's
 /// tags and definitions.
 pub struct Logic<'p> {
   pub prog: &'p Program,
@@ -198,10 +198,10 @@ pub struct Member<'a> {
   pub tys: Vec<Ty>,
 }
 
-/// The body of a recursive definition: Canon source, or built directly (type predicates).
+/// The body of a recursive definition: Provable Lisp source, or built directly (type predicates).
 #[derive(Clone)]
 pub enum Body<'a> {
-  Canon(&'a Expr),
+  Provable(&'a Expr),
   /// Builds the body from the parameters' expressions; recursive calls through [`Logic::call_self`].
   Built(std::rc::Rc<dyn Fn(&mut Logic<'_>, &mut Ctx, &[E]) -> KResult<E> + 'a>),
 }
@@ -250,7 +250,7 @@ enum SelfCall {
   Term(u32, Vec<E>),
 }
 
-/// Variables in scope during translation: Canon names to logic expressions.
+/// Variables in scope during translation: Provable Lisp names to logic expressions.
 pub type Scope = Vec<(Sym, E)>;
 
 fn lookup(sc: &Scope, n: &str) -> Option<E> { sc.iter().rev().find(|(m, _)| &**m == n).map(|(_, e)| *e) }
@@ -327,7 +327,7 @@ impl<'p> Logic<'p> {
 
   /// A string literal: its definition `S_<name>`, the string `STR` of its
   /// characters, each `CODE_CHAR` of its code (as the base theory's `s_STRING`,
-  /// with Canon's numerals). Built once per program. Only codes 0 to 255 are
+  /// with Provable Lisp's numerals). Built once per program. Only codes 0 to 255 are
   /// characters in the logic.
   pub fn str_lit(&mut self, cx: &mut Ctx, s: &str) -> KResult<E> {
     let id = match self.st.lits.get(s) {
@@ -1290,7 +1290,7 @@ impl<'p> Logic<'p> {
     let params: Vec<Sym> = d.params.iter().filter(|p| !p.ty.is_template()).map(|p| p.name.clone()).collect();
     let keys = self.template_keys(&d.params);
     let saved = std::mem::replace(&mut self.st.rec_keys, keys);
-    let info = self.admit_recursive(name, &format!("c_{}", mangle(name)), &params, &Body::Canon(body));
+    let info = self.admit_recursive(name, &format!("c_{}", mangle(name)), &params, &Body::Provable(body));
     self.st.rec_keys = saved;
     let info = info?;
     self.st.defs.insert(name.into(), info.clone());
@@ -1351,7 +1351,7 @@ impl<'p> Logic<'p> {
     for c in calls {
       self.admit(&c)?;
     }
-    let members: Vec<Member<'p>> = ds.iter().map(|d| Member { mname: format!("c_{}", mangle(&d.name)), params: d.params.iter().map(|p| p.name.clone()).collect(), body: Body::Canon(d.body.as_ref().unwrap()), tys: vec![] }).collect();
+    let members: Vec<Member<'p>> = ds.iter().map(|d| Member { mname: format!("c_{}", mangle(&d.name)), params: d.params.iter().map(|p| p.name.clone()).collect(), body: Body::Provable(d.body.as_ref().unwrap()), tys: vec![] }).collect();
     let terms = match self.admit_flag_group(&format!("m_{}", mangle(&names[0])), names, &members) {
       Ok(t) => t,
       Err(e) if e.0.contains("does not shrink") => {
@@ -1370,7 +1370,7 @@ impl<'p> Logic<'p> {
   /// parameters by type).
   fn measured_group(&self, names: &[Sym]) -> KResult<(String, Vec<Sym>, GroupCall, Vec<Member<'p>>)> {
     let ds: Vec<&'p Def> = names.iter().map(|n| &self.prog.defs[n]).collect();
-    let members: Vec<Member<'p>> = ds.iter().map(|d| Member { mname: format!("c_{}", mangle(&d.name)), params: d.params.iter().map(|p| p.name.clone()).collect(), body: Body::Canon(d.body.as_ref().unwrap()), tys: d.params.iter().map(|p| p.ty.clone()).collect() }).collect();
+    let members: Vec<Member<'p>> = ds.iter().map(|d| Member { mname: format!("c_{}", mangle(&d.name)), params: d.params.iter().map(|p| p.name.clone()).collect(), body: Body::Provable(d.body.as_ref().unwrap()), tys: d.params.iter().map(|p| p.ty.clone()).collect() }).collect();
     let nm = members.len();
     if members.iter().any(|m| m.params.is_empty()) {
       return kerr(format!("{}: a def of a mutual group needs an argument", names[0]));
@@ -1417,7 +1417,7 @@ impl<'p> Logic<'p> {
   /// theorem g_def (x1 .. xk): g x1 .. xk = body_g;                            (calls of members as h ..)
   /// ```
   ///
-  /// `names` are the members' Canon names, whose calls in a Canon body are
+  /// `names` are the members' Provable Lisp names, whose calls in a Provable Lisp body are
   /// calls of members; a built body calls member `j` with
   /// [`Logic::call_member`]. Each member's measured argument is the first
   /// choice (of every member's arguments, in order) under which every call
@@ -1479,7 +1479,7 @@ impl<'p> Logic<'p> {
     let xs = &fixed[..];
     let saved = self.st.group_call.replace(gc.clone());
     let r = match &m.body {
-      Body::Canon(e) => {
+      Body::Provable(e) => {
         let sc: Scope = m.params.iter().cloned().zip(xs.iter().copied()).collect();
         self.term(cx, e, &sc, &[])
       }
@@ -1675,7 +1675,7 @@ impl<'p> Logic<'p> {
 
   fn build_body(&mut self, cx: &mut Ctx, body: &Body<'_>, sc: &Scope) -> KResult<E> {
     match body {
-      Body::Canon(e) => self.term(cx, e, sc, &[]),
+      Body::Provable(e) => self.term(cx, e, sc, &[]),
       Body::Built(f) => {
         let vs: Vec<E> = sc.iter().map(|(_, e)| *e).collect();
         f(self, cx, &vs)
@@ -2225,7 +2225,7 @@ impl<'p> Logic<'p> {
     let nats: Vec<bool> = d.params.iter().filter(|p| !p.ty.is_template()).map(|p| matches!(&p.ty, Ty::Con(t, a) if a.is_empty() && &**t == "Nat")).collect();
     let keys = self.template_keys(&d.params);
     let saved = std::mem::replace(&mut self.st.rec_keys, keys);
-    let r = self.measure_obligations_of(name, &params, &nats, &Body::Canon(body), meas);
+    let r = self.measure_obligations_of(name, &params, &nats, &Body::Provable(body), meas);
     self.st.rec_keys = saved;
     r
   }
@@ -2237,7 +2237,7 @@ impl<'p> Logic<'p> {
     let fun = self.env.sort_id("fun");
     // (a governing test's function terms bind the statement's `w w1 ..`)
     let nl = match body {
-      Body::Canon(e) => crate::elab::fun_depth(e),
+      Body::Provable(e) => crate::elab::fun_depth(e),
       Body::Built(_) => 0,
     };
     let mut vars = self.rec_fun_vars();
@@ -2304,7 +2304,7 @@ impl<'p> Logic<'p> {
     let fun = self.env.sort_id("fun");
     let keys = self.template_keys(&d.params);
     let saved = std::mem::replace(&mut self.st.rec_keys, keys);
-    let info = self.try_admit_rec(name, &mname, &fn_name, &params, &meas, &nats, params.len(), obj, fun, &Body::Canon(body));
+    let info = self.try_admit_rec(name, &mname, &fn_name, &params, &meas, &nats, params.len(), obj, fun, &Body::Provable(body));
     self.st.rec_keys = saved;
     let info = info?;
     self.st.defs.insert(name.into(), info.clone());

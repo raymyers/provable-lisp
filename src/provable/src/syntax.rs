@@ -1,6 +1,6 @@
 //! S-expressions: the reader, the printer, and the error type.
 //!
-//! Canon source is case-sensitive s-expressions: lists, symbols, integers and
+//! Provable Lisp source is case-sensitive s-expressions: lists, symbols, integers and
 //! strings, with `;` comments. Every node remembers the character offset it
 //! started at, for error messages. The printer is the inverse for everything
 //! the tool prints: `show` on one line, `pretty` with line breaks between the
@@ -45,7 +45,7 @@ impl Sexp {
 /// stable code. `at` is where in the source: the file (when it is not the
 /// file checked, but one it imports), the line and the column, from 1.
 #[derive(Clone, Debug)]
-pub struct CanonError {
+pub struct Error {
   pub name: String,
   pub code: &'static str,
   pub message: String,
@@ -64,18 +64,18 @@ pub struct At {
   pub col: usize,
 }
 
-impl CanonError {
-  pub fn new(name: impl Into<String>, code: &'static str, message: impl Into<String>) -> CanonError {
-    CanonError { name: name.into(), code, message: message.into(), extra: vec![], at: None, node: None }
+impl Error {
+  pub fn new(name: impl Into<String>, code: &'static str, message: impl Into<String>) -> Error {
+    Error { name: name.into(), code, message: message.into(), extra: vec![], at: None, node: None }
   }
-  pub fn with_extra(mut self, extra: Vec<Sexp>) -> CanonError {
+  pub fn with_extra(mut self, extra: Vec<Sexp>) -> Error {
     self.extra = extra;
     self
   }
   /// The error is about `x` (unless it names an inner form already). A
   /// list is named by its items ([`list_key`]), so that a copy of it (a
   /// hint kept with its theorem, read again at proof time) names it too.
-  pub fn about(mut self, x: &Sexp) -> CanonError {
+  pub fn about(mut self, x: &Sexp) -> Error {
     if self.node.is_none() && self.at.is_none() {
       self.node = Some(list_key(x).unwrap_or_else(|| node_key(x)));
     }
@@ -106,7 +106,7 @@ impl At {
   }
 }
 
-impl fmt::Display for CanonError {
+impl fmt::Display for Error {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "{} {}: {}", self.code, self.name, self.message) }
 }
 
@@ -172,7 +172,7 @@ pub fn line_col_of(text: &str, pos: usize) -> (usize, usize) {
   (line, before[start..].chars().count() + 1)
 }
 
-pub type Result<T> = std::result::Result<T, CanonError>;
+pub type Result<T> = std::result::Result<T, Error>;
 
 // ---------------------------------------------------------------------------
 // reading
@@ -212,10 +212,10 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-  fn err(&self, msg: &str, at: usize) -> CanonError {
+  fn err(&self, msg: &str, at: usize) -> Error {
     let name = if self.file.is_empty() { "input" } else { self.file };
     let (line, col) = line_col_of(self.text, at);
-    let mut e = CanonError::new(name, "E001", msg);
+    let mut e = Error::new(name, "E001", msg);
     e.at = Some(At { file: None, line, col });
     e
   }

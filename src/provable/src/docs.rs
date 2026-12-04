@@ -1,4 +1,4 @@
-//! `canon explain CODE` pages and `canon guide TOPIC` subguides.
+//! `provable explain CODE` pages and `provable guide TOPIC` subguides.
 
 #[path = "codes.rs"]
 mod codes;

@@ -8,7 +8,7 @@
 //! 3. the cited rules (none yet);
 //! 4. definitions: the connectives and non-recursive defs always open; a
 //!    recursive def opens by its `_def` equation only when every constructor
-//!    test guarding one of its own calls is decided (Canon's unfolding rule);
+//!    test guarding one of its own calls is decided (Provable Lisp's unfolding rule);
 //!    type predicates open freely.
 //!
 //! An `IF` whose test is undecided is split: each branch is simplified with
@@ -812,7 +812,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     }
   }
 
-  /// Admit a Canon def (and what it calls): structurally, else with one of
+  /// Admit a Provable Lisp def (and what it calls): structurally, else with one of
   /// its Nat parameters as the measure (the obligations proved here).
   pub fn admit(&mut self, name: &str) -> KResult<crate::logic::DefInfo> {
     if let Some(i) = self.lg.st.defs.get(name) {
@@ -3472,7 +3472,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     }
   }
 
-  /// Open a recursive def by its `_def` equation, when Canon's rule allows:
+  /// Open a recursive def by its `_def` equation, when Provable Lisp's rule allows:
   /// every constructor test guarding one of its own calls must be decided.
   fn open_rec(&mut self, cx: &mut Ctx, c: &Context, e: E, t: u32, def_thm: u32) -> KResult<Option<(E, P)>> {
     let Node::App(_, args) = cx.node(e).clone() else { return Ok(None) };

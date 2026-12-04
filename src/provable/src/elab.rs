@@ -1,11 +1,11 @@
-//! Elaboration: Canon source forms to a checked program.
+//! Elaboration: Provable Lisp source forms to a checked program.
 //!
 //! A [`Program`] holds the datatypes, definitions, interfaces, impls,
 //! properties and proofs of a file and everything it imports, with every
 //! expression type-checked and turned into a core [`Expr`]. Static errors are
-//! [`CanonError`]s naming the definition at fault.
+//! [`Error`]s naming the definition at fault.
 
-use crate::syntax::{node_key, read_spans, show, At, CanonError, Result, Sexp, Spans, Sym};
+use crate::syntax::{node_key, read_spans, show, At, Error, Result, Sexp, Spans, Sym};
 use crate::types::*;
 use num_bigint::BigInt;
 use num_traits::Signed;
@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 mod fields;
 
-/// Base, the standard library every Canon file sees.
+/// Base, the standard library every Provable Lisp file sees.
 pub const BASE_SOURCE: &str = include_str!("../../lib/base.provable");
 pub const BASE_NAME: &str = "base.provable";
 
@@ -392,7 +392,7 @@ pub struct TypeDef {
   pub params: Vec<Sym>,
   pub ctors: Vec<Sym>,
   pub builtin: bool,
-  /// No constructors visible to Canon (numbers, Bool, String, IO).
+  /// No constructors visible to Provable Lisp (numbers, Bool, String, IO).
   pub opaque: bool,
   pub file: Option<FileId>,
 }
@@ -543,11 +543,11 @@ pub struct Program {
   pub thms: HashMap<Sym, crate::hints::ThmSpec>,
   /// The `defthm`s whose options are in error (E020): each is open with its
   /// error, and the rest of the file is checked.
-  pub thm_errors: HashMap<Sym, CanonError>,
+  pub thm_errors: HashMap<Sym, Error>,
   /// The defs with a lambda that captures a value of the def (a parameter, or
   /// a variable bound from one): the error a proof that needs the def's
   /// equation is open with (E016, at the first such lambda). The def runs.
-  pub capture_errors: HashMap<Sym, CanonError>,
+  pub capture_errors: HashMap<Sym, Error>,
   /// The `deftest`s: statements that are run (on random values of their
   /// parameters, or once without any) and never proved, so they are no rules.
   pub tests: HashMap<Sym, Prop>,
@@ -555,10 +555,10 @@ pub struct Program {
   /// in `form_errors`), and the forms after it are loaded.
   pub tolerant: bool,
   /// The errors of the forms left out: the file, the form's index, the names it would define.
-  pub form_errors: Vec<(FileId, usize, CanonError)>,
+  pub form_errors: Vec<(FileId, usize, Error)>,
   /// The main file's reading error (an unclosed parenthesis, a stray one),
   /// when loading is tolerant: the forms before it are loaded.
-  pub read_error: Option<CanonError>,
+  pub read_error: Option<Error>,
   broken: HashSet<Sym>,
   /// The names disabled by the `in-theory` events so far (each `defthm`
   /// keeps a copy in its `ThmSpec`).
@@ -662,7 +662,7 @@ const SPECIAL: &[&str] = &[
   "size", "print", "fn", "do", "get", "change",
 ];
 
-fn err(where_: &str, code: &'static str, msg: impl Into<String>) -> CanonError { CanonError::new(where_, code, msg) }
+fn err(where_: &str, code: &'static str, msg: impl Into<String>) -> Error { Error::new(where_, code, msg) }
 
 /// A name a definition may not take: a special form or built-in operator
 /// (`size`, `print`, `+`, `if`, `not`, ..) or a Bool constant. A def or
@@ -679,7 +679,7 @@ fn mk(k: ExprK, ty: Ty) -> Expr { Expr { k, ty } }
 /// Give an error its source position (`:at`): the form it is about, else
 /// the top-level form `top` it comes from. An error placed already keeps
 /// its place.
-fn locate(e: &mut CanonError, spans: &Spans, top: &Sexp, file: Option<&str>) {
+fn locate(e: &mut Error, spans: &Spans, top: &Sexp, file: Option<&str>) {
   if e.at.is_none() {
     let Some(pos) = e.node.and_then(|n| spans.get(n)).or_else(|| spans.get(node_key(top))) else { return };
     let (line, col) = spans.line_col(pos);
@@ -925,7 +925,7 @@ impl Program {
   /// it) its source position, as the loader does: the form it is about,
   /// else the item's top-level form. `main` is the file checked; in another
   /// file the position names it.
-  pub fn place(&self, e: &mut CanonError, it: &Item, main: FileId) {
+  pub fn place(&self, e: &mut Error, it: &Item, main: FileId) {
     if e.at.is_some() {
       return;
     }

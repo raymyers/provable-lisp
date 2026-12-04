@@ -1,8 +1,8 @@
-//! `canon advise FILE NAME`: the advisor (ADR 0003 decision 8, plan M6).
+//! `provable advise FILE NAME`: the advisor (ADR 0003 decision 8, plan M6).
 //!
 //! The committed waterfall never searches. When a `defthm` fails, the
 //! advisor reruns it, reads its key checkpoints (the `(checkpoint …)`
-//! reports of `canon check`, in Canon syntax) and proposes edits to the
+//! reports of `provable check`, in Provable Lisp syntax) and proposes edits to the
 //! file. Nothing here is part of the checked semantics: a proof never
 //! depends on the advisor, and an edit it proposes is ordinary source.
 //!
@@ -33,7 +33,7 @@
 
 use crate::elab::{absolute, FileId, FsSource, Program, Source};
 use crate::gate::{gate_with, GateOptions};
-use crate::syntax::{CanonError, Result, Sexp, Sym};
+use crate::syntax::{Error, Result, Sexp, Sym};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -58,8 +58,8 @@ fn load(path: &Path, text: &str) -> Result<(Program, FileId)> {
 /// How long one check of a scratch copy may run.
 const CHECK_SECONDS: u64 = 60;
 
-/// `canon check` on a text for FILE (with `--only NAMES`, with `--verdict`):
-/// everything it prints. It runs as a child process (`canon advise-check`,
+/// `provable check` on a text for FILE (with `--only NAMES`, with `--verdict`):
+/// everything it prints. It runs as a child process (`provable advise-check`,
 /// the text on its standard input), so a candidate that crashes the prover
 /// or runs away costs only its run; None when the run fails or times out.
 fn check(path: &Path, text: &str, only: Option<&[String]>, verdict: bool) -> Option<Vec<Sexp>> {
@@ -109,7 +109,7 @@ fn check(path: &Path, text: &str, only: Option<&[String]>, verdict: bool) -> Opt
   crate::syntax::read(&out, "advise").ok()
 }
 
-/// `canon advise-check FILE [--only NAMES] [--verdict]`, FILE's text on
+/// `provable advise-check FILE [--only NAMES] [--verdict]`, FILE's text on
 /// standard input: the advisor's child process (see [`check`]).
 pub fn check_child(args: &[String]) -> u8 {
   use std::io::Read;
@@ -760,18 +760,18 @@ fn with_lemmas(text: &str, at: usize, lemmas: &[Sexp]) -> String {
   s
 }
 
-/// `canon advise FILE NAME`: what it prints, and whether it found an edit
+/// `provable advise FILE NAME`: what it prints, and whether it found an edit
 /// (or the theorem proves already).
 pub fn advise(file: &str, name: &str, opts: &AdviseOptions, print: &mut dyn FnMut(&Sexp)) -> Result<bool> {
   use crate::suggest::{Budget, Mode, Verifier};
   let path = Path::new(file);
-  let text = std::fs::read_to_string(path).map_err(|e| CanonError::new(file, "E002", format!("no file {file}: {e}")))?;
+  let text = std::fs::read_to_string(path).map_err(|e| Error::new(file, "E002", format!("no file {file}: {e}")))?;
   // (the trials edit the text as sexpr: a pythonic file is advised on as its conversion)
   let text = if crate::doc::syntax_of(&text) == crate::doc::Syntax::Pythonic { crate::doc::convert(&text, file, crate::doc::Syntax::Sexpr)? } else { text };
   let (prog0, _) = load(path, &text)?;
   // (a theorem of a mutual group: the lemmas before the group, checked to its end)
   let (Some((_, (at, end))), true) = (find_forms(&text, name), prog0.thms.contains_key(name)) else {
-    return Err(CanonError::new(name, "E002", format!("{name} is not a defthm of {file}")));
+    return Err(Error::new(name, "E002", format!("{name} is not a defthm of {file}")));
   };
   let head = |rest: Vec<Sexp>| {
     let mut v = vec![Sexp::sym(if opts.candidates { "candidates" } else { "advise" }), Sexp::sym(name)];
@@ -794,7 +794,7 @@ pub fn advise(file: &str, name: &str, opts: &AdviseOptions, print: &mut dyn FnMu
     // the full mode's candidates, then the trials on the checker as it is
     let mut st = crate::gate::Stepper::new(&prog, id, None, false, false);
     st.set_suggest_mode(Mode::Full);
-    let Some(k) = st.unit_named(&prog, name) else { return Err(CanonError::new(name, "E002", format!("{name} is not a defthm of {file}"))) };
+    let Some(k) = st.unit_named(&prog, name) else { return Err(Error::new(name, "E002", format!("{name} is not a defthm of {file}"))) };
     let mut out = crate::gate::StepOutput::default();
     let mut lines: Vec<Sexp> = vec![];
     for _ in 0..=k {
@@ -898,13 +898,13 @@ pub fn advise(file: &str, name: &str, opts: &AdviseOptions, print: &mut dyn FnMu
 /// `CANON_ADVISE_DEBUG=1`: each candidate proved, on stderr.
 fn debug() -> bool { std::env::var_os("CANON_ADVISE_DEBUG").is_some() }
 
-/// `canon check --verdict` on a text for the file: mm0-c accepts what it proves.
+/// `provable check --verdict` on a text for the file: mm0-c accepts what it proves.
 fn verdict_ok(path: &Path, text: &str) -> bool {
   let Some(out) = check(path, text, None, true) else { return false };
   let v = out.iter().find(|x| x.head() == Some("verdict"));
   let ok = v.is_some_and(|x| !x.as_list().unwrap().iter().any(|y| y.head() == Some("rejected")));
   if !ok {
-    eprintln!("canon advise: mm0-c did not accept the edited file: {}", v.map(crate::syntax::pretty).unwrap_or_default());
+    eprintln!("provable advise: mm0-c did not accept the edited file: {}", v.map(crate::syntax::pretty).unwrap_or_default());
   }
   ok
 }
@@ -954,7 +954,7 @@ mod tests {
       (defthm all-lt-mono ((xs (List Nat)) (a Nat) (b Nat)) (implies (and (all-lt xs b) (<= b a)) (all-lt xs a)))
       (defthm all-lt-succ ((xs (List Nat)) (k Nat)) (implies (all-lt xs k) (all-lt xs (+ k 1))))";
     // (the text is the overlay's: nothing is read from disk)
-    let (prog, _) = load(Path::new("/canon-advise-test/main.provable"), src).unwrap();
+    let (prog, _) = load(Path::new("/provable-advise-test/main.provable"), src).unwrap();
     let cp = Checkpoint {
       goal_name: "Goal'".into(),
       hyps: vec![r("(all-lt xs k)")],

@@ -1,6 +1,6 @@
 # Parallel calls
 
-`canon guide par` prints this page.
+`provable guide par` prints this page.
 
 **Status: planned, not implemented.** This page is a design for future work; don't write code that depends on it yet. `par` is an unknown function today (E002), and Base has no `Pair` yet. This page is the contract for implementing them.
 
@@ -21,7 +21,7 @@
 
 **In the logic, `(par a b)` is `(pair a b)`.** Pure defs are total and have no effects, so the order of evaluation can't change a result. `par` is a promise about speed, not meaning. Everything you prove about the sequential program holds for the parallel one, and the simplifier rewrites `par` away before doing anything else. No proof ever mentions it.
 
-Both arguments must be pure. An `IO` argument is E012, as anywhere in pure code. For concurrent actions, see `spawn` in `canon guide io`.
+Both arguments must be pure. An `IO` argument is E012, as anywhere in pure code. For concurrent actions, see `spawn` in `provable guide io`.
 
 ## Balancing work
 
@@ -42,13 +42,13 @@ The runtime has a fixed pool of workers, one per core. A `par` is a hint, and th
   ```
 
   `tree-sum` is the plain sequential sum. A depth of 4 gives up to 16 parallel calls. The spec still only says `(= (psum t d) (tree-sum t))`, and the proof is `(induct (psum t d))`. The depth doesn't matter to the logic.
-- **Use data that splits cheaply.** Splitting a list in halves walks half of it before any parallel work starts. A tree is already split, and an array (`canon guide arrays`) can be split by index in constant time.
+- **Use data that splits cheaply.** Splitting a list in halves walks half of it before any parallel work starts. A tree is already split, and an array (`provable guide arrays`) can be split by index in constant time.
 
 Base will have `(par-map f xs)`, which is `(map f xs)` in the logic and splits the list in halves at runtime.
 
 ## Evaluation limits
 
-`canon run`, `canon ask '(eval ...)'` and testing use a step limit (E018). The limit counts every step on every worker, so a parallel program runs out where its sequential version would.
+`provable run`, `provable ask '(eval ...)'` and testing use a step limit (E018). The limit counts every step on every worker, so a parallel program runs out where its sequential version would.
 
 ## In the kernel
 

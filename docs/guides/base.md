@@ -1,6 +1,6 @@
 # Base
 
-Base is the standard library. Every Provable Lisp file sees it without an import. Its source is `src/lib/base.provable`, and `canon guide base` prints this page.
+Base is the standard library. Every Provable Lisp file sees it without an import. Its source is `src/lib/base.provable`, and `provable guide base` prints this page.
 
 **Status:** implemented. Everything on this page works today. The other subguides add to Base, under their own pages, as they are implemented.
 
@@ -15,7 +15,7 @@ Base is the standard library. Every Provable Lisp file sees it without an import
 | `Unit` | `unit` | |
 | `(List A)` | `nil`, `(cons head tail)` | `(list 1 2 3)` builds one. |
 | `(Maybe A)` | `none`, `(some value)` | What partial operations return. |
-| `(IO A)` | | Actions; see `canon guide io`. |
+| `(IO A)` | | Actions; see `provable guide io`. |
 
 The names in parentheses are the constructors' field names, which stuck reports use.
 
@@ -85,9 +85,9 @@ Base has no properties yet. Facts such as `(= (len (append xs ys)) (+ (len xs) (
 
 ## Not in Base yet
 
-- `Nat` ↔ `Int` conversions, and the fixed-width types `U8`, `U32` and `U64`: see `canon guide ints`.
-- `(Array A)`: see `canon guide arrays`.
-- `(Pair A B)` and `(par a b)`: see `canon guide par`.
-- String operations, files and processes: see `canon guide io`.
+- `Nat` ↔ `Int` conversions, and the fixed-width types `U8`, `U32` and `U64`: see `provable guide ints`.
+- `(Array A)`: see `provable guide arrays`.
+- `(Pair A B)` and `(par a b)`: see `provable guide par`.
+- String operations, files and processes: see `provable guide io`.
 
 Until then, write what you need as your own defs. Any def you write can be tested, proven and printed like Base's.

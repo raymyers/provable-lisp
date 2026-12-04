@@ -20,7 +20,7 @@
 //! calls closed, except on constant arguments, which are still evaluated (as
 //! ACL2's executable counterpart, which `(disable f)` leaves enabled).
 
-use crate::syntax::{show, CanonError, Sexp};
+use crate::syntax::{show, Error, Sexp};
 use std::collections::BTreeSet;
 
 /// What a `defthm` asks of the waterfall besides its statement.
@@ -138,10 +138,10 @@ pub fn apply_theory(x: &Sexp, disabled: &mut BTreeSet<String>, known: impl Fn(&s
   Ok(())
 }
 
-fn bad(name: &str, msg: String) -> CanonError { CanonError::new(name, "E020", format!("defthm {name}: {msg}")) }
+fn bad(name: &str, msg: String) -> Error { Error::new(name, "E020", format!("defthm {name}: {msg}")) }
 
 /// `t` or `nil`.
-fn flag(name: &str, key: &str, v: &Sexp) -> Result<bool, CanonError> {
+fn flag(name: &str, key: &str, v: &Sexp) -> Result<bool, Error> {
   match v.as_sym() {
     Some("t") => Ok(true),
     Some("nil") => Ok(false),
@@ -160,7 +160,7 @@ fn terms(v: &Sexp) -> Vec<Sexp> {
 }
 
 /// The options after a `defthm`'s body.
-pub fn parse(name: &str, opts: &[Sexp]) -> Result<ThmSpec, CanonError> {
+pub fn parse(name: &str, opts: &[Sexp]) -> Result<ThmSpec, Error> {
   let mut spec = ThmSpec::default();
   let mut seen: Vec<&str> = vec![];
   let mut i = 0;
@@ -184,7 +184,7 @@ pub fn parse(name: &str, opts: &[Sexp]) -> Result<ThmSpec, CanonError> {
   Ok(spec)
 }
 
-fn rule_classes(name: &str, v: &Sexp) -> Result<Vec<RuleClass>, CanonError> {
+fn rule_classes(name: &str, v: &Sexp) -> Result<Vec<RuleClass>, Error> {
   let one = |c: &Sexp| match c.as_sym() {
     Some(":rewrite") => Ok(RuleClass::Rewrite),
     Some(":linear") => Ok(RuleClass::Linear),
@@ -199,7 +199,7 @@ fn rule_classes(name: &str, v: &Sexp) -> Result<Vec<RuleClass>, CanonError> {
   }
 }
 
-fn parse_hints(name: &str, v: &Sexp) -> Result<Vec<GoalHints>, CanonError> {
+fn parse_hints(name: &str, v: &Sexp) -> Result<Vec<GoalHints>, Error> {
   if v.is_sym("nil") {
     return Ok(vec![]);
   }

@@ -1,6 +1,6 @@
 # IO
 
-`canon guide io` prints this page.
+`provable guide io` prints this page.
 
 **Status: planned, not implemented.** This page is a design for future work; don't write code that depends on it yet. Today only `(print x)` in an `IO` def works. `do` blocks report E016, `extern` reports E001, and the other actions on this page are unknown names (E002). This page is the contract for implementing them, and it changes nothing in the logic: `IO` stays outside it.
 
@@ -10,7 +10,7 @@ A def returning `(IO A)` is an action. Actions are outside the logic:
 
 - They may loop forever, and need no termination argument.
 - No property and no pure def may call them (E012).
-- `canon audit` lists every one of them as unverified.
+- `provable audit` lists every one of them as unverified.
 
 So keep `IO` thin. Put the logic in a pure function the spec covers, and leave the action only the reading and writing:
 
@@ -75,7 +75,7 @@ Every action that can fail returns `Maybe` or `Bool`, so the code that handles a
 | `(chan-send c v)` | `(IO Unit)`. |
 | `(chan-recv c)` | `(IO A)`. Waits for a value. |
 
-Tasks share nothing but channels. Values sent over a channel are first-order data, copied. For parallel speed-up of pure work, use `par` instead (`canon guide par`), which is deterministic and stays inside the logic.
+Tasks share nothing but channels. Values sent over a channel are first-order data, copied. For parallel speed-up of pure work, use `par` instead (`provable guide par`), which is deterministic and stays inside the logic.
 
 ## Foreign code: `extern`
 
@@ -91,4 +91,4 @@ Tasks share nothing but channels. Values sent over a channel are first-order dat
 
 ## In the logic and the kernel
 
-None of this reaches the logic. The elaborator rejects any property or pure def that calls an action or an extern, so the kernel never sees one. `canon check` treats `IO` defs only as code to type-check, and `canon run` is the only command that runs them.
+None of this reaches the logic. The elaborator rejects any property or pure def that calls an action or an extern, so the kernel never sees one. `provable check` treats `IO` defs only as code to type-check, and `provable run` is the only command that runs them.

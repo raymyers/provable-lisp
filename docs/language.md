@@ -18,15 +18,15 @@ A file has the extension `.provable` and starts with the line `#lang provable-li
 
 | Command | What it does |
 | --- | --- |
-| `canon run FILE` | Runs `main`. |
-| `canon check FILE` | The gate: checks the file after what it imports, and ends with PROVEN or OPEN. |
-| `canon check FILE --only a,b` | Checks only those items, and what they cite (for a `defthm`, every property before it: Theorems): a quick run while working on a proof. Ends ITEMS-PROVEN or ITEMS-OPEN, never the file's verdict. |
-| `canon check FILE --require REQUIRED.provable` | The trial checker: passes when FILE is PROVEN with the kernel's verdict and proves each `defthm` of REQUIRED.provable with exactly its statement (Project and Gate). |
-| `canon ask FILE 'QUERY'` | Asks the checker a question (see Feedback). |
-| `canon advise FILE NAME` | Proposes edits that make a failed `defthm` prove (see Theorems, Advice). |
-| `canon audit FILE` | Checks how much the theorems say about the defs (see Checking the Theorems). |
-| `canon explain CODE` | A short page with an example for any error code. |
-| `canon guide TOPIC` | Subguides: `base` (implemented); `io`, `arrays`, `par`, `ints` (planned: designs only). |
+| `provable run FILE` | Runs `main`. |
+| `provable check FILE` | The gate: checks the file after what it imports, and ends with PROVEN or OPEN. |
+| `provable check FILE --only a,b` | Checks only those items, and what they cite (for a `defthm`, every property before it: Theorems): a quick run while working on a proof. Ends ITEMS-PROVEN or ITEMS-OPEN, never the file's verdict. |
+| `provable check FILE --require REQUIRED.provable` | The trial checker: passes when FILE is PROVEN with the kernel's verdict and proves each `defthm` of REQUIRED.provable with exactly its statement (Project and Gate). |
+| `provable ask FILE 'QUERY'` | Asks the checker a question (see Feedback). |
+| `provable advise FILE NAME` | Proposes edits that make a failed `defthm` prove (see Theorems, Advice). |
+| `provable audit FILE` | Checks how much the theorems say about the defs (see Checking the Theorems). |
+| `provable explain CODE` | A short page with an example for any error code. |
+| `provable guide TOPIC` | Subguides: `base` (implemented); `io`, `arrays`, `par`, `ints` (planned: designs only). |
 
 ## Terms and Definitions
 
@@ -191,7 +191,7 @@ A theorem is stated and proved in one form. It has no proof steps:
 - **The gate** prints `(proven name)` and the other statuses (Project and Gate). `:uses` lists the theorems given by a `:use` hint, then those whose rules the proof used, oldest first.
 - **A failure** prints the theorem's key checkpoints, as ACL2 does: `(checkpoint name :goal-name "Goal" ...)` for the goal the first simplification left, then one for each clause that failed under the induction (`:goal-name "Subgoal *1/1'"`), with the fields described under Feedback: `:where`, `:hyps` (now with the induction hypothesis), `:goal`, `:blocked`, `:near-misses` (every enabled rule whose condition failed there, up to 8), `:counterexample`, `:suggest`. A theorem that runs out of steps (a rewriting loop, or a search too long for the budget of 110,000 steps, shared by the whole proof) prints one checkpoint at the goal where the steps ran out, `(checkpoint name :goal-name "Subgoal *1/3" :steps 110000 ...)`, with `:looped` and `:rewrites` for a loop, as under Feedback, or else `:opened` (the defs that opened most) and `:splits`. The item is then `(open name :code E021)`.
 - **`--only` proves the theorems before a `defthm` too.** A `defthm` cites nothing, so `--only rev-rev` first tests and proves every property before `rev-rev` in the file, as the full check does, without printing them, and `rev-rev` has their rules. The items after it are not checked. It takes as long as checking the file up to that item.
-- **`canon ask` proves the file's theorems first**, silently, as `--only` does. `(simp term)` then uses their rules and the theory at the end of the file, and its `:rules` lists the theorems it used after the defs it opened. `(rules f)` lists a theorem as `(defthm name)`.
+- **`provable ask` proves the file's theorems first**, silently, as `--only` does. `(simp term)` then uses their rules and the theory at the end of the file, and its `:rules` lists the theorems it used after the defs it opened. `(rules f)` lists a theorem as `(defthm name)`.
 
 | Option | Meaning |
 | --- | --- |
@@ -344,7 +344,7 @@ Each theorem is about a call of one of the group's defs with a variable where th
 
 - **The call.** When a theorem calls defs of several groups, the group every theorem calls is followed, the calls in the conclusion first; `:induct (f x ..)` on a theorem's `"Goal"` names its call.
 - **Hints.** A theorem's other hints on `"Goal"` (`:in-theory`, `:expand`, `:use`, `:cases`, `:do-not`, `:do-not-induct`) are in force while its own cases are proved. Its hints on `"Subgoal *1/k"` apply to that case when it is one of its own, with the case's variables as a single theorem's (`CANON_WF_DEBUG=1` prints which theorem's case each is); on another theorem's case they are W004. Other goal names are E016, as for one theorem.
-- **Advice.** `canon advise FILE NAME` works on a theorem of a group: each trial proves the whole group, a lemma going before the `(mutual ..)` form.
+- **Advice.** `provable advise FILE NAME` works on a theorem of a group: each trial proves the whole group, a lemma going before the `(mutual ..)` form.
 - **Rules.** Each theorem is a rule afterwards, as any `defthm`. None is a rule for the others while the group is proved.
 - **Failure.** Every theorem of the group is open, and the checkpoints are those of the theorem whose case failed, by its goal name.
 - **Changing arguments.** An argument the group's calls change, as an environment a compiler pass extends (`(comp (cons x env) b)`), is generalized, as ACL2's flag induction substitutes all of a call's arguments: each call's hypothesis is the theorem at the call's arguments, here at `(cons x env)`. An argument passed on unchanged (a parameter of the caller) stays the same in the hypotheses.
@@ -373,9 +373,9 @@ So `rev-rev`, `(= (len (rev xs)) (len xs))`, `(= (count n (rev xs)) (count n xs)
 
 **Not in the waterfall yet** (planned, as in ACL2): hints on pushed goals.
 
-### Advice: `canon advise`
+### Advice: `provable advise`
 
-The waterfall commits to one route and never searches. When a theorem fails, `canon advise FILE NAME` searches for you, outside the checked semantics. It runs the same pipeline as `:suggest` (Feedback), with the full steps on and a larger budget, and prints the first edit that works. A proof never depends on the advisor. An edit it prints is ordinary source: once it is in the file, the file proves without the advisor.
+The waterfall commits to one route and never searches. When a theorem fails, `provable advise FILE NAME` searches for you, outside the checked semantics. It runs the same pipeline as `:suggest` (Feedback), with the full steps on and a larger budget, and prints the first edit that works. A proof never depends on the advisor. An edit it prints is ordinary source: once it is in the file, the file proves without the advisor.
 
 ```lisp
 (advise rv-ln
@@ -390,7 +390,7 @@ That is the advice for `rv-ln`, `(= (ln (rv xs)) (ln xs))`, when there is no lem
 
 How it works:
 
-1. It checks the file up to the theorem, as `canon check` does.
+1. It checks the file up to the theorem, as `provable check` does.
 2. It takes the candidates of the theorem's checkpoints (Feedback, `:suggest`): lemmas, then hints.
 3. It tries each one, as `--suggest full` does: the lemma is proved, then the theorem is proved with it. Each try is a trial on the checker, which is put back after it.
 4. It prints the best lemma that proves and makes the theorem prove, after mm0-c accepts the edited file up to the theorem.
@@ -457,7 +457,7 @@ When the waterfall cannot prove a theorem, it prints its key checkpoints (Theore
 - **When a proof runs out of steps**, the checkpoint says where they went instead: `:opened` names the defs opened most, with counts, and `:splits` the case splits made. A def opened hundreds of times, such as `(ht 348)`, usually wants a lemma about it at the shape the goal builds (the height of a rotated node). Rules that rewrite in a cycle are reported as `:looped` with `:rewrites`, what each last rewrote and to what.
 - **`:counterexample`** is a search on the case with its hypotheses. Finding one means this route fails, though the theorem may still be true. Typically the induction hypothesis is too weak and a more general lemma is needed.
 - **`:suggest`** lists fixes to try, each in the exact form to add to the file. It follows ACL2's Method: the key checkpoint is the next lemma to prove. See Suggestions below.
-  - Proving a suggestion is still your job, or `canon advise`'s (Theorems, Advice). The editor's panel has buttons that make these edits (README).
+  - Proving a suggestion is still your job, or `provable advise`'s (Theorems, Advice). The editor's panel has buttons that make these edits (README).
   - **`:suggest ()`** means there is nothing to suggest. At `"Goal"`, `:see ("Subgoal *1/1'")` then names the induction's checkpoints, where to look next.
 
 #### Suggestions
@@ -490,7 +490,7 @@ Each candidate must pass 2,000 tests and say something. Candidates with fewer de
 - **The variables** are renamed in order: a parameter of the theorem of the same type gives its name, else a usual name for the type (`xs`, `n`, `x`). The types come by inference, a type left open being a type variable. Function and interface parameters keep their names and come first.
 - **A disabled def** that the lemma calls is enabled for its own proof: `:hints (("Goal" :in-theory (enable push)))`.
 
-**The full steps** run only when asked: `canon check FILE --suggest full`, `canon advise`, and the editor's panel. Each candidate gets a trial on the checker as it is just after the failed theorem. The checker is put back after each trial, so nothing it does is seen by the forms after it, or by mm0-c.
+**The full steps** run only when asked: `provable check FILE --suggest full`, `provable advise`, and the editor's panel. Each candidate gets a trial on the checker as it is just after the failed theorem. The checker is put back after each trial, so nothing it does is seen by the forms after it, or by mm0-c.
 
 4. **Does it help?** The theorem is proved again with the lemma as a rule. A lemma that does not prove is assumed for the trial.
 5. **Does the lemma prove?** It is proved first, within 20,000 steps.
@@ -512,7 +512,7 @@ The budget is in simplifier steps, so the same file always gets the same result:
 
 ### Proof steps
 
-A proved theorem prints only `(proven NAME)`. To see how the waterfall proved it, run `canon check FILE --steps`, or `--steps NAME,..` for some theorems. After the normal output, it prints one `(proof NAME ..)` per proved theorem, as ACL2 prints a proof and its summary. Without `--steps` the output is the same as before. For `rev-rev` (`apps/web/examples/rev.provable`):
+A proved theorem prints only `(proven NAME)`. To see how the waterfall proved it, run `provable check FILE --steps`, or `--steps NAME,..` for some theorems. After the normal output, it prints one `(proof NAME ..)` per proved theorem, as ACL2 prints a proof and its summary. Without `--steps` the output is the same as before. For `rev-rev` (`apps/web/examples/rev.provable`):
 
 ```lisp
 (proof rev-rev
@@ -573,13 +573,13 @@ Read it from the top. Simplification leaves `Goal` as it is, so the waterfall in
 - `(summary ..)` lists everything the proof used and how many simplifier steps it took (Theorems).
 - A theorem of a mutual group prints the group's record under its own name.
 
-`canon check FILE --mm0 NAME` prints the MM0 that an item (a def, type or theorem) added, as `(mm0 NAME "line" ..)`. This is the statements that its form added, as in the session's `.mm0` text, followed by the helpers proved while checking it (type lemmas, pushed clauses, measures). Statements of its own that a later form added on first use are listed too. Then come its proofs, read from the proof stream: one line per theorem applied, with what it proves. The proofs are cut at 24 KB. `-o CERT` writes the whole proof.
+`provable check FILE --mm0 NAME` prints the MM0 that an item (a def, type or theorem) added, as `(mm0 NAME "line" ..)`. This is the statements that its form added, as in the session's `.mm0` text, followed by the helpers proved while checking it (type lemmas, pushed clauses, measures). Statements of its own that a later form added on first use are listed too. Then come its proofs, read from the proof stream: one line per theorem applied, with what it proves. The proofs are cut at 24 KB. `-o CERT` writes the whole proof.
 
 In the editor, a click on a proved item's marker shows both (README).
 
 ### Queries
 
-`canon ask FILE 'QUERY'` lets you probe before writing a theorem:
+`provable ask FILE 'QUERY'` lets you probe before writing a theorem:
 
 | Query | Answer |
 | --- | --- |
@@ -592,13 +592,13 @@ The induction scheme the waterfall picks is printed under `CANON_WF_DEBUG=1` (Wh
 
 ### Codes and the gate
 
-Every error and warning has a stable code, and `canon explain E021` prints a short page with a minimal example and the usual fixes.
+Every error and warning has a stable code, and `provable explain E021` prints a short page with a minimal example and the usual fixes.
 
-An error ends with `:at (LINE COL)`: where the offending expression starts, counting lines and columns from 1. In an imported file it is `:at ("lib.provable" LINE COL)`. An error found while proving (a hint that cannot apply, a term in a hint that does not elaborate) is at the hint's expression, or else at the theorem's form. An error in a query (`canon ask`) is at the expression it is about in the query's text, or else at the query's start. A type error names the expression, its type, and the type its place needs, as in `"(op a2 b2) has type Nat, but the case (some b2) must return (Maybe Nat), the result type of apply-op. Did you mean (some (op a2 b2))?"`. A type the checker has not worked out yet prints as `_`. The gate also warns about hints on goals a proof never reached (W004) and theorems that are no rule (W002, W003).
+An error ends with `:at (LINE COL)`: where the offending expression starts, counting lines and columns from 1. In an imported file it is `:at ("lib.provable" LINE COL)`. An error found while proving (a hint that cannot apply, a term in a hint that does not elaborate) is at the hint's expression, or else at the theorem's form. An error in a query (`provable ask`) is at the expression it is about in the query's text, or else at the query's start. A type error names the expression, its type, and the type its place needs, as in `"(op a2 b2) has type Nat, but the case (some b2) must return (Maybe Nat), the result type of apply-op. Did you mean (some (op a2 b2))?"`. A type the checker has not worked out yet prints as `_`. The gate also warns about hints on goals a proof never reached (W004) and theorems that are no rule (W002, W003).
 
 ## Checking the Theorems
 
-A proof is only as good as what it proves. `canon audit FILE` says where the theorems of a file, and of what it imports, leave the defs' behaviour open. It runs five checks:
+A proof is only as good as what it proves. `provable audit FILE` says where the theorems of a file, and of what it imports, leave the defs' behaviour open. It runs five checks:
 
 | Check | Flags |
 | --- | --- |
@@ -627,7 +627,7 @@ Testing an interface parameter uses every `defimpl` in scope, plus small lawful 
 
 A file is a file: there are no spec, code or proof files. Each file is checked top to bottom, after the files it imports (`(import "lib.provable")`, a path relative to the importing file; a cycle of imports is E015). A name must be defined before it is used (E006), so a theorem can use only the defs and theorems that come before it, in its own file or in one it imports, as in ACL2: a theorem's rules are those proved before it, and a lemma stated after a theorem does not help it. A name defined twice, in a file or across an import, is E011.
 
-`canon check FILE` tests every theorem, proves it, and prints the status of each item, the imported files' first, with what each proof used:
+`provable check FILE` tests every theorem, proves it, and prints the status of each item, the imported files' first, with what each proof used:
 
 ```lisp
 (gate main.provable
@@ -641,7 +641,7 @@ A file is a file: there are no spec, code or proof files. Each file is checked t
 
 The items are the theorems, termination obligations and impl obligations. The statuses are `proven`, `open`, `false`, `blocked` (it waits on a def that is not yet admitted, or a theorem its `:use` names that is not yet proven, named in `:waits-on`) and `vacuous-risk` (its interface has no proven witness). PROVEN requires every item to be `proven`. Theorems that name each other with `:use` in a cycle are rejected and the cycle is printed (E013). There are no axioms outside Base, and `IO` defs and foreign code cannot appear in properties.
 
-What a task requires (statements an agent must prove and may not weaken) is not a kind of file but the task's own check, as a trial's `check.sh` does in ACL2 with `:by`. `canon check FILE --require REQUIRED.provable` is that check. REQUIRED.provable lists `defthm` statements and the definitions they mention (or imports them); it is not checked on its own, since its statements may mention functions FILE is to define. The check runs the gate with `--verdict` and then prints
+What a task requires (statements an agent must prove and may not weaken) is not a kind of file but the task's own check, as a trial's `check.sh` does in ACL2 with `:by`. `provable check FILE --require REQUIRED.provable` is that check. REQUIRED.provable lists `defthm` statements and the definitions they mention (or imports them); it is not checked on its own, since its statements may mention functions FILE is to define. The check runs the gate with `--verdict` and then prints
 
 ```lisp
 (require REQUIRED.provable main.provable
@@ -663,9 +663,9 @@ The kernel's rules are equality, instantiation, definition equations, constructo
 
 ## Extraction
 
-A proved file can be extracted to run in another language. `canon extract FILE` renders FILE and what it imports, Base first, to Common Lisp; `--target LANG` names the language (`common-lisp`, the default and the only target so far; another name is E001). The output goes to stdout as one text, or with `-o DIR` to one file per Canon file, each loading what it imports.
+A proved file can be extracted to run in another language. `provable extract FILE` renders FILE and what it imports, Base first, to Common Lisp; `--target LANG` names the language (`common-lisp`, the default and the only target so far; another name is E001). The output goes to stdout as one text, or with `-o DIR` to one file per Canon file, each loading what it imports.
 
-What is extracted is the checked program, not its text: types, defs (a `mutual` group's members each), interfaces and impls. Theorems are proofs, not code, and are not extracted: the verdict stays `canon check`'s. A `main` def runs at the end of the file, so `sbcl --script out/main.provable` prints what `canon run` prints.
+What is extracted is the checked program, not its text: types, defs (a `mutual` group's members each), interfaces and impls. Theorems are proofs, not code, and are not extracted: the verdict stays `provable check`'s. A `main` def runs at the end of the file, so `sbcl --script out/main.provable` prints what `provable run` prints.
 
 In Common Lisp each constructor is a struct with a positional constructor, `(make-point 1 2)`, a predicate `point-p` and accessors `point-x`. Lists are lists, `none` is `nil`, and `(some x)` is a struct. A constant is a function of no arguments, `(limit)`, computed once when the file loads. A function parameter is an ordinary function argument (`#'inc`, or a lambda), and an impl is a function returning a struct of its methods. Arithmetic, `=`, `size` and `print` keep Canon's meaning through a small prelude: Nat `-` stops at 0, `(/ x 0)` is 0, `=` compares strings with case, and `print` shows `(list 1 2)` and `(some 3)`. The code is in the package `canon-user`, which shadows the Common Lisp names it defines, so Base's `append` keeps its name. Common Lisp reads names without case, so two names that would be one there (a type `Leaf` and a constructor `leaf`, or a constructor `p` with a field `x` and a def `p-x`) are E040.
 
@@ -730,10 +730,10 @@ Nothing mentions a concrete ordering, so `(isort NatOrder xs)` gets both propert
 
 ## Workflow
 
-1. Write the defs and the theorems they must satisfy. Run `canon check FILE`, which tests every theorem before proving it, until nothing is `false`. If a theorem you were given is false and the code looks right, report the counterexample.
-2. Run `canon audit FILE` and look at the survivors: each is behaviour no theorem pins down.
-3. Run `canon check FILE`: the waterfall tries every theorem.
-4. When a theorem fails, read its checkpoints: `:suggest` first, then `:near-misses`, then `:blocked`. Test any lemma with `(test ...)` before proving it, or ask `canon advise`. Put a lemma before the theorems that need it.
+1. Write the defs and the theorems they must satisfy. Run `provable check FILE`, which tests every theorem before proving it, until nothing is `false`. If a theorem you were given is false and the code looks right, report the counterexample.
+2. Run `provable audit FILE` and look at the survivors: each is behaviour no theorem pins down.
+3. Run `provable check FILE`: the waterfall tries every theorem.
+4. When a theorem fails, read its checkpoints: `:suggest` first, then `:near-misses`, then `:blocked`. Test any lemma with `(test ...)` before proving it, or ask `provable advise`. Put a lemma before the theorems that need it.
 5. Orient lemmas toward simpler terms, with the complicated side on the left. Prefer several small lemmas that the waterfall proves outright to hints.
 6. Finish when the gate prints PROVEN, then run `--verdict`: `(verdict FILE PROVEN)` is mm0-c's.
 
@@ -743,7 +743,7 @@ Nothing mentions a concrete ordering, so `(isort NatOrder xs)` gets both propert
 - Prove an invariant through a simpler view of the data where one exists: a search tree is one whose `to-list` is sorted, so facts about lists carry over.
 - Work on one lemma at a time with `--only`, and run the whole gate at the end.
 
-More in subguides, via `canon guide TOPIC` (the files in `docs/guides/`). Only `base` describes the tool as it is. The others are **planned** features: their pages are designs, and the forms they describe are errors today.
+More in subguides, via `provable guide TOPIC` (the files in `docs/guides/`). Only `base` describes the tool as it is. The others are **planned** features: their pages are designs, and the forms they describe are errors today.
 
 | Topic | Status | Covers |
 | --- | --- | --- |

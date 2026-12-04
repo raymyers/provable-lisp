@@ -4,18 +4,18 @@
 //! A lossy process (generalize, fertilize, eliminate irrelevance) replaces a
 //! clause by a child that implies it, and may lose provability: the child can
 //! be false where the parent is true. Before the process commits, it hands the
-//! child to [`Prover::gate`], which decodes it to Canon syntax (the decoding of
+//! child to [`Prover::gate`], which decodes it to Provable Lisp syntax (the decoding of
 //! the stuck reports, `report.rs`) and runs the tester on it, with a seed
 //! derived from the clause's text, so the outcome is the same on every run:
 //!
 //! - [`GateResult::Passed`]: no counterexample; the process may take the step.
 //! - [`GateResult::Falsified`]: the step is a miss.
-//! - [`GateResult::Untested`]: the clause has no faithful Canon form, or the
+//! - [`GateResult::Untested`]: the clause has no faithful Provable Lisp form, or the
 //!   tester cannot run it; the step is a miss too (the conservative answer of
 //!   plan 3.5, decided in L0: no lossy step is taken untested).
 //!
 //! Every miss is recorded in [`Gate::rejected`] (the process, the clause in
-//! Canon syntax, the counterexample or why it was not tested) for the
+//! Provable Lisp syntax, the counterexample or why it was not tested) for the
 //! checkpoint reports (M4).
 //!
 //! Destructor elimination (M5.1) is not lossy (the child is equivalent to the
@@ -36,7 +36,7 @@ use std::collections::{HashMap, HashSet};
 pub enum GateResult {
   /// The tester ran this many cases and found no counterexample.
   Passed { tested: usize },
-  /// A counterexample: `(name value)` for each variable of the clause (Canon names).
+  /// A counterexample: `(name value)` for each variable of the clause (Provable Lisp names).
   Falsified(Vec<(Sym, Sexp)>),
   /// The clause was not tested, and why.
   Untested(String),
@@ -48,7 +48,7 @@ impl GateResult {
 }
 
 /// A child clause as a lossy process hands it to the gate: hypotheses and a
-/// conclusion (terms of `cx`, each meaning `holds t`), and the Canon types of
+/// conclusion (terms of `cx`, each meaning `holds t`), and the Provable Lisp types of
 /// the variables the process knows (a fresh variable of a generalization gets
 /// the type of the term it replaces). A variable without a given type takes
 /// it from a type literal of the clause (`(p_List_Nat x)`, `(INTEGERP x)` and
@@ -107,7 +107,7 @@ impl<'c> Child<'c> {
 pub struct Rejected {
   /// The process that proposed it (`generalize`, `fertilize`, `irrelevance`).
   pub process: String,
-  /// The child clause in Canon syntax (`(implies (and h1 ..) g)` or `g`).
+  /// The child clause in Provable Lisp syntax (`(implies (and h1 ..) g)` or `g`).
   pub clause: Sexp,
   /// `Falsified` or `Untested`.
   pub why: GateResult,
@@ -153,7 +153,7 @@ pub fn seed_of(text: &str) -> u32 {
 }
 
 /// The kernel heads whose decoding (`Names::decode`) is exact; any other head
-/// would decode to a name Canon does not have, or to one meaning something else.
+/// would decode to a name Provable Lisp does not have, or to one meaning something else.
 const EXACT: &[&str] = &["EQUAL", "NOT", "IMPLIES", "IF", "AND", "OR", "CONS", "BINARY_PLUS", "BINARY_STAR", "UNARY_MINUS", "LT", "NFIX", "IFIX", "FIX", "INTEGERP", "BOOLEANP", "STRINGP", "natp", "ACL2_NUMBERP", "c_nat_div", "c_nat_mod"];
 
 fn rename(x: &Sexp, m: &HashMap<Sym, Sym>) -> Sexp {
@@ -279,7 +279,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     r
   }
 
-  /// The test of the gate, recording nothing: the result and the clause in Canon syntax.
+  /// The test of the gate, recording nothing: the result and the clause in Provable Lisp syntax.
   pub fn gate_test(&mut self, child: &Child<'_>) -> (GateResult, Sexp) {
     let env = &self.lg.env;
     let prog0: &Program = self.lg.prog;
@@ -317,7 +317,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
       }
     }
-    // (a nullary def is written as a bare name, which decodes to no Canon term)
+    // (a nullary def is written as a bare name, which decodes to no Provable Lisp term)
     let defs: HashSet<u32> = self.lg.st.defs.values().map(|d| d.term).filter(|&t| !env.terms[t as usize].args.is_empty()).collect();
     for &e in &terms {
       walk(env, cx, e, &mut vars, &mut bad, &defs);
@@ -331,12 +331,12 @@ impl<'a, 'p> Prover<'a, 'p> {
     for (x, ty) in self.lit_types(cx, &hyps) {
       tys.entry(x).or_insert(ty);
     }
-    // Canon names: the kernel's (`v_xs` is `xs`, `s0` stays), unless taken
+    // Provable Lisp names: the kernel's (`v_xs` is `xs`, `s0` stays), unless taken
     let mut taken: HashSet<String> = ["true", "false", "nil", "_"].iter().map(|s| s.to_string()).collect();
     taken.extend(prog0.defs.keys().chain(prog0.ctors.keys()).chain(prog0.impls.keys()).map(|s| s.to_string()));
     let mut names = Names::new(prog0, self.lg);
     let mut known: Vec<(Sym, Ty)> = vec![];
-    let mut canon: HashMap<Sym, Sym> = HashMap::new();
+    let mut renaming: HashMap<Sym, Sym> = HashMap::new();
     for (k, &v) in vars.iter().enumerate() {
       let Node::Var(i) = cx.node(v) else { unreachable!() };
       let kn = cx.vars[*i as usize].name.clone();
@@ -355,7 +355,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       let n: Sym = n.into();
       names.var(&kn, n.clone(), ty.clone());
       known.push((n.clone(), ty.clone()));
-      canon.insert(n.clone(), format!("v{k}").into());
+      renaming.insert(n.clone(), format!("v{k}").into());
     }
     // CONSP decodes only for a variable of a nil/cons type
     let consp_ok = |s: &Sexp| -> bool {
@@ -387,7 +387,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       _ => Sexp::list(vec![Sexp::sym("implies"), Sexp::list(std::iter::once(Sexp::sym("and")).chain(hs).collect()), g[0].clone()]),
     };
     // the seed: the clause's text with its variables named by position
-    let seed = seed_of(&rename(&clause, &canon).to_string());
+    let seed = seed_of(&rename(&clause, &renaming).to_string());
     let prog = self.st.wf.gate.scratch.get_or_insert_with(|| prog0.clone());
     let (params, body) = match prog.term_typed(&clause, &known, "the gate") {
       Ok(x) => x,
@@ -736,7 +736,7 @@ impl<'a, 'p> Prover<'a, 'p> {
           continue;
         }
         let keep: Vec<(E, P)> = kept.iter().copied().filter(|&(k, _)| !pf::contains(cx, k, h)).collect();
-        // Canon's simplifier rewrites with the hypothesis, as ACL2's
+        // Provable Lisp's simplifier rewrites with the hypothesis, as ACL2's
         // fertilization does in the other direction: `x` in the conclusion
         // may be the result of that (rev-append: `(append (rev ys) (rev t))`),
         // and putting `y` back undoes it. The step is taken when `y` shares
@@ -970,7 +970,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     common
   }
 
-  /// The Canon type of a term: a variable's from `types`, a def call's from
+  /// The Provable Lisp type of a term: a variable's from `types`, a def call's from
   /// the def's result type, its type variables bound by the arguments' types.
   fn term_ty(&self, cx: &Ctx, e: E, types: &[(E, Ty)]) -> Option<Ty> {
     fn bind(p: &Ty, a: &Ty, m: &mut HashMap<Sym, Ty>) {
@@ -1151,7 +1151,7 @@ mod tests {
     assert!(matches!(&rs[0], GateResult::Falsified(_)), "{:?}", rs[0]);
     assert_eq!(rs[1], GateResult::Passed { tested: 2000 });
     assert_eq!(rs[2], GateResult::Passed { tested: 2000 });
-    // only the miss is recorded: the process, the clause in Canon syntax, the counterexample
+    // only the miss is recorded: the process, the clause in Provable Lisp syntax, the counterexample
     assert_eq!(recs, ["(miss generalize :clause (= (rev ys) xs) :counterexample ((ys (list 0)) (xs nil)))"]);
     // n's type is Nat, from its literals (INTEGERP n) and (NOT (LT n 0)): the latter is implied, and dropped
     assert_eq!(shown[2], "(implies (= (ln xs) 0) (< 0 (+ 1 n)))");
@@ -1173,7 +1173,7 @@ mod tests {
     assert_eq!(seed_of("(= (rev v0) v1)"), 4_156_573_562);
   }
 
-  /// A clause with no faithful Canon form is not tested, and the miss is recorded.
+  /// A clause with no faithful Provable Lisp form is not tested, and the miss is recorded.
   #[test]
   fn untestable_clause_is_a_miss() {
     let mut prog = Program::new();
