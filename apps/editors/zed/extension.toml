@@ -15,5 +15,5 @@ languages = ["Provable Lisp"]
 # and update `rev`; to try changes before that, use dev.sh.
 [grammars.provable_lisp]
 repository = "https://github.com/raymyers/provable-lisp"
-rev = "182200370797a082b8b7a574997640d9628bfd33"
+rev = "08a3f603ae0dc69dbf447e192f701b07f54e30c1"
 path = "apps/editors/tree-sitter-provable-lisp"

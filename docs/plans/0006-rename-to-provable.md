@@ -301,7 +301,7 @@ word in `apps/web` (comments, variables) became `provable`.
       settings key in the README, `.zed/settings.json`
 - [x] `tasks.json` (both copies): the command
 - [x] Queries and grammar comments that say canon
-- [ ] A new grammar `rev` after the commit is pushed (`AGENTS.md`): the user's
+- [x] A new grammar `rev` after the commit is pushed (`AGENTS.md`): the user's Done 2026-12-04: rev is 08a3f60 (pushed main).
 - [x] `test/lsp.test.mjs`
 - [ ] By hand: install the dev extension, open a `.provable` file in each
       syntax
