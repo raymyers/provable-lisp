@@ -25,6 +25,9 @@
 #      (likewise).
 #      test/extract/run.sh: extracted Common Lisp (canon extract, ADR 0008)
 #      runs under SBCL as canon run does; "skipped" without SBCL from Nix.
+#      test/syntax.test.mjs: the two syntaxes (ADR 0010): the pairs of
+#      test/syntax/ convert to each other as written, and the corpus round-trips;
+#      "todo" until canon has `convert`.
 #   6. apps/web/incremental-test.mjs --quick: the editor's incremental checker (the
 #      wasm build, apps/web/build.sh) prints what fresh checks print after edits.
 #   7. test/browser-tests.sh: the pages in headless Chromium (apps/web/errors-test,
@@ -108,6 +111,7 @@ others() {
   rq=$(node test/require-store.test.mjs) || { echo "FAIL: test/require-store.test.mjs"; fail=1; }; echo "$rq" | tail -1
   ls=$(node test/lsp.test.mjs) || { echo "FAIL: test/lsp.test.mjs (run: node test/lsp.test.mjs)"; fail=1; }; echo "lsp: $(echo "$ls" | tail -1)"
   ex=$(test/extract/run.sh) || { echo "FAIL: test/extract/run.sh"; echo "$ex" | grep FAIL; fail=1; }; echo "$ex" | tail -1
+  sx=$(node test/syntax.test.mjs) || { echo "FAIL: test/syntax.test.mjs"; echo "$sx" | grep FAIL; fail=1; }; echo "$sx" | tail -1
   # the store trial's proven file (M7.3) against its requirements (M8.2)
   rq=$(cd docs/trials/2026-11-28-store-defthm && "$CANON" check store.canon --require REQUIRED.canon 2>&1 | tail -1)
   case "$rq" in *"(require REQUIRED.canon store.canon PROVEN)"*) echo "require-store-proven: ok" ;; *) echo "FAIL: require-store-proven: $rq"; fail=1 ;; esac
