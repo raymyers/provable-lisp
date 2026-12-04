@@ -108,6 +108,7 @@ require-store: ok (12 statements match ..)
 extract-run: 6 programs run alike
 syntax: 2 pairs convert both ways, 664 corpus chunks round-trip
 feedback sweep: every line reaches a mark (522 files)
+names: ok (nothing is called canon, and .lisp is Common Lisp or ACL2)
 browser tests: 9 passed
 GATE OK
 ```
@@ -334,15 +335,20 @@ files (ADR 0003, the design B README); their prose is as written.
 
 ### 9. The check that it stays done
 
-- [ ] A step in `test/waterfall-gate.sh`: `git grep -il 'cann\?on'` and
+- [x] A step in `test/waterfall-gate.sh`: `git grep -il 'cann\?on'` and
       `git ls-files | grep -i 'cann\?on'` find nothing outside an allow
       list. The list: the word `canonical`; the history files of decision 8
       (by path); the Advent examples' `extracted/` folders and wrappers, until
       the user has updated them; this plan
-- [ ] The same step fails on a tracked `.canon` file, and on a `.lisp`
+- [x] The same step fails on a tracked `.canon` file, and on a `.lisp`
       file outside the list of Common Lisp and ACL2 files in the table
-- [ ] `docs/plans/0005-syntaxes.md` and ADR 0010: the sentences about
+- [x] `docs/plans/0005-syntaxes.md` and ADR 0010: the sentences about
       extensions
+
+Done 2026-12-04: `test/names.sh`, called by the gate (also with `--quick`). Its allow
+list is the one above, with `docs/plans/0005` as a finished plan too and the
+script itself. ADR 0010 already said the extension is `.provable`; it and
+plan 0005 now say who was called what.
 
 ### 10. Outside the repository
 

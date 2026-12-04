@@ -1,5 +1,10 @@
 # Syntaxes: `sexpr` and `pythonic`
 
+> Names: this plan was written when the tool was `canon` and its files `.lisp`
+> (and `.canon` before). Since plan 0006 they are `provable` and `.provable`:
+> read `canon convert NAME.sexpr.lisp` as `provable convert NAME.sexpr.provable`,
+> `src/canon/` as `src/provable/`, `rev.lisp` as `rev.provable`.
+
 Goal: a file is written in either syntax, as its `#lang` line says, and
 converts to the other and back without loss (`docs/adr/0010-syntaxes.md`).
 The editor shows a file either way on demand.

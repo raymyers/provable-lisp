@@ -63,7 +63,8 @@ unreadable on purpose. It also wrote the pythonic halves of the sample pairs.
   canonical layout puts the line first in both.
 - Each file has its own line. A file imports files of either syntax. The
   extension is `.provable` for both (the user, 2026-12-04; it was `.lisp`,
-  which is still read: canon does not look at a file's suffix).
+  which is still read: the checker does not look at a file's suffix; plan 0006
+  made the tool `provable`, and this ADR keeps the names of its day).
 
 ### 2. One reader per syntax, one tree
 

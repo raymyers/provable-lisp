@@ -30,6 +30,7 @@
 #      "todo" until provable has `convert`.
 #   6. apps/web/incremental-test.mjs --quick: the editor's incremental checker (the
 #      wasm build, apps/web/build.sh) prints what fresh checks print after edits.
+#   6b. test/names.sh: the old names stay gone, and .lisp is only Common Lisp and ACL2.
 #   7. test/browser-tests.sh: the pages in headless Chromium (apps/web/errors-test,
 #      suggest-test, steps-test, page-test, lessons-test, panel-test, names-test,
 #      loop-test
@@ -68,6 +69,8 @@ lessons() {
   case "$lessons" in "all typed lessons behave as written"*) ;; *) echo "FAIL: typed lessons (run: node test/lessons.mjs)"; return 1 ;; esac
 }
 job spec spec; job lessons lessons
+# the old names stay gone (docs/plans/0006-rename-to-provable.md; test/names.sh)
+nm=$(test/names.sh) || fail=1; echo "$nm"
 if [ "$MODE" = --quick ]; then show spec; show lessons; exit $fail; fi
 # (the wasm build, for steps 6 and 7: it needs cargo's lock, free since the tests ended)
 job wasm apps/web/build.sh
