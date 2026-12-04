@@ -61,6 +61,27 @@ a-symbol
   1)
 (defconstant c T v w)
 
+; ---- if: else and elif as symbols, an elif with a comment, an if as a value
+(f else elif)
+(if else else elif)
+(if a
+  1
+  ; before an elif
+  (if b 2 (if c 3 4)))
+(g (if a 1 2) (+ 1 (if b (if c 3 4) 5)))
+
+; ---- pythonic's keywords as sexpr names; sexpr's, where pythonic has others
+(fun f ((x T)) R x)
+(g fun thm type const (type T))
+(defun f ((type Nat) (if Bool)) Nat
+  (+ type 1))
+(g (if c type test) (+ 1 mutual))
+(defimpl type impl
+  (m () Nat 1))
+(if (= a mutual) 1 2)
+(deftype)
+(deftype T)
+
 ; ---- comments: where the sugar has a place for them, and where it has none
 (defun h ((x Nat) ; after a parameter
           ; before a parameter

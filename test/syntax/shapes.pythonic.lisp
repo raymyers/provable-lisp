@@ -16,17 +16,17 @@ a-symbol
 ["Goal", :use [a, b], :expand [f(x)]]
 
 # ---- a form's keyword where it is no form: in brackets, or an atom
-[defun, f]
+defun(f)
 [if, a, b]
 [match, x, leaf, a()]
 [let, x(), y]
 [fn, x, y]
 [fn, x(), a, b]
 f(if, match, fn, mutual)
-(if) + 1
+if + 1
 match (mutual)
 | (mutual): 0
-[defconstant]
+defconstant()
 [mutual]
 
 # ---- operators: as calls, as arguments, nested
@@ -50,24 +50,56 @@ g(:use thm, :do-not [], :rule-classes :linear)
 
 # ---- binders, constructors and members where they do not fit
 x(y(T))
-deftype T:
-  c(x())
-  d(y: T, z)
-  e(:k y(T))
-definterface I:
+type T
+| c(x())
+| d(y: T, z)
+| e(:k y(T))
+interface I:
   (f(x) -> B)
   g(a) -> B: c
   5
   h(x)
-  [defun, a(), b]
-defun g(x, y: Nat, [z(), Nat]) -> Nat:
+  defun(a(), b)
+fun g(x, y: Nat, [z(), Nat]) -> Nat:
   1
-defconstant c -> T:
+const c -> T:
   v
   w
 
+# ---- if: else and elif as symbols, an elif with a comment, an if as a value
+f(else, elif)
+if else:
+  else
+else:
+  elif
+if a:
+  1
+# before an elif
+elif b:
+  2
+elif c:
+  3
+else:
+  4
+g(if a: 1 else: 2, 1 + (if b: (if c: 3 else: 4) else: 5))
+
+# ---- pythonic's keywords as sexpr names; sexpr's, where pythonic has others
+[fun, f, [x(T)], R, x]
+g(fun, thm, type, const, [type, T])
+fun f(type: Nat, if: Bool) -> Nat:
+  type + 1
+g(if c: (type) else: test, 1 + (mutual))
+impl (type) (impl):
+  m() -> Nat: 1
+if a = (mutual):
+  1
+else:
+  2
+deftype()
+deftype(T)
+
 # ---- comments: where the sugar has a place for them, and where it has none
-defun h(
+fun h(
   x: Nat,  # after a parameter
   # before a parameter
   y: Nat

@@ -16,7 +16,10 @@ import { readFileSync } from 'node:fs';
 const W = 78;
 const INFIX = { '->': 0, '??': 1, or: 2, and: 3, '=': 4, '<': 4, '<=': 4, '>': 4, '>=': 4, '+': 5, '-': 5, '*': 6, '/': 6, '%': 6 };
 const MAXL = 6;
-const ROWKW = new Set(['defalias', 'defconstant', 'defun', 'defthm', 'deftest', 'defprop', 'deftype', 'definterface', 'defimpl', 'mutual', 'match', 'if', 'let']);
+// a form's keyword in pythonic: the sexpr name, a def without its prefix
+const PY = { defun: 'fun', defthm: 'thm', deftest: 'test', defprop: 'prop', deftype: 'type', defalias: 'alias', defconstant: 'const', definterface: 'interface', defimpl: 'impl', mutual: 'mutual', match: 'match', if: 'if', let: 'let' };
+const SX = Object.fromEntries(Object.entries(PY).map(([a, b]) => [b, a]));
+const ROWKW = new Set(Object.values(PY));
 // the characters no symbol may contain (in either syntax), so that both read it back
 // forms never written on one line; keywords whose value is a list of names
 const TALL = new Set(['defun', 'definterface', 'defimpl', 'mutual']);
@@ -34,6 +37,8 @@ const isSym = (n) => n.t === 'sym';
 const isKw = (n) => isSym(n) && n.v.startsWith(':');
 const isOp = (n) => isSym(n) && Object.hasOwn(INFIX, n.v);
 const isRowKw = (n) => isSym(n) && ROWKW.has(n.v);
+// (a binder's name may be a form's keyword: a `:` follows it, no expression)
+const binderName = (n) => isSym(n) && !isKw(n) && !isOp(n) && n.v !== 'mutual';
 const plain = (n) => isSym(n) && !isKw(n) && !isOp(n) && !isRowKw(n) && n.v !== 'fn';
 const own = (n) => n.lead.length > 0 || n.trail !== null;
 const clean = (n) => !own(n) && !(isList(n) && n.dangle.length);
@@ -220,10 +225,10 @@ function row(n, ctx) {
   const it = n.items, h = it[0];
   if (!h || !isSym(h) || own(h)) return null;
   switch (h.v) {
-    case 'defun': return it.length >= 5 && okName(it[1]) && okParams(it[2]) ? { k: 'def', kw: 'defun ', name: 1, type: 3, body: 4 } : null;
+    case 'defun': return it.length >= 5 && okName(it[1]) && okParams(it[2]) ? { k: 'def', kw: 'fun ', name: 1, type: 3, body: 4 } : null;
     case 'defthm': case 'deftest': case 'defprop':
-      return it.length >= 4 && okName(it[1]) && okParams(it[2]) ? { k: 'def', kw: h.v + ' ', name: 1, type: 0, body: 3 } : null;
-    case 'deftype': return it.length >= 3 ? { k: 'blk', heads: [1], body: 2, ctx: 'ctor' } : null;
+      return it.length >= 4 && okName(it[1]) && okParams(it[2]) ? { k: 'def', kw: PY[h.v] + ' ', name: 1, type: 0, body: 3 } : null;
+    case 'deftype': return it.length >= 3 ? { k: 'type' } : null;
     case 'defalias': return it.length >= 3 ? { k: 'blk', heads: [1], body: 2, ctx: null } : null;
     // (a constant with a type is written with the arrow, as a def's result is)
     case 'defconstant': return it.length >= 3 && okName(it[1]) ? { k: 'const', type: it.length > 3 ? 2 : 0, body: it.length > 3 ? 3 : 2 } : null;
@@ -241,7 +246,7 @@ function row(n, ctx) {
 }
 const isInfix = (n) => isList(n) && n.items.length >= 3 && isOp(n.items[0]) && !own(n.items[0]) && !n.dangle.length;
 const isCall = (n) => isList(n) && n.items.length >= 1 && isSym(n.items[0]) && !isRowKw(n.items[0]) && n.items[0].v !== 'fn' && !own(n.items[0]);
-const isBinder = (n) => isList(n) && n.items.length === 2 && plain(n.items[0]) && !own(n.items[0]) && !n.dangle.length;
+const isBinder = (n) => isList(n) && n.items.length === 2 && binderName(n.items[0]) && !own(n.items[0]) && !n.dangle.length;
 // the elements of a bracketed list as parts: a keyword with its value, a binder, or one element
 function parts(items, binders) {
   const out = [];
@@ -251,9 +256,11 @@ function parts(items, binders) {
   }
   return out;
 }
+// a form's keyword as a symbol, where an expression follows it: in parentheses
+const guard = (n, s) => (s !== null && isRowKw(n) && !own(n) ? '(' + s + ')' : s);
 const fc = (n, pos, ctx) => (own(n) ? null : flatP(n, pos, ctx));
 // (a block on its header's line holds no form with a block of its own)
-const inl = (n, pos, ctx) => (pos === ITEM && row(n, ctx) && row(n, ctx).k !== 'if' ? null : fc(n, pos, ctx));
+const inl = (n, pos, ctx) => (pos === ITEM && row(n, ctx) ? null : fc(n, pos, ctx));
 function flatParts(items, binders) {
   const out = [];
   for (const p of parts(items, binders)) {
@@ -267,15 +274,22 @@ function flatParts(items, binders) {
 // the node on one line (its own lead and trail are its host's), or null
 function flatP(n, pos, ctx) {
   const par = (s) => (s === null ? null : pos === TIGHT ? '(' + s + ')' : s);
-  if (!isList(n)) return pos === TIGHT && (isKw(n) || isOp(n) || isRowKw(n)) ? '(' + text(n) + ')' : text(n);
+  if (!isList(n)) return pos === TIGHT && (isKw(n) || isOp(n) || n.v === 'mutual') ? '(' + text(n) + ')' : text(n);
   if (n.dangle.length) return null;
   const it = n.items;
   if (ctx === 'names') { const ps = flatParts(it, false); return ps === null ? null : `[${ps}]`; }
   const r = row(n, ctx), inner = pos === ITEM ? ITEM : TIGHT;
   if (r) {
     if (r.k === 'if') {
-      const [c, a, b] = [fc(it[1], TIGHT), fc(it[2], TIGHT), fc(it[3], TIGHT)];
-      return c === null || a === null || b === null ? null : par(`if ${c} | ${a} | ${b}`);
+      // (an `if` with a line of its own is written over lines, as a statement)
+      if (pos === ITEM) return null;
+      const [c, a, b] = [fc(it[1], TIGHT), guard(it[2], fc(it[2], TIGHT)), fc(it[3], TIGHT)];
+      return c === null || a === null || b === null ? null : par(`if ${c}: ${a} else: ${b}`);
+    }
+    if (r.k === 'type') {
+      if (it.length !== 3) return null;
+      const h = fc(it[1], TIGHT), c = fc(it[2], TIGHT, 'ctor');
+      return h === null || c === null ? null : par(`type ${h} | ${c}`);
     }
     if (r.k === 'match') {
       if (pos === ITEM) return null;
@@ -304,20 +318,20 @@ function flatP(n, pos, ctx) {
       let s = `${r.kw}${it[r.name].v}(${ps})`;
       if (r.type) { const t = fc(it[r.type], TIGHT); if (t === null) return null; s += ' -> ' + t; }
       if (it.length === r.body) return par(s);
-      if (it.length !== r.body + 1 || r.kw === 'defun ') return null;
+      if (it.length !== r.body + 1 || r.kw === 'fun ') return null;
       const body = inl(it[r.body], inner);
       return body === null ? null : par(`${s}: ${body}`);
     }
     if (r.k === 'const') {
       if (it.length !== r.body + 1) return null;
-      let s = 'defconstant ' + it[1].v;
+      let s = 'const ' + it[1].v;
       if (r.type) { const t = fc(it[r.type], TIGHT); if (t === null) return null; s += ' -> ' + t; }
       const body = inl(it[r.body], inner);
       return body === null ? null : par(`${s}: ${body}`);
     }
     if (r.k === 'blk') {
       if (it.length !== r.body + 1 || TALL.has(it[0].v)) return null;
-      let s = it[0].v;
+      let s = PY[it[0].v];
       for (const h of r.heads) { const t = fc(it[h], TIGHT); if (t === null) return null; s += ' ' + t; }
       const body = inl(it[r.body], inner, r.ctx);
       return body === null ? null : par(`${s}: ${body}`);
@@ -380,8 +394,17 @@ function brokenP(n, pos, ind, ctx) {
   if (r && pos !== ITEM) return '(\n' + sp(ind + 2) + printP(n, ITEM, ind + 2, ind + 2, ctx) + '\n' + sp(ind) + ')';
   if (r) {
     if (r.k === 'if') {
-      let s = 'if ' + tight(it[1], ind, ind + 3);
-      for (const a of it.slice(2)) s += '\n' + leadP(a, ind) + sp(ind) + '| ' + printP(a, ITEM, ind + 2, ind + 2) + trailP(a);
+      let s = 'if ' + tight(it[1], ind, ind + 3) + ':' + block([it[2]], ind + 2, null), e = it[3];
+      // (an `if` in the else place is an elif; a comment before it is before the elif)
+      while (!e.trail && row(e, null)?.k === 'if') {
+        s += '\n' + leadP(e, ind) + sp(ind) + 'elif ' + tight(e.items[1], ind, ind + 5) + ':' + block([e.items[2]], ind + 2, null);
+        e = e.items[3];
+      }
+      return s + '\n' + sp(ind) + 'else:' + block([e], ind + 2, null);
+    }
+    if (r.k === 'type') {
+      let s = 'type ' + tight(it[1], ind, ind + 5);
+      for (const c of it.slice(2)) s += '\n' + leadP(c, ind) + sp(ind) + '| ' + printP(c, ITEM, ind + 2, ind + 2, 'ctor') + trailP(c);
       return s;
     }
     if (r.k === 'match') {
@@ -410,13 +433,13 @@ function brokenP(n, pos, ind, ctx) {
       return it.length === r.body ? s : s + ':' + block(it.slice(r.body), ind + 2, null);
     }
     if (r.k === 'const') {
-      let s = 'defconstant ' + it[1].v;
+      let s = 'const ' + it[1].v;
       if (r.type) s += ' -> ' + tight(it[r.type], ind, ind + s.length + 4);
       return s + ':' + block(it.slice(r.body), ind + 2, null);
     }
     if (r.k === 'blk') {
-      let s = it[0].v;
-      for (const h of r.heads) s += ' ' + tight(it[h], ind, ind + s.length + 1);
+      let s = PY[it[0].v];
+      for (const h of r.heads) s += ' ' + guard(it[h], tight(it[h], ind, ind + s.length + 1));
       return s + ':' + block(it.slice(r.body), ind + 2, r.ctx);
     }
   }
@@ -501,7 +524,7 @@ export function readP(s) {
         if (t.k === ',' || t.k === close) { if (t.k === ',') i++; continue; }
         const vl = t.lead; t.lead = [];
         n = expr(); n.lead = vl;
-      } else if (isAtom(t) && plain(t.node) && toks[i + 1]?.k === ':') {
+      } else if (isAtom(t) && binderName(t.node) && toks[i + 1]?.k === ':') {
         i += 2; const ty = expr(); n = mkList([t.node, ty]); n.lead = lead;
       } else { n = expr(); n.lead = lead; }
       claim(n); out.push(n);
@@ -591,13 +614,31 @@ export function readP(s) {
     if (arrow) { if (!isAtom(peek(), '->')) err('expected ->'); i++; out.push(expr()); }
     return out;
   };
+  // an `if` after its keyword (`if` or `elif`, the token t), in the column of its `if`
+  const ifP = (t, col) => {
+    const c = expr(); expect(':');
+    const then = blockOf(t, null), e = raw();
+    if (!(e && isAtom(e) && (e.node.v === 'else' || e.node.v === 'elif') && (e.line === toks[i - 1].line || (e.first && e.col === col)))) err('expected else');
+    const lead = e.lead; e.lead = []; i++;
+    if (e.node.v === 'elif') { const inner = ifP(e, col); inner.lead = lead; return mkList([mk('sym', 'if'), c, ...then, inner]); }
+    if (!raw() || raw().k !== ':') err('expected :');
+    i++;
+    const els = blockOf(e, null);
+    els[0].lead = [...lead, ...els[0].lead];
+    return mkList([mk('sym', 'if'), c, ...then, ...els]);
+  };
   const rowP = (t) => {
     i++;
-    const h = t.node;
+    const h = mk('sym', SX[t.node.v]);
     switch (h.v) {
       case 'defun': { const hd = header(t, true); expect(':'); return mkList([h, ...hd, ...blockOf(t, null)]); }
       case 'defthm': case 'deftest': case 'defprop': { const hd = header(t, false); expect(':'); return mkList([h, ...hd, ...blockOf(t, null)]); }
-      case 'deftype': { const a = expr(); expect(':'); return mkList([h, a, ...blockOf(t, 'ctor')]); }
+      case 'deftype': {
+        const out = [h, expr()];
+        while (alt(t)) { const bar = raw(), lead = bar.lead; bar.lead = []; i++; const c = expr(); c.lead = lead; claim(c); out.push(c); }
+        if (out.length < 3) err('expected |');
+        return mkList(out);
+      }
       case 'defalias': { const a = expr(); expect(':'); return mkList([h, a, ...blockOf(t, null)]); }
       case 'defconstant': {
         const out = [h, expect('atom').node];
@@ -607,11 +648,7 @@ export function readP(s) {
       case 'definterface': { const a = expr(); expect(':'); return mkList([h, a, ...blockOf(t, 'member')]); }
       case 'defimpl': { const a = expr(), b = expr(); expect(':'); return mkList([h, a, b, ...blockOf(t, 'member')]); }
       case 'mutual': expect(':'); return mkList([h, ...blockOf(t, null)]);
-      case 'if': {
-        const out = [h, expr()];
-        for (let k = 0; k < 2; k++) { if (!alt(t)) err('expected |'); const bar = raw(); const lead = bar.lead; bar.lead = []; i++; const a = expr(); a.lead = lead; claim(a); out.push(a); }
-        return mkList(out);
-      }
+      case 'if': return ifP(t, t.col);
       case 'match': {
         const out = [h, expr()];
         while (alt(t)) {

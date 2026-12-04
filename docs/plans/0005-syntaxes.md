@@ -14,6 +14,9 @@ line by line.
 ## 0. Decide and pin (done)
 
 - [x] ADR 0010, status proposed
+- [x] The user's changes (2026-12-03): Python's `if`/`elif`/`else`; `|` for
+      `type` and `match` only; `fun`, `thm`, `type`, `const` and the other
+      defining forms without `def`
 - [x] The prototype, run over the corpus: 699 chunks round-trip
 - [x] `test/syntax/all.{sexpr,pythonic}.lisp`: every form, PROVEN
 - [x] `test/syntax/shapes.{sexpr,pythonic}.lisp`: lists outside the sugar,
@@ -74,6 +77,6 @@ line by line.
 
 ## Later, each on its own
 
-- Rows for hints (a goal's hints as a block), and for `if` chains
+- Rows for hints (a goal's hints as a block)
 - A reading for `'x`
 - `--syntax` for the terms in `canon check`'s own output

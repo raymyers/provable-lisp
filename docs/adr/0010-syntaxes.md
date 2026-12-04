@@ -18,10 +18,14 @@ other, including every feature added later, and converting is trivial in
 both directions, as a lens between two views of one thing. Nothing may be
 expressible in only one syntax, and a round trip may lose nothing.
 
-The look asked for is Racket's Shrubbery notation (Rhombus), with two
-changes: a single colon between a name and its type (`x: Nat`, where
-Rhombus writes `x :: Nat`), and Python's arrow for a result type
-(`-> Nat:`).
+The look asked for is Racket's Shrubbery notation (Rhombus), with these
+changes, the user's (2026-12-03):
+
+- a single colon between a name and its type (`x: Nat`, where Rhombus
+  writes `x :: Nat`), and Python's arrow for a result type (`-> Nat:`);
+- `if` is Python's, `if c:` .. `elif d:` .. `else:` ..; `|` is only for
+  the constructors of a type and the cases of a `match`;
+- the defining forms lose their `def`: `fun`, `thm`, `type`, `const`.
 
 Approaches compared:
 
@@ -109,7 +113,7 @@ today's forms, tomorrow's, and lists that are no program at all.
 
 | sexpr | pythonic | Rule |
 | --- | --- | --- |
-| `foo` `12` `-3` `"s"` `:key` | the same | An atom is spelled the same in both. No name is ever renamed. |
+| `foo` `12` `-3` `"s"` `:key` | the same | An atom is spelled the same in both. |
 | `(f a b)` | `f(a, b)` | A list with a symbol first is a call. The `(` touches the name. |
 | `(a b)` where `a` is no symbol, `()` | `[a, b]`, `[]` | Any other list is in brackets. Brackets may spell any list: `[f, a, b]` reads as `(f a b)`. |
 | `(+ a b c)` | `a + b + c` | A call of an operator with two or more arguments is infix, with spaces. `(- x)` is `-(x)`. |
@@ -134,39 +138,56 @@ A form whose shape fits a row is written the row's way. The rows:
 
 | sexpr | pythonic |
 | --- | --- |
-| `(defun f ((x T) ..) R item ..)` | `defun f(x: T, ..) -> R:` and a block |
-| `(defthm n ((x T) ..) item ..)`, `deftest`, `defprop` | `defthm n(x: T, ..):` and a block |
-| `(defconstant n v)`, `(defconstant n T v)` | `defconstant n: v`, `defconstant n -> T: v` |
-| `(deftype H ctor ..)` | `deftype H:` and a block; a constructor's fields are `c(x: T, ..)` |
-| `(defalias H T)` | `defalias H: T` |
-| `(definterface H member ..)`, `(defimpl N I member ..)` | `definterface H:`, `defimpl N I:` and a block; a member `(m ((x T) ..) R item ..)` is `m(x: T, ..) -> R`, with `:` and a block when it has a body |
+| `(defun f ((x T) ..) R item ..)` | `fun f(x: T, ..) -> R:` and a block |
+| `(defthm n ((x T) ..) item ..)`, `deftest`, `defprop` | `thm n(x: T, ..):` and a block; `test`, `prop` |
+| `(defconstant n v)`, `(defconstant n T v)` | `const n: v`, `const n -> T: v` |
+| `(deftype H ctor ..)` | `type H` and one `\| ctor` per constructor; a constructor's fields are `c(x: T, ..)` |
+| `(defalias H T)` | `alias H: T` |
+| `(definterface H member ..)`, `(defimpl N I member ..)` | `interface H:`, `impl N I:` and a block; a member `(m ((x T) ..) R item ..)` is `m(x: T, ..) -> R`, with `:` and a block when it has a body |
 | `(mutual item ..)` | `mutual:` and a block |
 | `(match e (p item ..) ..)` | `match e` and one `\| p: item` per case |
-| `(if c a b)` | `if c \| a \| b` |
+| `(if c a b)` | `if c:` a block, `else:` a block; as a value, `if c: a else: b` |
+| `(if c a (if d x y))` | `if c:` .. `elif d:` .. `else:` .. |
 | `(let ((x e) ..) item ..)` | `let x := e, ..:` and a block |
 | `(fn (x ..) e)` | `fn(x, ..): e` |
 | `(:instance thm (x e) ..)` | `:instance(thm, x: e, ..)` |
 | `:use (a b)`, `:do-not (..)`, `:rule-classes (..)` | the value in brackets: `:use [a, b]` |
 
 ```
-defun insert(O: Order(T), x: T, xs: List(T)) -> List(T):
+type Tree(A)
+| leaf
+| node(left: Tree(A), val: A, right: Tree(A))
+
+fun insert(O: Order(T), x: T, xs: List(T)) -> List(T):
   match xs
   | nil: list(x)
   | cons(h, t):
-    if O.le(x, h)
-    | cons(x, xs)
-    | cons(h, insert(O, x, t))
+    if O.le(x, h):
+      cons(x, xs)
+    else:
+      cons(h, insert(O, x, t))
 
-defthm len-app-twice(xs: List(A)):
+thm len-app-twice(xs: List(A)):
   len(app(xs, xs)) = 2 * len(xs)
   :hints [["Goal", :use [:instance(len-app, xs: xs, ys: xs)]]]
 ```
 
+- **A row's keyword is spelling.** `fun` is how pythonic writes the form
+  `(defun ..)`, and only there. The symbol `defun` anywhere else is
+  `defun` in both, and the sexpr symbol `fun` is `fun` in both: `(fun f)`
+  is `[fun, f]`, and `(g fun)` is `g(fun)`. So the keywords are no
+  renaming of names, and a variable may be called `type` or `test`.
 - **A block** is the items after a `:`, each on its own line, indented
   more than the line its form starts on; or one item on the `:`'s line. A
   keyword and its value share a line, `:measure hi - lo`.
-- **Alternatives** (`|`) are on the form's line, or each on a line of its
-  own with the `|` in the column where the form starts.
+- **Alternatives** (`|`, in `type` and `match`) are on the form's line,
+  or each on a line of its own with the `|` in the column where the form
+  starts.
+- **`if`** on a line of its own is written over lines, with `elif` and
+  `else` in its column. An `if` in the else place is always an `elif`.
+  Inside an expression it is `if c: a else: b` on one line. A comment
+  before an `elif` is before that inner `if`; one before `else:` is
+  before the else part.
 - **A row is only spelling.** The reader maps it to the list of the left
   column and nothing else. It checks no types and knows no semantics: a
   `defun` with a wrong body converts as well as a right one.
@@ -180,7 +201,7 @@ defthm len-app-twice(xs: List(A)):
   anywhere. Where a part has no line of its own (a condition, an operand),
   it is wrapped in parentheses, which do too.
 - **A form nested where it would be ambiguous is parenthesized**: an `if`
-  as an operand, or as an alternative of an `if` written on one line.
+  as an operand, or as a part of an `if` written on one line.
 
 `x: T` is only spelling as well: the reader takes `x: T` among any call's
 arguments as the list `(x T)`. The printer uses it where the table says
@@ -195,8 +216,11 @@ arguments as the list `(x T)`. The printer uses it where the table says
   `, [ ] { } | #` or ends in `:`. Such a symbol becomes E001. Nothing in
   the corpus uses one. This is a change to sexpr too, made so that every
   sexpr symbol can be written in pythonic. (`{ }` are kept for later.)
-- **No renaming.** `=` is `=`, `defun` is `defun`, a keyword is `:key`.
-  A text search finds a name in either syntax.
+- **No name is renamed.** `=` is `=`, a keyword is `:key`, and every
+  def, type, constructor and variable is spelled the same, so a text
+  search finds a name in either syntax. Only a row's own keyword differs
+  (`defun` and `fun`), and that is part of the row's spelling
+  (decision 5).
 - **Adding a row later breaks no file.** Text written before the row is
   still read (the plain spelling stays valid), and formatting rewrites it.
 
@@ -252,8 +276,9 @@ that `all.sexpr.lisp` is PROVEN, and says `todo`.
   `:do-not '(generalize)` is `:do-not ', [generalize]` in pythonic.
   Write `:do-not (generalize)`, or give the quote a reading of its own
   under rule 7.3.
-- There is no `elif`: an `if` in an `if`'s last alternative is indented
-  under it. A chain could get a row.
+- The guide's names for the forms (`defun`, `defthm`) are ACL2's (ADR
+  0003). Pythonic's are shorter, so a pythonic reader of the guide, or of
+  an error that names a form, translates `defthm` to `thm`.
 - The prototype prints a whole form plainly when one comment in it has no
   place. Canon may host more comments in sugar; the `shapes` pair pins
   what it does.
@@ -261,9 +286,11 @@ that `all.sexpr.lisp` is PROVEN, and says `todo`.
 ## Open questions for the user
 
 - **The spelling of each row** is this ADR's proposal, shown in
-  `test/syntax/all.pythonic.lisp`. The ones most a matter of taste: `|`
-  alternatives for `if` (Shrubbery's) rather than Python's `else:`; `:=`
-  in `let`, since `=` is equality; `#` for comments; `defconstant n -> T: v`.
-  Changing one is a change to the table and the samples.
+  `test/syntax/all.pythonic.lisp`. Decided by the user: Python's `if`,
+  `|` for `type` and `match` only, and the keywords without `def`. I
+  applied the last to every defining form (`test`, `prop`, `alias`,
+  `interface`, `impl` too, beyond the four named). Still a matter of
+  taste: `:=` in `let`, since `=` is equality; `#` for comments;
+  `const n -> T: v`. Changing one is a change to the table and the samples.
 - **Reserving characters in sexpr symbols** (decision 6) is the one change
   to the existing language.
