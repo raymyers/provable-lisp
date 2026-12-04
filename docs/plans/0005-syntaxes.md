@@ -66,7 +66,7 @@ half of a pair is now `canon convert NAME.sexpr.lisp --to pythonic`.
 ## 3. The editor
 
 - [x] wasm: `canon_convert(text, to)`
-- [x] The Syntax button converts the buffer; the text of the other view is
+- [x] The header's S-expr / Pythonic buttons convert the buffer; the text of the other view is
       kept and put back when this view was not edited
 - [x] A pythonic example in the editor (`examples/rev.pythonic.lisp`, kept
       equal to the conversion of `rev.lisp` by the syntax test), and

@@ -775,13 +775,13 @@ function status(view) {
   }
 }
 
-/** The header's mark: verified by mm0-c, checking, or rejected. */
+/** The header's mark: verified, checking, or rejected (by mm0-c; the header does not name it, the panel and the status line do). */
 function updateVerified(running) {
   const v = $('verified'), t = $('verified-text');
   v.classList.remove('checking', 'bad');
-  if (!run || running || (run.size && !run.verdict)) { v.classList.add('checking'); t.textContent = running || !run ? 'checking' : 'mm0-c checking'; }
-  else if (run.verdict?.ok) t.textContent = 'verified by mm0-c';
-  else if (run.verdict) { v.classList.add('bad'); t.textContent = 'rejected by mm0-c'; }
+  if (!run || running || (run.size && !run.verdict)) { v.classList.add('checking'); t.textContent = 'checking'; }
+  else if (run.verdict?.ok) t.textContent = 'verified';
+  else if (run.verdict) { v.classList.add('bad'); t.textContent = 'proof rejected'; }
   else { v.classList.add('checking'); t.textContent = 'nothing verified'; }
 }
 setInterval(() => run && $('status').textContent.startsWith('checking') && status(view), 1000);
@@ -1335,7 +1335,7 @@ $('examples').onchange = async (e) => {
 };
 
 // ---------------------------------------------------------------------------
-// The two syntaxes (ADR 0010): the button shows the file in the other one.
+// The two syntaxes (ADR 0010): the two buttons beside the file name show the file in either.
 // A conversion keeps the forms and the comments, not the layout, so the text
 // converted from is kept: converting back, with no edit between, gives it.
 
@@ -1355,11 +1355,15 @@ async function convertText(text, to) {
 let other = null; // {shown, kept}: the text the last conversion gave, and the text it was given
 function showSyntax(text) {
   const py = isPythonic(text);
-  $('syntax').textContent = py ? 'Pythonic' : 'S-expr';
-  $('syntax').setAttribute('aria-label', `Syntax: ${py ? 'pythonic' : 'sexpr'}. Show the file in ${py ? 'sexpr' : 'pythonic'}`);
+  $('syntax-sexpr').setAttribute('aria-pressed', String(!py));
+  $('syntax-pythonic').setAttribute('aria-pressed', String(py));
 }
-$('syntax').onclick = async () => {
+// (the header's two buttons: the one that is not the file's syntax converts it)
+$('syntax-sexpr').onclick = () => toSyntax(false);
+$('syntax-pythonic').onclick = () => toSyntax(true);
+async function toSyntax(py) {
   const text = view.state.doc.toString();
+  if (isPythonic(text) === py) { view.focus(); return; }
   let next;
   if (other?.shown === text) next = other.kept;
   else {
@@ -1376,7 +1380,7 @@ $('syntax').onclick = async () => {
   other = { shown: next, kept: text };
   setText(next);
   view.focus();
-};
+}
 
 $('download').onclick = () => worker?.postMessage({ type: 'session' });
 function download(name, data, type) {

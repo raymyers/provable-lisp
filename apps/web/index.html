@@ -234,16 +234,18 @@
   </span>
   <span class="slash" aria-hidden="true">/</span>
   <label><span class="vh">File or example</span><select id="examples"></select></label>
+  <span class="seg" id="syntax" role="group" aria-label="Syntax" title="The file in either syntax: the same forms and comments, each syntax with one layout">
+    <button id="syntax-sexpr" aria-pressed="true">S-expr</button><button id="syntax-pythonic" aria-pressed="false">Pythonic</button>
+  </span>
   <span class="spacer"></span>
-  <span id="verified" class="checking" title="Every proof is re-checked by mm0-c, in WebAssembly, in this page">
+  <span id="verified" class="checking" title="Every proof is checked again by a separate proof checker, in this page">
     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8l5 2v4c0 3.1-2.1 5.4-5 6.4-2.9-1-5-3.3-5-6.4v-4z"/><path d="M5.8 8l1.6 1.6 3-3.2"/></svg>
     <span id="verified-text">checking</span>
   </span>
   <span class="rule" aria-hidden="true"></span>
   <nav aria-label="Page">
     <a href="lessons.html">Lessons</a>
-    <button id="syntax" title="Show the file in the other syntax (the same forms and comments; each syntax has one layout)">Syntax</button>
-    <button id="download" title="The proof of the last check: session.mmb and session.mm0">
+    <button id="download" title="Download the proof of the last check, as files for the proof checker">
       <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8"/><path d="M4.5 7.5L8 11l3.5-3.5"/><path d="M3 13.5h10"/></svg>
       Proof
     </button>

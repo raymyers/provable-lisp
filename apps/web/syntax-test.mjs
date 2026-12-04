@@ -27,18 +27,18 @@ try {
   const py = await text();
   check(py.startsWith('#lang provable-lisp :syntax pythonic\n') && py.includes('thm rev_rev(xs: List(A)): rev(rev(xs)) = xs'), 'the pythonic example is shown');
   check(await states() === 'defun app accepted, defun rev accepted, defthm rev-rev accepted', `its items are accepted, under the names canon gives them (${await states()})`);
-  check(await page.textContent('#syntax') === 'Pythonic', 'the button names the syntax');
+  check(await page.textContent('#syntax button[aria-pressed=true]') === 'Pythonic', 'the button names the syntax');
   check(await page.$$eval('.cm-content .cm-line span', (xs) => xs.some((x) => x.textContent === 'fun')), 'its keywords are coloured');
 
-  await page.click('#syntax');
+  await page.click('#syntax button[aria-pressed=false]');
   await shown(/^#lang provable-lisp\n/);
   await status(/mm0-c accepted/);
   const sx = await text();
   check(sx.includes('(defthm rev-rev ((xs (List A)))') && sx.includes('; rev-rev needs no helper lemma'), 'the button shows it in sexpr, with its comments');
-  check(await page.textContent('#syntax') === 'S-expr', 'the button names sexpr then');
+  check(await page.textContent('#syntax button[aria-pressed=true]') === 'S-expr', 'the button names sexpr then');
   check(await states() === 'defun app accepted, defun rev accepted, defthm rev-rev accepted', 'the same items are accepted');
 
-  await page.click('#syntax');
+  await page.click('#syntax button[aria-pressed=false]');
   await shown(/:syntax pythonic/);
   check(await text() === py, 'and back: the pythonic text as it was');
 
@@ -50,27 +50,27 @@ try {
   });
   await page.waitForFunction(() => window.canonEditor.items().items.some((e) => e.name === 'rev-rev' && e.state === 'failed'), null, { timeout: 120_000 });
   check(/defun app accepted|defun app proved/.test(await states()), `the false theorem fails and the defs above it stay (${await states()})`);
-  await page.click('#syntax');
+  await page.click('#syntax button[aria-pressed=false]');
   await shown(/^#lang provable-lisp\n/);
   check((await text()).includes('(= (rev xs) xs)'), 'the edited file converts');
 
   // a form that does not read: the forms above it are still checked
-  await page.click('#syntax');
+  await page.click('#syntax button[aria-pressed=false]');
   await shown(/:syntax pythonic/);
   await page.evaluate(() => { const { view } = window.canonEditor; view.dispatch({ changes: { from: view.state.doc.length, insert: '\nfun f(x: Nat) -> Nat:\n  x + 1 - 2\n' } }); });
   await status(/together need parentheses|not proved|syntax/i).catch(() => {});
   await page.waitForFunction(() => window.canonEditor.items().items.some((e) => e.name === 'rev' && /accepted|proved/.test(e.state)) && window.canonEditor.items().items.some((e) => e.name === 'rev-rev' && e.state === 'failed'), null, { timeout: 120_000 });
   check(true, `the forms above a pythonic reading error keep their results (${await states()}; ${await page.textContent('#status')})`);
-  await page.click('#syntax');
+  await page.click('#syntax button[aria-pressed=false]');
   await status(/Not converted: \+ and - together need parentheses \(line \d+\)/);
   check(true, 'and the file is not converted while it does not read');
   await page.evaluate(() => { const { view } = window.canonEditor; const t = view.state.doc.toString(); view.dispatch({ changes: { from: t.lastIndexOf('\nfun f('), to: t.length, insert: '' } }); });
-  await page.click('#syntax');
+  await page.click('#syntax button[aria-pressed=false]');
   await shown(/^#lang provable-lisp\n/);
 
   // a file that does not read is not converted
   await page.evaluate(() => { const { view } = window.canonEditor; view.dispatch({ changes: { from: view.state.doc.length, insert: '\n(f (g' } }); });
-  await page.click('#syntax');
+  await page.click('#syntax button[aria-pressed=false]');
   await status(/Not converted: unclosed \(/);
   check((await text()).endsWith('(f (g'), 'a file with a reading error stays as it is, and the status line says why');
 } finally {

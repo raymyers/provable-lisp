@@ -113,7 +113,7 @@ try {
   const tabKey = (k) => page.keyboard.press(`${mac ? 'Control' : 'Alt'}+Digit${k}`);
   await page.waitForFunction(() => /^Checked: 0 of 2 theorems proved, 2 problems\./.test(document.getElementById('announce').textContent), null, { timeout: 60_000 }).catch(() => {});
   check(/^Checked: 0 of 2 theorems proved, 2 problems\./.test(await page.textContent('#announce')), `the finished check is said to a screen reader: ${await page.textContent('#announce')}`);
-  check(/verified by mm0-c/.test(await page.textContent('#verified')), 'the header says what mm0-c verified');
+  check(/^\s*verified\s*$/.test(await page.textContent('#verified')), 'the header says that the file is verified');
   await page.focus('#items-list button.item:has-text("length-rv-nil")');
   await page.keyboard.press('Enter');
   await page.waitForSelector('#inspector:not([hidden])');
