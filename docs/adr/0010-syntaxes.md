@@ -178,7 +178,7 @@ A form whose shape fits a row is written the row's way. The rows:
 | `(match e (p item ..) ..)` | `match e` and one `\| p: item` per case |
 | `(if c a b)` | `if c:` a block, `else:` a block; as a value, `if c: a else: b` |
 | `(if c a (if d x y))` | `if c:` .. `elif d:` .. `else:` .. |
-| `(let ((x e) ..) item ..)` | `let x := e, ..:` and a block |
+| `(let ((x e) ..) item ..)` | as the last item of a block: the lines `x := e, ..` and, after them, the body's; elsewhere `let x := e, ..:` and a block |
 | `(fn (x ..) e)` | `fn(x, ..): e` |
 | `(:instance thm (x e) ..)` | `:instance(thm, x: e, ..)` |
 | `:use (a b)`, `:do-not (..)`, `:rule-classes (..)` | the value in brackets: `:use [a, b]` |
@@ -217,6 +217,24 @@ thm len-app-twice(xs: List(A)):
   match x`). Its `|` lines, or its `elif` and `else`, are then indented
   more than the line it starts on (and an `if`'s blocks more than its
   `else`). The canonical layout starts such a form on a line of its own.
+- **A `let` at the end of a block has no keyword and no block of its
+  own** (the user's change, 2026-12-04): its bindings are lines `x := e`
+  in the block's column, and its body is the rest of the block. It is
+  still one `(let ..)` list. The bindings of one let are joined by
+  commas, on one line or with the comma ending each line; a binding
+  line without a comma before it starts a let inside the body:
+
+  ```
+  fun f(n: Nat) -> Nat:          (defun f ((n Nat)) Nat
+    a := 1, b := 2                 (let ((a 1) (b 2))
+    c := a + b                       (let ((c (+ a b)))
+    g(a, b, c)                         (g a b c))))
+  ```
+
+  A let that is not the last item of a block (an argument, a top-level
+  form, a theorem's statement with hints after it) keeps `let x := e:`
+  and its block. That form is read anywhere; the canonical layout writes
+  it only there. A block that ends in a binding line is an error.
 - **`if`** on a line of its own is written over lines, with `elif` and
   `else` in its column. An `if` in the else place is always an `elif`.
   Inside an expression it is `if c: a else: b` on one line. A comment

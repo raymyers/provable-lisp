@@ -63,12 +63,12 @@ fun lookup(k: Nat, m: Pairs(Nat, Nat)) -> Maybe(Nat):
       lookup(k, rest)
 
 fun score(p: Point, m: Pairs(Nat, Nat)) -> Nat:
-  let moved := change(p, :x get(p, :x) + 1, :y 0),
-      bonus := lookup(get(p, :y), m) ?? 0:
-    if get(moved, :x) < limit and (bonus = 0 or not(bonus = 1)):
-      2 * get(moved, :x) + apply_op(+, bonus, 1) + (limit - bonus % 7)
-    else:
-      (bonus + 1) - (5 - 2)
+  moved := change(p, :x get(p, :x) + 1, :y 0),
+  bonus := lookup(get(p, :y), m) ?? 0
+  if get(moved, :x) < limit and (bonus = 0 or not(bonus = 1)):
+    2 * get(moved, :x) + apply_op(+, bonus, 1) + (limit - bonus % 7)
+  else:
+    (bonus + 1) - (5 - 2)
 
 fun classify(n: Nat) -> Nat:
   if n = 0:
@@ -76,7 +76,8 @@ fun classify(n: Nat) -> Nat:
   elif n < 10:
     1
   elif n < limit:
-    let m := n / 10: m + 2
+    m := n / 10
+    m + 2
   else:
     3
 

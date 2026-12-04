@@ -950,6 +950,51 @@ fn broken_parts(items: &[Node], binders: bool, ind: usize, dangle: &[Trivia]) ->
   }
   out
 }
+/// A `let` that is written without its keyword: as the last item of a
+/// block, its bindings are lines `x := e` and its body the lines after them.
+/// A comment may stand before a binding but the first (that one is the
+/// let's) and after each (after the last it is the list's).
+fn implicit_let(n: &Node) -> bool {
+  let Some(it) = n.items() else { return false };
+  n.dangle.is_empty()
+    && it.len() >= 3
+    && it[0].as_sym() == Some("let")
+    && !it[0].own()
+    && it[1].lead.is_empty()
+    && it[1].dangle.is_empty()
+    && it[1].items().is_some_and(|bs| {
+      !bs.is_empty()
+        && bs.iter().all(|b| b.dangle.is_empty() && b.items().is_some_and(|b| b.len() == 2 && ok_name(&b[0])))
+        && bs[0].lead.is_empty()
+        && bs[bs.len() - 1].trail.is_none()
+    })
+}
+/// The bindings of such a let, from column `c`: on one line when they fit
+/// and hold no comment, else a line each, a comma ending all but the last.
+fn let_lines(it: &[Node], c: usize) -> String {
+  let bs = it[1].items().unwrap();
+  let one = |b: &Node| {
+    let b = b.items().unwrap();
+    let nm = b[0].ptext();
+    format!("{nm} := {}", tight(&b[1], c, c + width(&nm) + 4))
+  };
+  let line = bs.iter().map(one).collect::<Vec<_>>().join(", ");
+  if bs.iter().all(|b| !b.own()) && !line.contains('\n') && c + width(&line) <= W {
+    return line + &trail_p(&it[1]);
+  }
+  let mut out = String::new();
+  for (k, b) in bs.iter().enumerate() {
+    if k > 0 {
+      out.push_str(&format!("\n{}{}", lead_lines(b, c, '#'), sp(c)));
+    }
+    out.push_str(&one(b));
+    if k + 1 < bs.len() {
+      out.push(',');
+    }
+    out.push_str(&trail_p(if k + 1 < bs.len() { b } else { &it[1] }));
+  }
+  out
+}
 /// The items of a block, each on its line at column `c`.
 fn block(items: &[Node], c: usize, ctx: Ctx) -> String {
   let mut out = String::new();
@@ -965,6 +1010,12 @@ fn block(items: &[Node], c: usize, ctx: Ctx) -> String {
         let vctx = if names_kw(x.as_sym().unwrap()) { Ctx::Names } else { Ctx::None };
         out.push_str(&format!("{kt} {}{}", print_p(y, Pos::Elem, c, c + width(&kt) + 1, vctx), trail_p(y)));
         k += 1;
+      }
+      _ if k + 1 == items.len() && ctx == Ctx::None && implicit_let(x) => {
+        let it = x.items().unwrap();
+        out.push_str(&let_lines(it, c));
+        out.push_str(&block(&it[2..], c, Ctx::None));
+        out.push_str(&trail_p(x));
       }
       _ => {
         out.push_str(&print_p(x, Pos::Item, c, c, ctx));
@@ -1421,15 +1472,52 @@ impl Parser<'_> {
     let col = t.col;
     let saved = std::mem::replace(&mut self.free, 0);
     let saved_item = self.item_start;
+    let out = self.block_items(col, ctx);
+    self.free = saved;
+    self.item_start = saved_item;
+    out
+  }
+  /// The lines of a block in column `col`, from the next token on. A line
+  /// `x := e` starts a let: its bindings (more after a comma, on the line
+  /// or on the next), and as its body the rest of the block.
+  fn block_items(&mut self, col: usize, ctx: Ctx) -> Result<Vec<Node>> {
     let mut out = vec![];
     while let Some(t) = self.toks.get(self.i) {
       if !(t.first && t.col == col) || matches!(t.t, T::RP | T::RB) {
         break;
       }
-      out.extend(self.item_line(ctx)?);
+      let k = self.i;
+      if !(ctx == Ctx::None && self.sym_at(k).is_some() && self.sym_at(k + 1) == Some(":=") && self.toks[k + 1].line == t.line) {
+        out.extend(self.item_line(ctx)?);
+        continue;
+      }
+      let mut bs = vec![];
+      loop {
+        if self.toks.get(self.i).is_some_and(|t| t.first) {
+          self.item_start = self.i;
+        }
+        let n = self.i;
+        if !self.toks.get(n).is_some_and(|t| t.t == T::Atom && (!t.first || t.col == col)) {
+          return self.err("expected a name and := after the comma (a let's next binding)", n);
+        }
+        self.i += 1;
+        self.expect_sym(":=")?;
+        let v = self.expr()?;
+        bs.push(self.list(vec![self.atom(n), v], n));
+        let Some(j) = self.pk().filter(|&j| self.toks[j].t == T::Comma) else { break };
+        self.i += 1;
+        self.comma_trail(j);
+      }
+      let bindings = self.list(bs, k);
+      let body = self.block_items(col, Ctx::None)?;
+      if body.is_empty() {
+        return self.err("expected the let's body: an expression on a line after its bindings, in their column", self.i);
+      }
+      let mut items = vec![self.synth("let", k), bindings];
+      items.extend(body);
+      out.push(self.list(items, k));
+      break;
     }
-    self.free = saved;
-    self.item_start = saved_item;
     Ok(out)
   }
   /// A line of a block: an item, or a keyword and its value.
@@ -1899,6 +1987,24 @@ mod tests {
     assert_eq!(s("thm t(x: Nat):\n  :hints [h]\n  (x = x)"), "#lang provable-lisp\n(defthm t ((x Nat)) :hints (h) (= x x))\n");
   }
 
+  #[test]
+  fn a_let_without_its_keyword() {
+    // (the last item of a block: its bindings are lines, its body the rest)
+    both("(defun f ((n Nat)) Nat\n  (let ((m (/ n 10))) (+ m 2)))", "fun f(n: Nat) -> Nat:\n  m := n / 10\n  m + 2");
+    // (one let's bindings go on after a comma; a line without one starts a let inside it)
+    both("(defun f ((n Nat)) Nat\n  (let ((a 1) (b 2)) (let ((c 3)) (g a b c))))", "fun f(n: Nat) -> Nat:\n  a := 1, b := 2\n  c := 3\n  g(a, b, c)");
+    let p = |t: &str| convert(&format!("#lang provable-lisp :syntax pythonic\n{t}\n"), "", Syntax::Sexpr).unwrap();
+    assert_eq!(p("fun f(n: Nat) -> Nat:\n  a := 1,\n  b := 2\n  g(a, b)"), p("fun f(n: Nat) -> Nat:\n  let a := 1, b := 2: g(a, b)"));
+    // (in a case and in a branch; with comments)
+    both(
+      "(defun f ((n Nat)) Nat\n  (match n\n    (zero 0)\n    ((succ k)\n     ; why\n     (let\n       ((a k) ; first\n        ; then\n        (b 2)) ; second\n       (if (< a b) (let ((c 1)) c) 0)))))",
+      "fun f(n: Nat) -> Nat:\n  match n\n  | zero: 0\n  | succ(k):\n    # why\n    a := k,  # first\n    # then\n    b := 2  # second\n    if a < b:\n      c := 1\n      c\n    else:\n      0",
+    );
+    // (where it has no block of its own it keeps its keyword)
+    both("(f (let ((x 1)) x))", "f(let x := 1: x)");
+    both("(defthm t ((n Nat)) (let ((x 1)) (= x n)) :hints (:induct n))", "thm t(n: Nat):\n  let x := 1: x = n\n  :hints :induct(n)");
+    assert!(convert("#lang provable-lisp :syntax pythonic\nfun f() -> Nat:\n  x := 1\n", "", Syntax::Sexpr).is_err());
+  }
   #[test]
   fn names() {
     both("(rev-append xs)", "rev_append(xs)");

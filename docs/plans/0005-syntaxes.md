@@ -26,6 +26,8 @@ half of a pair is now `canon convert NAME.sexpr.lisp --to pythonic`.
 - [x] The user's changes (2026-12-03): an expression goes on over lines
       indented more; a form may start after a colon; an operator's
       character ends a name, and backticks hold a name as sexpr writes it
+- [x] The user's change (2026-12-04): a let at the end of a block is its
+      binding lines and then its body, without `let` and its block
 - [x] The user accepts the ADR (2026-12-03), with `const n: T := v` and a
       space allowed before a call's parenthesis
 
