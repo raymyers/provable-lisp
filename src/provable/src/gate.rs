@@ -117,7 +117,7 @@ fn gate_end(prog: &Program, file: usize, opts: &GateOptions, print: &mut dyn FnM
     }
   }
   if opts.verdict {
-    let dir = std::env::temp_dir().join(format!("canon-verdict-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("provable-verdict-{}", std::process::id()));
     let (ok, mut v) = match crate::verify::check(&mmb, &text, &dir) {
       Ok(r) if r.ok => (true, vec![]),
       Ok(r) => (false, vec![Sexp::list(vec![Sexp::sym("rejected"), Sexp::str(&r.output.trim().chars().take(500).collect::<String>())])]),

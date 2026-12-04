@@ -210,7 +210,7 @@ const om = (await request('textDocument/inlayHint', { textDocument: { uri: ou },
 check(om.map((m) => m.label).join(' | ') === '✓ | ✓ proved' && od?.length === 1 && /unclosed/.test(od[0].message), `above an unclosed form: ${om.map((m) => m.label).join(' | ')}; ${od?.map((d) => d.message).join('; ')}`);
 
 // 4b. a file that imports another: the results land on its own forms
-const dir = mkdtempSync(join(tmpdir(), 'canon-lsp-'));
+const dir = mkdtempSync(join(tmpdir(), 'provable-lsp-'));
 writeFileSync(join(dir, 'lib.provable'), '#lang provable-lisp\n(defun app ((xs (List A)) (ys (List A))) (List A)\n  (match xs (nil ys) ((cons h t) (cons h (app t ys)))))\n(defthm app-nil ((xs (List A))) (= (app xs nil) xs))\n');
 const mainText = '#lang provable-lisp\n(import "lib.provable")\n(defthm app-comm ((xs (List A)) (ys (List A))) (= (app xs ys) (app ys xs)))\n';
 writeFileSync(join(dir, 'main.provable'), mainText);

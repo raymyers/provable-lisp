@@ -356,7 +356,7 @@
 ;; The pushed clause keeps 4 of its 12 literals: duplicates, T, double
 ;; negations, conjunctions of literals and the type facts of a variable equal
 ;; to a constant go (M3.1). The debug line counts them.
-;; $ CANON_WF_DEBUG=1 provable check main.provable --verdict 2>&1
+;; $ PROVABLE_WF_DEBUG=1 provable check main.provable --verdict 2>&1
 ;; contains: pushed and proved (depth 1, 4 literals)
 ;; expect: (verdict main.provable PROVEN)
 (defun ln ((xs (List A))) Nat
@@ -565,7 +565,7 @@
 ;; Subgoal *1/1'5'; Canon names the simplified clause with one prime.)
 ;; len-rv with len-app no rule, as ACL2's len-rev without len-app: ACL2 proves
 ;; *1.1 by generalizing (M5), Canon not yet.
-;; $ CANON_WF_DEBUG=1 provable check main.provable 2>&1
+;; $ PROVABLE_WF_DEBUG=1 provable check main.provable 2>&1
 ;; contains: [wf] len-app Subgoal *1/2
 ;; contains: [wf] len-app Subgoal *1/1
 ;; contains: [wf] len-app *1 is COMPLETED
@@ -693,7 +693,7 @@
 ;; original (with :otf-flg the log names *1 (Goal') instead). Before M5.1 that
 ;; induction failed: its case pushed a clause about (car ys) and (cdr ys) that
 ;; had lost ys. With destructor elimination ys is (cons a d) there, and it proves.
-;; $ CANON_WF_DEBUG=1 provable check main.provable --verdict 2>&1
+;; $ PROVABLE_WF_DEBUG=1 provable check main.provable --verdict 2>&1
 ;; contains: [wf] bl-concat *1 (the initial Goal) is pushed for proof by induction
 ;; contains: (verdict main.provable PROVEN)
 (defun null ((xs (List A))) Bool
@@ -731,7 +731,7 @@
 ;;;; case subgoal-hint-in-theory
 ;; feature: subgoal-hints
 ;; app-ln is disabled; enabling it in the induction step Subgoal *1/1 alone
-;; proves rv-ln. (The cases are numbered as under CANON_WF_DEBUG.)
+;; proves rv-ln. (The cases are numbered as under PROVABLE_WF_DEBUG.)
 ;; $ provable check main.provable --verdict
 ;; expect: (proven rv-ln :uses (app-ln))
 ;; expect: (verdict main.provable PROVEN)
@@ -870,7 +870,7 @@
 ;; pushed clause is the true (= (rv (append (rv d) (list a))) (cons a d)) (it
 ;; was (= .. x) about an x unrelated to a and d), which ACL2 proves by
 ;; fertilizing and generalizing (M5.2, M5.3).
-;; $ CANON_WF_DEBUG=1 provable check main.provable --verdict 2>&1
+;; $ PROVABLE_WF_DEBUG=1 provable check main.provable --verdict 2>&1
 ;; contains: (proven last-drop)
 ;; contains: (EQUAL (c_rv (c_append (c_rv s0) (CONS s1 NIL))) (CONS s1 s0))
 (defun last ((xs (List Nat))) Nat

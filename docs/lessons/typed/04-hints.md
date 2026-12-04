@@ -95,7 +95,7 @@ Here the hint says to induct the way `(app b c)` recurses, which is down `b`.
 
 :::after
 It was proved, but not directly. The gate prints only `(proven
-app-assoc-by-b)`; run it with {=CANON_WF_DEBUG=1=} to see the work on stderr:
+app-assoc-by-b)`; run it with {=PROVABLE_WF_DEBUG=1=} to see the work on stderr:
 after the induction on `b`, neither case closed by simplification, and each
 was pushed and proved by an induction of its own. (ACL2 does the same: two
 more inductions, both on `a`.)

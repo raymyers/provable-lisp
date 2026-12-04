@@ -272,7 +272,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     let (r, clause) = self.gate_test(child);
     if !r.passed() {
       let rej = Rejected { process: process.into(), clause, why: r.clone() };
-      // (shown under CANON_WF_DEBUG, its clause cut short)
+      // (shown under PROVABLE_WF_DEBUG, its clause cut short)
       self.st.wf.log.push(rej.sexp().to_string().chars().take(600).collect());
       self.st.wf.gate.rejected.push(rej);
     }

@@ -248,16 +248,18 @@ diagnostic source are now `provable`.
 
 ### 4. Environment variables
 
-- [ ] `CANON` → `PROVABLE` in the gate, every `test/*.mjs`,
+- [x] `CANON` → `PROVABLE` in the gate, every `test/*.mjs`,
       `test/browser-tests.sh`, `apps/web/*-test.mjs`, `apps/web/lesson-build.mjs`
-- [ ] `CANON_DEBUG*`, `CANON_WF_DEBUG`, `CANON_WF_WALK`,
+- [x] `CANON_DEBUG*`, `CANON_WF_DEBUG`, `CANON_WF_WALK`,
       `CANON_SUGGEST_DEBUG`, `CANON_ADVISE_DEBUG`, `CANON_REPORT_DEBUG`,
       `CANON_PROFILE`, `CANON_B` → `PROVABLE_*`, in `src/provable/src`,
       `docs/notes/debug-scripts`, and the lessons that teach
       `CANON_WF_DEBUG=1` (`docs/lessons/typed/`, inside a `{=..=}` mark)
-- [ ] Temp directory prefixes (`canon-spec-`, `canon-lsp-`, `canon-sg-`,
+- [x] Temp directory prefixes (`canon-spec-`, `canon-lsp-`, `canon-sg-`,
       `canon-variants-`)
-- [ ] Gate
+- [x] Gate
+
+Done 2026-12-04. `suggest/run.mjs`'s `--canon` flag is `--provable`.
 
 ### 5. Extraction's output
 

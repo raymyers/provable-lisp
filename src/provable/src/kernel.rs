@@ -1339,7 +1339,7 @@ mod tests {
     let p = env.use_thm(&mut cx, "id", &[], &[("a", hx)], None).unwrap();
     let p = env.conv(&mut cx, target, p);
     env.add_thm("t_holds", &mut cx, p, false).unwrap();
-    let dir = std::env::temp_dir().join(format!("canon-kernel-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("provable-kernel-test-{}", std::process::id()));
     let v = crate::verify::check(&env.mmb_bytes(), &env.mm0_text(), &dir).unwrap();
     assert!(v.ok, "mm0-c rejected: {}", v.output);
     // the check is not vacuous: the same proofs against a different statement fail

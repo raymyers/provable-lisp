@@ -68,7 +68,7 @@ pub const BUDGET: usize = 110_000;
 
 /// The driver's state inside the prover: whether the hook is on, how deep the
 /// pushes are, whether a pushed clause has failed (the theorem has, then), and
-/// a log for `CANON_WF_DEBUG`.
+/// a log for `PROVABLE_WF_DEBUG`.
 #[derive(Default, Clone)]
 pub struct Pool {
   pub on: bool,
@@ -214,7 +214,7 @@ fn binder(cx: &Ctx, e: E, lam: u32) -> bool { matches!(cx.node(e), Node::App(t, 
 /// The process names `:do-not` takes.
 const PROCESSES: [&str; 7] = ["preprocess", "simplify", "eliminate-destructors", "fertilize", "generalize", "eliminate-irrelevance", "induct"];
 
-fn debug() -> bool { std::env::var("CANON_WF_DEBUG").is_ok() }
+fn debug() -> bool { std::env::var("PROVABLE_WF_DEBUG").is_ok() }
 
 impl<'a, 'p> Session<'a, 'p> {
   /// A proven theorem as a global rule (`rules.rs`). A permutative rule

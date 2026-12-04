@@ -2641,7 +2641,7 @@ mod tests {
     for n in ["double", "pred", "is-red", "bump", "head-or", "quad"] {
       lg.admit(n).unwrap();
     }
-    let dir = std::env::temp_dir().join(format!("canon-logic-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("provable-logic-test-{}", std::process::id()));
     let v = crate::verify::check(&lg.env.mmb_bytes(), &lg.env.mm0_text(), &dir).unwrap();
     assert!(v.ok, "mm0-c rejected: {}", v.output);
     assert!(lg.env.mm0_text().contains("def c_bump"));
@@ -2686,7 +2686,7 @@ mod rec_tests {
     for n in ["ln", "app", "in", "firsts", "runs-ok", "ev", "nth0"] {
       lg.admit(n).unwrap_or_else(|e| panic!("{n}: {}", e.0));
     }
-    let dir = std::env::temp_dir().join(format!("canon-rec-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("provable-rec-test-{}", std::process::id()));
     let v = crate::verify::check(&lg.env.mmb_bytes(), &lg.env.mm0_text(), &dir).unwrap();
     assert!(v.ok, "mm0-c rejected: {}", v.output);
     assert!(lg.env.mm0_text().contains("theorem c_app_def"));
@@ -2721,7 +2721,7 @@ mod pred_tests {
     for t in [list_of(nat()), con("Tree", vec![]), list_of(con("Run", vec![])), con("Ex", vec![]), list_of(tv("A")), maybe_of(int())] {
       lg.recognizer(&t).unwrap_or_else(|e| panic!("{}: {}", Logic::type_key(&t), e.0)).expect("a predicate");
     }
-    let dir = std::env::temp_dir().join(format!("canon-pred-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("provable-pred-test-{}", std::process::id()));
     let v = crate::verify::check(&lg.env.mmb_bytes(), &lg.env.mm0_text(), &dir).unwrap();
     assert!(v.ok, "mm0-c rejected: {}", v.output);
     assert!(lg.env.mm0_text().contains("theorem p_List_Nat_def"));

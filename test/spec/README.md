@@ -11,11 +11,11 @@ node test/spec.mjs                    # all cases
 node test/spec.mjs --list             # the checklist: [x] passing, [ ] not yet
 node test/spec.mjs --grep measure     # cases whose name or feature matches
 node test/spec.mjs --verbose test/spec/03-termination.provable
-CANON=./target/canon node test/spec.mjs   # run another implementation
+PROVABLE=./target/canon node test/spec.mjs   # run another implementation
 ```
 
 Cases run the `canon` command as a separate process in a fresh temporary
-directory, so they don't depend on the implementation language. `CANON`
+directory, so they don't depend on the implementation language. `PROVABLE`
 defaults to the Rust build, `src/provable/target/release/provable`.
 
 ## Case format

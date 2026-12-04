@@ -173,7 +173,7 @@ The other way to join three lists: first `b` and `c`, then `a` in front.
 ```
 
 Proved, **by induction on `a`, as in `app`**. (Provable Lisp's gate prints only the
-result; {=CANON_WF_DEBUG=1=} shows the induction it chose.)
+result; {=PROVABLE_WF_DEBUG=1=} shows the induction it chose.)
 
 The prover chose the induction from the formula. `app` recurs on its first
 argument, so the proof has two cases, like the definition:

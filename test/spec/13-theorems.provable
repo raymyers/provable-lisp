@@ -486,7 +486,7 @@
 ;; feature: guide-hints
 ;; :induct t takes the waterfall's own best candidate, as ACL2 does: xs's list
 ;; induction (merged with append's), not (induct)'s default call (append's).
-;; $ CANON_WF_DEBUG=1 provable check main.provable 2>&1
+;; $ PROVABLE_WF_DEBUG=1 provable check main.provable 2>&1
 ;; contains: [wf] a1 induct hint: p_List__
 ;; contains: [wf] a2 induct cand 0 of 1: p_List__
 ;; expect: (proven a1)
@@ -500,7 +500,7 @@
 ;; feature: guide-waterfall
 ;; (zip xs ys), (take n xs) and (take n ys) change n, xs and ys consistently,
 ;; and merge into one scheme.
-;; $ CANON_WF_DEBUG=1 provable check main.provable --verdict 2>&1
+;; $ PROVABLE_WF_DEBUG=1 provable check main.provable --verdict 2>&1
 ;; contains: [wf] take-zip cands: (c_zip v_xs v_ys)+(c_take v_n v_xs)+(c_take v_n v_ys)
 ;; expect: (proven take-zip)
 ;; expect: (verdict main.provable PROVEN)
@@ -522,7 +522,7 @@
 ;; feature: guide-waterfall
 ;; The case (= n 0) of the induction on (take n xs) is (= nil xs) under
 ;; (<= (len xs) 0): pushed, cleaned, and proved by an induction of its own.
-;; $ CANON_WF_DEBUG=1 provable check main.provable --verdict 2>&1
+;; $ PROVABLE_WF_DEBUG=1 provable check main.provable --verdict 2>&1
 ;; contains: pushed and proved (depth 1, 4 literals)
 ;; expect: (proven take-all)
 ;; expect: (verdict main.provable PROVEN)

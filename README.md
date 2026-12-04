@@ -228,7 +228,7 @@ test/waterfall-gate.sh --bless  # also rewrite the benchmark baselines when more
 ```
 
 - `test/spec/` holds one case per feature of the guide, run with
-  `CANON=src/provable/target/release/provable node test/spec.mjs`.
+  `PROVABLE=src/provable/target/release/provable node test/spec.mjs`.
 - The benchmarks are a ratchet: a theorem listed `proven` in
   `test/bench/baseline/*.tsv` may not stop proving, and mm0-c must accept every
   proof. A baseline that is just `all` means every theorem in that benchmark

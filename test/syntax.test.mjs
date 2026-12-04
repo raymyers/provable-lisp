@@ -26,7 +26,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const CANON = process.env.CANON ?? join(root, 'src/provable/target/release/provable');
+const PROVABLE = process.env.PROVABLE ?? join(root, 'src/provable/target/release/provable');
 const dir = join(root, 'test/syntax');
 const PAIRS = ['all', 'shapes'];
 const SYNTAXES = ['sexpr', 'pythonic'];
@@ -35,7 +35,7 @@ const MIN_CHUNKS = 600;
 const work = mkdtempSync(join(tmpdir(), 'syntax-'));
 let fail = 0;
 const bad = (m) => { fail++; if (fail <= 20) console.log(`FAIL ${m}`); };
-const canon = (args, cwd) => spawnSync(CANON, args, { cwd, encoding: 'utf8', maxBuffer: 1 << 26 });
+const canon = (args, cwd) => spawnSync(PROVABLE, args, { cwd, encoding: 'utf8', maxBuffer: 1 << 26 });
 
 // ---- the converter
 let k = 0;

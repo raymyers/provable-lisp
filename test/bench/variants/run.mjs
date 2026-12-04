@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../../..');
-const CANON = process.env.CANON || path.join(ROOT, 'src/provable/target/release/provable');
+const PROVABLE = process.env.PROVABLE || path.join(ROOT, 'src/provable/target/release/provable');
 const DEFAULT = ['test/bench/isaplanner', 'test/bench/isaplanner/lemmas/A.provable', 'test/bench/isaplanner/lemmas/B.provable', 'test/bench/generalize/rev.provable', 'test/bench/store/types.provable', 'test/bench/stack/compile.provable', 'test/bench/stack/compile-nested.provable', 'test/bench/compiler/01-remove-one-armed-if.provable'];
 
 // ---- reading and printing forms
@@ -109,7 +109,7 @@ const flag = (n) => { const i = args.indexOf(n); if (i < 0) return false; args.s
 const only = opt('--only')?.split(','); const jobs = Number(opt('--jobs') || 8); const keep = opt('--keep');
 const withDefs = flag('--defs'); const bless = flag('--bless');
 const targets = args.length ? args : DEFAULT;
-const work = keep ? path.resolve(keep) : fs.mkdtempSync(path.join(os.tmpdir(), 'canon-variants-'));
+const work = keep ? path.resolve(keep) : fs.mkdtempSync(path.join(os.tmpdir(), 'provable-variants-'));
 const chosen = Object.entries({ orig: (t) => t, ...VARIANTS }).filter(([v]) => v === 'orig' || !only || only.includes(v));
 const thm = (f) => f[0] === 'defthm' && Array.isArray(f[2]) && f[2].length && f[2].every(Array.isArray) ? { name: f[1], params: f[2], body: f[3], rest: f.slice(4) } : null;
 const unthm = (t) => show(['defthm', t.name, t.params, t.body, ...t.rest]);
@@ -146,7 +146,7 @@ for (const target of targets) {
 // ---- checking them
 const TIMEOUT = Number(process.env.TIMEOUT || 120) * 1000;
 const check = (r) => new Promise((done) => {
-  const p = spawn(CANON, ['check', r.file], { cwd: r.dir, stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(PROVABLE, ['check', r.file], { cwd: r.dir, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '', err = ''; p.stdout.on('data', (d) => out += d); p.stderr.on('data', (d) => err += d);
   const timer = setTimeout(() => { r.result = 'timeout'; p.kill('SIGKILL'); }, TIMEOUT);
   p.on('close', () => {

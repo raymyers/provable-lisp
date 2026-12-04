@@ -2,7 +2,7 @@
 //! step by step, in Provable Lisp syntax, as ACL2 prints a proof and its summary.
 //!
 //! While a `defthm` is proved with recording on ([`Rec::on`]), the waterfall
-//! appends events ([`Ev`]) at the points where `CANON_WF_DEBUG` logs: the
+//! appends events ([`Ev`]) at the points where `PROVABLE_WF_DEBUG` logs: the
 //! simplification of each goal (with the theorems its proof used), each
 //! induction (its scheme and candidates), each case (its hypotheses, the
 //! induction hypotheses among them, and its goal), each push and the lossy

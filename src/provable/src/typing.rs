@@ -165,7 +165,7 @@ pub fn fun_instance_rules(p: &mut Prover<'_, '_>) {
     p.unisolate(saved);
     match r {
       Ok(id) => {
-        if std::env::var("CANON_DEBUG").is_ok() {
+        if std::env::var("PROVABLE_DEBUG").is_ok() {
           eprintln!("[walk] {} at known functions: proved {}", inst_key(&fc.name, &m), p.lg.env.thms[id as usize].name);
         }
         if !p.st.type_rules.iter().any(|r| r.thm == id) {
@@ -175,7 +175,7 @@ pub fn fun_instance_rules(p: &mut Prover<'_, '_>) {
         }
       }
       Err(e) => {
-        if std::env::var("CANON_DEBUG").is_ok() {
+        if std::env::var("PROVABLE_DEBUG").is_ok() {
           eprintln!("[walk] {} at known functions: {}", inst_key(&fc.name, &m), e.0);
         }
         p.restore_env(snap);
@@ -220,13 +220,13 @@ fn apply_matched(p: &mut Prover<'_, '_>, cx: &mut Ctx, c: &Context, thm: u32, go
 pub fn walk_rule(p: &mut Prover<'_, '_>, name: &str, m: &Inst) -> Option<(u32, crate::rules::Rule)> {
   match by_walk(p, name, m) {
     Ok(id) => {
-      if std::env::var("CANON_DEBUG").is_ok() {
+      if std::env::var("PROVABLE_DEBUG").is_ok() {
         eprintln!("[walk] {}: proved", inst_key(name, m));
       }
       crate::rules::rule_of(&p.lg.env, id, &format!("{name}-type")).map(|r| (id, r))
     }
     Err(e) => {
-      if std::env::var("CANON_DEBUG").is_ok() {
+      if std::env::var("PROVABLE_DEBUG").is_ok() {
         eprintln!("[walk] {}: {}", inst_key(name, m), e.0);
       }
       if !absent(p, name, &e.0) {
@@ -696,7 +696,7 @@ impl Typing {
       Err(e) => {
         p.restore_env(snap);
         self.fixed.insert(failed, 0);
-        if std::env::var("CANON_DEBUG").is_ok() {
+        if std::env::var("PROVABLE_DEBUG").is_ok() {
           eprintln!("[walk] group {}: {}", group[0], e.0);
         }
         kerr(format!("no lemma for the callee {name}: {}", e.0))
@@ -809,7 +809,7 @@ impl Typing {
       }
     }
     let Some(sc) = chosen else {
-      if std::env::var("CANON_DEBUG").is_ok() {
+      if std::env::var("PROVABLE_DEBUG").is_ok() {
         let sc: Scope = keys.iter().cloned().zip(args[..nf].iter().copied()).chain(params.iter().zip(&args[nf..]).map(|(q, &a)| (q.name.clone(), a))).collect();
         let t = p.lg.term(cx, body, &sc, &[])?;
         eprintln!("[walk] {}: term {} body {}", d.name, p.lg.env.show(cx, t), p.lg.env.show(cx, opened));
@@ -1475,7 +1475,7 @@ impl Walk<'_, '_> {
         match r {
           Ok(Ok(q)) => Ok((t, Some(q))),
           r => {
-            if std::env::var("CANON_DEBUG").is_ok() {
+            if std::env::var("PROVABLE_DEBUG").is_ok() {
               let why = match r { Ok(Err(st)) => format!("stuck at {}", p.lg.env.show(cx, st)), Err(e) => e.0, _ => String::new() };
               eprintln!("[walk] {}: the result of {param} at {}: {why}", self.sp.def.name, p.lg.env.show(cx, t));
             }
@@ -1744,14 +1744,14 @@ mod tests {
         let r = ty.type_lemma(&mut p, n).map(|id| p.lg.env.describe_thm(&p.lg.env.thms[id as usize].name.clone())).map_err(|e| e.0);
         out.push((n.to_string(), r));
       }
-      if std::env::var("CANON_DEBUG").is_ok() {
+      if std::env::var("PROVABLE_DEBUG").is_ok() {
         eprintln!("[typing] {} steps; fixed lemmas {:?}", ty.steps, ty.fixed.keys().collect::<Vec<_>>());
         for (n, r) in &out {
           eprintln!("[typing] {n}: {r:?}");
         }
       }
     }
-    let dir = std::env::temp_dir().join(format!("canon-typing-test-{}-{}", std::process::id(), names.join("-")));
+    let dir = std::env::temp_dir().join(format!("provable-typing-test-{}-{}", std::process::id(), names.join("-")));
     let v = crate::verify::check(&lg.env.mmb_bytes(), &lg.env.mm0_text(), &dir).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(v.ok, "mm0-c rejected: {}", v.output);
@@ -1859,13 +1859,13 @@ mod tests {
           }
         }
       }
-      if std::env::var("CANON_DEBUG").is_ok() {
+      if std::env::var("PROVABLE_DEBUG").is_ok() {
         for l in &out {
           eprintln!("[walk-file] {l}");
         }
       }
     }
-    let dir = std::env::temp_dir().join(format!("canon-typing-walk-{}-{tag}-{rec}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("provable-typing-walk-{}-{tag}-{rec}", std::process::id()));
     let v = crate::verify::check(&lg.env.mmb_bytes(), &lg.env.mm0_text(), &dir).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(v.ok, "mm0-c rejected: {}", v.output);
@@ -1962,7 +1962,7 @@ mod tests {
   }
 
   /// The risks of plan 3.4, one def each: what the walk does (an `Err` is a
-  /// form it does not handle yet). Printed with CANON_DEBUG=1.
+  /// form it does not handle yet). Printed with PROVABLE_DEBUG=1.
   #[test]
   fn walk_risks() {
     let prog = program(

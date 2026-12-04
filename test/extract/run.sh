@@ -10,7 +10,7 @@
 #   test/extract/run.sh
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd); cd "$ROOT"
-CANON=${CANON:-$ROOT/src/provable/target/release/provable}
+PROVABLE=${PROVABLE:-$ROOT/src/provable/target/release/provable}
 sb=$(test/extract/toolchain.sh 2>/dev/null)/sbcl
 [ -x "$sb" ] || { echo "extract-run: skipped (no SBCL: test/extract/toolchain.sh needs Nix)"; exit 0; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -40,8 +40,8 @@ for f in test/extract/programs/*.provable test/extract/programs/*/main.provable 
   [ -f "$f" ] || continue
   k=$((n + 1)); out=$tmp/out$k; stem=$(basename "$f"); stem=${stem%.*}
   label=${f#"$tmp/"}; label=${label%/main.provable}
-  want=$("$CANON" run "$f" 2>&1)
-  if ! "$CANON" extract "$f" -o "$out" > /dev/null 2> "$tmp/err"; then
+  want=$("$PROVABLE" run "$f" 2>&1)
+  if ! "$PROVABLE" extract "$f" -o "$out" > /dev/null 2> "$tmp/err"; then
     echo "  FAIL $label: canon extract: $(cat "$tmp/err")"; failed="$failed $label"; n=$k; continue
   fi
   got=$("$sb" --script "$out/$stem.lisp" 2> "$tmp/sberr")

@@ -802,7 +802,7 @@ impl<'a, 'p> Prover<'a, 'p> {
             }
           }
           r => {
-            if std::env::var("CANON_DEBUG").is_ok() {
+            if std::env::var("PROVABLE_DEBUG").is_ok() {
               eprintln!("[subtype] {} -> {}: {:?}", self.lg.env.terms[*ic as usize].name, self.lg.env.terms[*ig as usize].name, r.err().map(|e| e.0));
             }
             self.restore_env(snap)
@@ -872,7 +872,7 @@ impl<'a, 'p> Prover<'a, 'p> {
             ids.push(self.lg.env.add_thm(&format!("c_{}_measure_{}", crate::logic::mangle(name), j + 1), &mut cx, p, false)?);
           }
           Err(g) => {
-            if std::env::var("CANON_DEBUG").is_ok() {
+            if std::env::var("PROVABLE_DEBUG").is_ok() {
               eprintln!("[admit_expr] obligation {} stuck at {}", j + 1, self.lg.env.show(&cx, g));
             }
             return kerr(format!("{name}: could not prove measure obligation {} ({name}.measure.{})", j + 1, j + 1));
@@ -925,7 +925,7 @@ impl<'a, 'p> Prover<'a, 'p> {
             ids.push(self.lg.env.add_thm(&format!("c_{}_gmeasure_{}", crate::logic::mangle(&first), j + 1), &mut cx, p, false)?);
           }
           Err(g) => {
-            if std::env::var("CANON_DEBUG").is_ok() {
+            if std::env::var("PROVABLE_DEBUG").is_ok() {
               eprintln!("[admit_group_expr] obligation {} stuck at {}", j + 1, self.lg.env.show(&cx, g));
             }
             return kerr(format!("{first}: could not prove measure obligation {} of the mutual group", j + 1));
@@ -1036,7 +1036,7 @@ impl<'a, 'p> Prover<'a, 'p> {
               ids.push(self.lg.env.add_thm(&format!("c_{}_m{}_{}", crate::logic::mangle(name), k, j + 1), &mut cx, p, false)?);
             }
             Err(g) => {
-              if std::env::var("CANON_DEBUG").is_ok() {
+              if std::env::var("PROVABLE_DEBUG").is_ok() {
                 eprintln!("[admit_nat] obligation {} stuck at {}", j + 1, self.lg.env.show(&cx, g));
               }
               return Ok(None);
@@ -1045,7 +1045,7 @@ impl<'a, 'p> Prover<'a, 'p> {
         }
         Ok(Some(self.lg.admit_measured(name, crate::logic::Measure::Nat { k, thms: ids })?))
       })();
-      if std::env::var("CANON_DEBUG").is_ok() {
+      if std::env::var("PROVABLE_DEBUG").is_ok() {
         eprintln!("[admit_nat] {name} on {k}: {:?}", r.as_ref().map(|o| o.is_some()));
       }
       match r {
@@ -1127,7 +1127,7 @@ impl<'a, 'p> Prover<'a, 'p> {
           Ok(true)
         }
         Err(s) => {
-          if std::env::var("CANON_DEBUG").is_ok() {
+          if std::env::var("PROVABLE_DEBUG").is_ok() {
             eprintln!("[infer_bool] {cname} stuck at {}", self.lg.env.show(&cx, s));
           }
           Ok(false)
@@ -1182,7 +1182,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       let pfs = match self.induct_group(&mut cx, &members, &[])? {
         Ok(p) => p,
         Err(st) => {
-          if std::env::var("CANON_DEBUG").is_ok() {
+          if std::env::var("PROVABLE_DEBUG").is_ok() {
             eprintln!("[infer_bool] group stuck at {}", self.lg.env.show(&cx, st));
           }
           return Ok(false);
@@ -1208,7 +1208,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     self.st.budget = saved_budget;
     if !matches!(r, Ok(true)) {
       if let Err(e) = &r {
-        if std::env::var("CANON_DEBUG").is_ok() {
+        if std::env::var("PROVABLE_DEBUG").is_ok() {
           eprintln!("[infer_bool] group: {}", e.0);
         }
       }
@@ -1320,7 +1320,7 @@ impl<'a, 'p> Prover<'a, 'p> {
           Ok(Some(self.lg.env.add_thm(&name, cx, p, false)?))
         }
         Err(s) => {
-          if std::env::var("CANON_DEBUG").is_ok() {
+          if std::env::var("PROVABLE_DEBUG").is_ok() {
             eprintln!("[infer_size] {} stuck at {}", self.lg.env.terms[f as usize].name, self.lg.env.show(cx, s));
           }
           Ok(None)
@@ -1330,7 +1330,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     match r {
       Ok(Some(id)) => {
         let rule = rule_of(&self.lg.env, id, &format!("{cname}-type"));
-        if std::env::var("CANON_DEBUG").is_ok() {
+        if std::env::var("PROVABLE_DEBUG").is_ok() {
           eprintln!("[infer_size] {cname}: proved (rule {})", rule.is_some());
         }
         if let Some(rule) = rule {
@@ -1340,7 +1340,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       }
       r => {
         if let Err(e) = r {
-          if std::env::var("CANON_DEBUG").is_ok() {
+          if std::env::var("PROVABLE_DEBUG").is_ok() {
             eprintln!("[infer_size] {}: {}", self.lg.env.terms[f as usize].name, e.0);
           }
         }
@@ -1394,7 +1394,7 @@ impl<'a, 'p> Prover<'a, 'p> {
           hps.push(p)
         }
         Ok(Err(s)) => {
-          if std::env::var("CANON_DEBUG").is_ok() {
+          if std::env::var("PROVABLE_DEBUG").is_ok() {
             eprintln!("[relieve] {}: {} stuck at {}", r.name, self.lg.env.show(cx, hi), self.lg.env.show(cx, s));
           }
           if cited {
@@ -2440,12 +2440,12 @@ impl<'a, 'p> Prover<'a, 'p> {
   }
 
   fn simp1(&mut self, cx: &mut Ctx, c: &Context, e: E) -> KResult<Option<(E, P)>> {
-    if std::env::var("CANON_PROFILE").is_ok() {
+    if std::env::var("PROVABLE_PROFILE").is_ok() {
       let env = &self.lg.env;
       let h = match cx.node(e) { Node::App(t, _) => env.terms[*t as usize].name.clone(), _ => "var".into() };
       eprintln!("[prof] {} r{} {}", h, self.st.relieving, if self.st.quiet { "q" } else { "" });
     }
-    if std::env::var("CANON_DEBUG_BUDGET").is_ok() && self.st.budget < 300 {
+    if std::env::var("PROVABLE_DEBUG_BUDGET").is_ok() && self.st.budget < 300 {
       eprintln!("[simp] d{} {} facts {}", self.st.depth, c.facts.len(), self.lg.env.show(cx, e).chars().take(200).collect::<String>());
     }
     let env_obj = self.lg.obj();
@@ -3514,7 +3514,7 @@ impl<'a, 'p> Prover<'a, 'p> {
     // group's other predicates, which open when their shape test is decided)
     let record = pred && self.lg.st.groups.contains_key(&t) && self.lg.st.pred_types.iter().any(|(ty, p)| *p == t && matches!(ty, crate::types::Ty::Con(n, _) if self.lg.prog.types.get(n).is_some_and(|d| d.ctors.len() == 1)));
     let blocked = if record { false } else if pred { self.top_undecided(cx, c, body)? } else { self.undecided_guard(cx, c, body, t)? };
-    if std::env::var("CANON_DEBUG_OPEN").is_ok() {
+    if std::env::var("PROVABLE_DEBUG_OPEN").is_ok() {
       let env = &self.lg.env;
       eprintln!("[open] blocked={blocked} {} => {}", env.show(cx, e), env.show(cx, body).chars().take(400).collect::<String>());
     }
@@ -3522,7 +3522,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       return Ok(None);
     }
     if !forced && !built && !pred && !args.iter().all(|&a| ground(cx, a)) && self.st.leaf_top.as_ref().is_some_and(|x| x.0 == cx.id) && !self.calls_on_top(cx, c, e, body, t)? {
-      if std::env::var("CANON_DEBUG_OPEN").is_ok() {
+      if std::env::var("PROVABLE_DEBUG_OPEN").is_ok() {
         eprintln!("[open] kept closed (calls off the top clause): {}", self.lg.env.show(cx, e));
       }
       return Ok(None);
@@ -4074,7 +4074,7 @@ impl<'a, 'p> Prover<'a, 'p> {
       if let Some(p) = self.split_on_facts(cx, c, g)? {
         return Ok(p);
       }
-      if std::env::var("CANON_DEBUG").is_ok() {
+      if std::env::var("PROVABLE_DEBUG").is_ok() {
         let env = &self.lg.env;
         let fs: Vec<String> = c.facts.iter().map(|(f, _)| env.show(cx, *f)).filter(|s| s.len() < 4000).collect();
         eprintln!("[stuck] {}\n  facts:\n    {}", env.show(cx, g), fs.join("\n    "));
@@ -4238,7 +4238,7 @@ impl Prover<'_, '_> {
     if let Some(p) = self.contradiction(cx, &c2, hg)? {
       return Ok(Ok(p));
     }
-    if std::env::var("CANON_DEBUG_INST").is_ok() {
+    if std::env::var("PROVABLE_DEBUG_INST").is_ok() {
       eprintln!("[case] {} facts; goal {}", c2.facts.len(), self.lg.env.show(cx, goal).chars().take(300).collect::<String>());
     }
     // the instances (of theorems, and of the interface laws) as closed proofs
@@ -4296,10 +4296,10 @@ impl Prover<'_, '_> {
       self.st.goal_simp = gs;
       self.set_rules(saved.to_vec());
       self.st.held = held;
-      if std::env::var("CANON_DEBUG_INST").is_ok() {
+      if std::env::var("PROVABLE_DEBUG_INST").is_ok() {
         let sx = s.as_ref().ok().and_then(|o| o.as_ref()).map(|(y, _)| *y).unwrap_or(x);
         eprintln!("[inst] {}\n   => {}", self.lg.env.show(cx, x), self.lg.env.show(cx, sx));
-        if std::env::var("CANON_DEBUG_INST").as_deref() == Ok("2") {
+        if std::env::var("PROVABLE_DEBUG_INST").as_deref() == Ok("2") {
           for &(f, _) in &c2.facts {
             eprintln!("     | {}", self.lg.env.show(cx, f).chars().take(220).collect::<String>());
           }
@@ -4339,7 +4339,7 @@ impl Prover<'_, '_> {
             self.resimplify_with(cx, &old, c2, t)?;
           }
         }
-        if std::env::var("CANON_DEBUG_PENDING").is_ok() {
+        if std::env::var("PROVABLE_DEBUG_PENDING").is_ok() {
           eprintln!("[pending] {:?} {} steps: {}", t0.elapsed(), b0 - self.st.budget, self.lg.env.show(cx, x).chars().take(160).collect::<String>());
         }
       }
@@ -4484,7 +4484,7 @@ impl Prover<'_, '_> {
       let Some(&d) = self.st.rec_defs.get(g) else { continue };
       let tests = self.field_tests(d);
       if anc.iter().any(|(z, p)| xs.iter().enumerate().any(|(i, x)| x == z && tests.contains(&(i, p.clone())))) {
-        if std::env::var("CANON_DEBUG_FIELD").is_ok() {
+        if std::env::var("PROVABLE_DEBUG_FIELD").is_ok() {
           eprintln!("[field] {} for {}", self.lg.env.show(cx, e), self.lg.env.show(cx, t));
         }
         out.push(e);
@@ -4572,7 +4572,7 @@ impl Prover<'_, '_> {
       let r = self.simp(cx, &c3, a);
       self.st.goal_simp = saved;
       self.st.simp_gen += 1;
-      if std::env::var("CANON_DEBUG_HYPS").is_ok() {
+      if std::env::var("PROVABLE_DEBUG_HYPS").is_ok() {
         let sx = r.as_ref().ok().and_then(|o| o.as_ref()).map(|(y, _)| *y).unwrap_or(a);
         eprintln!("[hyps] {}\n   => {}", self.lg.env.show(cx, a), self.lg.env.show(cx, sx));
       }
@@ -4872,7 +4872,7 @@ impl Prover<'_, '_> {
   /// `G -> holds goal` by cases on `holds t`.
   fn prove_split_on(&mut self, cx: &mut Ctx, c: &Context, goal: E, t: E) -> KResult<Result<P, E>> {
     self.st.split_count += 1;
-    if std::env::var("CANON_DEBUG_SPLIT").is_ok() {
+    if std::env::var("PROVABLE_DEBUG_SPLIT").is_ok() {
       eprintln!("[split] d{} f{} {} | goal size {}", self.st.depth, c.facts.len(), self.lg.env.show(cx, t).chars().take(120).collect::<String>(), self.lg.env.show(cx, goal).len());
     }
     let ht = pf::holds(&self.lg.env, cx, t)?;
@@ -5717,7 +5717,7 @@ impl Prover<'_, '_> {
           match r? {
             Ok(p) => p,
             Err(s) => {
-              if std::env::var("CANON_DEBUG").is_ok() {
+              if std::env::var("PROVABLE_DEBUG").is_ok() {
                 eprintln!("[ih lt] {} stuck at {}", self.lg.env.show(cx, g), self.lg.env.show(cx, s));
               }
               continue;
@@ -5765,7 +5765,7 @@ impl Prover<'_, '_> {
         self.st.pending.push(xs[0]);
       }
     }
-    if std::env::var("CANON_DEBUG_INST").is_ok() {
+    if std::env::var("PROVABLE_DEBUG_INST").is_ok() {
       let ps: Vec<String> = self.st.pending.iter().map(|&p| self.lg.env.show(cx, p).chars().take(100).collect()).collect();
       eprintln!("[leaf] {} ihs; pending {:?}", ihs.len(), ps);
     }
@@ -5817,7 +5817,7 @@ impl Prover<'_, '_> {
     }
     self.st.leaf_top = saved_top;
     self.st.simp_gen += 1;
-    if std::env::var("CANON_DEBUG_INST").is_ok() {
+    if std::env::var("PROVABLE_DEBUG_INST").is_ok() {
       eprintln!("[leaf] done {:?}", r.as_ref().map(|x| x.is_ok()));
     }
     self.st.pending.truncate(n0);
@@ -6395,7 +6395,7 @@ mod tests {
       let p = lg.env.use_thm(&mut cx, "trud", &[pf], &[], None).unwrap();
       lg.env.add_thm(&format!("t_{}", mangle(name)), &mut cx, p, false).unwrap();
     }
-    let dir = std::env::temp_dir().join(format!("canon-prover-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("provable-prover-test-{}", std::process::id()));
     let v = crate::verify::check(&lg.env.mmb_bytes(), &lg.env.mm0_text(), &dir).unwrap();
     assert!(v.ok, "mm0-c rejected: {}", v.output);
   }
@@ -6453,7 +6453,7 @@ mod tests {
       };
       lg.env.add_thm(&format!("t_{}", mangle(name)), &mut cx, p, false).unwrap();
     }
-    let dir = std::env::temp_dir().join(format!("canon-ind-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("provable-ind-test-{}", std::process::id()));
     let v = crate::verify::check(&lg.env.mmb_bytes(), &lg.env.mm0_text(), &dir).unwrap();
     assert!(v.ok, "mm0-c rejected: {}", v.output);
   }

@@ -7,17 +7,17 @@
 #   test/bench/defthm.sh file  test/bench/isaplanner/lemmas/A.provable   one file of defthms
 #
 # Prints one tab-separated line per theorem: name, result (proven, false, open),
-# and with CANON_WF_DEBUG=1 how it was proved. Then a count line on stderr. See test/bench/README.md.
+# and with PROVABLE_WF_DEBUG=1 how it was proved. Then a count line on stderr. See test/bench/README.md.
 # NORULE: the properties that take `:rule-classes nil` in cum mode (misoriented as rules).
 set -u
 MODE=$1; ARG=$2
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-CANON=${CANON:-$ROOT/src/provable/target/release/provable}
+PROVABLE=${PROVABLE:-$ROOT/src/provable/target/release/provable}
 TIMEOUT=${TIMEOUT:-60}
 NORULE=${NORULE:-p04,p52,p53}
 JOBS=${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
 WORK=$(mktemp -d)
-run() { (cd "$(dirname "$1")" && perl -e "alarm $2; exec @ARGV" "$CANON" check "$(basename "$1")" --verdict 2>"$1.err"); }
+run() { (cd "$(dirname "$1")" && perl -e "alarm $2; exec @ARGV" "$PROVABLE" check "$(basename "$1")" --verdict 2>"$1.err"); }
 status() {  # $1 output, $2 name, $3 the kernel's verdict was PROVEN for the whole file
   # (a status line with a long :uses list wraps after the name)
   if printf '%s' "$1" | grep -qE "\(false $2([ )]|\$)"; then echo false

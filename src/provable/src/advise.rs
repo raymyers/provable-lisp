@@ -895,8 +895,8 @@ pub fn advise(file: &str, name: &str, opts: &AdviseOptions, print: &mut dyn FnMu
   Ok(true)
 }
 
-/// `CANON_ADVISE_DEBUG=1`: each candidate proved, on stderr.
-fn debug() -> bool { std::env::var_os("CANON_ADVISE_DEBUG").is_some() }
+/// `PROVABLE_ADVISE_DEBUG=1`: each candidate proved, on stderr.
+fn debug() -> bool { std::env::var_os("PROVABLE_ADVISE_DEBUG").is_some() }
 
 /// `provable check --verdict` on a text for the file: mm0-c accepts what it proves.
 fn verdict_ok(path: &Path, text: &str) -> bool {

@@ -80,7 +80,7 @@ What the committed waterfall proves with no hints, each proof checked by mm0-c. 
 test/bench/defthm.sh iso  test/bench/isaplanner                 # each property alone in its file: no other theorem is a rule
 test/bench/defthm.sh cum  test/bench/isaplanner                 # all in one file, in order: earlier theorems are rules (NORULE=p04,p52,p53 get :rule-classes nil: as rules they loop, their right side holding an instance of the left)
 test/bench/defthm.sh file test/bench/isaplanner/lemmas/A.provable  # one file of defthms (also lemmas/B.provable, store/types.provable, generalize/rev.provable, compiler/01-remove-one-armed-if.provable, stack/compile.provable, stack/compile-nested.provable)
-CANON_WF_DEBUG=1 test/bench/defthm.sh iso test/bench/isaplanner # the third column says how each was proved
+PROVABLE_WF_DEBUG=1 test/bench/defthm.sh iso test/bench/isaplanner # the third column says how each was proved
 ```
 
 Output: one tab-separated line per theorem (name, `proven`/`open`/`false`/`rejected`, how), then a count on stderr. `TIMEOUT` (seconds per file, default 60) bounds each run.

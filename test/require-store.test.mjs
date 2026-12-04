@@ -30,7 +30,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const CANON = process.env.CANON ?? join(root, 'src/provable/target/release/provable');
+const PROVABLE = process.env.PROVABLE ?? join(root, 'src/provable/target/release/provable');
 const dir = join(root, 'docs/trials/2026-11-28-store-defthm');
 const required = readFileSync(join(dir, 'REQUIRED.provable'), 'utf8');
 const impl = readFileSync(join(root, 'docs/trials/2026-11-27-store/rerun/store.provable'), 'utf8').replace(/^\(import "SPEC.provable"\)\n/m, '');
@@ -71,7 +71,7 @@ const work = mkdtempSync(join(tmpdir(), 'require-store-'));
 writeFileSync(join(work, 'REQUIRED.provable'), required);
 const check = (label, text) => {
   writeFileSync(join(work, 'store.provable'), text);
-  const r = spawnSync(CANON, ['check', 'store.provable', '--require', 'REQUIRED.provable'], { cwd: work, encoding: 'utf8' });
+  const r = spawnSync(PROVABLE, ['check', 'store.provable', '--require', 'REQUIRED.provable'], { cwd: work, encoding: 'utf8' });
   const out = r.stdout;
   const req = out.slice(out.lastIndexOf('(require '));
   if (!req.startsWith('(require REQUIRED.provable')) bad(`${label}: no (require ..) line: ${out.slice(-500)}`);

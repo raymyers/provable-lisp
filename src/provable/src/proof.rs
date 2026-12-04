@@ -735,7 +735,7 @@ impl<'a, 'p> Session<'a, 'p> {
     nats.extend(plan.vars.iter().filter(|(_, _, t)| t.is_con("Nat")).map(|(n, _, _)| n.clone()));
     let mut hyps: Vec<Sexp> = vec![];
     for t in htrees {
-      if std::env::var_os("CANON_REPORT_DEBUG").is_some() {
+      if std::env::var_os("PROVABLE_REPORT_DEBUG").is_some() {
         eprintln!("[report] hyp {t} implied {:?}", rp::implied_value(t, &sh.implied));
       }
       if rp::implied_value(t, &sh.implied) == Some(true) {
@@ -747,7 +747,7 @@ impl<'a, 'p> Session<'a, 'p> {
         hyps.push(d);
       }
     }
-    if std::env::var_os("CANON_REPORT_DEBUG").is_some() {
+    if std::env::var_os("PROVABLE_REPORT_DEBUG").is_some() {
       eprintln!("[report] goal {gtree}");
     }
     let goal_c = rp::tidy(&rp::at_patterns(&names.decode(gtree, &fields), &sh.where_), &nats);
@@ -959,7 +959,7 @@ impl<'a, 'p> Session<'a, 'p> {
       }
     }
     let saved = (std::mem::take(&mut self.pr.st.rules), std::mem::take(&mut self.pr.st.insts), std::mem::take(&mut self.pr.st.splits), std::mem::take(&mut self.pr.st.law_insts), self.pr.st.budget);
-    if std::env::var("CANON_DEBUG").is_ok() {
+    if std::env::var("PROVABLE_DEBUG").is_ok() {
       eprintln!("[discharge] {} rules: {:?}", rules.len(), rules.iter().map(|r| r.name.clone()).collect::<Vec<_>>());
     }
     self.pr.set_rules(rules);

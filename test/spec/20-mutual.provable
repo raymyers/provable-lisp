@@ -295,7 +295,7 @@
 ;; feature: guide-mutual
 ;; The cases of all the theorems are numbered as one induction's, dbl's
 ;; first, then dbls's (the debug log on stderr names them).
-;; $ CANON_WF_DEBUG=1 provable check main.provable 2>&1 | grep -o 'Subgoal [*]1/[0-9]' | sort -u | tr '\n' ' '
+;; $ PROVABLE_WF_DEBUG=1 provable check main.provable 2>&1 | grep -o 'Subgoal [*]1/[0-9]' | sort -u | tr '\n' ' '
 ;; output: Subgoal *1/1 Subgoal *1/2 Subgoal *1/3 Subgoal *1/4
 (deftype Rose (node (val Nat) (kids (List Rose))))
 

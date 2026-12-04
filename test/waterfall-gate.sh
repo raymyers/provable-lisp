@@ -54,14 +54,14 @@ OUT=$(mktemp -d); trap 'rm -rf "$OUT"' EXIT
 ct=$(cd src/provable && cargo test --release 2>&1); ctrc=$?
 echo "$ct" | grep -E "^test result|FAILED|panicked" | sort | uniq -c
 [ $ctrc = 0 ] || { echo "FAIL: cargo test"; fail=1; }
-export CANON=$ROOT/src/provable/target/release/provable
+export PROVABLE=$ROOT/src/provable/target/release/provable
 # job NAME COMMAND..: run it in the background; its output and status are kept
 # for `show NAME`, which waits for it, prints the output and records a failure.
 job() { local name=$1; shift; ( "$@" > "$OUT/$name.out" 2>&1; echo $? > "$OUT/$name.rc" ) & eval "pid_$name=$!"; }
 show() { local name=$1; eval "wait \$pid_$name"; cat "$OUT/$name.out"; [ "$(cat "$OUT/$name.rc" 2>/dev/null)" = 0 ] || fail=1; }
 spec() {
   local spec; spec=$(node test/spec.mjs 2>&1 | tail -1); echo "spec: $spec"
-  case "$spec" in *" 0 failed, 0 todo, 0 newly passing"*) ;; *) echo "FAIL: spec suite (run: CANON=\$PWD/src/provable/target/release/provable node test/spec.mjs | grep -v '^  pass')"; return 1 ;; esac
+  case "$spec" in *" 0 failed, 0 todo, 0 newly passing"*) ;; *) echo "FAIL: spec suite (run: PROVABLE=\$PWD/src/provable/target/release/provable node test/spec.mjs | grep -v '^  pass')"; return 1 ;; esac
 }
 lessons() {
   local lessons; lessons=$(node test/lessons.mjs 2>&1 | tail -1); echo "typed lessons: $lessons"
@@ -113,7 +113,7 @@ others() {
   ex=$(test/extract/run.sh) || { echo "FAIL: test/extract/run.sh"; echo "$ex" | grep FAIL; fail=1; }; echo "$ex" | tail -1
   sx=$(node test/syntax.test.mjs) || { echo "FAIL: test/syntax.test.mjs"; echo "$sx" | grep FAIL; fail=1; }; echo "$sx" | tail -1
   # the store trial's proven file (M7.3) against its requirements (M8.2)
-  rq=$(cd docs/trials/2026-11-28-store-defthm && "$CANON" check store.provable --require REQUIRED.provable 2>&1 | tail -1)
+  rq=$(cd docs/trials/2026-11-28-store-defthm && "$PROVABLE" check store.provable --require REQUIRED.provable 2>&1 | tail -1)
   case "$rq" in *"(require REQUIRED.provable store.provable PROVEN)"*) echo "require-store-proven: ok" ;; *) echo "FAIL: require-store-proven: $rq"; fail=1 ;; esac
   return $fail
 }

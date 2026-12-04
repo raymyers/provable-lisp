@@ -3,7 +3,7 @@
 //
 // Converts agent A's IsaPlanner proof (test/bench/isaplanner/agents/A/PROOF.provable,
 // with its SPEC.provable) with and without --bare, and checks both outputs with
-// canon (CANON, default src/provable/target/release/provable): no error, no defprop or
+// canon (PROVABLE, default src/provable/target/release/provable): no error, no defprop or
 // defproof left, the expected split between mechanical and needs-a-person,
 // and at least MIN proven (18 of 22 on 2026-11-28: rev-drop and rev-take
 // needed their case-level hints, and p72 and p74 cite them; 22 of 22 since R2,
@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const CANON = process.env.CANON ?? join(root, 'src/provable/target/release/provable');
+const PROVABLE = process.env.PROVABLE ?? join(root, 'src/provable/target/release/provable');
 const MIN = 22;
 const src = join(root, 'test/bench/isaplanner/agents/A/PROOF.provable');
 const work = mkdtempSync(join(tmpdir(), 'to-defthm-'));
@@ -43,7 +43,7 @@ const results = await Promise.all(['--bare', null].map(async (flag) => {
   if (/^\((defprop|defproof) /m.test(text)) bad(`${label}: a defprop or defproof is left`);
   if (!flag && !/:hints \(\("Goal" :induct \(drop i xs\)\)\)/.test(text)) bad(`${label}: no :induct hint for len-drop`);
   if (flag && /:hints/.test(text)) bad(`${label}: --bare left a :hints`);
-  const out = await run(CANON, ['check', 'PROOF.provable'], dir);
+  const out = await run(PROVABLE, ['check', 'PROOF.provable'], dir);
   const errors = out.split('\n').filter((l) => /^\((error|rejected)/.test(l));
   if (errors.length) bad(`${label}: ${errors.join('; ')}`);
   const proven = (out.match(/^\s*\(proven /gm) ?? []).length;
@@ -65,7 +65,7 @@ const results = await Promise.all(['--bare', null].map(async (flag) => {
   if (conv.status !== 0) bad(`declare: to-defthm exited ${conv.status}: ${conv.stderr}`);
   const text = ['SPEC.provable', 'code.provable', 'PROOF.provable'].map((f) => readFileSync(join(o, f), 'utf8')).join('');
   if (/\(declare /.test(text)) bad('declare: a declare is left');
-  const out = await run(CANON, ['check', 'PROOF.provable'], o);
+  const out = await run(PROVABLE, ['check', 'PROOF.provable'], o);
   if (!/\(proven double-def/.test(out) || !/\(proven quad-def/.test(out) || !/PROVEN\)\s*$/.test(out)) bad(`declare: ${out.trim()}`);
   else results.push('declare: moved and proven');
 }

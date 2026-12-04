@@ -54,7 +54,7 @@ pub struct Cand {
 }
 
 impl Cand {
-  /// One line for `CANON_WF_DEBUG` and tests: `(f a ..)+(g b ..) score k [flawed]`.
+  /// One line for `PROVABLE_WF_DEBUG` and tests: `(f a ..)+(g b ..) score k [flawed]`.
   pub fn show(&self, lg: &Logic, cx: &Ctx) -> String {
     let call = |f: u32, args: &[E]| {
       let mut s = format!("({}", lg.env.terms[f as usize].name);

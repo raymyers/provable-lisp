@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks the lessons (docs/lessons/typed/) against the Rust `canon` (CANON,
+// Checks the lessons (docs/lessons/typed/) against the Rust `canon` (PROVABLE,
 // default src/provable/target/release/provable): node test/lessons.mjs [-v] [FILE.md ...]
 //
 // Each lesson is run as its reader would run it, with the answers the lesson
@@ -51,7 +51,7 @@ const bad = (msg) => { failures++; console.log(`  FAIL  ${msg}`); };
 //     test/spec (`_` any form, `...` any run of forms), so the checkpoints a
 //     lesson quotes are the ones Canon prints.
 function typedLessons() {
-  const CANON = process.env.CANON ?? join(root, 'src/provable/target/release/provable');
+  const PROVABLE = process.env.PROVABLE ?? join(root, 'src/provable/target/release/provable');
   const dir = join(root, 'docs/lessons/typed');
   const args = process.argv.slice(2).filter((a) => !a.startsWith('-'));
   const files = args.length ? args : JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8')).lessons.map((e) => join(dir, e.file));
@@ -61,7 +61,7 @@ function typedLessons() {
   const convertTo = (to) => (text) => {
     const path = join(tmp, 'fragment.provable');
     writeFileSync(path, `${to === 'pythonic' ? '#lang provable-lisp\n' : PY_LANG}${text}\n`);
-    const r = spawnSync(CANON, ['convert', path, '--to', to], { encoding: 'utf8', cwd: tmp });
+    const r = spawnSync(PROVABLE, ['convert', path, '--to', to], { encoding: 'utf8', cwd: tmp });
     if (r.status !== 0) throw new Error((r.stdout + r.stderr).trim().split('\n')[0]);
     return r.stdout.slice(r.stdout.indexOf('\n') + 1);
   };
@@ -97,11 +97,11 @@ function typedLessons() {
       cells++;
       // an exercise's starting code, when it is complete Canon, must not already reach the goal
       if (c.kind === 'exercise' && !c.code.includes('???') && c.code.trim() !== s.answer.trim()) {
-        const r = runForms(CANON, tmp, session, formsOf(c.code));
+        const r = runForms(PROVABLE, tmp, session, formsOf(c.code));
         if (r.results.some((x) => x.ok && (!c.goal || x.name === c.goal))) bad(`step ${n}: the exercise's starting code is already accepted`);
       }
       const forms = formsOf(c.kind === 'exercise' ? s.answer : c.code);
-      const r = runForms(CANON, tmp, session, forms);
+      const r = runForms(PROVABLE, tmp, session, forms);
       const ok = cellPasses(c, r.results);
       const show = () => r.results.map((x) => `      ${x.text.split('\n')[0]}\n        ${x.ok ? 'accepted' : 'failed'}`).join('\n') + `\n${r.out.trim().split('\n').map((l) => `        | ${l}`).join('\n')}`;
       if (!ok) bad(`step ${n} (${c.kind}${c.expect ? ', expect=' + c.expect : ''}${c.goal ? ', goal=' + c.goal : ''}):\n${show()}`);
@@ -125,7 +125,7 @@ function typedLessons() {
 }
 
 // Check a cell's forms after the session: {results: [{text, name, event, ok}], out}.
-function runForms(CANON, tmp, session, forms) {
+function runForms(PROVABLE, tmp, session, forms) {
   const { text, events } = cellFile(session, forms);
   const path = join(tmp, 'lesson.provable');
   writeFileSync(path, text);
@@ -133,7 +133,7 @@ function runForms(CANON, tmp, session, forms) {
   const results = [];
   if (events.length) {
     const thms = events.filter((f) => f.head === 'defthm' || f.head === 'defprop').map((f) => f.name);
-    const r = spawnSync(CANON, ['check', path, ...(thms.length ? ['--only', thms.join(',')] : [])], { encoding: 'utf8', cwd: tmp, timeout: 120000 });
+    const r = spawnSync(PROVABLE, ['check', path, ...(thms.length ? ['--only', thms.join(',')] : [])], { encoding: 'utf8', cwd: tmp, timeout: 120000 });
     out += r.stdout + (r.error ? `\n(error canon ${JSON.stringify(String(r.error))})` : '');
     let printed = [];
     try { printed = readSexps(r.stdout); } catch { /* reported by the caller */ }
@@ -142,7 +142,7 @@ function runForms(CANON, tmp, session, forms) {
   }
   // (expressions are evaluated in the same file: after the session and the cell's events)
   for (const f of forms.filter((f) => !f.event)) {
-    const r = spawnSync(CANON, ['ask', path, `(eval ${f.text})`], { encoding: 'utf8', cwd: tmp, timeout: 120000 });
+    const r = spawnSync(PROVABLE, ['ask', path, `(eval ${f.text})`], { encoding: 'utf8', cwd: tmp, timeout: 120000 });
     // (an error's :at in the expression, as the lessons page shows it)
     out += atInExpression(r.stdout);
     results.push({ ...f, ok: !r.error && valueAccepted(r.stdout) });

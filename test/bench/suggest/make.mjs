@@ -22,7 +22,7 @@ import { readAll } from '../../../apps/web/forms.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../../..');
-const CANON = process.env.CANON ?? join(root, 'src/provable/target/release/provable');
+const PROVABLE = process.env.PROVABLE ?? join(root, 'src/provable/target/release/provable');
 const SOURCES = [
   'test/bench/suggest/textbook/mynat.provable',
   'test/bench/suggest/textbook/lists.provable',
@@ -45,10 +45,10 @@ const atom = (x) => (x?.kind === 'atom' ? x.text : null);
 
 /** `canon check FILE --verdict` on a text: {statuses: Map name -> status, verdict}. */
 export function check(text, dir, extra = []) {
-  const tmp = mkdtempSync(join(tmpdir(), 'canon-sg-'));
+  const tmp = mkdtempSync(join(tmpdir(), 'provable-sg-'));
   const f = join(dir, `.make-${basename(tmp)}.provable`);
   writeFileSync(f, text);
-  const r = spawnSync(CANON, ['check', basename(f), '--verdict', ...extra], { cwd: dir, encoding: 'utf8', timeout: 300_000 });
+  const r = spawnSync(PROVABLE, ['check', basename(f), '--verdict', ...extra], { cwd: dir, encoding: 'utf8', timeout: 300_000 });
   rmSync(f, { force: true }); rmSync(tmp, { recursive: true, force: true });
   const out = r.stdout ?? '';
   const statuses = new Map();

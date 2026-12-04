@@ -245,7 +245,7 @@ fn passes(prog: &mut Program, s: &Subject<'_>, stmt: &Sexp, tests: &mut usize) -
   }
   *tests += 1;
   let r = rp::test_term(prog, s, stmt);
-  if std::env::var_os("CANON_SUGGEST_DEBUG").is_some() {
+  if std::env::var_os("PROVABLE_SUGGEST_DEBUG").is_some() {
     eprintln!("[suggest] test {}: {:?}", crate::syntax::show(stmt), r.as_ref().map(|r| (r.ok, r.untestable.is_some())));
   }
   r.is_some_and(|r| r.ok && r.untestable.is_none())
@@ -523,7 +523,7 @@ pub fn lemma_candidates(prog: &mut Program, s: &Subject<'_>, goal: Option<&Sexp>
     out.push((i >= first, d, n, i, Cand { stmt: st, by: c.by }));
   }
   out.sort_by_key(|(t, d, n, i, _)| (*t, *d, *n, *i));
-  if std::env::var_os("CANON_SUGGEST_DEBUG").is_some() {
+  if std::env::var_os("PROVABLE_SUGGEST_DEBUG").is_some() {
     for (_, _, _, _, c) in &out {
       eprintln!("[suggest] candidate {} by {}", crate::syntax::show(&c.stmt), c.by);
     }
@@ -1419,7 +1419,7 @@ impl Verifier {
         self.spent += steps;
       }
       self.tried += 1;
-      if std::env::var_os("CANON_SUGGEST_DEBUG").is_some() {
+      if std::env::var_os("PROVABLE_SUGGEST_DEBUG").is_some() {
         eprintln!("[suggest] {} {} steps {steps} (spent {}): {:?}", self.name, crate::syntax::show(&self.items[i].sug), self.spent, out);
       }
       self.items[i].out = Some(out);

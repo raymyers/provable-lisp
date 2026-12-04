@@ -38,7 +38,7 @@ not either: `plus-comm` and `plus-assoc` stay open even with their lemmas.
 node test/bench/suggest/run.mjs --mode fast        # a normal check's suggestions, as printed
 node test/bench/suggest/run.mjs --mode full        # canon check --suggest full, ranked by what was checked
 node test/bench/suggest/run.mjs --mode advise      # canon advise's edit
-node test/bench/suggest/run.mjs --canon OLD        # another binary's suggestions, as printed
+node test/bench/suggest/run.mjs --provable OLD        # another binary's suggestions, as printed
 test/bench/suggest/run-all.sh [OLD]                # every mode: results-*.tsv
 node test/bench/suggest/run.mjs --gate             # the gate's subset (gate.txt), full mode, against ../baseline/suggest.tsv
 ```

@@ -56,7 +56,7 @@ the default PATH.
 apps/web/build.sh                            # the site (canon.wasm, CodeMirror, lessons)
 test/waterfall-gate.sh                       # the gate: every commit passes it
 test/waterfall-gate.sh --quick               # build, cargo test, spec, lessons
-node test/spec.mjs --grep NAME               # some spec cases (CANON=... to pick a binary)
+node test/spec.mjs --grep NAME               # some spec cases (PROVABLE=... to pick a binary)
 ```
 
 The gate runs its steps in parallel. Run it on an idle machine, because spec

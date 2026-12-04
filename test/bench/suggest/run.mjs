@@ -8,11 +8,11 @@
 //          for up to 3 rounds, makes the whole file prove with mm0-c's
 //          verdict: the round it did (1, 2, 3) / no.
 //
-//   node test/bench/suggest/run.mjs [--mode fast|full|advise] [--canon PATH] [--cases A,B] [--gate] [--out FILE]
+//   node test/bench/suggest/run.mjs [--mode fast|full|advise] [--provable PATH] [--cases A,B] [--gate] [--out FILE]
 //
 // --mode fast: the suggestions of a normal check, as printed (the default);
 // full: those of `canon check --suggest full`, ranked by what was checked;
-// advise: `canon advise`'s edit. --canon runs another binary (an older one,
+// advise: `canon advise`'s edit. --provable runs another binary (an older one,
 // for the before/after numbers; its suggestions are read as printed).
 // --gate: only the cases marked for the gate (test/bench/suggest/gate.txt), in
 // full mode, against test/bench/baseline/suggest.tsv: a case whose top or file
@@ -76,7 +76,7 @@ const root = resolve(here, '../../..');
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i < 0 ? d : process.argv[i + 1]; };
 const GATE = process.argv.includes('--gate');
 const MODE = arg('--mode', GATE ? 'full' : 'fast');
-const CANON = resolve(arg('--canon', process.env.CANON ?? join(root, 'src/provable/target/release/provable')));
+const PROVABLE = resolve(arg('--provable', process.env.PROVABLE ?? join(root, 'src/provable/target/release/provable')));
 const casesDir = join(here, 'cases');
 
 const rows = readFileSync(join(here, 'cases.tsv'), 'utf8').trim().split('\n').slice(1).map((l) => {
@@ -93,7 +93,7 @@ if (GATE) {
 
 function run(args, file) {
   const t0 = Date.now();
-  const r = spawnSync(CANON, [...args], { cwd: dirname(file), encoding: 'utf8', timeout: 600_000 });
+  const r = spawnSync(PROVABLE, [...args], { cwd: dirname(file), encoding: 'utf8', timeout: 600_000 });
   return { out: r.stdout ?? '', ms: Date.now() - t0 };
 }
 
@@ -241,7 +241,7 @@ for (const c of cases) {
 }
 const n = results.length;
 const count = (k, f) => results.filter((r) => f(r[k])).length;
-const summary = `${MODE}${arg('--canon') ? ' (' + arg('--canon') + ')' : ''}: ${n} cases; deleted lemma suggested ${count(1, (v) => v === 'top' || v === 'any')} (first ${count(1, (v) => v === 'top')}; an instance of it ${count(1, (v) => v === 'instance')}); top suggestion proves the theorem ${count(2, (v) => v === 'yes')}; file proves within 3 rounds ${count(3, (v) => v !== 'no')}; ${results.reduce((a, r) => a + Number(r[4]), 0).toFixed(0)} s`;
+const summary = `${MODE}${arg('--provable') ? ' (' + arg('--provable') + ')' : ''}: ${n} cases; deleted lemma suggested ${count(1, (v) => v === 'top' || v === 'any')} (first ${count(1, (v) => v === 'top')}; an instance of it ${count(1, (v) => v === 'instance')}); top suggestion proves the theorem ${count(2, (v) => v === 'yes')}; file proves within 3 rounds ${count(3, (v) => v !== 'no')}; ${results.reduce((a, r) => a + Number(r[4]), 0).toFixed(0)} s`;
 console.error(summary);
 const outFile = arg('--out');
 if (outFile) writeFileSync(outFile, ['case\thit\ttop\tfile\tseconds', ...results.map((r) => r.join('\t'))].join('\n') + '\n');
