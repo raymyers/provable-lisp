@@ -318,3 +318,7 @@ nix develop          # rust (with wasm32), node, emcc, mm0-rs, MM0_SRC
 apps/web/build.sh    # the site
 test/waterfall-gate.sh
 ```
+
+## License
+
+MIT (`LICENSE.txt`). Third-party and CC0-derived parts are listed in `NOTICE.md`.

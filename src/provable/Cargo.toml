@@ -3,7 +3,7 @@ name = "provable"
 version = "0.1.0"
 edition = "2024"
 description = "Provable Lisp: a typed Lisp whose programs are proved against a spec, checked by Metamath Zero"
-license = "CC0-1.0"
+license = "MIT"
 
 [lib]
 path = "src/lib.rs"
