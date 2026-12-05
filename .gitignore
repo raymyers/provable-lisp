@@ -2,3 +2,6 @@
 /.deps/
 /src/theories/acl2.mmb
 node_modules/
+
+# personal puzzle inputs (Advent of Code asks that they are not shared)
+/examples/advent-of-code-2026/*/input.txt

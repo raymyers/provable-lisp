@@ -14,7 +14,8 @@ Parts that came from elsewhere keep their own terms:
   IsaPlanner benchmark (Johansson, Dixon and Bundy). Check its terms
   before redistributing outside this repository.
 - `examples/advent-of-code-2026/*/input.txt` are puzzle inputs from
-  Advent of Code. They are not covered by the MIT License; the puzzle
-  author asks that inputs are not redistributed.
+  Advent of Code. They are not in the repository (git ignores them),
+  because the puzzle author asks that inputs are not redistributed. Earlier
+  commits still contain days 01 and 03.
 - The web editor bundles CodeMirror 6 (MIT), built from `apps/web/vendor-src`
   into `apps/web/vendor/` and not committed.
